@@ -68,20 +68,28 @@ func monotonic(old, next seam.UsageCounters) bool {
 	}
 	return true
 }
+
+// addCounters adds src into dst one field at a time. dst is a total owned by
+// one summary, group or bucket: the first non-nil src field allocates dst's own
+// int64 (never an alias of src), and each later add updates that total in place
+// after the same overflow check, so a warm group costs no allocation per
+// attempt. Nil stays nil for a field src never set, and an overflow returns
+// before that field is written.
 func addCounters(dst *seam.UsageCounters, src seam.UsageCounters) error {
 	a, b := fields(dst), fields(&src)
 	for i, p := range b {
 		if *p == nil {
 			continue
 		}
-		n := **p
-		if *a[i] != nil {
-			if n > math.MaxInt64-**a[i] {
-				return errors.New("usage total overflow")
-			}
-			n += **a[i]
+		if *a[i] == nil {
+			n := **p
+			*a[i] = &n
+			continue
 		}
-		*a[i] = &n
+		if **p > math.MaxInt64-**a[i] {
+			return errors.New("usage total overflow")
+		}
+		**a[i] += **p
 	}
 	return nil
 }
