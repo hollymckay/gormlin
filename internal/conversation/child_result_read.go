@@ -8,10 +8,14 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// readChildResult returns a captured result of this process for the producer
-// that owns it. Results are held in memory.
-func readChildResult(_ context.Context, producer *WorkProducer, resultID seam.OpaqueID) (seam.ChildResultObservation, error) {
-	var out seam.ChildResultObservation
+// readChildSnapshot returns a captured result of this process for the producer
+// that owns it, together with the retained snapshot its run can be read from
+// when an earlier process captured it, after the guards a reader must pass
+// (producer capability, pending captures, association). The observation is
+// captured under st.mu; reading its uncut run (full) happens off the lock, in
+// the caller.
+func readChildSnapshot(_ context.Context, producer *WorkProducer, resultID seam.OpaqueID) (childResultSnapshot, error) {
+	var out childResultSnapshot
 	if producer == nil {
 		return out, producerUnavailable("producer_capability_invalid")
 	}
@@ -30,18 +34,33 @@ func readChildResult(_ context.Context, producer *WorkProducer, resultID seam.Op
 		return out, err
 	}
 	st.mu.Lock()
-	out, ok := st.results[resultID]
+	obs, ok := st.results[resultID]
+	if ok {
+		out = st.snapshotLocked(obs)
+	}
 	st.mu.Unlock()
 	if err = checkPendingChildCaptureResult(root, resultID); err != nil {
-		return seam.ChildResultObservation{}, err
+		return childResultSnapshot{}, err
 	}
 	if !ok {
-		return seam.ChildResultObservation{}, conversationMissing("child_result_missing")
+		return childResultSnapshot{}, conversationMissing("child_result_missing")
 	}
-	if out.SchemaVersion != seam.ChildResultSchema || out.ResultID != resultID || out.Producer != producer.identity {
-		return seam.ChildResultObservation{}, admissionProtocol("result_association", "The child result observation association is invalid.")
+	if obs.SchemaVersion != seam.ChildResultSchema || obs.ResultID != resultID || obs.Producer != producer.identity {
+		return childResultSnapshot{}, admissionProtocol("result_association", "The child result observation association is invalid.")
 	}
 	return out, nil
+}
+
+// readChildResult returns a captured result of this process for the producer
+// that owns it, with the whole run of an earlier process's row restored from
+// its retained snapshot. An uncut result comes back as held; a cut one whose
+// run cannot be restored is an explicit error, never a projected nil.
+func readChildResult(ctx context.Context, producer *WorkProducer, resultID seam.OpaqueID) (seam.ChildResultObservation, error) {
+	v, err := readChildSnapshot(ctx, producer, resultID)
+	if err != nil {
+		return seam.ChildResultObservation{}, err
+	}
+	return v.full()
 }
 
 func (s *Store) ReadChildResult(ctx context.Context, producer *WorkProducer, resultID seam.OpaqueID) (seam.ChildResultObservation, error) {
