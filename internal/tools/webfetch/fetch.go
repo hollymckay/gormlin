@@ -61,6 +61,9 @@ func run(ctx context.Context, s Session, selector, fetchID, target string) (outc
 		case <-probe.C:
 			out.interactive = wait.probe(ctx, s)
 			wait.progress(ctx, fetchID, target)
+			if !out.interactive && time.Since(began) >= noTextLimit {
+				return out, &failure{code: "ERR-WEB-FETCH-NO-TEXT", message: fmt.Sprintf("the page showed no text in %s and had not finished loading", noTextLimit)}
+			}
 		case <-ctx.Done():
 			return out, timeoutFailure(ctx, "loading the page")
 		}
