@@ -57,10 +57,24 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 	if s.activation == nil {
 		b.mu.Lock()
 		target := b.tabByIDLocked(s.activeID)
-		if target == nil || (target.Handle == b.activeHandle && attached) {
+		if target == nil {
 			b.mu.Unlock()
 			b.presentationMu.Unlock()
 			return nil
+		}
+		// A tab already shown needs no presentation unless it still owes a
+		// deferred close-replay navigation or this is a prompt presentation.
+		if target.Handle == b.activeHandle && attached && target.deferred == nil && s.promptScope == 0 {
+			b.mu.Unlock()
+			b.presentationMu.Unlock()
+			return nil
+		}
+		if target.deferred != nil && s != &b.tabRestore && target.selection != s {
+			// A pending deferred navigation already has a presentation owner;
+			// a later switch must not claim the tab out from under it.
+			b.mu.Unlock()
+			b.presentationMu.Unlock()
+			return errRestoreSelectionSuperseded
 		}
 		old := b.tabs[b.activeHandle]
 		if !target.Key.Valid() || (old != nil && !old.Key.Valid()) {
@@ -94,6 +108,7 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 		b.reason = "browser_restore_activation_pending"
 		b.stateError = "Tab presentation is pending."
 		b.observation.Revision++
+		target.selection = s
 		a.claimed = true
 		b.mu.Unlock()
 	}
@@ -106,7 +121,7 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		tab := b.tabs[a.target.Handle()]
-		if tab == nil || tab.Key != a.target || b.activeHandle != a.target.Handle() {
+		if tab == nil || tab.Key != a.target || b.activeHandle != a.target.Handle() || tab.selection != s {
 			return errRestoreSelectionSuperseded
 		}
 		return nil
@@ -125,6 +140,9 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 		if _, err := a.hide.Wait(ctx); err != nil {
 			return fmt.Errorf("restore previous tab hide: %w", err)
 		}
+	}
+	if err := b.activateDeferredTab(ctx, s.host, a.target, s); err != nil {
+		return fmt.Errorf("restore deferred tab navigation: %w", err)
 	}
 	if restoreDispatchRetryable(a.presentation) {
 		a.presentation = nil
@@ -173,7 +191,7 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 	if target == nil || target.ID != a.targetID || target.Key != a.target {
 		return fmt.Errorf("restore activation target changed")
 	}
-	if b.activeHandle != target.Handle {
+	if b.activeHandle != target.Handle || target.selection != s {
 		return errRestoreSelectionSuperseded
 	}
 	b.observation.NativeBrowserID = target.NativeBrowserID
