@@ -146,7 +146,7 @@ func (st *childState) adoptChildRecords(rec *childOriginRecord, earlier bool) (r
 	incoming := make(map[seam.OpaqueID]seam.ChildResultObservation, len(rec.Results))
 	for _, obs := range rec.Results {
 		incoming[obs.ResultID] = obs
-		st.results[obs.ResultID] = obs
+		st.setResultLocked(obs)
 		if obs.ResultSequence > st.resultSeq {
 			st.resultSeq = obs.ResultSequence
 		}
