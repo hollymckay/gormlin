@@ -14,7 +14,7 @@ import (
 const CodeGoalAgentAuthority = "ERR-GOAL-AGENT-AUTHORITY"
 
 // CodeGoalReportIncomplete prefixes the refusal of an agent's block or complete
-// that lacks what the operator needs to act on it.
+// that lacks the one sentence the goal's owner reads.
 const CodeGoalReportIncomplete = "ERR-GOAL-REPORT-INCOMPLETE"
 
 // goalRefusal is a typed tool refusal: code, machine cause, plain sentence.
@@ -121,24 +121,37 @@ func originKind(exec tools.ExecutionContext) string {
 	return exec.AcceptedOrigin.Kind
 }
 
-// agentReportComplete enforces what an agent's block or complete must carry,
-// so the operator can act on it from the Goals card.
+// agentReportComplete enforces the one text an agent's block or complete must
+// carry, the sentence its owner reads on the Goals card: a result summary for
+// complete, a concrete blocker_cause for block. evidence_refs, blocker_kind and
+// blocker_needs are optional, so a goal is never left open because finishing or
+// blocking lacked paperwork.
 func agentReportComplete(exec tools.ExecutionContext, p params) error {
 	var err error
 	switch p.Action {
 	case "complete":
-		if strings.TrimSpace(p.Summary) == "" || len(p.Evidence) == 0 {
-			err = goalRefusal{CodeGoalReportIncomplete, "complete_needs_evidence", "complete needs a result summary and at least one evidence_refs entry (a commit, receipt, job or file you observed)"}
+		if strings.TrimSpace(p.Summary) == "" {
+			err = goalRefusal{CodeGoalReportIncomplete, "complete_needs_summary", "complete needs a result summary: the sentence the goal's owner reads"}
 		}
 	case "block":
-		if strings.TrimSpace(p.BlockerKind) == "" || strings.TrimSpace(p.BlockerCause) == "" || strings.TrimSpace(p.BlockerNeeds) == "" {
-			err = goalRefusal{CodeGoalReportIncomplete, "block_needs_cause_and_ask", "block needs blocker_kind, a concrete blocker_cause and blocker_needs (what you need from the operator)"}
+		if strings.TrimSpace(p.BlockerCause) == "" {
+			err = goalRefusal{CodeGoalReportIncomplete, "block_needs_cause", "block needs a concrete blocker_cause: the sentence the goal's owner reads"}
 		}
 	}
 	if r, ok := err.(goalRefusal); ok {
 		slog.Info("goals: agent goal report refused", "receipt", true, "module", "goals", "decision_point", "agent_goal_report",
 			"action", p.Action, "goal_id", p.GoalID, "standing_agent_id", exec.StandingAgentID, "conversation_id", exec.ConversationTarget.ConversationID,
 			"operation_id", exec.OperationID, "decision", "refused", "cause", r.cause)
+		return err
+	}
+	if p.Action == "complete" || p.Action == "block" {
+		// The report is admitted on its one required sentence alone; the log names
+		// what it left out, so a completion without evidence or a block without a
+		// kind or an ask is visible instead of refused.
+		slog.Info("goals: agent goal report admitted", "receipt", true, "module", "goals", "decision_point", "agent_goal_report",
+			"action", p.Action, "goal_id", p.GoalID, "standing_agent_id", exec.StandingAgentID, "conversation_id", exec.ConversationTarget.ConversationID,
+			"operation_id", exec.OperationID, "decision", "admitted", "evidence_refs", len(p.Evidence),
+			"blocker_kind", strings.TrimSpace(p.BlockerKind) != "", "blocker_needs", strings.TrimSpace(p.BlockerNeeds) != "")
 	}
 	return err
 }
