@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"time"
 
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -28,38 +30,75 @@ func refusalAuthorityLocked(root string) *refusalAuthority {
 	return a
 }
 
+// refusedChild is what retainedRefusals keeps of one child job that recorded a
+// capture failure: the ordering key its envelope contributes and its rows. The
+// job body itself is not kept; the scan decodes each file once and drops it.
+type refusedChild struct {
+	createdAt time.Time
+	id        string
+	refusals  []seam.ChildResultCaptureRefusal
+}
+
 // retainedRefusals reads a placement-locked snapshot of active and archived
-// jobs without silently skipping unreadable evidence.
+// jobs without silently skipping unreadable evidence. It walks the child kind
+// once (retained_scan.go), decodes each relevant file as far as its refusal
+// rows, and holds no child body, so the snapshot costs the rows and not the
+// bytes it read.
 func (s *Store) retainedRefusals(ctx context.Context) ([]seam.ChildResultCaptureRefusal, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	jobs, err := s.homes.Jobs.ListRetainedStrict(childJobKind)
+	var children []refusedChild
+	_, _, err := s.homes.Jobs.ScanRetainedKind(ctx, childJobKind, func(e jobfiles.RetainedEntry) error {
+		if e.Problem != "" {
+			// The strict refusal the listing this replaced returned (jobfiles
+			// retained_list.go): damaged evidence must never read as absence.
+			name := e.ID
+			if name == "" {
+				name = "(invalid file name)"
+			}
+			return fmt.Errorf("jobfiles: retained envelope %s is %s: %w", name, e.Problem, e.Err)
+		}
+		if e.Job.Kind != childJobKind {
+			return nil
+		}
+		var rec childOriginRecord
+		if err := json.Unmarshal(e.Job.Body, &rec); err != nil {
+			slog.Default().Warn("child capture failures: a child job could not be read; it is passed over", "module", string(seam.ModuleConversation),
+				"job_id", e.Job.ID, "cause", err.Error())
+			return nil
+		}
+		if len(rec.CaptureRefusals) == 0 {
+			return nil
+		}
+		children = append(children, refusedChild{createdAt: e.Job.CreatedAt, id: e.Job.ID, refusals: rec.CaptureRefusals})
+		return nil
+	})
 	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return nil, fmt.Errorf("read retained child capture failures: %w", err)
 	}
+	// The first refusal saved for an id wins, taken in the order a retained list
+	// of these jobs sorts them (jobfiles sortJobs: creation time, then job id).
+	sort.Slice(children, func(i, j int) bool {
+		if !children[i].createdAt.Equal(children[j].createdAt) {
+			return children[i].createdAt.Before(children[j].createdAt)
+		}
+		return children[i].id < children[j].id
+	})
 	var all []seam.ChildResultCaptureRefusal
-	sequences := map[int64]seam.OpaqueID{}
 	ids := map[seam.OpaqueID]bool{}
-	for _, job := range jobs {
+	for _, child := range children {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		var rec childOriginRecord
-		if err := json.Unmarshal(job.Body, &rec); err != nil {
-			slog.Default().Warn("child capture failures: a child job could not be read; it is passed over", "module", string(seam.ModuleConversation),
-				"job_id", job.ID, "cause", err.Error())
-			continue
-		}
-		for _, r := range rec.CaptureRefusals {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
+		for _, r := range child.refusals {
 			if ids[r.RefusalID] {
 				continue
 			}
 			ids[r.RefusalID] = true
-			sequences[r.Sequence] = r.RefusalID
 			all = append(all, r)
 		}
 	}
