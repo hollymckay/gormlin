@@ -49,6 +49,10 @@ int shim_focus(int handle) {
   if (shim_linux_owner_active(handle)) { release_ref(&h->base); return 1; }
   /* Like the Mac key window: the shell needs X focus back from a page. */
   if (handle == g_shell_handle) shim_linux_shell_takes_keyboard();
+#else
+  /* An agent's click must not pull the keyboard out of the chat box, as on
+   * Mac and Linux: the agent's input goes to CEF without physical focus. */
+  if (shim_owner_active(handle)) { release_ref(&h->base); return 1; }
 #endif
   shim_views_request_focus(handle);
   h->set_focus(h, 1);
