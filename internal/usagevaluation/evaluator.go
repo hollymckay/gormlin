@@ -131,15 +131,19 @@ func (e *Evaluator) valueOne(ctx context.Context, view seam.UsageAttemptView, pr
 		return item, nil
 	}
 	if old, ok := prior[estimateKey{request.AttemptID, fingerprint, request.Kind}]; ok {
-		if old.SnapshotID == "" {
+		// An estimate without an amount is valued again against the vendor's current
+		// snapshot when that is another one; RecalculateIfAbsent keeps this to one
+		// stored result per (estimate, snapshot). An estimate with an amount is never repriced.
+		if old.Amount == nil {
 			status, statusErr := e.pricing.Status(ctx)
 			if statusErr == nil {
 				for _, source := range status.Sources {
-					if source.VendorID != request.VendorID || source.SnapshotID == "" {
+					if source.VendorID != request.VendorID || source.SnapshotID == "" || source.SnapshotID == old.SnapshotID {
 						continue
 					}
 					if refresh, ok := e.pricing.(PricingRefreshRecalculator); ok {
-						if linked, linkErr := refresh.RecalculateIfAbsent(ctx, old.EstimateID, source.SnapshotID); linkErr == nil {
+						if linked, linkErr := refresh.RecalculateIfAbsent(ctx, old.EstimateID, source.SnapshotID); linkErr == nil &&
+							(old.SnapshotID == "" || linked.Amount != nil) {
 							old = linked
 						}
 					}
