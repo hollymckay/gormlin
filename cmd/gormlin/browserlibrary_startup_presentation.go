@@ -12,8 +12,12 @@ import (
 // active and still carries the selection captured alongside its key. Another
 // ordinary selection of the tab (a person's click during startup) is driven to
 // completion by that selection's own owner instead of being overwritten, and a
-// prompt claim is never borrowed or replaced. The startup cursor's own restore
-// owner is not another selection: it is replaced here exactly as before.
+// prompt claim or an agent's claim is neither borrowed nor replaced: this stage
+// steps aside for it and returns, so the tab keeps that selection and its saved
+// page untouched and startup still completes (persistence must begin; an owner
+// this stage refuses can never be the reason the saved layout stops being
+// written). The startup cursor's own restore owner is not another selection: it
+// is replaced here exactly as before.
 func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 	if b.sessionSaveFenced() {
 		return fmt.Errorf("startup presentation retained during close")
@@ -29,11 +33,25 @@ func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 		return fmt.Errorf("startup presentation has no exact native key")
 	}
 	key, id, host, selected := tab.Key, tab.ID, b.adapter.host, tab.selection
-	// promptScope and activeID are fixed when a selection is created, so they
-	// are read without its activation mutex; a non-zero scope is another
-	// actor's claim, never this stage's to resume.
-	foreign := selected != nil && selected != &b.tabRestore && selected.promptScope == 0 && selected.activeID == id
+	// promptScope, activeID and agentClaim are fixed when a selection is created,
+	// so they are read without its activation mutex. A non-zero scope is the
+	// person's claim and an agent claim belongs to the operation that prepared
+	// it; neither is this stage's to resume, replace or issue work for.
+	foreign := selected != nil && selected != &b.tabRestore && selected.promptScope == 0 &&
+		!selected.agentClaim && selected.activeID == id
+	agentOwned := selected != nil && selected != &b.tabRestore && selected.agentClaim
+	promptOwned := selected != nil && selected.promptScope != 0
 	b.mu.Unlock()
+	if agentOwned || promptOwned {
+		cause := "other_agent_claim"
+		if promptOwned {
+			cause = "prompt_selection"
+		}
+		b.log.Info("browser startup presentation yielded", "module", "browser", "receipt", true,
+			"tab_id", id, "browser_key", key.String(), "cause", cause,
+			"effect", "that selection keeps the tab and its saved page; startup leaves both alone and finishes")
+		return nil
+	}
 	b.persistence.mu.Lock()
 	s := b.persistence.startupPresentation
 	if s != nil && (s.activation == nil || s.activation.target != key) {
@@ -55,12 +73,28 @@ func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 	}
 	b.mu.Lock()
 	current := b.tabs[key.Handle()]
-	install := current != nil && current.Key == key && b.activeTabLocked() == current &&
-		current.selection == selected && (selected == nil || selected == s || selected == &b.tabRestore)
+	live := current != nil && current.Key == key && b.activeTabLocked() == current
+	install := live && current.selection == selected && (selected == nil || selected == s || selected == &b.tabRestore)
+	// A selection that claimed the tab while this stage was between locks is not
+	// this stage's to overwrite either; step aside rather than wedge the stage.
+	replacedCause := ""
+	if live && !install && current.selection != selected && current.selection != nil {
+		if current.selection.promptScope != 0 {
+			replacedCause = "prompt_selection"
+		} else if current.selection.agentClaim {
+			replacedCause = "other_agent_claim"
+		}
+	}
 	if install {
 		current.selection = s
 	}
 	b.mu.Unlock()
+	if replacedCause != "" {
+		b.log.Info("browser startup presentation yielded", "module", "browser", "receipt", true,
+			"tab_id", id, "browser_key", key.String(), "cause", replacedCause,
+			"effect", "a newer selection claimed the tab between checks; startup leaves it and its saved page alone and finishes")
+		return nil
+	}
 	if !install {
 		b.log.Warn("browser startup presentation superseded", "module", "browser", "receipt", true,
 			"tab_id", id, "cause", "newer_tab_selection")
