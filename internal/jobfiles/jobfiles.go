@@ -149,8 +149,8 @@ func (s *Store) Read(id string) (Job, error) {
 // kindHintLocked is the kind the index or the active set already knows for id ("" when neither does), so a
 // lookup by id alone looks in that kind's folders first. The caller holds mu.
 func (s *Store) kindHintLocked(id string) string {
-	if job, ok := s.active[id]; ok {
-		return job.Kind
+	if snap, ok := s.active[id]; ok {
+		return snap.job.Kind
 	}
 	if job, ok := s.aset.jobs[id]; ok {
 		return job.Kind
@@ -162,14 +162,15 @@ func (s *Store) kindHintLocked(id string) string {
 // each with its own copy of Body. A caller that only reads envelope fields
 // should use ListEnvelopes, which copies no bodies.
 func (s *Store) List(kind string) ([]Job, error) {
-	jobs, err := s.listShared(kind)
+	snaps, err := s.ListSnapshots(kind)
 	if err != nil {
 		return nil, err
 	}
-	// The index never changes a Body in place (a write replaces the whole
-	// entry), so the copy can be made after mu is released.
-	for i := range jobs {
-		jobs[i] = cloneJob(jobs[i])
+	// Bodies are copied or decoded here, after mu is released: a packed
+	// history body never decodes while the index is held.
+	jobs := make([]Job, len(snaps))
+	for i, snap := range snaps {
+		jobs[i] = snap.Job()
 	}
 	return jobs, nil
 }
@@ -179,19 +180,25 @@ func (s *Store) List(kind string) ([]Job, error) {
 // only kind, state, owner, cause and times; one that must rewrite a job reads
 // it whole with Read first.
 func (s *Store) ListEnvelopes(kind string) ([]Job, error) {
-	jobs, err := s.listShared(kind)
+	snaps, err := s.ListSnapshots(kind)
 	if err != nil {
 		return nil, err
 	}
-	for i := range jobs {
-		jobs[i].Body = nil
+	jobs := make([]Job, len(snaps))
+	for i, snap := range snaps {
+		job := snap.job
+		job.Body = nil
+		jobs[i] = job
 	}
 	return jobs, nil
 }
 
-// listShared returns the matching index entries sorted oldest first. Their
-// Body slices are shared with the index and must not be modified.
-func (s *Store) listShared(kind string) ([]Job, error) {
+// ListSnapshots returns the matching index entries, oldest first, as the
+// immutable snapshots the index holds. Under mu it copies only the pointers,
+// so no body is copied or decoded for a listing the caller then filters; a
+// caller that needs a body asks the snapshot for its own Job. The snapshots
+// themselves are never modified, so holding them past mu is safe.
+func (s *Store) ListSnapshots(kind string) ([]*JobSnapshot, error) {
 	finish, err := s.beginUse()
 	if err != nil {
 		return nil, err
@@ -202,15 +209,15 @@ func (s *Store) listShared(kind string) ([]Job, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
-	jobs := make([]Job, 0, len(s.active))
-	for _, job := range s.active {
-		if (kind == "" && job.Kind != DAGReplayKind) || job.Kind == kind {
-			jobs = append(jobs, job)
+	var snapshots []*JobSnapshot
+	for _, snap := range s.active {
+		if (kind == "" && snap.job.Kind != DAGReplayKind) || snap.job.Kind == kind {
+			snapshots = append(snapshots, snap)
 		}
 	}
 	s.mu.Unlock()
-	sortJobs(jobs)
-	return jobs, nil
+	sortSnapshots(snapshots)
+	return snapshots, nil
 }
 
 func cloneJob(job Job) Job {
@@ -253,12 +260,19 @@ func (s *Store) logReadFailures(failures []jobReadFailure) {
 	}
 }
 
+// jobBefore reports whether a sorts before b: oldest first, ties by id. Both
+// sortJobs and sortSnapshots order by this, so a listing of jobs and a listing
+// of the snapshots that hold them agree.
+func jobBefore(a, b Job) bool {
+	if !a.CreatedAt.Equal(b.CreatedAt) {
+		return a.CreatedAt.Before(b.CreatedAt)
+	}
+	return a.ID < b.ID
+}
+
 func sortJobs(jobs []Job) {
 	sort.Slice(jobs, func(a, b int) bool {
-		if !jobs[a].CreatedAt.Equal(jobs[b].CreatedAt) {
-			return jobs[a].CreatedAt.Before(jobs[b].CreatedAt)
-		}
-		return jobs[a].ID < jobs[b].ID
+		return jobBefore(jobs[a], jobs[b])
 	})
 }
 
