@@ -1,6 +1,7 @@
 //go:build windows || darwin || linux
 
 #include "shim_internal.h"
+#include "shim_fetch_navigation.h"
 #include "shim_webrtc.h"
 #include "shim_page_canvas_bridge.h"
 #include "shim_page_frames.h"
@@ -10,6 +11,10 @@
 
 extern void shim_read_lifecycle_notice(cef_browser_t*, cef_frame_t*, cef_list_value_t*);
 extern void goCefReadRejected(int, const unsigned short*, int);
+/* Defined below; the navigation record calls it to retire the reads that
+ * belong to a document it is displacing (gormlin_bugs:812). The join declares
+ * it in shim_fetch_navigation.h. */
+void shim_read_invalidate_fetch(int handle);
 extern int shim_input_observe_browser_message(cef_browser_t*, cef_frame_t*,
     cef_process_id_t, cef_process_message_t*);
 
@@ -88,6 +93,26 @@ static int read_origin_match_and_drop(const unsigned short* operation,
   return 0;
 }
 
+/* gormlin_bugs:812: a web_fetch document that is being displaced still has
+ * reads in flight, and their results would deliver the document the fetch is
+ * moving away from. The navigation record calls this before it lets the
+ * replacement proceed, so those origins are gone when the stale results
+ * arrive and the existing rejected path answers them. Only the exact native
+ * browser's origins are dropped (a bounded scan of the fixed table, no
+ * allocation, no slot pointer kept); every other browser's reads are kept as
+ * they are. UI thread only, like the rest of this origin table. */
+void shim_read_invalidate_fetch(int handle) {
+  shim_slot_t* slot = shim_slot_get(handle);
+  int browser_id, i;
+  if (slot == NULL || slot->retiring) return;
+  browser_id = slot->browser_id;
+  if (browser_id < 0) return;
+  for (i = 0; i < READ_ORIGIN_SLOTS; i++) {
+    if (g_read_origins[i].used && g_read_origins[i].browser_id == browser_id)
+      memset(&g_read_origins[i], 0, sizeof(g_read_origins[i]));
+  }
+}
+
 static int browser_frame_matches(cef_frame_t* frame,
                                  const unsigned short* expected, int length) {
   cef_string_userfree_t actual;
@@ -131,6 +156,12 @@ int shim_read_context_eval(int handle, const unsigned short* operation_id,
       operation_len > READ_TOKEN_CAP || expression == NULL || expression_len <= 0 ||
       expression_len > (bundled_script ? READ_BUNDLED_SCRIPT_CAP : READ_EXPRESSION_CAP) ||
       (bundled_script && expected_browser_id <= 0)) return 3;
+  /* A web_fetch page whose document is displaced, or whose earlier reads are
+   * being invalidated for that displacement, is not read here (gormlin_bugs:812):
+   * the fetch must not evaluate against the document it is moving away from.
+   * The existing unavailable answer makes the caller retry on the document
+   * that is there now; no frame is acquired and no origin is reserved. */
+  if (shim_fetch_read_blocked(handle)) return 1;
   frame = browser->get_main_frame != NULL ? browser->get_main_frame(browser) : NULL;
   if (frame == NULL) return 1;
   browser_id = browser->get_identifier != NULL ? browser->get_identifier(browser) : -1;
@@ -233,6 +264,15 @@ static void browser_read_callback(int handle, int native_browser_id,
   if (browser_id != native_browser_id ||
       !browser_frame_matches(native_frame, frame, frame_len) ||
       !read_origin_match_and_drop(op, op_len, browser_id, frame, frame_len)) {
+    goCefReadRejected(native_browser_id, op, op_len);
+    free(op); free(frame); free(renderer); free(context); free(value); free(error);
+    return;
+  }
+  /* The origin is consumed: this result was legitimately asked for. If the page
+   * has been displaced since, its value belongs to the old document and is not
+   * delivered (gormlin_bugs:812) - the caller sees the same rejection a stale
+   * origin gets and retries on the document now in place. */
+  if (shim_fetch_read_blocked(handle)) {
     goCefReadRejected(native_browser_id, op, op_len);
     free(op); free(frame); free(renderer); free(context); free(value); free(error);
     return;
