@@ -4,6 +4,10 @@
 #include "include/capi/cef_focus_handler_capi.h"
 
 static cef_focus_handler_t* focus_handler;
+/* Set only while the host injects an agent click (UI thread, synchronous). */
+static int agent_click;
+void shim_mac_agent_click_begin(void) { agent_click = 1; }
+void shim_mac_agent_click_end(void) { agent_click = 0; }
 
 /* CEF hands each focus callback its own browser reference (focus_handler
  * cpptoc); the handle lookup is its last use (gormlin_bugs:591). */
@@ -18,9 +22,9 @@ static int CEF_CALLBACK set_focus(cef_focus_handler_t* self,
   (void)self; (void)source;
   int handle = focus_handle(browser);
   shim_mac_content_t* r = shim_mac_content_get(handle);
-  /* Host events still address this renderer. Do not move AppKit's first
-   * responder from a shell popup/composer merely because the agent clicks. */
-  return r && r->owner_active;
+  /* Do not move AppKit's first responder from a shell popup/composer because
+   * the agent clicks; the person's own click may take focus. */
+  return r && r->owner_active && agent_click;
 }
 
 static void CEF_CALLBACK take_focus(cef_focus_handler_t* self,

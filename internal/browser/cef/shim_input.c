@@ -92,8 +92,14 @@ int shim_mouse_click(int handle, int x, int y, int button, int up,
   Window held = 0;
   int keep = shim_linux_focus_before_click(handle, &held);
 #endif
+#if defined(__APPLE__)
+  shim_mac_agent_click_begin();
+#endif
   h->send_mouse_click_event(h, &m, (cef_mouse_button_type_t)button, up,
                             click_count);
+#if defined(__APPLE__)
+  shim_mac_agent_click_end();
+#endif
 #if defined(__linux__)
   if (keep) shim_linux_focus_after_click(handle, held);
 #endif

@@ -77,7 +77,7 @@ const char* shim_owner_error_stage(void) { return owner_stage; }
 unsigned int shim_owner_error_code(void) { return 0; }
 int shim_views_input_enabled(int handle) {
   shim_mac_content_t* r = shim_mac_content_get(handle);
-  if (r) return shim_mac_content_input_ready(handle) ? !r->owner_active : -1;
+  if (r) return shim_mac_content_input_ready(handle) ? 1 : -1;
   if (!shim_views_is_handle(handle)) return -1;
   cef_view_t* view = &shim_slot_get(handle)->view->base;
   return view->is_enabled(view);
