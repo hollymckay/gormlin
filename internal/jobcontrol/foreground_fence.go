@@ -43,9 +43,13 @@ func (a *Authority) fenceForeground(e *execution, target seam.JobWaiterIdentity,
 	default:
 	}
 	// Act first: end the process group before any write, unless a move to the
-	// background is in flight or done (then the Jobs writer decides first, as it
-	// always did, because a moved job must keep running).
-	acted, killed, killMS := !e.moving.Load(), termPending, int64(0)
+	// background is already admitted or in flight (then the Jobs writer decides
+	// first, as it always did, because a moved job must keep running). The claim
+	// is one-way per execution: the first transfer attempt or the first fast
+	// fence wins it, exactly one fence may act while it is unclaimed, and no
+	// failure or competing claim later undoes the winner.
+	claimed := e.claimFastFence()
+	acted, killed, killMS := claimed, termPending, int64(0)
 	if acted {
 		e.recordMu.RLock() // Settlement waits for the record below, then reads it.
 		e.cancelIntent.Store(true)
@@ -67,6 +71,10 @@ func (a *Authority) fenceForeground(e *execution, target seam.JobWaiterIdentity,
 			acted = false
 		}
 		if err == nil {
+			// The durable fence is recorded, so a later move to the background may
+			// be admitted again from here on: replay and terminal outcomes after a
+			// recorded fence must keep reaching the Jobs writer.
+			e.fenceRecorded()
 			if fence.Applied && fence.Action != nil {
 				a.executeCancel(seam.JobCancelAdmission{Job: fence.Job, Action: *fence.Action})
 			} else if killed == termRequested {
@@ -75,7 +83,8 @@ func (a *Authority) fenceForeground(e *execution, target seam.JobWaiterIdentity,
 					"effect", "the process group was ended; the Jobs writer had already decided this job's fate")
 			}
 			a.note(slog.LevelInfo, "foreground lifetime fence observed", "receipt", true, "job_id", e.job.JobID,
-				"waiter_id", target.WaiterID, "cause", cause, "applied", fence.Applied, "waiter_state", fence.Waiter.State,
+				"waiter_id", target.WaiterID, "cause", cause, "applied", fence.Applied, "fast_fence_claimed", claimed,
+				"waiter_state", fence.Waiter.State,
 				"decision", fenceDecision(cause, fence), "kill_ms", killMS, "record_ms", time.Since(recordStart).Milliseconds(),
 				"total_ms", time.Since(arrived).Milliseconds())
 			return
