@@ -31,47 +31,24 @@ int shim_linux_focus_is_under(Display* dpy, Window focus, Window ancestor) {
   return focus == ancestor;
 }
 
-int shim_linux_owner_stack_ready(Display* dpy, Window parent,
-                                 Window browser, Window gate, Window cursor) {
+/* The cursor must be the last child of the shell, above the page. */
+static int stack_ready(Display* dpy, Window parent, Window browser, Window cursor) {
   Window root = 0, actual_parent = 0, *children = NULL;
-  unsigned int count = 0, browser_at = UINT_MAX, gate_at = UINT_MAX;
-  unsigned int cursor_at = UINT_MAX;
+  unsigned int count = 0, browser_at = UINT_MAX, cursor_at = UINT_MAX;
   if (!XQueryTree(dpy, parent, &root, &actual_parent, &children, &count)) {
     if (children) XFree(children);
     return 0;
   }
   for (unsigned int i = 0; i < count; ++i) {
     if (children[i] == browser) browser_at = i;
-    if (children[i] == gate) gate_at = i;
     if (children[i] == cursor) cursor_at = i;
   }
   if (children) XFree(children);
-  return browser_at < gate_at && gate_at < cursor_at &&
-      cursor_at == count - 1;
-}
-
-static int create_input_gate(Display* dpy, Window parent, shim_linux_native_t* state) {
-  XSetWindowAttributes attributes;
-  memset(&attributes, 0, sizeof(attributes));
-  attributes.event_mask = ButtonPressMask | ButtonReleaseMask | PointerMotionMask |
-      EnterWindowMask | LeaveWindowMask | KeyPressMask | KeyReleaseMask;
-  state->input_gate = XCreateWindow(dpy, parent, state->x, state->y,
-      (unsigned int)state->width, (unsigned int)state->height, 0, 0,
-      InputOnly, CopyFromParent, CWEventMask, &attributes);
-  return state->input_gate != 0;
+  return browser_at < cursor_at && cursor_at == count - 1;
 }
 
 static void destroy_overlays(Display* dpy, shim_linux_native_t* state) {
   shim_linux_cursor_destroy(dpy, state);
-  if (state->input_gate) XDestroyWindow(dpy, state->input_gate);
-  state->input_gate = 0;
-}
-
-/* Keeps the condition shim_linux_owner_ready named. */
-static void gate_readback_failed(void) {
-  snprintf(owner_stage_detail, sizeof(owner_stage_detail),
-           "native_owner_gate_readback_failed:%s", owner_stage);
-  owner_stage = owner_stage_detail;
 }
 
 int shim_linux_owner_set(int handle, const unsigned short* label, int len) {
@@ -115,13 +92,12 @@ int shim_linux_owner_set(int handle, const unsigned short* label, int len) {
     XDestroyWindow(dpy, old_cursor);
     if (old_backing) XFreePixmap(dpy, old_backing);
     free(old_label);
-    return shim_linux_owner_ready(handle) ? 0 : (gate_readback_failed(), 6);
+    return shim_linux_owner_ready(handle) ? 0 : 6;
   }
   free(old_label);
-  int gate_ok = create_input_gate(dpy, parent, state);
-  if (!gate_ok || !shim_linux_cursor_create(dpy, parent, state)) {
+  if (!shim_linux_cursor_create(dpy, parent, state)) {
     snprintf(owner_stage_detail, sizeof(owner_stage_detail), "native_owner_overlay_create_failed:%s content=%dx%d visible=%d",
-             gate_ok ? shim_linux_cursor_stage : "input_gate_window", state->width, state->height, state->visible);
+             shim_linux_cursor_stage, state->width, state->height, state->visible);
     destroy_overlays(dpy, state); owner_stage = owner_stage_detail; return 4;
   }
   state->active = 1;
@@ -129,25 +105,10 @@ int shim_linux_owner_set(int handle, const unsigned short* label, int len) {
     state->active = 0; destroy_overlays(dpy, state);
     owner_stage = "native_owner_shape_apply_failed"; return 5;
   }
-  Region empty = XCreateRegion();
-  XShapeCombineRegion(dpy, state->browser, ShapeInput, 0, 0, empty, ShapeSet);
-  XDestroyRegion(empty);
-  if (state->visible) {
-    XMapRaised(dpy, state->input_gate);
-    XRaiseWindow(dpy, state->cursor);
-  } else {
-    XUnmapWindow(dpy, state->input_gate);
-    XUnmapWindow(dpy, state->cursor);
-  }
-  Window focus = 0; int revert = 0;
-  XGetInputFocus(dpy, &focus, &revert);
-  if (shim_linux_focus_is_under(dpy, focus, state->browser)) {
-    XSetInputFocus(dpy, parent, RevertToParent, CurrentTime);
-    shim_views_request_focus(g_shell_handle);
-  }
+  if (state->visible) XRaiseWindow(dpy, state->cursor);
+  else XUnmapWindow(dpy, state->cursor);
   XSync(dpy, False);
   if (shim_linux_owner_ready(handle)) return 0;
-  gate_readback_failed();
   state->active = 0;
   shim_linux_apply_region(state);
   destroy_overlays(dpy, state);
@@ -161,34 +122,21 @@ static int not_ready(const char* cause) { owner_stage = cause; return 0; }
 int shim_linux_owner_ready(int handle) {
   Display* dpy = display();
   shim_linux_native_t* state = shim_linux_native(handle);
-  if (!dpy || !state || !state->browser || !state->active ||
-      !state->input_gate || !state->cursor) return not_ready("owner_overlay_missing");
-  XWindowAttributes browser, gate, cursor;
+  if (!dpy || !state || !state->browser || !state->active || !state->cursor)
+    return not_ready("owner_overlay_missing");
+  XWindowAttributes browser, cursor;
   if (!XGetWindowAttributes(dpy, state->browser, &browser) ||
-      !XGetWindowAttributes(dpy, state->input_gate, &gate) ||
       !XGetWindowAttributes(dpy, state->cursor, &cursor)) return not_ready("owner_window_unreadable");
-  Window focus = 0; int revert = 0;
-  XGetInputFocus(dpy, &focus, &revert);
-  int page_focus = shim_linux_focus_is_under(dpy, focus, state->browser);
   if (!state->visible) {
-    if (browser.map_state == IsViewable || gate.map_state == IsViewable ||
-        cursor.map_state == IsViewable) return not_ready("hidden_owner_window_mapped");
-    if (page_focus) return not_ready("hidden_page_holds_x_focus");
-    owner_stage = "none";
-    return 1;
+    if (browser.map_state == IsViewable || cursor.map_state == IsViewable)
+      return not_ready("hidden_owner_window_mapped");
+  } else {
+    if (browser.map_state != IsViewable) return not_ready("page_window_not_viewable");
+    if (cursor.map_state != IsViewable) return not_ready("cursor_not_viewable");
+    if (!stack_ready(dpy, (Window)(uintptr_t)shim_views_window_handle(),
+                     state->browser, state->cursor))
+      return not_ready("owner_window_order_changed");
   }
-  int ordering = 0, input_count = -1;
-  XRectangle* input_rectangles = XShapeGetRectangles(dpy, state->browser,
-      ShapeInput, &input_count, &ordering);
-  if (input_rectangles) XFree(input_rectangles);
-  if (browser.map_state != IsViewable) return not_ready("page_window_not_viewable");
-  if (gate.map_state != IsViewable) return not_ready("input_gate_not_viewable");
-  if (cursor.map_state != IsViewable) return not_ready("cursor_not_viewable");
-  if (page_focus) return not_ready("page_holds_x_focus");
-  if (input_count != 0) return not_ready("page_input_shape_not_empty");
-  if (!shim_linux_owner_stack_ready(dpy, (Window)(uintptr_t)shim_views_window_handle(),
-                                    state->browser, state->input_gate, state->cursor))
-    return not_ready("owner_window_order_changed");
   owner_stage = "none";
   return 1;
 }

@@ -23,8 +23,7 @@ int shim_linux_pointer_pressed_in_page(int handle) {
 }
 
 /* Only from inside the application window: a page never takes the keyboard
- * from another application, a hidden or dialog-blocked page never takes it,
- * and a page an agent drives is left to its input gate. */
+ * from another application, and a hidden or dialog-blocked page never takes it. */
 void shim_linux_page_takes_keyboard(int handle) {
   Display* dpy = p_cef_get_xdisplay ? p_cef_get_xdisplay() : NULL;
   shim_linux_native_t* state = shim_linux_native(handle);
@@ -32,7 +31,7 @@ void shim_linux_page_takes_keyboard(int handle) {
   Window focus = 0;
   XWindowAttributes attributes;
   int revert = 0;
-  if (!dpy || !state || !state->browser || !shell || state->active) return;
+  if (!dpy || !state || !state->browser || !shell) return;
   XGetInputFocus(dpy, &focus, &revert);
   if (shim_linux_focus_is_under(dpy, focus, state->browser)) return;
   if (!state->visible || state->input_off ||

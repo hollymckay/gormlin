@@ -3,7 +3,7 @@
 
 typedef struct shim_owner_readback_t {
   unsigned long long browser, overlay, parent, overlay_prev, browser_prev;
-  unsigned long long input_gate, native_revision;
+  unsigned long long native_revision;
   unsigned long paint_count;
   int active, browser_visible, browser_enabled, overlay_visible;
   int x, y, width, height, target_x, target_y;

@@ -16,7 +16,6 @@
  *    focus window. With X focus on the application window and the pointer
  *    resting over a page, a key reaches the page; it is handed to the shell
  *    browser instead and the page never sees it.
- * A page an agent is driving is left alone (its input gate owns input).
  * Each change of route is one SHIM_EV_KEYBOARD_RETURN; no key is reported.
  *
  * Known limit: CEF works out a handed-over key's character from its key code
@@ -36,7 +35,7 @@ int shim_linux_page_key_to_shell(int handle, const cef_key_event_t* event) {
   int revert = 0;
   cef_browser_t* browser;
   cef_browser_host_t* host;
-  if (!dpy || !state || !state->browser || !shell || state->active ||
+  if (!dpy || !state || !state->browser || !shell ||
       g_shell_handle <= 0 || event == NULL) return 0;
   XGetInputFocus(dpy, &focus, &revert);
   if (shim_linux_focus_is_under(dpy, focus, state->browser) ||

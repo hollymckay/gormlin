@@ -25,25 +25,18 @@ int shim_linux_set_bounds(int handle, int x, int y, int w, int h) {
   XMoveResizeWindow(dpy, state->browser, shim_linux_browser_x(state), y,
                     (unsigned int)w, (unsigned int)h);
   XRaiseWindow(dpy, state->browser);
-  if (state->input_gate)
-    XMoveResizeWindow(dpy, state->input_gate, x, y, (unsigned int)w, (unsigned int)h);
   if (state->cursor)
     if (!shim_linux_cursor_move(dpy, state, state->target_x, state->target_y)) {
       state->x = old_x; state->y = old_y;
       state->width = old_width; state->height = old_height;
       XMoveResizeWindow(dpy, state->browser, shim_linux_browser_x(state), old_y,
                         (unsigned int)old_width, (unsigned int)old_height);
-      if (state->input_gate)
-        XMoveResizeWindow(dpy, state->input_gate, old_x, old_y,
-                          (unsigned int)old_width, (unsigned int)old_height);
       (void)shim_linux_apply_region(state);
-      if (state->active && state->input_gate) XRaiseWindow(dpy, state->input_gate);
       if (state->active && state->cursor) XRaiseWindow(dpy, state->cursor);
       XSync(dpy, False);
       return 0;
     }
   if (!shim_linux_apply_region(state)) return 0;
-  if (state->active && state->input_gate) XRaiseWindow(dpy, state->input_gate);
   if (state->active && state->cursor) XRaiseWindow(dpy, state->cursor);
   ++state->geometry_revision;
   XSync(dpy, False);
@@ -53,7 +46,6 @@ int shim_linux_set_bounds(int handle, int x, int y, int w, int h) {
 
 static void hide_content(Display* dpy, shim_linux_native_t* state) {
   if (state->cursor) XUnmapWindow(dpy, state->cursor);
-  if (state->input_gate) XUnmapWindow(dpy, state->input_gate);
   XUnmapWindow(dpy, state->browser);
   state->visible = 0;
   XMoveWindow(dpy, state->browser, shim_linux_browser_x(state), state->y);
@@ -68,7 +60,6 @@ int shim_linux_show(int handle, int show) {
     if (!state->visible) XMoveWindow(dpy, state->browser, state->x, state->y);
     state->visible = 1;
     XMapRaised(dpy, state->browser);
-    if (state->active && state->input_gate) XMapRaised(dpy, state->input_gate);
     if (state->active && state->cursor) XMapRaised(dpy, state->cursor);
   } else {
     hide_content(dpy, state);
@@ -144,7 +135,6 @@ int shim_linux_readback(int handle, shim_window_readback_t* out) {
   out->parent = (unsigned long long)parent;
   out->native_child = (unsigned long long)state->browser;
   out->geometry_revision = state->geometry_revision;
-  out->input_gate = (unsigned long long)state->input_gate;
   out->cursor = (unsigned long long)state->cursor;
   out->x = x; out->y = y; out->width = attributes.width; out->height = attributes.height;
   out->visible = attributes.map_state == IsViewable;
@@ -161,16 +151,9 @@ int shim_linux_owner_readback(int handle, shim_owner_readback_t* out) {
   shim_linux_native_t* state = shim_linux_native(handle);
   Display* dpy = display();
   if (!out || !state || !dpy || !state->browser) return 0;
-  XWindowAttributes browser, cursor, gate;
+  XWindowAttributes browser, cursor;
   if (!XGetWindowAttributes(dpy, state->browser, &browser) ||
-      !state->cursor || !state->input_gate ||
-      !XGetWindowAttributes(dpy, state->cursor, &cursor) ||
-      !XGetWindowAttributes(dpy, state->input_gate, &gate)) return 0;
-  int input_order = 0, input_count = -1;
-  XRectangle* input = XShapeGetRectangles(dpy, state->browser,
-      ShapeInput, &input_count, &input_order);
-  if (input) XFree(input);
-  if (input_count < 0) return 0;
+      !state->cursor || !XGetWindowAttributes(dpy, state->cursor, &cursor)) return 0;
   Window cursor_root = 0, parent = 0, *children = NULL;
   unsigned int child_count = 0;
   if (!XQueryTree(dpy, state->cursor, &cursor_root, &parent,
@@ -181,22 +164,12 @@ int shim_linux_owner_readback(int handle, shim_owner_readback_t* out) {
   if (children) XFree(children);
   if (!parent) return 0;
   if (parent != (Window)(uintptr_t)shim_views_window_handle()) return 0;
-  Window gate_root = 0, gate_parent = 0;
-  children = NULL; child_count = 0;
-  if (!XQueryTree(dpy, state->input_gate, &gate_root, &gate_parent,
-                  &children, &child_count)) {
-    if (children) XFree(children);
-    return 0;
-  }
-  if (children) XFree(children);
-  if (gate_parent != parent) return 0;
   memset(out, 0, sizeof(*out));
   out->browser = (unsigned long long)state->browser;
   out->overlay = (unsigned long long)state->cursor;
-  out->input_gate = (unsigned long long)state->input_gate;
   out->parent = (unsigned long long)parent;
   out->browser_visible = browser.map_state == IsViewable;
-  out->browser_enabled = input_count != 0;
+  out->browser_enabled = 1;
   out->overlay_visible = cursor.map_state == IsViewable;
   int x = 0, y = 0; Window child = 0;
   if (!XTranslateCoordinates(dpy, state->cursor, parent, 0, 0,
@@ -205,14 +178,7 @@ int shim_linux_owner_readback(int handle, shim_owner_readback_t* out) {
   out->width = cursor.width; out->height = cursor.height;
   out->target_x = x + state->cursor_anchor_x;
   out->target_y = y + state->cursor_anchor_y;
-  Window focus = 0; int revert = 0;
-  XGetInputFocus(dpy, &focus, &revert);
-  out->active = input_count == 0 &&
-      (state->visible ? gate.map_state == IsViewable : gate.map_state != IsViewable) &&
-      (state->visible ? cursor.map_state == IsViewable : cursor.map_state != IsViewable) &&
-      !shim_linux_focus_is_under(dpy, focus, state->browser) &&
-      shim_linux_owner_stack_ready(dpy, parent, state->browser,
-                                   state->input_gate, state->cursor);
+  out->active = shim_linux_owner_ready(handle);
   out->native_revision = state->geometry_revision;
   out->browser_prev = (unsigned long long)sibling_before(dpy, parent, state->browser);
   out->overlay_prev = (unsigned long long)sibling_before(dpy, parent, state->cursor);
@@ -224,7 +190,6 @@ int shim_linux_owner_readback(int handle, shim_owner_readback_t* out) {
     out->region_type = 1; out->region_left = bx; out->region_top = by;
     out->region_right = bx + (int)bw; out->region_bottom = by + (int)bh;
   }
-  (void)gate;
   return 1;
 }
 
