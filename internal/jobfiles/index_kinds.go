@@ -49,7 +49,7 @@ func (s *Store) markAllIndexedLocked(kinds []string, trigger string, started tim
 	s.allIndexed = true
 	s.indexDropCause = ""
 	if s.active == nil {
-		s.active = make(map[string]Job)
+		s.active = make(map[string]*JobSnapshot)
 	}
 	var logs []func()
 	if after := s.asetAdoptLocked(s.active, s.indexedBytes, started); after != nil {
@@ -89,11 +89,14 @@ func (s *Store) indexPutEnvelopeLocked(job Job, committed bool) {
 	switch {
 	case s.indexedKinds[job.Kind]:
 		if s.active == nil {
-			s.active = make(map[string]Job)
+			s.active = make(map[string]*JobSnapshot)
 		}
-		s.active[job.ID] = job
+		// A write is published raw on purpose: compressing here would either
+		// run the codec under mu or delay the caller's receipt. Large child
+		// bodies this index picks up at boot are frozen then (freezeJob).
+		s.active[job.ID] = &JobSnapshot{job: job}
 	case s.builds[job.Kind] != nil:
-		s.builds[job.Kind].overlay[job.ID] = &job
+		s.builds[job.Kind].overlay[job.ID] = &JobSnapshot{job: job}
 	}
 }
 
