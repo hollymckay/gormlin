@@ -8,7 +8,7 @@ func (s *Store) readActiveFolder() (builtIndex, error) {
 	if err != nil {
 		return builtIndex{}, err
 	}
-	all := builtIndex{index: map[string]Job{}}
+	all := builtIndex{index: map[string]*JobSnapshot{}}
 	for _, kind := range kinds {
 		built, err := s.readKindFolder(KindFolder(kind))
 		if err != nil {
