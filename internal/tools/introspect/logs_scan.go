@@ -5,10 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 )
 
 const (
+	// maxLogLineBytes bounds the memory one log line may take; a longer line
+	// is skipped and counted instead of failing the scan (gormlin_bugs:412).
 	maxLogLineBytes = 2 << 20
 	cancelEveryN    = 1024 // lines between cancellation checks inside a file
 )
@@ -26,6 +29,7 @@ type scanStats struct {
 	matches     int
 	unknownTime int
 	unavailable int
+	oversized   int   // lines over maxLogLineBytes, skipped unsearched
 	opened      int   // files read
 	skipped     int   // excluded by name/time range without being opened
 	bytes       int64 // bytes read from disk
@@ -63,6 +67,7 @@ func scanLogs(ctx context.Context, files []logFile, limit int, filter lineMatche
 		total.matches += stats.matches
 		total.unknownTime += stats.unknownTime
 		total.unavailable += stats.unavailable
+		total.oversized += stats.oversized
 		total.opened += stats.opened
 		total.bytes += stats.bytes
 		lines = append(lines, found...)
@@ -114,17 +119,33 @@ func scanOneLog(ctx context.Context, item logFile, keep int, filter lineMatcher,
 			scanErr = errors.Join(scanErr, fmt.Errorf("close Gormlin log: %w", err))
 		}
 	}()
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), maxLogLineBytes)
+	buffered := bufio.NewReaderSize(reader, 64*1024)
 	ring := newLineRing(keep)
 	seen := 0
-	for scanner.Scan() {
+	var scratch []byte
+	for {
+		line, tooLong, err := readLogLine(buffered, scratch)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if ctx.Err() != nil {
+				return ring.newestFirst(), stats, ctx.Err()
+			}
+			return nil, stats, fmt.Errorf("scan Gormlin log line: %w", err)
+		}
+		scratch = line[:0]
 		if seen++; seen%cancelEveryN == 0 {
 			if err := ctx.Err(); err != nil {
 				return ring.newestFirst(), stats, err
 			}
 		}
-		line := scanner.Bytes()
+		if tooLong {
+			// One oversized record must not fail the search or hide the lines
+			// around it: it is counted, and reading goes on with the next line.
+			stats.oversized++
+			continue
+		}
 		if len(line) == 0 || (filter != nil && !filter.Match(line)) {
 			continue
 		}
@@ -141,13 +162,30 @@ func scanOneLog(ctx context.Context, item logFile, keep int, filter lineMatcher,
 		stats.matches++
 		ring.add(line)
 	}
-	if err := scanner.Err(); err != nil {
-		if ctx.Err() != nil {
-			return ring.newestFirst(), stats, ctx.Err()
-		}
-		return nil, stats, fmt.Errorf("scan Gormlin log line: %w", err)
-	}
 	return ring.newestFirst(), stats, nil
+}
+
+// readLogLine reads one line, without its end-of-line bytes, into buf's
+// storage. A line longer than maxLogLineBytes comes back with tooLong set and
+// the rest of it discarded, so one huge record costs bounded memory and the
+// scan can go on with the next line (gormlin_bugs:412). An io.EOF error means
+// the file ended with nothing left to read. bufio.Reader.ReadLine is used
+// rather than a Scanner so no token length can fail the whole search.
+func readLogLine(r *bufio.Reader, buf []byte) (line []byte, tooLong bool, err error) {
+	line = buf
+	for {
+		chunk, prefix, readErr := r.ReadLine()
+		switch {
+		case tooLong: // discard what is left of a line already over the limit
+		case len(line)+len(chunk) > maxLogLineBytes:
+			tooLong, line = true, nil
+		default:
+			line = append(line, chunk...)
+		}
+		if readErr != nil || !prefix {
+			return line, tooLong, readErr
+		}
+	}
 }
 
 // lineRing keeps the last n lines added, reusing its buffers.
