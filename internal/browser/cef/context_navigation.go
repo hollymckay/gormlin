@@ -25,7 +25,14 @@ func (h *Host) NavigateContext(ctx context.Context, handle Handle, url string) e
 		accepted := C.shim_load_url(C.int(handle), u16ptr(u), C.int(len(u)))
 		runtime.KeepAlive(u)
 		if accepted == 0 {
-			return fmt.Errorf("cef: navigation refused: handle=%d main frame unavailable", handle)
+			// shim_load_url returns 0 before it ever calls load_url (no browser,
+			// no URL, no main frame), so nothing was dispatched: this is a proven
+			// refusal, not an interrupted effect. Type it with the same code the
+			// exact browser navigation reports (NavigationNotStartedError carries
+			// the same cause) so downstream receipts keep a saved page instead of
+			// retiring it for a load that never began.
+			return &DispatchError{Code: "native_dispatch_rejected", EffectStarted: false,
+				Cause: fmt.Errorf("cef: navigation refused: handle=%d main frame unavailable", handle)}
 		}
 		return nil
 	})
