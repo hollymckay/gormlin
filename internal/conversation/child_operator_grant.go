@@ -29,14 +29,11 @@ func childAdmissionGrant(producer *WorkProducer, cmd seam.ChildCreateCommand) (*
 
 // Honor the new child's own narrower configured tier from the first admission.
 // The retained ceiling cannot rise if that agent is promoted before a retry.
-func (s *Store) freezeChildOperatorCeiling(grant *seam.OperatorGrantSnapshot, standingAgent seam.OpaqueID, expected uint64) error {
+func (s *Store) freezeChildOperatorCeiling(grant *seam.OperatorGrantSnapshot, standingAgent seam.OpaqueID) error {
 	if grant == nil || s.standingAuthority == nil {
 		return nil
 	}
 	snapshot := s.standingAuthority.Current()
-	if snapshot.Revision != expected {
-		return admissionConflict("child_operator_grant_revision", "Permissions changed before the helper was admitted. Ask the parent to start it again.")
-	}
 	revision := seam.ConfigRevisionInt(int64(snapshot.Revision))
 	tier, err := seam.ResolveConfiguredPermissionTier(config.GeneralSettingsForSnapshot(snapshot.Config), "", standingAgent, revision)
 	if err != nil {
