@@ -23,11 +23,12 @@ func (s *Store) AttemptsInWindow(ctx context.Context, filter seam.UsageFilter, s
 	return detachedViews(states), ctx.Err()
 }
 
-// windowAttempts selects the window's attempts as the book's frozen states,
-// newest admission first. The summary reads them under the shared contract: do
-// not modify a returned state or anything its view points at. A read that hands
-// views to a caller outside this package deep-copies them with detachedViews.
-func (s *Store) windowAttempts(filter seam.UsageFilter, start, end time.Time) []attemptState {
+// windowAttempts selects the window's attempts as pointers to the book's frozen
+// shared states, newest admission first. The summary reads them under the shared
+// contract: do not modify a returned state or anything its view points at, and
+// do not keep a pointer past the read that returned it. A read that hands views
+// to a caller outside this package deep-copies them with detachedViews.
+func (s *Store) windowAttempts(filter seam.UsageFilter, start, end time.Time) []*attemptState {
 	return s.attempts.matchingShared(func(st *attemptState) bool {
 		a := st.view.Attribution
 		b := a.SelectedBinding
