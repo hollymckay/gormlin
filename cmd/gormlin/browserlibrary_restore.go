@@ -177,15 +177,22 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 			b.mu.Unlock()
 			b.presentationMu.Unlock()
 		}
+		// Every startup row is hidden through the same guard: the hide lands only
+		// on the exact browser this row registered, and only while no selection has
+		// taken that tab. A person or agent presenting the eager saved-active row
+		// between registration and a delayed or retried hide is the one benign
+		// supersession; hiding it then would leave a tab the operator is watching
+		// attached but invisible. Home and other restorers keep an unguarded hide.
+		startupRow := row.deferred || s == &b.tabRestore
 		hideErr := resumeRestoreDispatch(ctx, &row.hide, func() *cef.DispatchTicket {
-			if !row.deferred {
+			if !startupRow {
 				return host.ShowBrowser(ctx, row.key, false)
 			}
-			return host.ShowBrowser(ctx, row.key, false, b.restoreDeferredHideGuard(row.key))
+			return host.ShowBrowser(ctx, row.key, false, b.restoreStartupHideGuard(row.key))
 		})
 		switch {
 		case hideErr == nil:
-		case row.deferred && errors.Is(hideErr, errRestoreSelectionSuperseded):
+		case startupRow && errors.Is(hideErr, errRestoreSelectionSuperseded):
 		default:
 			return fmt.Errorf("restore tab %q hide: %w", row.saved.ID, hideErr)
 		}
@@ -216,7 +223,17 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 	b.pinnedFirstLocked()
 	b.mu.Unlock()
 	if err := b.restoreSavedActivation(ctx, s); err != nil {
-		return err
+		if s != &b.tabRestore || !errors.Is(err, errRestoreSelectionSuperseded) {
+			return err
+		}
+		// A newer ordinary selection claimed the startup tab while this cursor
+		// was driving its presentation. That owner keeps the tab, its saved page
+		// and any hide it owes; the cursor must not clear or resume it, and it
+		// must still finish so the saved layout keeps being written. Geometry
+		// supersession, cancellation and native failures stay failures.
+		b.log.Info("browser startup restore yielded activation", "module", "browser", "receipt", true,
+			"tab_id", s.activeID, "cause", "selection_superseded", "reason", err.Error(),
+			"effect", "a newer selection keeps the tab; startup restore finishes")
 	}
 	s.mu.Lock()
 	s.complete = true
@@ -224,17 +241,17 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 	return nil
 }
 
-// restoreDeferredHideGuard lets a deferred row hide only the exact browser it
+// restoreStartupHideGuard lets a startup row hide only the exact browser it
 // registered while that browser is not the selected tab. errRestoreSelection-
-// Superseded is the one benign answer: the user took the tab, so the restore
-// leaves it alone.
-func (b *browserWiring) restoreDeferredHideGuard(key cef.BrowserKey) func() error {
+// Superseded is the one benign answer: a person or agent took the tab, so the
+// restore leaves it, and the page on screen, alone.
+func (b *browserWiring) restoreStartupHideGuard(key cef.BrowserKey) func() error {
 	return func() error {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		tab := b.tabs[key.Handle()]
 		if tab == nil || tab.Key != key {
-			return fmt.Errorf("restore deferred browser %s is no longer registered", key.String())
+			return fmt.Errorf("restore startup browser %s is no longer registered", key.String())
 		}
 		if b.activeHandle == key.Handle() {
 			return errRestoreSelectionSuperseded
