@@ -54,9 +54,6 @@ func Handler(cfg Config) tools.RichHandler {
 		if err != nil {
 			return tools.ToolResult{}, err
 		}
-		if err := validateCallerRunHint(ctx, actor, p); err != nil {
-			return tools.ToolResult{}, err
-		}
 		var reply any
 		switch p.Action {
 		case "spec_submit":
@@ -98,24 +95,6 @@ func Handler(cfg Config) tools.RichHandler {
 		}
 		return tools.TextResult(string(raw)), nil
 	}
-}
-
-func validateCallerRunHint(ctx context.Context, actor seam.LiveControlActor, p params) error {
-	if p.RunID == "" || p.Action != "log_suggested" && p.Action != "log_verdict" {
-		return nil
-	}
-	if actor.Origin.Kind != "work" || actor.Origin.Work == nil {
-		slog.DebugContext(ctx, "DAG tool rejected caller run claim", "module", "dag", "action", p.Action, "field", "run_id", "cause", "accepted_worker_run_missing")
-		return errors.New("run_id must match the accepted DAG worker's run")
-	}
-	producer := actor.Origin.Work.Producer
-	if producer.Kind != seam.DAGRunWorkProducerKind || producer.ResourceID == "" || producer.ResourceID != p.RunID {
-		slog.DebugContext(ctx, "DAG tool rejected caller run claim", "module", "dag", "action", p.Action, "field", "run_id", "cause", "run_id_not_accepted_by_host")
-		return errors.New("run_id must match the accepted DAG worker's run")
-	}
-	slog.DebugContext(ctx, "DAG tool ignored unused arguments", "module", "dag", "action", p.Action,
-		"ignored_fields", []string{"run_id"}, "cause", "caller_run_id_repeated", "operation_id", actor.OperationID)
-	return nil
 }
 
 func caller(ctx context.Context, call tools.ToolCall) (seam.LiveControlActor, error) {
