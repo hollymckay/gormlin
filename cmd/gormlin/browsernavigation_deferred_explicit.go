@@ -82,13 +82,23 @@ func (b *browserWiring) beginDeferredExplicitLocked(key cef.BrowserKey) *deferre
 // effect_interrupted is never proof even with EffectStarted false: a waiter
 // that gave up before settlement (cef DispatchTicket.Wait) reports it while the
 // queued request may still run. Unlisted codes are uncertain.
+//
+// The input-owner refusals qualify only in their pre-effect form. Both
+// checkInputGuard (input_owner_rejected) and checkNativeInput's readiness check
+// (native_input_owner_unavailable, cef input_owner.go) run at the top of each
+// navigation callback, before shim_load_url or the history/reload/stop call, so
+// the saved page has nothing to be superseded by. The same
+// native_input_owner_unavailable code with EffectStarted true comes from
+// applying an owner label (cef SetInputOwnerContext), which is not navigation
+// and stays uncertain through the effectStarted guard above.
 func navigationRefusedBeforeEffect(errorCode string, effectStarted bool) bool {
 	if effectStarted {
 		return false
 	}
 	switch errorCode {
 	case "queue_full", "shutting_down", "host_unavailable", "cancelled_before_start", "dispatch_timeout",
-		"native_dispatch_rejected", "no_history", cef.RendererGoneCode:
+		"native_dispatch_rejected", "input_owner_rejected", "native_input_owner_unavailable",
+		"no_history", cef.RendererGoneCode:
 		return true
 	}
 	return false
