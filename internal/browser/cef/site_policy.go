@@ -181,6 +181,13 @@ func drainSiteGate() bool {
 func (h *Host) FrameURLs(ctx context.Context, key BrowserKey) ([]string, error) {
 	var urls []string
 	err := h.DoContentContext(ctx, func() error {
+		// A replaced or retired handle would answer for whichever browser CEF
+		// put at that ID, so the frame origins are refused before they are read.
+		if err := h.browserGuard(key)(); err != nil {
+			h.log.Info("cef.frame_urls.refused", "module", moduleBrowser, "receipt", true,
+				"handle", int(key.handle), "cause", err)
+			return err
+		}
 		collect := func(url string) { urls = append(urls, url) }
 		token := cgo.NewHandle(collect)
 		defer token.Delete()
