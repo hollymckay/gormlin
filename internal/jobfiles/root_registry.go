@@ -37,15 +37,15 @@ type rootAuthority struct {
 	sidecarHandles [placementStripeCount]sync.RWMutex
 
 	mu                  sync.Mutex
-	active              map[string]Job         // active envelopes of the kinds in indexedKinds
-	builds              map[string]*indexBuild // per kind: the cold index build in flight (index_build.go)
-	indexedKinds        map[string]bool        // kinds whose active jobs are all in active
-	allIndexed          bool                   // every kind is in active (index_kinds.go)
-	indexedBytes        int64                  // bytes the kind builds read since the last drop
-	indexDropCause      string                 // why the index was last dropped; read by the next build
-	indexReadHook       func()                 // tests only: runs once per build before files are read
-	indexTrigger        string                 // who asked for the next build (logged); empty = first listing
-	afterIndex          []func()               // run once, each in its own goroutine, after the next index swap (fast_list.go)
+	active              map[string]*JobSnapshot // active envelopes of the kinds in indexedKinds (index_snapshot.go)
+	builds              map[string]*indexBuild  // per kind: the cold index build in flight (index_build.go)
+	indexedKinds        map[string]bool         // kinds whose active jobs are all in active
+	allIndexed          bool                    // every kind is in active (index_kinds.go)
+	indexedBytes        int64                   // bytes the kind builds read since the last drop
+	indexDropCause      string                  // why the index was last dropped; read by the next build
+	indexReadHook       func()                  // tests only: runs once per build before files are read
+	indexTrigger        string                  // who asked for the next build (logged); empty = first listing
+	afterIndex          []func()                // run once, each in its own goroutine, after the next index swap (fast_list.go)
 	dagSummary          dagSummaryState
 	aset                activeSetState         // the unfinished jobs, kept on disk (active_set.go)
 	sidecarSets         map[string]*sidecarSet // per extension: ids with a sidecar, by home (index_sidecars.go)

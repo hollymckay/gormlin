@@ -30,8 +30,8 @@ func (s *Store) CountActive(kind, state string) (int, error) {
 		return 0, err
 	}
 	n := 0
-	for _, job := range s.active {
-		if job.Kind == kind && job.State == state {
+	for _, snap := range s.active {
+		if snap.job.Kind == kind && snap.job.State == state {
 			n++
 		}
 	}
