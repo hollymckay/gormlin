@@ -171,9 +171,14 @@ func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 			}
 			due, dueCause = due.UTC(), "first_after_retime"
 		}
-	} else if timing, err = NewTiming(item.IntervalSeconds, item.Cron, item.Trigger); err != nil {
-		// A saved schedule that no longer reads back as one timing is not
-		// merged onto; the caller sees the cause of the refusal.
+	} else if timing, err = savedTiming(item); err != nil {
+		// An edit that names no timing keeps the saved timing and its due
+		// time exactly as they are; it does not re-derive them. A saved choice
+		// that no longer resolves on its own (a leap-day cron whose next fire
+		// has moved past the search horizon) still has a live schedule, so the
+		// edit must not fail over it. Only a schedule saved with no readable
+		// timing at all is refused, and it says so.
+		s.log.Error("heartbeat.schedule_update_refused", "schedule_id", cmd.ScheduleID, "fields", fields, "cause", err.Error(), "effect", "saved timing unreadable; edit not applied")
 		return out, err
 	}
 	if PauseOnly(cmd) {
@@ -218,6 +223,28 @@ func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 // stamped with a configuration revision.
 func PauseOnly(cmd seam.HeartbeatScheduleUpdate) bool {
 	return cmd.Enabled != nil && !*cmd.Enabled && cmd.Prompt == nil && cmd.IntervalSeconds == nil && cmd.Cron == nil && cmd.Trigger == nil
+}
+
+// savedTiming is a schedule's timing as it is saved, built without asking what
+// its next fire time is: a prompt-only edit keeps the live timing and due time
+// untouched even when a saved cron's next fire now lies outside the search
+// horizon (Cron.Next refuses that, and that refusal is not this edit's
+// question). The expression itself is still parsed, so the choice handed on is
+// a real one.
+func savedTiming(item *seam.HeartbeatSchedule) (Timing, error) {
+	switch {
+	case item.Trigger != nil:
+		return Timing{trigger: cloneTrigger(item.Trigger)}, nil
+	case item.Cron != "":
+		cron, err := ParseCron(item.Cron)
+		if err != nil {
+			return Timing{}, err
+		}
+		return Timing{cron: cron}, nil
+	case item.IntervalSeconds != 0:
+		return Timing{interval: time.Duration(item.IntervalSeconds) * time.Second}, nil
+	}
+	return Timing{}, errors.New("heartbeat: the saved schedule has no timing to keep")
 }
 
 // applyTiming writes t's one whole choice onto a schedule, saved in the form
