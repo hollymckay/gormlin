@@ -141,8 +141,9 @@ func settleHolds(r *runDoc, seen []observed) bool {
 		if h.State != holdOpen && h.State != holdRuled && h.State != holdCancel {
 			continue
 		}
+		_, asked := r.attempt(h.AttemptID)
 		for _, o := range seen {
-			if o.attempt == h.AttemptID && o.open != nil && !o.live && h.State == holdRuled && h.Operation == string(o.open.Source.OperationID) {
+			if o.attempt == h.AttemptID && o.open != nil && !o.live && h.State == holdRuled && h.Operation == asked.lastOwnTurn(*o.open) {
 				// The turn that asked ended before it read the ruling. The next
 				// turn of the task opens with it (NextTaskTurn).
 				h.State, h.UpdatedAt = holdReleased, now()

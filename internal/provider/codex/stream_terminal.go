@@ -16,17 +16,18 @@ func (a *Adapter) finishNativeTurn(log *slog.Logger, session *seam.ProviderSessi
 	switch status {
 	case "completed":
 		orphans := host.settleUnjoinedMCPAtTerminal()
-		if host.inFlight != 0 {
-			log.Warn("codex: native host-tool terminal decision", "receipt", true,
-				"thread_id", session.ProviderSessionID, "turn_id", session.ProviderTurnID,
-				"unjoined_count", orphans, "in_flight", host.inFlight, "decision", "failed", "cause_type", "host_tools_pending_at_terminal")
-			return a.protocolFailure(session, sink, seq, messageID, "host_tools_pending_at_terminal", fmt.Errorf("codex: provider completed while host tools remained active"))
-		}
-		if orphans > 0 {
+		if orphans > 0 || host.inFlight > 0 {
+			causeType := hostMCPIntentUnjoined
+			if host.inFlight > 0 {
+				causeType = "host_tools_pending_at_terminal"
+			}
 			log.Info("codex: native host-tool terminal decision", "receipt", true,
 				"thread_id", session.ProviderSessionID, "turn_id", session.ProviderTurnID,
-				"unjoined_count", orphans, "in_flight", 0, "decision", "completed", "cause_type", hostMCPIntentUnjoined)
+				"unjoined_count", orphans, "in_flight", host.inFlight, "decision", "completed", "cause_type", causeType)
 		}
+		// Codex ended its turn, so the turn is complete. Commands it still
+		// waited on run on in the background; settle ends the other calls.
+		host.moveCommands()
 		terminal = seam.StreamMessageCompleted
 	case "interrupted":
 		terminal = seam.StreamMessageCancelled
@@ -44,10 +45,8 @@ func (a *Adapter) finishNativeTurn(log *slog.Logger, session *seam.ProviderSessi
 	default:
 		return a.protocolFailure(session, sink, seq, messageID, "terminal_status_unqualified", fmt.Errorf("turn/completed has no supported status"))
 	}
-	if terminal != seam.StreamMessageCompleted {
-		if err := host.settle(a, sink, seq, messageID); err != nil {
-			return seam.DispatchOutcome{ProviderSession: session, Usage: usage, Evidence: evidence}, err
-		}
+	if err := host.settle(a, sink, seq, messageID); err != nil {
+		return seam.DispatchOutcome{ProviderSession: session, Usage: usage, Evidence: evidence}, err
 	}
 	if err := a.emit(sink, seq, messageID, terminal, nil, nil, true, cause); err != nil {
 		return seam.DispatchOutcome{ProviderSession: session, Usage: usage, Evidence: evidence}, err
