@@ -25,15 +25,18 @@ func (b *queueBlock) text() string {
 	return boundCause(b.cause + ": " + b.err.Error())
 }
 
-// qualifyDue checks the schedule's conversation and agent for one run.
+// qualifyDue resolves the agent's current Main for one run and checks the agent.
+// A schedule has no conversation of its own: every creator binds it to Main, so
+// each run goes to Main as it is when the run is due.
 func (s *Service) qualifyDue(ctx context.Context, schedule seam.HeartbeatSchedule, prepared *config.PreparedStandingAgent, prepareErr error) (seam.ConversationCoordinate, *queueBlock) {
-	destination, err := s.Conversations.ReadConversationCoordinate(ctx, schedule.Destination.ConversationID)
+	route, err := s.Conversations.ReadAgentRoute(ctx, schedule.StandingAgentID)
+	if err != nil {
+		return schedule.Destination, &queueBlock{cause: "destination_unavailable", err: err}
+	}
+	destination, err := s.Conversations.ReadConversationCoordinate(ctx, route.Target.ConversationID)
 	if err != nil {
 		typed, ok := asTyped(err)
 		return schedule.Destination, &queueBlock{cause: "destination_unavailable", err: err, gone: ok && typed.Code == seam.CodeConversationMissing}
-	}
-	if destination.StandingAgentID != schedule.StandingAgentID {
-		return schedule.Destination, &queueBlock{cause: destinationChanged, gone: true}
 	}
 	// Provider selection is deliberately not qualified against the schedule's
 	// saved historical route. The common inbox resolves the live choice at send.
