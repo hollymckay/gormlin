@@ -17,6 +17,7 @@ type browserRestoreTab struct {
 	key               cef.BrowserKey
 	registered        bool
 	closed, receipted bool
+	deferred          bool
 	hide, navigate    *cef.DispatchTicket
 }
 type browserTabRestoreState struct {
@@ -142,9 +143,6 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 		}
 		row.key = o.Key
 		if !row.registered {
-			if !s.onlyIfEmpty {
-				b.retainStartupTab(row.saved.ID, row.key)
-			}
 			b.presentationMu.Lock()
 			b.mu.Lock()
 			if s.onlyIfEmpty && len(b.tabOrder) > 0 {
@@ -160,6 +158,11 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 				return fmt.Errorf("restored tab identity is already bound to another browser")
 			}
 			b.tabs[o.Handle] = &browserTabState{ID: row.saved.ID, Handle: o.Handle, Key: o.Key, URL: "about:blank", Title: "New tab", Pinned: row.saved.Pinned}
+			row.deferred = false
+			if !s.onlyIfEmpty {
+				row.deferred = deferSavedTab(b.tabs[o.Handle], row.saved, s.activeID)
+			}
+			b.retainStartupTab(row.saved.ID, row.key, row.deferred)
 			found := false
 			for _, handle := range b.tabOrder {
 				found = found || handle == o.Handle
@@ -171,8 +174,22 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 			b.mu.Unlock()
 			b.presentationMu.Unlock()
 		}
-		if err := resumeRestoreDispatch(ctx, &row.hide, func() *cef.DispatchTicket { return host.ShowBrowser(ctx, row.key, false) }); err != nil {
-			return fmt.Errorf("restore tab %q hide: %w", row.saved.ID, err)
+		hideErr := resumeRestoreDispatch(ctx, &row.hide, func() *cef.DispatchTicket {
+			if !row.deferred {
+				return host.ShowBrowser(ctx, row.key, false)
+			}
+			return host.ShowBrowser(ctx, row.key, false, b.restoreDeferredHideGuard(row.key))
+		})
+		switch {
+		case hideErr == nil:
+		case row.deferred && errors.Is(hideErr, errRestoreSelectionSuperseded):
+		default:
+			return fmt.Errorf("restore tab %q hide: %w", row.saved.ID, hideErr)
+		}
+		if row.deferred {
+			// A deferred row is hidden on about:blank alone: it never navigates,
+			// never accepts its saved intent and never writes a receipt.
+			continue
 		}
 		navigationErr := resumeRestoreDispatch(ctx, &row.navigate, func() *cef.DispatchTicket {
 			return host.NavigateBrowser(ctx, row.key, row.saved.URL, b.initialTabNavigationGuard(row.key))
@@ -202,6 +219,25 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 	s.complete = true
 	s.mu.Unlock()
 	return nil
+}
+
+// restoreDeferredHideGuard lets a deferred row hide only the exact browser it
+// registered while that browser is not the selected tab. errRestoreSelection-
+// Superseded is the one benign answer: the user took the tab, so the restore
+// leaves it alone.
+func (b *browserWiring) restoreDeferredHideGuard(key cef.BrowserKey) func() error {
+	return func() error {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		tab := b.tabs[key.Handle()]
+		if tab == nil || tab.Key != key {
+			return fmt.Errorf("restore deferred browser %s is no longer registered", key.String())
+		}
+		if b.activeHandle == key.Handle() {
+			return errRestoreSelectionSuperseded
+		}
+		return nil
+	}
 }
 
 func awaitRestoreCreation(ctx context.Context, ticket *cef.CreationTicket) (cef.CreationObservation, error) {
