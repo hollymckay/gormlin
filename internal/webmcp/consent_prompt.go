@@ -26,8 +26,10 @@ func (s *Service) openConsent(c *call, changed []string, alwaysOffered bool) (*p
 	if changed == nil {
 		changed = []string{}
 	}
-	now := time.Now().UTC()
-	pc := &pendingConsent{call: c, fields: fields, done: make(chan struct{})}
+	// opened keeps the monotonic reading, so wait_ms cannot go negative when the
+	// wall clock steps back; CreatedAt is the same instant in UTC for the wire.
+	now := time.Now()
+	pc := &pendingConsent{call: c, fields: fields, done: make(chan struct{}), opened: now}
 	pc.view = seam.WebMCPPendingConsent{
 		ConsentID: seam.NewOpaqueID(), OperationID: c.caller.OperationID, ConversationID: c.caller.ConversationID,
 		ToolCallID: c.caller.ToolCallID, TabID: p.tabID, Origin: p.origin, URL: p.url, PageTitle: title,
@@ -36,7 +38,7 @@ func (s *Service) openConsent(c *call, changed []string, alwaysOffered bool) (*p
 			Autosubmit: p.tool.tool.Autosubmit, Digest: p.tool.digest},
 		InputPreview: preview, InputPreviewClipped: previewClipped, InputBytes: len(p.input),
 		// No time limit: the prompt waits until it is answered or the call is stopped.
-		ChangedFields: changed, AlwaysOffered: alwaysOffered, CreatedAt: now,
+		ChangedFields: changed, AlwaysOffered: alwaysOffered, CreatedAt: now.UTC(),
 	}
 	s.mu.Lock()
 	if s.closing || c.postCtx.Err() != nil || s.calls[c.id] != c {
@@ -72,7 +74,7 @@ func (s *Service) AnswerConsent(_ context.Context, a seam.WebMCPConsentAnswer) (
 		return seam.WebMCPConsentReply{}, werr
 	}
 	switch a.Decision {
-	case seam.WebMCPConsentAllowOnce, seam.WebMCPConsentAllowAlways, seam.WebMCPConsentDeny:
+	case seam.WebMCPConsentAllowOnce, seam.WebMCPConsentAllowAlways, seam.WebMCPConsentDenyOnce, seam.WebMCPConsentDeny:
 	default:
 		return seam.WebMCPConsentReply{}, s.refuseAnswer(a.CommandID, seam.WebMCPCauseDecisionInvalid)
 	}
@@ -122,7 +124,7 @@ func (s *Service) AnswerConsent(_ context.Context, a seam.WebMCPConsentAnswer) (
 	s.mu.Unlock()
 	s.changed()
 	s.log.Info("webmcp.consent.decided", "receipt", true, "operation_id", pc.view.OperationID, "consent_id", a.ConsentID,
-		"command_id", a.CommandID, "decision", string(a.Decision), "grant_written", written, "wait_ms", time.Since(pc.view.CreatedAt).Milliseconds())
+		"command_id", a.CommandID, "decision", string(a.Decision), "grant_written", written, "wait_ms", time.Since(pc.opened).Milliseconds())
 	return reply, nil
 }
 
@@ -164,6 +166,6 @@ func (s *Service) writeConsentGrant(pc *pendingConsent, a seam.WebMCPConsentAnsw
 	}
 	s.log.Info("webmcp.grant.changed", "receipt", true, "operation_id", pc.view.OperationID, "consent_id", pc.view.ConsentID,
 		"origin", pc.view.Origin, "tool", cleanName(pc.view.Tool.Name, maxAuditTool), "change", change, "digest", pc.view.Tool.Digest,
-		"decision", string(a.Decision), "wait_ms", time.Since(pc.view.CreatedAt).Milliseconds())
+		"decision", string(a.Decision), "wait_ms", time.Since(pc.opened).Milliseconds())
 	return true, nil
 }

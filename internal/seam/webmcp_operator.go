@@ -192,6 +192,7 @@ type WebMCPConsentDecision string
 const (
 	WebMCPConsentAllowOnce   WebMCPConsentDecision = "allow_once"
 	WebMCPConsentAllowAlways WebMCPConsentDecision = "allow_always" // writes an allow grant first
+	WebMCPConsentDenyOnce    WebMCPConsentDecision = "deny_once"    // refuses this call, writes no grant
 	WebMCPConsentDeny        WebMCPConsentDecision = "deny"         // writes a deny grant
 	WebMCPConsentAllow       WebMCPConsentDecision = "allow"        // stored allow only
 )
@@ -206,7 +207,7 @@ const (
 )
 
 // WebMCPConsentAnswer answers one pending consent with allow_once,
-// allow_always or deny. When writing the grant fails, the answer is refused
+// allow_always, deny_once or deny. When writing the grant fails, the answer is refused
 // with ERR-WEBMCP-GRANTS-UNAVAILABLE and the consent stays open.
 type WebMCPConsentAnswer struct {
 	ConsentID OpaqueID              `json:"consent_id"`
