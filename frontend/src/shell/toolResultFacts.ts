@@ -38,7 +38,8 @@ function actionFor(name: string, args: Row | null, request: Row | null, rawResul
   if (name === 'web_fetch') return 'Fetched a page';
   if (name === 'recent_actions') return 'Reviewed recent actions';
   if (name === 'clock') return 'Checked the time';
-  if (name === 'computer_use' || name === 'harness_screenshot') return 'Used the computer';
+  if (name === 'harness_screenshot') return 'Captured the Gormlin window';
+  if (name === 'computer_use') return 'Used the computer';
   if (name === 'provider_models') return 'Listed provider models';
   if (name === 'context_compact') return action === 'controlled' ? 'Requested a context handoff' : 'Requested a conversation summary';
   if (name === 'skill') return action === 'load' ? `Loaded skill${target(args, name) ? ` ${target(args, name)}` : ''}` : 'Listed skills';

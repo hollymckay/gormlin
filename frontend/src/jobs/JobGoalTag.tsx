@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import type { HostClient } from '../bridge/client';
 import type { JobGoalChoice } from '../bridge/generated/jobs.gen';
+import { splitErrorCode } from '../diagnostics/diagnosticPlainText';
 
 const goalLabel = (goal: JobGoalChoice): string => goal.objective.length > 72 ? `${goal.objective.slice(0, 72)}.` : goal.objective || goal.goal_id;
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
-const messageOf = (error: unknown): string => error instanceof Error ? error.message : typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string' ? error.message : 'The goal request failed.';
+/** The host's words, without the leading "ERR-NAME:" code ("ERR-JOB-CONFLICT: ..."); a message that is only a code keeps its code. */
+const messageOf = (error: unknown): string => {
+  const text = error instanceof Error ? error.message : typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string' ? error.message : 'The goal request failed.';
+  const { words } = splitErrorCode(text);
+  return words.trim() === '' ? text : words;
+};
 
 export interface JobGoalTagProps {
   readonly client: HostClient | undefined;
@@ -39,7 +45,7 @@ export function JobGoalTag({ client, jobId, running }: JobGoalTagProps): ReactEl
 
   const reason = client === undefined ? 'The native host is unavailable.'
     : !running ? 'This job has ended; only a running job can be added to a goal.'
-    : choices === null ? 'Reading active goals.'
+    : choices === null ? (result !== null && result.failed ? 'Active goals could not be read.' : 'Reading active goals.')
     : choices.length === 0 ? 'No goal is active. Create or resume a goal first.' : null;
 
   const tag = async (goal: JobGoalChoice): Promise<void> => {
