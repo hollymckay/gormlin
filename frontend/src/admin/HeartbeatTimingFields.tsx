@@ -18,7 +18,7 @@ export function HeartbeatTimingFields({ kind, interval, cron, trigger, disabled,
       <option value="trigger">When a trigger fires (MCP resource or browser tab)</option>
     </select></label>
     {kind === 'interval'
-      ? <label>Interval in minutes<input type="number" min="0.5" max="525600" step="0.5" value={interval} disabled={disabled} onChange={(e) => onInterval(e.target.value)} /></label>
+      ? <label>Interval in minutes<input type="number" min="0.5" max="525600" step="any" value={interval} disabled={disabled} onChange={(e) => onInterval(e.target.value)} /></label>
       : kind === 'cron'
         ? <label>Cron expression<input type="text" value={cron} disabled={disabled} onChange={(e) => onCron(e.target.value)} placeholder="30 9 * * 1-5" />
           <small className="heartbeat__help">{CRON_SHAPE}.</small></label>
