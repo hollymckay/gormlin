@@ -1,6 +1,7 @@
 //go:build windows || darwin || linux
 
 #include "shim_internal.h"
+#include "shim_fetch_navigation.h"
 #include "shim_slot_state.h"
 #include "shim_fetch.h"
 #include "shim_fetch_prefs.h"
@@ -105,7 +106,7 @@ static void CEF_CALLBACK f_load_end(cef_load_handler_t* self,
   (void)self;
   if (frame != NULL && frame->is_main(frame)) {
     h = fetch_handle(browser);
-    if (h != 0 && !shim_fetch_frame_is_placeholder(h, frame)) shim_emit_event(h, SHIM_EV_FETCH_LOADEND, NULL, status);
+    if (h != 0 && !shim_fetch_frame_is_placeholder(h, frame) && !shim_fetch_skip_end(h, status)) shim_emit_event(h, SHIM_EV_FETCH_LOADEND, NULL, status);
   }
   if (frame) frame->base.release(&frame->base);
   if (browser) browser->base.release(&browser->base);
@@ -121,7 +122,7 @@ static void CEF_CALLBACK f_load_error(cef_load_handler_t* self,
   shim_fetch_capture_committed(browser, frame, (int)code, url);
   if (frame != NULL && frame->is_main(frame)) {
     h = fetch_handle(browser);
-    if (h != 0 && !shim_fetch_placeholder_url(h, url)) shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, (int)code);
+    if (h != 0 && !shim_fetch_placeholder_url(h, url) && !shim_fetch_defer_error(h, (int)code, url)) shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, (int)code);
   }
   if (frame) frame->base.release(&frame->base);
   if (browser) browser->base.release(&browser->base);
