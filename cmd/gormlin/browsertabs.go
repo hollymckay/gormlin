@@ -102,9 +102,11 @@ func (b *browserWiring) closeTab(ctx context.Context, tabID string) (*seam.Brows
 			b.presentationMu.Unlock()
 			return nil, fmt.Errorf("browser target changed before final-tab Home navigation")
 		}
-		snapshot := *target
+		snapshot := freezeCloseReplayLocked(target)
 		// The tab stays (it navigates Home); its prior page enters the
-		// recently closed list with this close's cause.
+		// recently closed list with this close's cause. The snapshot is frozen
+		// now, so a live deferred replay is owned by the closed row, not by the
+		// tab that stays open.
 		snapshot.closeCause = operationCause(ctx, "operator_close")
 		intent := b.prepareFinalHomeLocked(target, snapshot)
 		n := intent.navigation
