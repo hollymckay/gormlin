@@ -14,6 +14,12 @@ import (
 // again, and every write, move or delete of a job through this store also
 // drops what was kept for it (noteRetainedChangeLocked), so a filesystem with
 // coarse modification times cannot hide a change made here.
+//
+// An entry a checking scan kept (validatedOnly) holds only the envelope, with
+// no body: it answers only a scan that presents the read sequence which
+// validated the bytes (ScanCheckedChildren), and only while the file has the
+// same identity. A hot child body is never kept: later walks use that
+// validation entry instead of the body.
 type scannedEnvelope struct {
 	size    int64
 	modTime time.Time
@@ -48,17 +54,29 @@ func scanKey(folder, id string) string { return folder + "/" + id }
 
 // The kept entries are bounded by the bodies they hold. Scans that repeat are of one kind each (the goal list,
 // the child roster and closeout checks, a conversation's pending command results); every kind's folder may keep
-// up to scanKindBytes and all together up to scanCacheBytes, and a single body larger than scanEntryBytes is never
-// kept. An entry that does not fit is simply read again by the next scan (counts.NotKept). Before the kind
-// folders a scan of any kind read every job, and this cache held all their bodies (214 MB live heap).
+// up to scanKindBytes and all together up to scanCacheBytes, and a single entry larger than scanEntryBytes is never
+// kept. scanCheckedReserve of the total is held for the roster's hot child validation entries, which charge no
+// body; every other entry, of every kind, charges at most scanBodyBytes. An entry that does not fit is simply
+// read again by the next scan (counts.NotKept). Before the kind folders a scan of any kind read every job, and
+// this cache held all their bodies (214 MB live heap).
 const (
-	scanCacheBytes = 64 << 20
-	scanKindBytes  = 24 << 20
-	scanEntryBytes = 4 << 20
-	scanEntryCost  = 512 // the map entry and envelope fields besides the body
+	scanCacheBytes     = 64 << 20
+	scanCheckedReserve = 4 << 20                             // held for hot child validation entries (validatedOnly), which hold no body
+	scanBodyBytes      = scanCacheBytes - scanCheckedReserve // what every other entry may charge together
+	scanKindBytes      = 24 << 20
+	scanEntryBytes     = 4 << 20
+	scanEntryCost      = 512 // the map entry and envelope fields besides the body
 )
 
 func scanCost(entry *RetainedEntry) int64 { return int64(len(entry.Job.Body)) + scanEntryCost }
+
+// scanEnvelopeCost is what a validatedOnly entry (kept without its body) charges: the map entry and the
+// envelope fields, plus the variable envelope strings it actually holds. Counting the strings keeps a set
+// of long titles from being charged as so many bare map entries.
+func scanEnvelopeCost(job *Job) int64 {
+	return scanEntryCost + int64(len(job.ID)+len(job.Kind)+len(job.Title)+len(job.Cause)+
+		len(job.Owner.ConversationID)+len(job.Owner.StandingAgentID))
+}
 
 // dropScannedLocked forgets one kept entry and what it counted against the bounds.
 func (root *rootAuthority) dropScannedLocked(key string) {
@@ -69,6 +87,17 @@ func (root *rootAuthority) dropScannedLocked(key string) {
 	delete(root.scanned, key)
 	root.scannedBytes -= kept.cost
 	root.scannedKindBytes[kept.kind] -= kept.cost
+	if kept.entry.validatedOnly {
+		root.scannedCheckedBytes -= kept.cost
+	}
+}
+
+// initScanMapsLocked makes the kept-entry maps on first use.
+func (root *rootAuthority) initScanMapsLocked() {
+	if root.scanned == nil {
+		root.scanned = make(map[string]scannedEnvelope)
+		root.scannedKindBytes = make(map[string]int64)
+	}
 }
 
 // forgetScannedLocked drops what scans kept for id in every folder of its kind that can hold it (idHomes).
@@ -84,11 +113,25 @@ func (root *rootAuthority) scanCacheSizeLocked() (int, int64) {
 }
 
 // keptScanLocked is the entry kept for folder/id when the file still has the
-// identity it had when it was read.
-func (root *rootAuthority) keptScanLocked(folder, id string, info fs.FileInfo, kind string) (RetainedEntry, bool) {
+// identity it had when it was read. A validatedOnly entry answers only a scan
+// whose checked predicate confirms that this exact read sequence was
+// validated; checked is a pure predicate on the caller's snapshot, called
+// under the lock and only for a nonzero kept sequence. A scan without checked
+// never uses cached data, and a checked scan does not accept a problem another
+// reader cached: it reads the file itself.
+func (root *rootAuthority) keptScanLocked(folder, id string, info fs.FileInfo, kind string, checked func(id string, readSeq uint64) bool) (RetainedEntry, bool) {
 	kept, ok := root.scanned[scanKey(folder, id)]
 	if !ok || info == nil || kept.size != info.Size() || !kept.modTime.Equal(info.ModTime()) {
 		return RetainedEntry{}, false
+	}
+	if kept.entry.validatedOnly {
+		if checked == nil || kept.entry.ReadSeq == 0 || !checked(id, kept.entry.ReadSeq) {
+			return RetainedEntry{}, false // no body kept, and this scan did not show that read was validated
+		}
+		return kept.entry, true
+	}
+	if checked != nil && kept.entry.Problem != "" {
+		return RetainedEntry{}, false // a cached problem is not this scan's validation of the bytes
 	}
 	if kept.entry.headerOnly && (kind == "" || kept.entry.Job.Kind == kind) {
 		return RetainedEntry{}, false // kept without a body, and this scan wants one
@@ -97,18 +140,58 @@ func (root *rootAuthority) keptScanLocked(folder, id string, info fs.FileInfo, k
 }
 
 // keepScanLocked keeps an entry read from a file whose content alone decided it, within the bounds; false when
-// it was not kept. A placement problem depends on the other home, so it is never kept.
-func (root *rootAuthority) keepScanLocked(folder, id string, info fs.FileInfo, entry *RetainedEntry) bool {
+// it was not kept. A placement problem depends on the other home, so it is never kept. checking marks a scan
+// that gave keptScanLocked a validation predicate: such a scan keeps the envelope of a hot child read and no
+// body (validatedOnly), so a later walk can present the same sequence instead of buying the body again, and
+// it reuses the sequence another checking walk already published for the same bytes. A scan that did not ask
+// for validation never keeps a hot child body and never takes away a validation entry, so concurrent walks of
+// other parent scopes cannot evict it. A validation problem is never kept: the next walk must read the file.
+func (root *rootAuthority) keepScanLocked(folder, id string, info fs.FileInfo, entry *RetainedEntry, checking bool) bool {
 	if info == nil || entry.Problem == RetainedAmbiguous || entry.Problem == RetainedInvalidIdentity {
 		return true // not a cacheable read at all; not counted as left out
 	}
-	key, kind, cost := scanKey(folder, id), homeKind(folder), scanCost(entry)
-	root.dropScannedLocked(key)
-	if root.scanned == nil {
-		root.scanned = make(map[string]scannedEnvelope)
-		root.scannedKindBytes = make(map[string]int64)
+	key, kind := scanKey(folder, id), homeKind(folder)
+	existing, ok := root.scanned[key]
+	sameIdentity := ok && existing.size == info.Size() && existing.modTime.Equal(info.ModTime())
+	validated := ok && existing.entry.validatedOnly
+	if checking {
+		if entry.Problem != "" {
+			return true // not a cacheable validation: the next walk must read the file again
+		}
+		if sameIdentity && validated && existing.entry.ReadSeq != 0 {
+			// This read's bytes were already published by another walk. Reuse its sequence for this walk's
+			// response and leave the entry as it is, so both walks report the same read of the same bytes.
+			entry.validatedOnly, entry.ReadSeq = true, existing.entry.ReadSeq
+			return true
+		}
+		root.dropScannedLocked(key)
+		cached := *entry
+		cached.validatedOnly, cached.Job.Body = true, nil // the cache keeps the envelope only; the caller keeps the body
+		cost := scanEnvelopeCost(&cached.Job)
+		if cost > scanEntryBytes || root.scannedKindBytes[kind]+cost > scanKindBytes ||
+			root.scannedCheckedBytes+cost > scanCheckedReserve || root.scannedBytes+cost > scanCacheBytes {
+			return false
+		}
+		root.initScanMapsLocked()
+		root.scanReads++
+		cached.ReadSeq = root.scanReads
+		entry.validatedOnly, entry.ReadSeq = true, cached.ReadSeq
+		root.scanned[key] = scannedEnvelope{size: info.Size(), modTime: info.ModTime(), entry: cached, kind: kind, cost: cost}
+		root.scannedBytes += cost
+		root.scannedKindBytes[kind] += cost
+		root.scannedCheckedBytes += cost
+		return true
 	}
-	if cost > scanEntryBytes || root.scannedKindBytes[kind]+cost > scanKindBytes || root.scannedBytes+cost > scanCacheBytes {
+	if hotChildBody(folder, kind, entry) {
+		return false // a hot child body is not kept: the validation entry is what the next walk uses
+	}
+	if sameIdentity && validated {
+		return true // never drop another walk's validation entry for unchanged bytes
+	}
+	root.dropScannedLocked(key)
+	cost := scanCost(entry)
+	root.initScanMapsLocked()
+	if cost > scanEntryBytes || root.scannedKindBytes[kind]+cost > scanKindBytes || root.scannedBytes-root.scannedCheckedBytes+cost > scanBodyBytes {
 		return false
 	}
 	root.scanReads++
@@ -117,6 +200,13 @@ func (root *rootAuthority) keepScanLocked(folder, id string, info fs.FileInfo, e
 	root.scannedBytes += cost
 	root.scannedKindBytes[kind] += cost
 	return true
+}
+
+// hotChildBody reports whether this scan read the body of an active child assignment: the file is in the
+// child kind's active folder and the scan asked for a child body (kind "" or the file's own kind). Child
+// bodies are what the roster used to keep whole; a validation entry replaces them.
+func hotChildBody(folder, kind string, entry *RetainedEntry) bool {
+	return !homeArchived(folder) && homeKind(folder) == TrackedChildKind && (kind == "" || entry.Job.Kind == kind)
 }
 
 // pruneScannedLocked drops entries for files of the folders a complete listing read (homes) that it no longer has.

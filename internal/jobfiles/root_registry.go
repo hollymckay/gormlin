@@ -61,6 +61,7 @@ type rootAuthority struct {
 	retainedRevision    uint64
 	scanned             map[string]scannedEnvelope // envelopes kept between scans, bounded (retained_scan_cache.go)
 	scannedBytes        int64
+	scannedCheckedBytes int64 // part of scannedBytes held by validation-only entries, kept in their own 4 MiB reservation (retained_scan_cache.go)
 	scannedKindBytes    map[string]int64
 	scanReads           uint64
 	finalization        map[string]*finalizationWatch
