@@ -123,14 +123,19 @@ func observeFinalHomeAddressLocked(tab *browserTabState, address string) {
 	}
 }
 
-func (b *browserWiring) supersedeFinalHome(handle cef.Handle) {
-	b.mu.Lock()
-	if tab := b.tabs[handle]; tab != nil {
-		tab.homeIntent, tab.untouchedHome = nil, false
-		tab.initialReplayAccepted = false // a later explicit intent owns replay now
-		tab.initialReplayCanceled = true
+// supersedeFinalHomeLocked ends an outstanding home intent, but only when the
+// caller still holds the exact live key it admitted the navigation for. The
+// caller holds b.mu. Replay bits belong to supersedeInitialTabNavigationLocked
+// alone, so a stale handle cannot cancel another tab's accepted replay here.
+func (b *browserWiring) supersedeFinalHomeLocked(key cef.BrowserKey) {
+	if !key.Valid() {
+		return
 	}
-	b.mu.Unlock()
+	tab := b.tabs[key.Handle()]
+	if tab == nil || tab.Key != key {
+		return
+	}
+	tab.homeIntent, tab.untouchedHome = nil, false
 }
 
 func (b *browserWiring) declineFinalHome(handle cef.Handle, promptID uint64) bool {
