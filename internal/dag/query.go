@@ -42,6 +42,11 @@ func (s *Store) QueryDAG(ctx context.Context, q seam.DAGQuery) (out seam.DAGSnap
 			out.NextBeforeSequence = out.Runs[len(out.Runs)-1].Sequence
 		}
 		if q.RunID != "" {
+			resolved, er := s.resolveRunPrefix(all, q.RunID)
+			if er != nil {
+				return er
+			}
+			q.RunID = resolved
 			for _, r := range all {
 				if r.RunID != q.RunID {
 					continue

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -71,6 +72,16 @@ func (t *Tool) Prepare(ctx context.Context, p Params) (Prepared, error) {
 			return Prepared{}, projectRefusal(ctx, "project_boundary_unavailable", "The host could not supply the Project-mode read boundary", nil)
 		}
 		return Prepared{}, fmt.Errorf("exec: no workdir supplied and no workspace root resolvable")
+	}
+	// A workdir that is missing or is not a directory is the caller's own typo
+	// (usually a scratch folder it never created, or already removed). Answer
+	// the caller here, before a job exists, so Diagnostics does not record a
+	// host ERROR for a request the caller can fix itself.
+	if info, statErr := os.Stat(cwd); statErr != nil || !info.IsDir() {
+		slog.InfoContext(ctx, "exec refused a working directory that does not exist",
+			"module", "tools.exec", "standing_agent_id", string(execution.StandingAgentID), "workdir", cwd,
+			"cause", "workdir_missing", "effect", "no job was created; the caller is told the directory is missing")
+		return Prepared{}, fmt.Errorf("The working directory %s does not exist.", cwd)
 	}
 
 	if project {
