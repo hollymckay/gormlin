@@ -1,0 +1,126 @@
+package palace
+
+// The batched index pass: a run that knows its size embeds many records per
+// request, commits every vector it got, and a record the provider refuses
+// fails alone while the rest of its batch lands.
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jeffpierce/gormlin/internal/seam"
+)
+
+func TestIndexRunEmbedsInBatchesAndIsolatesARefusedRecord(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	store, err := Open(ctx, dir, "main", slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	const records = 70
+	ids := map[string]int64{}
+	for i := 0; i < records; i++ {
+		command := fmt.Sprintf("batch-%02d", i)
+		if i == 41 {
+			command = "batch-poison"
+		}
+		receipt, err := store.MutateMemory(writerCtx(primeAgent), saveMutation(command))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[command] = receipt.Memory.ID
+	}
+	var mu sync.Mutex
+	largest, requests := 0, 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/embed" {
+			http.NotFound(w, r)
+			return
+		}
+		var req struct {
+			Input json.RawMessage `json:"input"`
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &req)
+		var inputs []string
+		if json.Unmarshal(req.Input, &inputs) != nil {
+			var one string
+			_ = json.Unmarshal(req.Input, &one)
+			inputs = []string{one}
+		}
+		mu.Lock()
+		requests++
+		largest = max(largest, len(inputs))
+		mu.Unlock()
+		if strings.Contains(string(body), "body batch-poison") {
+			http.Error(w, `{"error":"the input length exceeds the context length"}`, http.StatusBadRequest)
+			return
+		}
+		vectors := make([]string, len(inputs))
+		for i := range vectors {
+			vectors[i] = "[0.2,0.4,0.6]"
+		}
+		fmt.Fprintf(w, `{"model":"test-embed:latest","embeddings":[%s]}`, strings.Join(vectors, ","))
+	}))
+	defer server.Close()
+	store.ConfigureEmbedding(EmbeddingConfig{Revision: 1, OllamaURL: server.URL, Model: "test-embed:latest", TimeoutSeconds: 10})
+	owner := NewIndexService(ctx, store)
+	t.Cleanup(func() { _ = owner.Close() })
+
+	started, err := owner.StartIndex(writerCtx(primeAgent), seam.PalaceIndexStart{CommandID: "idx-batch", Database: "main", Mode: "all"})
+	if err != nil || started.Total != records {
+		t.Fatalf("start = %+v, %v", started, err)
+	}
+	settled := waitIndexRunSettled(t, owner, started.RunID)
+	if settled.Succeeded != records-1 || settled.Failed != 1 || settled.State != seam.PalaceIndexState(indexStateCompletedErrors) {
+		t.Fatalf("run settled as %+v; want %d succeeded and the one refused record failed", settled, records-1)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if largest != indexBatchRecords {
+		t.Fatalf("largest embed request carried %d inputs, want a full batch of %d", largest, indexBatchRecords)
+	}
+	// One request per record would be 70; the split that isolates the refused
+	// record adds at most 2*log2(32) to three batches and the first record.
+	if requests > 20 {
+		t.Fatalf("embed requests = %d, want batches, not one per record", requests)
+	}
+	for command, id := range ids {
+		memory, err := store.Get(ctx, "main", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if embedded := len(memory.Vector) == 3; embedded == (command == "batch-poison") {
+			t.Fatalf("memory %d (%s) vector=%d", id, command, len(memory.Vector))
+		}
+	}
+	// The batch frames replay: a reopened store holds every committed vector.
+	_ = owner.Close()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(ctx, dir, "main", slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	for command, id := range ids {
+		memory, err := reopened.Get(ctx, "main", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if embedded := len(memory.Vector) == 3; embedded == (command == "batch-poison") {
+			t.Fatalf("after reopen memory %d (%s) vector=%d", id, command, len(memory.Vector))
+		}
+	}
+}

@@ -1,0 +1,191 @@
+package palace
+
+// index_worker_batch.go — the index worker's batched pass (index_batch_commit.go).
+// A run that already knows its model's size, and is not a repair run, takes
+// its pending targets a batch at a time. The first embedding of a run, and
+// every repair run, keep the per-record path in index_worker.go, which learns
+// the profile and the repair size targets.
+
+import (
+	"context"
+	"errors"
+
+	"github.com/jeffpierce/gormlin/internal/diag"
+	"github.com/jeffpierce/gormlin/internal/seam"
+)
+
+// indexBatchReady reports that run takes the batched path.
+func indexBatchReady(run indexRun) bool {
+	return run.Mode != "repair" && run.Profile.Dimensions > 0
+}
+
+// pendingIndexBatch reads, under the Store lock and without copying the run's
+// targets, the run and up to indexBatchRecords pending targets from the head
+// of queue. used is how many queue entries were consumed (settled ones are
+// dropped, as the per-record path drops them). The returned run shares its
+// maps with the published engine, which is never written: read only.
+func (s *IndexService) pendingIndexBatch(database, runID string, queue []int64) (indexRun, []indexBatchItem, int, error) {
+	s.store.mu.Lock()
+	defer s.store.mu.Unlock()
+	engine, err := s.store.readExistingEngineLocked(database)
+	if err != nil {
+		return indexRun{}, nil, 0, err
+	}
+	run, ok := engine.IndexRuns[runID]
+	if !ok {
+		return indexRun{}, nil, 0, errors.New("index run unavailable")
+	}
+	var items []indexBatchItem
+	used := 0
+	for _, id := range queue {
+		if len(items) == indexBatchRecords {
+			break
+		}
+		used++
+		target, ok := run.Targets[id]
+		if !ok || target.State != "" {
+			continue
+		}
+		items = append(items, indexBatchItem{id: id, revision: target.UpdatedAt, command: targetCommandID(runID, id, target.UpdatedAt)})
+	}
+	return run, items, used, nil
+}
+
+// indexBatchState is what a worker attempt carries between records.
+type indexBatchState struct {
+	unit        *diag.Unit
+	settle      func() error
+	committed   bool
+	recordCause seam.Cause
+}
+
+// runIndexBatch embeds and commits one batch from the head of queue and
+// returns the queue left. halt reports that the attempt has ended (settled or
+// failed) and the worker must return.
+func (s *IndexService) runIndexBatch(ctx context.Context, st *indexBatchState, database, runID string, queue []int64) ([]int64, bool) {
+	unit := st.unit
+	if ctx.Err() != nil {
+		st.settle()
+		return queue, true
+	}
+	run, items, used, err := s.pendingIndexBatch(database, runID, queue)
+	if err != nil {
+		s.markRuntimeFailure(database, runID, "The index run could not be read by its owner.")
+		indexRunFailed(unit, "read_failed", seam.PhaseReconciliation, "run_unavailable", err)
+		return queue, true
+	}
+	queue = queue[used:]
+	if len(items) == 0 {
+		return queue, false
+	}
+	ready, inputs, early, read, err := s.readIndexBatch(database, items)
+	if err != nil {
+		s.markRuntimeFailure(database, runID, "The index run could not be read by its owner.")
+		indexRunFailed(unit, "read_failed", seam.PhaseReconciliation, "run_unavailable", err)
+		return queue, true
+	}
+	// Items past the byte bound go back to the head of the queue, in order.
+	if read < len(items) {
+		rest := make([]int64, 0, len(items)-read+len(queue))
+		for _, item := range items[read:] {
+			rest = append(rest, item.id)
+		}
+		queue = append(rest, queue...)
+	}
+	stop := unit.Stage("persist")
+	_, err = s.persistRunFields(database, runID, func(current *indexRun) { current.CurrentMemoryID, current.UpdatedAt = items[0].id, indexNow() })
+	stop()
+	if err != nil {
+		s.markRuntimeFailure(database, runID, "The index run halted because progress could not be persisted.")
+		unit.Set("memory_id", items[0].id)
+		indexRunFailed(unit, "progress_persist_failed", seam.PhaseCommit, "snapshot_save_failed", err)
+		return queue, true
+	}
+	unit.Count("records_attempted", int64(len(ready)+len(early)))
+	for _, item := range items[:read] {
+		if recordErr, ok := early[item.id]; ok {
+			var halt bool
+			if queue, halt = s.settleIndexRecord(ctx, st, database, runID, item, recordErr, queue); halt {
+				return queue, true
+			}
+		}
+	}
+	if len(ready) == 0 {
+		return queue, false
+	}
+	captured := withCapturedEmbedding(withIndexRunTrace(workerContext(ctx, WriterKindIndexWorker, run.RunID), run.RunID), run.Config, &run.Profile)
+	stop = unit.Stage("embed")
+	results, err := s.embedIndexBatch(captured, database, runID, ready, inputs)
+	stop()
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			st.settle()
+			return queue, true
+		}
+		// embedIndexBatch returns an error only for a stop or a failed commit;
+		// a record's own refusal is in results.
+		s.markRuntimeFailure(database, runID, "The index run halted because an embedding batch could not be persisted.")
+		unit.Set("memory_id", ready[0].id)
+		indexRunFailed(unit, "embedding_persist_failed", seam.PhaseCommit, "snapshot_save_failed", err)
+		return queue, true
+	}
+	st.committed = true
+	for i, item := range ready {
+		if results[i] == nil {
+			continue
+		}
+		var halt bool
+		if queue, halt = s.settleIndexRecord(ctx, st, database, runID, item, results[i], queue); halt {
+			return queue, true
+		}
+	}
+	return queue, false
+}
+
+// settleIndexRecord settles one record whose embedding did not commit, as the
+// per-record path in index_worker.go does: a changed or removed record is
+// reconciled (and requeued when it changed), a persistence failure or a stop
+// ends the attempt, and any other failure is recorded on the target.
+func (s *IndexService) settleIndexRecord(ctx context.Context, st *indexBatchState, database, runID string, item indexBatchItem, err error, queue []int64) ([]int64, bool) {
+	unit := st.unit
+	if indexPersistenceFailure(err) {
+		s.markRuntimeFailure(database, runID, "The index run halted because an embedding receipt could not be persisted.")
+		unit.Set("memory_id", item.id)
+		indexRunFailed(unit, "embedding_persist_failed", seam.PhaseCommit, "snapshot_save_failed", err)
+		return queue, true
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+		st.settle()
+		return queue, true
+	}
+	if indexStale(err) || indexMemoryMissing(err) {
+		stop := unit.Stage("reconcile")
+		retry, reconcileErr := s.reconcileIndexTarget(ctx, database, runID, item.id, item.revision, false)
+		stop()
+		if reconcileErr != nil {
+			s.checkpointFailed(ctx, unit, st.settle, indexCheckpoint{database, runID, item.id, "reconcile_failed", seam.PhaseReconciliation,
+				"reconcile_failed", "The index run could not update the entry for a changed record."}, reconcileErr)
+			return queue, true
+		}
+		st.committed = true
+		if retry {
+			queue = append(queue, item.id)
+		}
+		return queue, false
+	}
+	code, message := indexIssueFromError(err)
+	stop := unit.Stage("persist")
+	_, persistErr := s.persistTarget(database, runID, item.id, "failed", code, cleanIndexMessage(message))
+	stop()
+	if persistErr != nil {
+		s.markRuntimeFailure(database, runID, "The index run halted because progress could not be persisted.")
+		unit.Set("memory_id", item.id)
+		indexRunFailed(unit, "failure_persist_failed", seam.PhaseCommit, "snapshot_save_failed", persistErr)
+		return queue, true
+	}
+	st.committed = true
+	unit.Count("records_failed", 1)
+	unit.Set("last_record_failure_memory_id", item.id)
+	st.recordCause = indexRecordCause(err)
+	return queue, false
+}
