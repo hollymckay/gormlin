@@ -1,8 +1,8 @@
 package palace
 
-// The batched index pass: a run that knows its size embeds many records per
-// request, commits every vector it got, and a record the provider refuses
-// fails alone while the rest of its batch lands.
+// The batched index pass: a run that knows its size embeds each record in its
+// own request, commits a batch of vectors in one frame, and a record the
+// provider refuses fails alone while the rest of its batch lands.
 
 import (
 	"context"
@@ -22,7 +22,8 @@ import (
 func TestIndexRunEmbedsInBatchesAndIsolatesARefusedRecord(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
-	store, err := Open(ctx, dir, "main", slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	logs := new(unitLogBuffer)
+	store, err := Open(ctx, dir, "main", slog.New(slog.NewJSONHandler(logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,13 +88,22 @@ func TestIndexRunEmbedsInBatchesAndIsolatesARefusedRecord(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if largest != indexBatchRecords {
-		t.Fatalf("largest embed request carried %d inputs, want a full batch of %d", largest, indexBatchRecords)
+	if largest != 1 {
+		t.Fatalf("largest embed request carried %d inputs, want 1 (one record per request)", largest)
 	}
-	// One request per record would be 70; the split that isolates the refused
-	// record adds at most 2*log2(32) to three batches and the first record.
-	if requests > 20 {
-		t.Fatalf("embed requests = %d, want batches, not one per record", requests)
+	if requests != records {
+		t.Fatalf("embed requests = %d, want one per record (%d)", requests, records)
+	}
+	// 70 records: the first commits alone (it learns the profile), then the
+	// rest in batches of indexBatchRecords; the refused record is not stored.
+	var batchSizes []float64
+	for _, rec := range logs.records(t) {
+		if rec["action"] == "embed_batch" {
+			batchSizes = append(batchSizes, rec["records"].(float64))
+		}
+	}
+	if fmt.Sprint(batchSizes) != "[32 31 5]" {
+		t.Fatalf("batch commits stored %v records, want [32 31 5]", batchSizes)
 	}
 	for command, id := range ids {
 		memory, err := store.Get(ctx, "main", id)

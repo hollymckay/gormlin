@@ -1,11 +1,11 @@
 package palace
 
-// index_batch_commit.go — the index worker's batched embed: one /api/embed
-// request for a bounded group of pending targets, and one commit that stores
-// their vectors and settles their targets together. The per-record path
+// index_batch_commit.go — the index worker's batched commit: a bounded group
+// of pending targets is embedded one request per record, and one commit
+// stores their vectors and settles their targets together. The per-record path
 // (semantic_embed.go, then index_reconcile_target.go) made three snapshot
-// saves, one copy of the run's target map and one count over every target per
-// record; this makes one of each per batch.
+// saves, two copies of the run's target map and one count over every target
+// per record; this makes one copy, one count and two saves per batch.
 
 import (
 	"context"
@@ -18,7 +18,8 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// Each batch is bounded by records and by input bytes; a batch always holds
+// Each batch is bounded by records and by input bytes (the inputs and vectors
+// a batch holds in memory until its commit); a batch always holds
 // at least one record, so a single record larger than the byte bound still
 // goes alone, as it did before batching. Fixed, not configurable.
 const (
@@ -168,33 +169,47 @@ func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID str
 	return results, nil
 }
 
-// embedIndexBatch embeds ready in one request and commits the result. A
-// request the provider refuses is split in half and each half retried, so
-// one bad record (too long for the model's context, say) fails alone and
-// the rest still land; a single record's refusal is that record's error.
+// embedIndexBatch embeds each record of ready in its own /api/embed request,
+// then commits every vector it got in one frame. One input per request is the
+// embedder's fastest rate on this hardware (measured on vgc records: 14.2
+// records/s at 1 input, 12.6 at 4 to 32); the batch exists for the commit,
+// whose O(targets) copy and recount it pays once instead of once per record.
+// A record the provider refuses fails alone; the rest still commit.
 // Cancellation and persistence failures end the whole batch at once.
 func (s *IndexService) embedIndexBatch(ctx context.Context, database, runID string, ready []indexBatchItem, inputs []string) ([]error, error) {
-	vectors, profile, err := s.store.generateEmbeddings(ctx, inputs)
-	if err == nil {
-		if err = memoryContext(ctx); err != nil {
+	results := make([]error, len(ready))
+	var okItems []indexBatchItem
+	var okInputs []string
+	var okVectors [][]float32
+	var okAt []int
+	var profile seam.PalaceEmbeddingProfile
+	for i := range ready {
+		vectors, p, err := s.store.generateEmbeddings(ctx, inputs[i:i+1])
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			if err == nil {
+				err = ctx.Err()
+			}
 			return nil, err
 		}
-		return s.commitIndexBatch(ctx, database, runID, ready, inputs, vectors, profile)
+		if err != nil {
+			results[i] = err
+			continue
+		}
+		profile = p
+		okItems, okInputs, okVectors, okAt = append(okItems, ready[i]), append(okInputs, inputs[i]), append(okVectors, vectors[0]), append(okAt, i)
 	}
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+	if len(okItems) == 0 {
+		return results, nil
+	}
+	if err := memoryContext(ctx); err != nil {
 		return nil, err
 	}
-	if len(ready) == 1 {
-		return []error{err}, nil
-	}
-	half := len(ready) / 2
-	first, err := s.embedIndexBatch(ctx, database, runID, ready[:half], inputs[:half])
+	committed, err := s.commitIndexBatch(ctx, database, runID, okItems, okInputs, okVectors, profile)
 	if err != nil {
 		return nil, err
 	}
-	second, err := s.embedIndexBatch(ctx, database, runID, ready[half:], inputs[half:])
-	if err != nil {
-		return nil, err
+	for j, at := range okAt {
+		results[at] = committed[j]
 	}
-	return append(first, second...), nil
+	return results, nil
 }
