@@ -89,6 +89,33 @@ func compatRouteOf(state config.ProviderState, accountID string) (providerconfig
 	return route, settings, nil
 }
 
+// compatLease resolves the account's one OpenAI-compatible route and leases
+// its credential. release must be called once the request is done.
+func (e *PalaceEmbedder) compatLease(ctx context.Context, snapshot config.Snapshot, accountID string) (providerconfig.Route,
+	providerconfig.CompatSettings, seam.HTTPCredentialHandle, func(), error) {
+	state := *snapshot.Config.Providers
+	route, settings, err := compatRouteOf(state, accountID)
+	if err != nil {
+		return route, settings, nil, nil, err
+	}
+	resolved, err := resolveAccountRouteSelected(state.Desired, state.RouteGenerations, snapshot.Revision, accountID, route.ID)
+	if err != nil {
+		return route, settings, nil, nil, palaceEmbedError("embedding_route_unavailable", "The embedding account's route is unavailable.")
+	}
+	lease, err := e.admin.resources.Runtime.AcquireRoute(ctx,
+		providerruntime.ResourceKey{RouteInstanceID: seam.OpaqueID(route.ID), Generation: resolved.RouteGeneration},
+		seam.OpaqueID(route.AccountID), seam.OpaqueID(route.TypeID), seam.CredentialReferenceID(resolved.CredentialReferenceID))
+	if err != nil || lease == nil {
+		return route, settings, nil, nil, palaceEmbedError("embedding_route_unavailable", "The embedding account's route is unavailable.")
+	}
+	cred, ok := lease.Credential().(seam.HTTPCredentialHandle)
+	if !ok {
+		lease.Release(context.Background())
+		return route, settings, nil, nil, palaceEmbedError("embedding_credential_unavailable", "The embedding account's credential is unavailable.")
+	}
+	return route, settings, cred, func() { lease.Release(context.Background()) }, nil
+}
+
 // EmbedRemote implements seam.PalaceRemoteEmbedder.
 func (e *PalaceEmbedder) EmbedRemote(ctx context.Context, request seam.PalaceRemoteEmbedRequest) (seam.PalaceRemoteEmbedReply, error) {
 	var out seam.PalaceRemoteEmbedReply
@@ -99,26 +126,11 @@ func (e *PalaceEmbedder) EmbedRemote(ctx context.Context, request seam.PalaceRem
 	if err != nil || snapshot.Config.Providers == nil {
 		return out, palaceEmbedError("config_unavailable", "Provider configuration is unavailable.")
 	}
-	state := *snapshot.Config.Providers
-	route, settings, err := compatRouteOf(state, request.AccountID)
+	route, settings, cred, release, err := e.compatLease(ctx, snapshot, request.AccountID)
 	if err != nil {
 		return out, err
 	}
-	resolved, err := resolveAccountRouteSelected(state.Desired, state.RouteGenerations, snapshot.Revision, request.AccountID, route.ID)
-	if err != nil {
-		return out, palaceEmbedError("embedding_route_unavailable", "The embedding account's route is unavailable.")
-	}
-	lease, err := e.admin.resources.Runtime.AcquireRoute(ctx,
-		providerruntime.ResourceKey{RouteInstanceID: seam.OpaqueID(route.ID), Generation: resolved.RouteGeneration},
-		seam.OpaqueID(route.AccountID), seam.OpaqueID(route.TypeID), seam.CredentialReferenceID(resolved.CredentialReferenceID))
-	if err != nil || lease == nil {
-		return out, palaceEmbedError("embedding_route_unavailable", "The embedding account's route is unavailable.")
-	}
-	defer lease.Release(context.Background())
-	cred, ok := lease.Credential().(seam.HTTPCredentialHandle)
-	if !ok {
-		return out, palaceEmbedError("embedding_credential_unavailable", "The embedding account's credential is unavailable.")
-	}
+	defer release()
 	commandID := seam.NewOpaqueID()
 	usage, err := e.admin.routeUsage(ctx, snapshot, route, seam.ProviderAccountUpdate{CommandID: commandID, AccountID: request.AccountID, Model: request.Model},
 		cred, "palace_embedding")

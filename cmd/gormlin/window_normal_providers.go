@@ -29,6 +29,7 @@ func (w *windowStartup) wireNormalProviderAdmin(d windowDeps, normal *windowNorm
 		providerhost.WithRouteModelDiscovery(w.providers.ModelDiscovery),
 		providerhost.WithEnrolledAccounts(d.configAuthority), modelRates(normal.pricing))
 	normal.deps.ModelDiscovery = w.providers.ModelDiscovery
+	normal.deps.PalaceEmbedders = providerhost.NewPalaceEmbedder(d.configAuthority, w.providers, w.log)
 	// Claude installation retains consent; sign-in launches directly on operator action.
 	claudeSetup := w.composeClaudeCodeSetup()
 	normal.deps.ClaudeCodeInstall = claudeCodeInstallHandler(claudeSetup)

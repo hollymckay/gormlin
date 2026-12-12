@@ -18,6 +18,7 @@ import { secureBrowsingRequests } from './secureBrowsingClient';
 import { conversationWorkspaceRequests } from './conversationWorkspaceClient';
 import { credentialDiscoveryRequests } from './credentialDiscoveryClient';
 import { compatPresetsRequests } from './compatPresetsClient';
+import { palaceEmbeddersRequests } from './palaceEmbeddersClient';
 import { dagRequests } from './dagClient';
 import { globalWorkRequests } from './globalWorkClient';
 import { heartbeatRequests } from './heartbeatClient';
@@ -125,6 +126,7 @@ export function composeClientRequests(request: ClientRequest, subscribeEvents: (
     ...turnRouteRequests(request),
     ...credentialDiscoveryRequests(request),
     ...compatPresetsRequests(request),
+    ...palaceEmbeddersRequests(request),
     ...sourceModelsRequests(request),
     ...nativeFilePickRequests(request),
     ...nativeZoomRequests(request),
