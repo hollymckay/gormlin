@@ -15,8 +15,18 @@ import (
 // Duration cannot represent and every later embedding failed as invalid
 // config (senior re-review of 3707bd181).
 func validateEmbeddingConfig(cfg EmbeddingConfig) (*url.URL, time.Duration, error) {
-	base, err := url.Parse(cfg.OllamaURL)
 	timeout, timeoutOK := seam.PalaceEmbeddingTimeout(cfg.TimeoutSeconds)
+	if n := cfg.ContextTokens; n != 0 && (n < seam.MinPalaceEmbeddingContextTokens || n > seam.MaxPalaceEmbeddingContextTokens) {
+		return nil, 0, embeddingFailure("Palace embedding context window is out of range.", "invalid_embedding_config")
+	}
+	if cfg.AccountID != "" {
+		// A hosted embedder: the provider host owns the URL and credential.
+		if strings.TrimSpace(cfg.Model) == "" || !timeoutOK {
+			return nil, 0, embeddingFailure("Palace embedding settings are invalid. A hosted embedder needs a model and a positive whole-second timeout.", "invalid_embedding_config")
+		}
+		return nil, timeout, nil
+	}
+	base, err := url.Parse(cfg.OllamaURL)
 	if err != nil || base.Host == "" || (base.Scheme != "http" && base.Scheme != "https") ||
 		base.User != nil || base.RawQuery != "" || base.Fragment != "" ||
 		strings.TrimSpace(cfg.Model) == "" || !timeoutOK {

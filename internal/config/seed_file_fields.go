@@ -46,6 +46,8 @@ var fileConfigFields = []fileConfigField{
 	fileField("memoryEmbeddingOllamaURL", func(f *fileConfig) any { return &f.MemoryEmbeddingOllamaURL }, "memory_embedding_ollama_url", "MemoryEmbeddingOllamaURL"),
 	fileField("memoryEmbeddingModel", func(f *fileConfig) any { return &f.MemoryEmbeddingModel }, "memory_embedding_model", "MemoryEmbeddingModel"),
 	fileField("memoryEmbeddingKeepAlive", func(f *fileConfig) any { return &f.MemoryEmbeddingKeepAlive }, "memory_embedding_keep_alive", "MemoryEmbeddingKeepAlive"),
+	fileField("memoryEmbeddingAccountID", func(f *fileConfig) any { return &f.MemoryEmbeddingAccountID }, "memory_embedding_account_id", "MemoryEmbeddingAccountID"),
+	fileField("memoryEmbeddingContextTokens", func(f *fileConfig) any { return &f.MemoryEmbeddingContextTokens }, "memory_embedding_context_tokens", "MemoryEmbeddingContextTokens"),
 	fileField("memoryEmbeddingTimeout", func(f *fileConfig) any { return &f.MemoryEmbeddingTimeout }, "memory_embedding_timeout", "MemoryEmbeddingTimeout"),
 	fileField("tools", func(f *fileConfig) any { return &f.Tools }, "Tools"),
 	fileField("composer", func(f *fileConfig) any { return &f.Composer }, "Composer"),

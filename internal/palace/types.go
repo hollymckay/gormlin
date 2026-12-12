@@ -15,6 +15,11 @@ type EmbeddingConfig struct {
 	Revision                    uint64
 	OllamaURL, Model, KeepAlive string
 	TimeoutSeconds              int
+	// AccountID selects a provider account as the embedder (OpenAI format,
+	// seam.PalaceRemoteEmbedder); empty is the local Ollama at OllamaURL.
+	AccountID string
+	// ContextTokens is the context window; 0 is the model's own maximum.
+	ContextTokens int
 }
 
 // Memory matches the durable Palace memory record, including fields needed to

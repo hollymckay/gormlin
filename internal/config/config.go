@@ -120,7 +120,13 @@ type Config struct {
 	MemoryEmbeddingOllamaURL string   `json:"MemoryEmbeddingOllamaURL,omitempty"`
 	MemoryEmbeddingModel     string   `json:"MemoryEmbeddingModel,omitempty"`
 	MemoryEmbeddingKeepAlive string   `json:"MemoryEmbeddingKeepAlive,omitempty"`
-	MemoryEmbeddingTimeout   int      `json:"MemoryEmbeddingTimeout,omitempty"`
+	// MemoryEmbeddingAccountID selects a provider account (OpenAI format) as
+	// the embedder; empty is the local Ollama at MemoryEmbeddingOllamaURL.
+	MemoryEmbeddingAccountID string `json:"MemoryEmbeddingAccountID,omitempty"`
+	// MemoryEmbeddingContextTokens is the embedder context window; 0 is the
+	// model's own maximum. Otherwise 512 to the model's declared maximum.
+	MemoryEmbeddingContextTokens int `json:"MemoryEmbeddingContextTokens,omitempty"`
+	MemoryEmbeddingTimeout       int `json:"MemoryEmbeddingTimeout,omitempty"`
 	// WebSearchBraveKey is the Brave Search API key web_search uses. Plaintext in
 	// memory, protected on disk (web_search_key.go); never shown by the view.
 	WebSearchBraveKey string `json:"WebSearchBraveKey,omitempty"`

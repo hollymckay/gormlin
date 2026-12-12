@@ -22,3 +22,13 @@ func PalaceEmbeddingTimeout(seconds int) (time.Duration, bool) {
 	}
 	return time.Duration(seconds) * time.Second, true
 }
+
+// The embedder context window setting (MemoryEmbeddingContextTokens): 0 is
+// the model's own maximum; otherwise a value in this range, and Admin also
+// keeps it at or below the maximum the selected model declares
+// (palace.embedders.list). The upper constant only bounds the field; it is
+// not a model fact.
+const (
+	MinPalaceEmbeddingContextTokens = 512
+	MaxPalaceEmbeddingContextTokens = 1 << 20
+)

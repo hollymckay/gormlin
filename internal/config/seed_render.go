@@ -65,6 +65,8 @@ func renderedSources(cfg Config, from map[string]string) []Source {
 		{field: "MemoryEmbeddingOllamaURL", value: renderConfiguredURL(cfg.MemoryEmbeddingOllamaURL)},
 		{field: "MemoryEmbeddingModel", value: cfg.MemoryEmbeddingModel},
 		{field: "MemoryEmbeddingKeepAlive", value: cfg.MemoryEmbeddingKeepAlive},
+		{field: "MemoryEmbeddingAccountID", value: cfg.MemoryEmbeddingAccountID},
+		{field: "MemoryEmbeddingContextTokens", value: fmt.Sprintf("%d", cfg.MemoryEmbeddingContextTokens)},
 		{field: "MemoryEmbeddingTimeout", value: fmt.Sprintf("%d", cfg.MemoryEmbeddingTimeout)},
 		{field: "Bindings", value: fmt.Sprintf("%v", cfg.Bindings)},
 		// The three palace.* fields added to this layer report their

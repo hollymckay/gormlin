@@ -27,6 +27,7 @@ type Store struct {
 	embedding             EmbeddingConfig
 	embeddingReader       func(context.Context) (EmbeddingConfig, error)
 	embeddingGate         chan struct{}
+	remoteEmbedder        seam.PalaceRemoteEmbedder
 	embeddingPool         embeddingPool // one keep-alive transport to the embedder (embedding_pool.go)
 	autoIndex             *IndexService
 	log                   *slog.Logger

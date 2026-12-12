@@ -27,6 +27,13 @@ type embeddingRequest struct {
 	Input     any    `json:"input"`
 	KeepAlive string `json:"keep_alive"`
 	Truncate  bool   `json:"truncate"`
+	// Options carries num_ctx when the operator set a context window
+	// (MemoryEmbeddingContextTokens); absent, Ollama uses its own default.
+	Options *embeddingOptions `json:"options,omitempty"`
+}
+
+type embeddingOptions struct {
+	NumCtx int `json:"num_ctx"`
 }
 
 type embeddingReply struct {

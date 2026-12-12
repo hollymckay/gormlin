@@ -179,6 +179,18 @@ func (s *Store) generateEmbeddings(ctx context.Context, inputs []string) (vector
 		return nil, profile, embeddingContextError(ctx.Err())
 	}
 	phases.gateWait = time.Since(phaseStarted)
+	var reply embeddingReply
+	if cfg.AccountID != "" {
+		stage = "remote_embed"
+		phaseStarted = time.Now()
+		reply, err = s.embedRemote(ctx, cfg, profile.Model, inputs)
+		phases.embedPost = time.Since(phaseStarted)
+		if err != nil {
+			return nil, profile, err
+		}
+		ollama.promptEvalTokens = reply.PromptEvalCount
+		return s.finishEmbeddings(ctx, inputs, reply, cfg, profile, captured, capturedProfile, &stage)
+	}
 	// One shared keep-alive transport per Store and endpoint (embedding_pool.go,
 	// gormlin_bugs:577), not a new connection per request.
 	client, release := s.embeddingPool.lease(s.log, base, cfg.Revision)
@@ -187,8 +199,10 @@ func (s *Store) generateEmbeddings(ctx context.Context, inputs []string) (vector
 	// The configured model name is what is sent. Nothing asks the embedder to
 	// resolve a tag, read a manifest digest or declare a context length.
 	request := embeddingRequest{Model: profile.Model, Input: embeddingRequestInput(inputs), KeepAlive: cfg.KeepAlive, Truncate: false}
+	if cfg.ContextTokens > 0 {
+		request.Options = &embeddingOptions{NumCtx: cfg.ContextTokens}
+	}
 	body, _ := json.Marshal(request)
-	var reply embeddingReply
 	stage = "embed_post"
 	phaseStarted = time.Now()
 	responseLimit := int64(embeddingResponseLimit)
@@ -202,7 +216,14 @@ func (s *Store) generateEmbeddings(ctx context.Context, inputs []string) (vector
 	phases.embedPost = time.Since(phaseStarted)
 	ollama = embeddingRuntimeMetrics{total: embeddingMetricDuration(reply.TotalDuration), load: embeddingMetricDuration(reply.LoadDuration),
 		promptEvalTokens: embeddingMetricCount(reply.PromptEvalCount), promptEval: embeddingMetricDuration(reply.PromptEvalDuration)}
-	stage = "response_validation"
+	return s.finishEmbeddings(ctx, inputs, reply, cfg, profile, captured, capturedProfile, &stage)
+}
+
+// finishEmbeddings validates one reply from either format and returns its
+// vectors under the request's profile. Every vector returned has passed it.
+func (s *Store) finishEmbeddings(ctx context.Context, inputs []string, reply embeddingReply, cfg EmbeddingConfig, profile seam.PalaceEmbeddingProfile,
+	captured bool, capturedProfile seam.PalaceEmbeddingProfile, stage *string) ([][]float32, seam.PalaceEmbeddingProfile, error) {
+	*stage = "response_validation"
 	dimensions, validationErr := validateEmbeddingBatch(reply, profile.Model, len(inputs))
 	if validationErr != nil {
 		return nil, profile, validationErr
@@ -219,8 +240,8 @@ func (s *Store) generateEmbeddings(ctx context.Context, inputs []string) (vector
 		return nil, profile, embeddingContextError(ctx.Err())
 	}
 	profile.Dimensions = dimensions
-	stage = "complete"
-	vectors = cloneEmbeddingVectors(reply.Embeddings)
+	*stage = "complete"
+	vectors := cloneEmbeddingVectors(reply.Embeddings)
 	rememberWhiffEmbeddings(ctx, inputs, vectors, cfg, profile)
 	return vectors, profile, nil
 }

@@ -169,7 +169,9 @@ func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID str
 	return results, nil
 }
 
-// embedIndexBatch embeds each record of ready in its own /api/embed request,
+// embedIndexBatch embeds a hosted embedder's batch in one request (falling
+// back to one request per record if that fails), and local Ollama's records
+// each in its own /api/embed request,
 // then commits every vector it got in one frame. One input per request is the
 // embedder's fastest rate on this hardware (measured on vgc records: 14.2
 // records/s at 1 input, 12.6 at 4 to 32); the batch exists for the commit,
@@ -183,6 +185,20 @@ func (s *IndexService) embedIndexBatch(ctx context.Context, database, runID stri
 	var okVectors [][]float32
 	var okAt []int
 	var profile seam.PalaceEmbeddingProfile
+	if s.store.embeddingIsRemote(ctx) && len(ready) > 1 {
+		// A hosted embedder costs about one round trip per request whatever
+		// its input count (32 inputs: 349-699 ms, measured 2026-12-12), so the
+		// whole batch goes in one request. If it fails for any reason but
+		// cancellation, each record is sent alone below, so one refused
+		// record still fails alone.
+		vectors, p, err := s.store.generateEmbeddings(ctx, inputs)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if err == nil {
+			return s.commitEmbeddedBatch(ctx, database, runID, ready, inputs, vectors, p, results)
+		}
+	}
 	for i := range ready {
 		vectors, p, err := s.store.generateEmbeddings(ctx, inputs[i:i+1])
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
@@ -211,5 +227,20 @@ func (s *IndexService) embedIndexBatch(ctx context.Context, database, runID stri
 	for j, at := range okAt {
 		results[at] = committed[j]
 	}
+	return results, nil
+}
+
+// commitEmbeddedBatch commits a batch whose every record was embedded by one
+// request.
+func (s *IndexService) commitEmbeddedBatch(ctx context.Context, database, runID string, ready []indexBatchItem, inputs []string,
+	vectors [][]float32, profile seam.PalaceEmbeddingProfile, results []error) ([]error, error) {
+	if err := memoryContext(ctx); err != nil {
+		return nil, err
+	}
+	committed, err := s.commitIndexBatch(ctx, database, runID, ready, inputs, vectors, profile)
+	if err != nil {
+		return nil, err
+	}
+	copy(results, committed)
 	return results, nil
 }
