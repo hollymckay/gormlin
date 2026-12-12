@@ -160,6 +160,12 @@ export interface CompatDialectView {
 
 export type CompatHostKind = 'openrouter' | 'fireworks' | 'custom';
 
+export interface CompatModelPriceView {
+  readonly model: string;
+  readonly input_per_million: string;
+  readonly output_per_million: string;
+}
+
 export interface CompatPreset {
   readonly kind: CompatHostKind;
   readonly label: string;
@@ -238,6 +244,7 @@ export interface CompatRouteView {
   readonly price_source: CompatPriceSource;
   readonly operator_input_per_million?: string;
   readonly operator_output_per_million?: string;
+  readonly model_prices: readonly CompatModelPriceView[];
   readonly on_this_computer: boolean;
   readonly reads_price_list: boolean;
   readonly dialect: readonly CompatDialectView[];

@@ -34,6 +34,9 @@ const (
 	// PriceSource, and the two typed prices exactly when it is operator. Only
 	// the route's price changes. A host that is not on this computer is refused
 	// a source that gives no price.
+	// With Model set it edits one row of the typed table instead: operator
+	// with both prices sets Model's row, unpriced removes it; Model "*" is the
+	// account-wide row. A model with no row and no "*" row is unpriced.
 	ProviderAccountSetPrice ProviderAccountAction = "set_price"
 )
 
@@ -54,7 +57,8 @@ type ProviderAccountUpdate struct {
 	AccountID string                `json:"account_id"`
 	Action    ProviderAccountAction `json:"action"`
 	Secret    string                `json:"secret,omitempty"`
-	// Model names the exact model for the probe chat and any parameter retry.
+	// Model names the exact model for the probe chat and any parameter retry,
+	// or the price-table row a set_price edits ("*" for the account-wide row).
 	Model string `json:"model,omitempty"`
 	// PriceSource and the operator prices are set only for set_price; the
 	// prices are decimal dollars per million tokens, 0 or more.

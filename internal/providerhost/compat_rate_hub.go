@@ -74,7 +74,8 @@ func (h *CompatRateHub) publish(accountID string, settings providerconfig.Compat
 		}
 		count = len(rates)
 	case compatdialect.PriceOperator:
-		source, rates, count = seam.CompatRateSourceOperator, operatorRates(settings), len(models)
+		source, rates = seam.CompatRateSourceOperator, operatorRates(settings)
+		count = operatorPricedCount(settings, models)
 	default:
 		source = "unpriced"
 	}
@@ -92,7 +93,11 @@ func (h *CompatRateHub) publishSettled(accountID string, settings providerconfig
 	switch settings.PriceSource {
 	case compatdialect.PriceOperator:
 		h.deliver(accountID, seam.CompatRateSourceOperator, operatorRates(settings))
-		return seam.CompatRateSourceOperator, "all", true
+		models = "all"
+		if settings.OperatorPrice == nil {
+			models = "listed_rows"
+		}
+		return seam.CompatRateSourceOperator, models, true
 	case compatdialect.PriceUnpriced:
 		h.deliver(accountID, "unpriced", nil)
 		return "unpriced", "none", true
@@ -100,10 +105,35 @@ func (h *CompatRateHub) publishSettled(accountID string, settings providerconfig
 	return "", "", false
 }
 
+// operatorRates is the typed price table: the account-wide row as
+// seam.CompatEveryModel, then one row per model. Pricing prefers a model's own
+// row; a model with neither is unpriced.
 func operatorRates(settings providerconfig.CompatSettings) []seam.CompatModelRate {
-	if settings.OperatorPrice == nil {
+	rates := make([]seam.CompatModelRate, 0, 1+len(settings.ModelPrices))
+	if settings.OperatorPrice != nil {
+		rates = append(rates, seam.CompatModelRate{Model: seam.CompatEveryModel, InputPerMillion: settings.OperatorPrice.InputPerMillion,
+			OutputPerMillion: settings.OperatorPrice.OutputPerMillion})
+	}
+	for model, price := range settings.ModelPrices {
+		rates = append(rates, seam.CompatModelRate{Model: model, InputPerMillion: price.InputPerMillion, OutputPerMillion: price.OutputPerMillion})
+	}
+	if len(rates) == 0 {
 		return nil
 	}
-	return []seam.CompatModelRate{{Model: seam.CompatEveryModel, InputPerMillion: settings.OperatorPrice.InputPerMillion,
-		OutputPerMillion: settings.OperatorPrice.OutputPerMillion}}
+	return rates
+}
+
+// operatorPricedCount is how many listed models the typed table prices: all of
+// them when it has an account-wide row, otherwise those with their own row.
+func operatorPricedCount(settings providerconfig.CompatSettings, models []seam.ProviderModel) int {
+	if settings.OperatorPrice != nil {
+		return len(models)
+	}
+	n := 0
+	for _, m := range models {
+		if _, ok := settings.ModelPrices[m.ID]; ok {
+			n++
+		}
+	}
+	return n
 }

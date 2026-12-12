@@ -40,6 +40,9 @@ func selectRate(request seam.PricingEstimateRequest, snapshot *seam.PricingSnaps
 		if rate.Category != category || !rateMatchesRequest(rate, request) {
 			continue
 		}
+		if compatEveryModelRate(rate, request) && compatModelRowExists(snapshot, request, category) {
+			continue
+		}
 		if period != "" && rate.RatePeriod != period {
 			continue
 		}

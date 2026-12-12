@@ -2,6 +2,7 @@ package providerhost
 
 import (
 	"log/slog"
+	"sort"
 	"strings"
 	"sync"
 
@@ -24,6 +25,11 @@ func compatRouteView(route providerconfig.Route) *seam.CompatRouteView {
 	if settings.OperatorPrice != nil {
 		view.OperatorInputPerMillion, view.OperatorOutputPerMillion = settings.OperatorPrice.InputPerMillion, settings.OperatorPrice.OutputPerMillion
 	}
+	view.ModelPrices = make([]seam.CompatModelPriceView, 0, len(settings.ModelPrices))
+	for model, price := range settings.ModelPrices {
+		view.ModelPrices = append(view.ModelPrices, seam.CompatModelPriceView{Model: model, InputPerMillion: price.InputPerMillion, OutputPerMillion: price.OutputPerMillion})
+	}
+	sort.Slice(view.ModelPrices, func(i, j int) bool { return view.ModelPrices[i].Model < view.ModelPrices[j].Model })
 	for _, nf := range settings.Dialect.Fields() {
 		view.Dialect = append(view.Dialect, seam.CompatDialectView{Name: seam.CompatDialectName(nf.Name), State: seam.CompatDialectState(nf.Field.State), Value: nf.Field.Value})
 	}

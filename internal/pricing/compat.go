@@ -57,4 +57,18 @@ func compatEveryModelRate(rate *seam.PricingRate, request seam.PricingEstimateRe
 		strings.HasPrefix(request.VendorID, seam.PricingSourceOpenAICompat+":") && rate.ServiceTier == request.ServiceTier
 }
 
+// compatModelRowExists says whether the snapshot holds the requested model's
+// own typed row for category. That row prices the model; the account-wide row
+// (seam.CompatEveryModel) then does not, so the two never count as ambiguous.
+func compatModelRowExists(snapshot *seam.PricingSnapshot, request seam.PricingEstimateRequest, category string) bool {
+	for i := range snapshot.Rates {
+		rate := &snapshot.Rates[i]
+		if rate.Category == category && rate.VendorID == request.VendorID && rate.VendorModelID == request.VendorModelID &&
+			rate.ServiceTier == request.ServiceTier {
+			return true
+		}
+	}
+	return false
+}
+
 var _ seam.CompatRatePublisher = (*Store)(nil)

@@ -7,7 +7,7 @@ import { publishProviderModelInvalidation } from './providerModelInvalidationEve
 
 export interface ProviderAccountClient {
   readonly readProviderProbeOutcome: (commandID: string, accountID: string) => Promise<ProviderProbeOutcomeReply>;
-  /** One account Save. `secret` is only sent for replace_key; `model` only for probe; the price only for set_price. */
+  /** One account Save. `secret` is only sent for replace_key; `model` for probe, or the price-table row a set_price edits ("*" = every other model); the price only for set_price. */
   readonly updateProviderAccount: (input: { accountID: string; action: ProviderAccountAction; secret?: string; model?: string; commandID?: string;
     price?: { source: CompatPriceSource; input?: string; output?: string } }) => Promise<ProviderAccountUpdateReply>;
   /** Opens the vendor's own sign-in for this account where it reads its login. */
@@ -31,7 +31,7 @@ export function providerAccountRequests(request: ClientRequest): ProviderAccount
       const payload: ProviderAccountUpdate = {
         command_id: input.action === 'probe' ? input.commandID ?? crypto.randomUUID() : crypto.randomUUID(), account_id: input.accountID, action: input.action,
         ...(input.action === 'replace_key' ? { secret: input.secret ?? '' } : {}),
-        ...(input.action === 'probe' ? { model: input.model ?? '' } : {}),
+        ...(input.action === 'probe' || (input.action === 'set_price' && input.model) ? { model: input.model ?? '' } : {}),
         ...(input.action === 'set_price' && input.price ? { price_source: input.price.source,
           ...(input.price.source === 'operator' ? { operator_input_per_million: input.price.input ?? '', operator_output_per_million: input.price.output ?? '' } : {}) } : {}),
       };
