@@ -18,7 +18,7 @@ func (s *Store) refresh(ctx context.Context, vendor string) (seam.PricingRefresh
 	}
 	observed := time.Now().UTC()
 	observationID := seam.NewOpaqueID()
-	body, hash, err := fetchPage(ctx, s.client, source)
+	body, hash, err := fetchDocument(ctx, s.client, source, sourceMediaType(vendor))
 	if err != nil {
 		return s.recordFailure(ctx, vendor, source, observed, observationID, "fetch_failed", err.Error(), "")
 	}

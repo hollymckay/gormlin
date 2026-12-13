@@ -52,9 +52,24 @@ func (s *Store) source(vendor string) (string, bool) {
 		return geminiSourceURL, true
 	case "ollama":
 		return ollamaSourceURL, true
+	case "fireworks":
+		return fireworksSourceURL, true
 	default:
 		return "", false
 	}
+}
+
+// pricingVendors are the published sources Status reports and the host
+// refreshes, in display order.
+var pricingVendors = []string{"openai", "anthropic", "gemini", "ollama", "fireworks"}
+
+// sourceMediaType is what each source document is: Fireworks publishes its
+// prices as markdown; every other source is an HTML page.
+func sourceMediaType(vendor string) string {
+	if vendor == "fireworks" {
+		return "text/markdown"
+	}
+	return "text/html"
 }
 
 var _ seam.PricingAuthority = (*Store)(nil)

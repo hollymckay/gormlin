@@ -23,6 +23,14 @@ type parsedPage struct {
 }
 
 func parseSource(ctx context.Context, vendor string, body []byte, supplement *pageSupplement, inventory seam.PricingModelInventory) (parsedPage, error) {
+	if vendor == "fireworks" {
+		page, err := parseFireworksMarkdown(body, time.Now())
+		if err != nil {
+			return parsedPage{}, err
+		}
+		page.rates, page.identityMapping = mapPricingIdentities(ctx, vendor, page.rates, inventory)
+		return page, nil
+	}
 	doc, err := parseDocument(body)
 	if err != nil {
 		return parsedPage{}, fmt.Errorf("html_parse_failed")

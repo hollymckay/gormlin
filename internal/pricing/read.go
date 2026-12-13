@@ -10,7 +10,7 @@ import (
 
 func (s *Store) Status(ctx context.Context) (seam.PricingStatusReply, error) {
 	reply := seam.PricingStatusReply{ObservedAt: time.Now().UTC(), Sources: make([]seam.PricingStatus, 0, 4)}
-	for _, vendor := range []string{"openai", "anthropic", "gemini", "ollama"} {
+	for _, vendor := range pricingVendors {
 		source, _ := s.source(vendor)
 		status := seam.PricingStatus{VendorID: vendor, SourceURL: source, State: "not_observed"}
 		if observed, ok := s.mem.latestStatus(vendor); ok {

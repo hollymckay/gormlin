@@ -15,7 +15,7 @@ export interface PricingClient {
 }
 
 export const pricingVendorName = (vendor: string): string =>
-  vendor === 'openai' ? 'OpenAI' : vendor === 'anthropic' ? 'Anthropic' : vendor === 'ollama' ? 'Ollama' : 'Gemini';
+  vendor === 'openai' ? 'OpenAI' : vendor === 'anthropic' ? 'Anthropic' : vendor === 'ollama' ? 'Ollama' : vendor === 'fireworks' ? 'Fireworks' : 'Gemini';
 
 const read = (request: Request, action: string, fields: Record<string, unknown> = {}): Promise<unknown> =>
   request('query', SchemaPricingRead, { action, ...fields }, [SchemaPricingRead], 15_000);

@@ -220,7 +220,7 @@ A request Gormlin cannot price is counted, not hidden. The totals say "N unprice
 
 A model is unpriced when no published price covers it, for example a model the vendor's price page does not list, or an OpenAI-compatible host that is not on this computer and was saved without a price before Gormlin required one (use **Set price** on its row). The model menu shows "unpriced" for it. An OpenAI-compatible host on this computer set to "No price" runs on your own hardware: its requests count as local and are not valued. A typed price of 0 is a price: those requests are valued at $0.
 
-**Published model pricing** (Admin, **Usage & limits**) shows where prices come from. It has one card each for OpenAI, Anthropic, Gemini and Ollama, with the current observation, the last successful snapshot, the last refresh failure, the effective date and the source URL, plus **Refresh official source** and **Refresh status**. The host checks at startup and on a schedule the panel states, refreshing a source when its last good snapshot is too old. You can also inspect a retained estimate by id.
+**Published model pricing** (Admin, **Usage & limits**) shows where prices come from. It has one card each for OpenAI, Anthropic, Gemini, Ollama and Fireworks, with the current observation, the last successful snapshot, the last refresh failure, the effective date and the source URL, plus **Refresh official source** and **Refresh status**. The host checks at startup and on a schedule the panel states, refreshing a source when its last good snapshot is too old. You can also inspect a retained estimate by id.
 
 ## Spending ceilings
 
