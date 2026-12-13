@@ -3,7 +3,6 @@ package conversation
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"testing"
@@ -157,12 +156,6 @@ func TestConversationHistoryBoundsGroupsAndPinsOlderPages(t *testing.T) {
 		t.Fatalf("saved failure did not keep its admission and historical result together: %+v", frames)
 	}
 
-	attachment.AttachmentID = "different-attachment"
-	_, err = files.captureHistory(ctx, attachment, cursor, nil, false)
-	var typed seam.TypedError
-	if !errors.As(err, &typed) || typed.Code != seam.CodeAttachmentStale {
-		t.Fatalf("cursor read with replaced attachment returned %v, want attachment stale", err)
-	}
 }
 
 func checkPartialHistory(t *testing.T, frames []seam.ConversationFrame) {

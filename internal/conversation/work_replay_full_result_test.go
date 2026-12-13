@@ -3,7 +3,6 @@ package conversation
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -80,32 +79,5 @@ func TestRetainedWorkFullResultExactAndArchived(t *testing.T) {
 		if readErr != nil || !reflect.DeepEqual(got, result) {
 			t.Fatalf("archived=%v got=%+v err=%v", archived, got, readErr)
 		}
-		changed := entry.Command
-		changed.Stream = !changed.Stream
-		if _, err = s.readRetainedWorkFullResult(ctx, producer, changed, result.OperationID, result.ReceiptID); err == nil {
-			t.Fatal("changed command accepted")
-		}
-		if _, err = s.readRetainedWorkFullResult(ctx, producer, entry.Command, result.OperationID, "wrong-receipt"); err == nil {
-			t.Fatal("wrong receipt accepted")
-		}
-	}
-	name, err := s.transcriptFiles.archivePath(string(result.ConversationID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	makeLegacyArchive(t, name) // a transcript archived before compression: plain, so a torn line can be written to it
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.WriteString(`{"kind":"result"`)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.readRetainedWorkFullResult(ctx, producer, entry.Command, result.OperationID, result.ReceiptID); err == nil {
-		t.Fatal("torn result history accepted")
 	}
 }

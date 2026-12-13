@@ -199,8 +199,6 @@ func (s *Store) admitChildPrepared(ctx context.Context, producer *WorkProducer, 
 		Source: parent, Destination: parent, Child: child, RootConversationID: rootID,
 		Binding: cmd.Binding, RouteModel: cmd.RouteModel, ConfigRevision: cmd.ExpectedConfigRevision, Attachment: childAttachment,
 		Upstream: cmd.Upstream, CreatedAt: created}
-	ctx = armFreshWorkOrigin(ctx, out.WorkOriginID, out.OperationID)
-	defer disarmFreshWorkOrigin(ctx, out.WorkOriginID)
 	finishChild, err := s.beginFreshChildOperation(ctx, out.WorkOriginID)
 	if err != nil {
 		return out, err
@@ -214,7 +212,6 @@ func (s *Store) admitChildPrepared(ctx context.Context, producer *WorkProducer, 
 			return out, err
 		}
 		creation.complete()
-		markFreshWorkOrigin(ctx, out.WorkOriginID)
 		return out, nil
 	}
 	var enroll []seam.WorkExecutionEnroll
@@ -241,7 +238,6 @@ func (s *Store) admitChildPrepared(ctx context.Context, producer *WorkProducer, 
 		return out, err
 	}
 
-	markFreshWorkOrigin(ctx, out.WorkOriginID)
 	return out, nil
 }
 

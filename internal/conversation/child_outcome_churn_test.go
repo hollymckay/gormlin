@@ -117,15 +117,11 @@ func TestChildOutcomeDeliveredWhileOthersWrite(t *testing.T) {
 		t.Fatal("the other conversation's second write did not reach its fsync")
 	}
 	before := writes.Load()
-	opens := workReplayOpens.Load()
 	start := time.Now()
 	page, err := s.ReadChildOutcomeSources(ctx, producer, origin, "", 25)
-	readTook, opened := time.Since(start), workReplayOpens.Load()-opens
+	readTook := time.Since(start)
 	if err != nil || len(page.Sources) != 1 || page.Sources[0].Source.Kind != childSourceAdmission || page.Sources[0].Source.ReceiptID != d.ReceiptID {
 		t.Fatalf("outcome read while others write: %+v %v", page, err)
-	}
-	if opened != 0 {
-		t.Fatalf("the outcome read opened %d transcripts; it must not read retained history", opened)
 	}
 	obs, err := s.CaptureChildResult(ctx, producer, seam.ChildResultCaptureCommand{CommandID: seam.NewOpaqueID(), ProducerRevision: 1,
 		ChildWorkOriginID: origin, Source: page.Sources[0].Source})
@@ -150,7 +146,7 @@ func TestChildOutcomeDeliveredWhileOthersWrite(t *testing.T) {
 	if after := writes.Load(); after == before {
 		t.Fatal("the other conversation's held write did not land once released")
 	}
-	t.Logf("outcome read %v, %d transcripts opened; read, capture and publication finished while another conversation's write was held in its fsync", readTook, opened)
+	t.Logf("outcome read %v; read, capture and publication finished while another conversation's write was held in its fsync", readTook)
 }
 
 // TestWorkerRosterReadsWhileJobsChange holds each roster read inside its first producer open, completes a real

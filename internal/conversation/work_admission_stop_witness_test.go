@@ -58,8 +58,6 @@ func workStopFixture(t *testing.T) (*Store, *WorkProducer, *WorkDispatch, seam.S
 	command := seam.WorkDispatchCommand{CommandID: seam.NewOpaqueID(), WorkOriginID: origin, ProducerRevision: 1, ExpectedConfigRevision: 1, Target: child}
 	// This local fixture directly constructs the same host-minted child and
 	// executor plan that production admission and planning normally register.
-	freshCtx := armFreshWorkOrigin(ctx, origin, admission.OperationID)
-	markFreshWorkOrigin(freshCtx, origin)
 	work.mu.Lock()
 	work.plans[origin] = append(work.plans[origin], command)
 	work.planCommands[command.CommandID] = origin
@@ -79,7 +77,6 @@ func workStopFixture(t *testing.T) (*Store, *WorkProducer, *WorkDispatch, seam.S
 		delete(work.origins, origin)
 		delete(work.invocations, origin)
 		delete(work.stops, origin)
-		delete(work.freshOrigins, origin)
 		delete(work.plans, origin)
 		delete(work.planCommands, command.CommandID)
 		delete(work.pendingDecisions, command.CommandID)

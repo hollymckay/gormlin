@@ -56,7 +56,6 @@ func TestWorkDecisionRetainsExactReceiptAcrossFailureAndColdReplay(t *testing.T)
 	saved := work.decisions[workDecisionKey{dispatch.command.WorkOriginID, dispatch.command.CommandID}]
 	delete(work.decisions, workDecisionKey{dispatch.command.WorkOriginID, dispatch.command.CommandID})
 	delete(work.decided, dispatch.command.CommandID)
-	delete(work.freshOrigins, dispatch.command.WorkOriginID)
 	delete(work.plans, dispatch.command.WorkOriginID)
 	delete(work.planCommands, dispatch.command.CommandID)
 	work.mu.Unlock()

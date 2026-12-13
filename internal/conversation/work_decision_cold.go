@@ -9,9 +9,15 @@ import (
 // readRetainedWorkDecision is the saved work decision of a command, read from
 // the read windows of the conversations whose lines named it in this process
 // (work_replay_window.go).
-func (s *Store) readRetainedWorkDecision(ctx context.Context, _ *WorkProducer, origin, command seam.OpaqueID) (seam.WorkAdmissionDecision, error) {
+func (s *Store) readRetainedWorkDecision(ctx context.Context, producer *WorkProducer, origin, command seam.OpaqueID) (seam.WorkAdmissionDecision, error) {
 	var zero seam.WorkAdmissionDecision
-	occurrence, err := s.scanRetainedWorkCommand(ctx, command)
+	var in seam.OpaqueID
+	if producer != nil {
+		if owned, err := loadOriginForIdentity(ctx, producer.identity, origin); err == nil {
+			in = owned.target.ConversationID
+		}
+	}
+	occurrence, err := s.scanRetainedWorkCommand(ctx, command, in)
 	if err != nil {
 		return zero, typedAdmissionError(err, seam.CodeRouteUnavailable, seam.PhaseRouting, "work_decision_history", "Gormlin could not read the work decision's conversation.")
 	}

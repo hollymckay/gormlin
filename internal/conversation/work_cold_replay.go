@@ -31,7 +31,7 @@ func (w *WorkDispatch) prepareRetainedWork(ctx context.Context, origin dispatchO
 // The same request found there is a replay: its saved acceptance or decision
 // is the answer. Anything else is new work.
 func (w *WorkDispatch) retainedWorkReplay(ctx context.Context, _ dispatchOrigin) (*seam.Accepted, error) {
-	occurrence, err := w.store.scanRetainedWorkCommand(ctx, w.command.CommandID)
+	occurrence, err := w.store.scanRetainedWorkCommand(ctx, w.command.CommandID, w.command.Target.ConversationID)
 	if err != nil {
 		return nil, typedAdmissionError(err, seam.CodeRouteUnavailable, seam.PhaseRouting, "work_replay_unavailable", "Gormlin could not read this work's conversation.")
 	}

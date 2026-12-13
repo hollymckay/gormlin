@@ -86,8 +86,10 @@ func (s *Store) workReplayWindow(ctx context.Context, conversation seam.OpaqueID
 
 // scanRetainedWorkCommand finds a command's admission or decision in the
 // conversations whose lines named it in this process (work_command_index.go),
-// newest first.
-func (s *Store) scanRetainedWorkCommand(ctx context.Context, command seam.OpaqueID) (workReplayCommandRead, error) {
+// newest first. in names the conversations the command was sent to, when the
+// caller knows them: their read windows are loaded first, so a command sent
+// before this start is found after a restart.
+func (s *Store) scanRetainedWorkCommand(ctx context.Context, command seam.OpaqueID, in ...seam.OpaqueID) (workReplayCommandRead, error) {
 	var out workReplayCommandRead
 	if command == "" {
 		return out, nil
@@ -95,6 +97,14 @@ func (s *Store) scanRetainedWorkCommand(ctx context.Context, command seam.Opaque
 	files, err := s.archiveFiles()
 	if err != nil {
 		return out, err
+	}
+	for _, conversation := range in {
+		if conversation == "" {
+			continue
+		}
+		if _, err := s.workReplayWindow(ctx, conversation); err != nil {
+			return out, err
+		}
 	}
 	names := workCommandIndexFor(files).names(indexKey{id: command})
 	for i := len(names) - 1; i >= 0; i-- {
@@ -308,7 +318,7 @@ func (s *Store) scanRetainedWorkResults(ctx context.Context, origin seam.OpaqueI
 // readRetainedWorkFullResult is the result line of a retained work admission.
 func (s *Store) readRetainedWorkFullResult(ctx context.Context, _ *WorkProducer, expected seam.WorkDispatchCommand, operation, _ seam.OpaqueID) (seam.Result, error) {
 	var result seam.Result
-	occurrence, err := s.scanRetainedWorkCommand(ctx, expected.CommandID)
+	occurrence, err := s.scanRetainedWorkCommand(ctx, expected.CommandID, expected.Target.ConversationID)
 	if err != nil {
 		return result, err
 	}
@@ -323,6 +333,10 @@ func (s *Store) readRetainedWorkFullResult(ctx context.Context, _ *WorkProducer,
 		line := lines[i]
 		if line.Kind != "result" || line.OperationID != string(operation) {
 			continue
+		}
+		// The journal cannot carry a larger payload; it is not cut short.
+		if len(line.Result) > seam.MaxJournalPayload {
+			return result, fmt.Errorf("work result: the result of operation %s is %d bytes, more than a journal payload carries (%d)", operation, len(line.Result), seam.MaxJournalPayload)
 		}
 		if err := json.Unmarshal(line.Result, &result); err != nil {
 			return result, fmt.Errorf("work result: decode result of operation %s: %w", operation, err)
