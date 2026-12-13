@@ -12,7 +12,7 @@ function ratePeriod(rate: PricingSnapshot['rates'][number]): string {
 }
 
 function categoryLabel(vendor: string, category: string): string {
-  return vendor === 'ollama' && category === 'cache_read' ? 'Cached input' : category;
+  return (vendor === 'ollama' || vendor === 'fireworks') && category === 'cache_read' ? 'Cached input' : category;
 }
 
 export function PricingRateTable({ snapshot }: { readonly snapshot: PricingSnapshot }): ReactElement {

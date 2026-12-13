@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -30,6 +31,12 @@ type Store struct {
 	log       *slog.Logger
 	client    *http.Client
 	inventory seam.PricingModelInventory
+
+	// compatSources maps an OpenAI-compatible account's pricing identity
+	// (seam.PricingVendorForCompatAccount) to the published source that
+	// prices it (PublishCompatSource).
+	compatMu      sync.Mutex
+	compatSources map[string]string
 }
 
 func NewStore(log *slog.Logger, client *http.Client, inventory seam.PricingModelInventory) *Store {
@@ -39,7 +46,7 @@ func NewStore(log *slog.Logger, client *http.Client, inventory seam.PricingModel
 	if client == nil {
 		client = boundedClient()
 	}
-	return &Store{mem: newMemory(), log: log, client: client, inventory: inventory}
+	return &Store{mem: newMemory(), log: log, client: client, inventory: inventory, compatSources: map[string]string{}}
 }
 
 func (s *Store) source(vendor string) (string, bool) {
@@ -52,9 +59,24 @@ func (s *Store) source(vendor string) (string, bool) {
 		return geminiSourceURL, true
 	case "ollama":
 		return ollamaSourceURL, true
+	case "fireworks":
+		return fireworksSourceURL, true
 	default:
 		return "", false
 	}
+}
+
+// pricingVendors are the published sources Status reports and the host
+// refreshes, in display order.
+var pricingVendors = []string{"openai", "anthropic", "gemini", "ollama", "fireworks"}
+
+// sourceMediaType is what each source document is: Fireworks publishes its
+// prices as markdown; every other source is an HTML page.
+func sourceMediaType(vendor string) string {
+	if vendor == "fireworks" {
+		return "text/markdown"
+	}
+	return "text/html"
 }
 
 var _ seam.PricingAuthority = (*Store)(nil)

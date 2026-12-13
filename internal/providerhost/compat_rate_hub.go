@@ -19,9 +19,20 @@ type CompatRateHub struct {
 	held   map[string]compatPublication
 }
 
+// compatPublication is one account's latest rates, or, when vendor is set,
+// the published source that prices it.
 type compatPublication struct {
 	source string
 	rates  []seam.CompatModelRate
+	vendor string
+}
+
+func (p compatPublication) to(target seam.CompatRatePublisher, accountID string) {
+	if p.vendor != "" {
+		target.PublishCompatSource(accountID, p.vendor)
+		return
+	}
+	target.PublishCompatRates(accountID, p.source, p.rates)
 }
 
 // Set attaches the pricing authority and hands it every account's latest
@@ -34,7 +45,7 @@ func (h *CompatRateHub) Set(p seam.CompatRatePublisher) {
 	defer h.mu.Unlock()
 	h.target = p
 	for account, publication := range h.held {
-		p.PublishCompatRates(account, publication.source, publication.rates)
+		publication.to(p, account)
 	}
 	h.held = nil
 }
@@ -42,16 +53,28 @@ func (h *CompatRateHub) Set(p seam.CompatRatePublisher) {
 // deliver sends one account's rates on, or keeps them until a publisher is
 // attached. Order is kept: a later publication replaces an earlier one.
 func (h *CompatRateHub) deliver(accountID, source string, rates []seam.CompatModelRate) {
+	h.hand(accountID, compatPublication{source: source, rates: rates})
+}
+
+func (h *CompatRateHub) hand(accountID string, publication compatPublication) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.target != nil {
-		h.target.PublishCompatRates(accountID, source, rates)
+		publication.to(h.target, accountID)
 		return
 	}
 	if h.held == nil {
 		h.held = map[string]compatPublication{}
 	}
-	h.held[accountID] = compatPublication{source: source, rates: rates}
+	h.held[accountID] = publication
+}
+
+// publishPublished names the published source that prices the account. Its
+// settings alone state it, so no listing is needed.
+func (h *CompatRateHub) publishPublished(accountID string, settings providerconfig.CompatSettings) string {
+	vendor := compatdialect.PublishedPriceVendor(settings.HostKind)
+	h.hand(accountID, compatPublication{source: seam.CompatRateSourcePublished, vendor: vendor})
+	return vendor
 }
 
 // publish turns one listing into rates according to the account price source:
@@ -74,7 +97,11 @@ func (h *CompatRateHub) publish(accountID string, settings providerconfig.Compat
 		}
 		count = len(rates)
 	case compatdialect.PriceOperator:
-		source, rates, count = seam.CompatRateSourceOperator, operatorRates(settings), len(models)
+		source, rates = seam.CompatRateSourceOperator, operatorRates(settings)
+		count = operatorPricedCount(settings, models)
+	case compatdialect.PricePublished:
+		h.publishPublished(accountID, settings)
+		return seam.CompatRateSourcePublished, len(models)
 	default:
 		source = "unpriced"
 	}
@@ -83,8 +110,9 @@ func (h *CompatRateHub) publish(accountID string, settings providerconfig.Compat
 }
 
 // publishSettled publishes what an account's settings alone state, with no
-// listing: a typed price for every model, or no price. A host price list is
-// stated only by its listing, so nothing is published for it here.
+// listing: a typed price for every model, no price, or the published source
+// that prices it (models is then that source). A host price list is stated
+// only by its listing, so nothing is published for it here.
 func (h *CompatRateHub) publishSettled(accountID string, settings providerconfig.CompatSettings) (source, models string, published bool) {
 	if h == nil {
 		return "", "", false
@@ -92,18 +120,49 @@ func (h *CompatRateHub) publishSettled(accountID string, settings providerconfig
 	switch settings.PriceSource {
 	case compatdialect.PriceOperator:
 		h.deliver(accountID, seam.CompatRateSourceOperator, operatorRates(settings))
-		return seam.CompatRateSourceOperator, "all", true
+		models = "all"
+		if settings.OperatorPrice == nil {
+			models = "listed_rows"
+		}
+		return seam.CompatRateSourceOperator, models, true
 	case compatdialect.PriceUnpriced:
 		h.deliver(accountID, "unpriced", nil)
 		return "unpriced", "none", true
+	case compatdialect.PricePublished:
+		return seam.CompatRateSourcePublished, h.publishPublished(accountID, settings), true
 	}
 	return "", "", false
 }
 
+// operatorRates is the typed price table: the account-wide row as
+// seam.CompatEveryModel, then one row per model. Pricing prefers a model's own
+// row; a model with neither is unpriced.
 func operatorRates(settings providerconfig.CompatSettings) []seam.CompatModelRate {
-	if settings.OperatorPrice == nil {
+	rates := make([]seam.CompatModelRate, 0, 1+len(settings.ModelPrices))
+	if settings.OperatorPrice != nil {
+		rates = append(rates, seam.CompatModelRate{Model: seam.CompatEveryModel, InputPerMillion: settings.OperatorPrice.InputPerMillion,
+			OutputPerMillion: settings.OperatorPrice.OutputPerMillion})
+	}
+	for model, price := range settings.ModelPrices {
+		rates = append(rates, seam.CompatModelRate{Model: model, InputPerMillion: price.InputPerMillion, OutputPerMillion: price.OutputPerMillion})
+	}
+	if len(rates) == 0 {
 		return nil
 	}
-	return []seam.CompatModelRate{{Model: seam.CompatEveryModel, InputPerMillion: settings.OperatorPrice.InputPerMillion,
-		OutputPerMillion: settings.OperatorPrice.OutputPerMillion}}
+	return rates
+}
+
+// operatorPricedCount is how many listed models the typed table prices: all of
+// them when it has an account-wide row, otherwise those with their own row.
+func operatorPricedCount(settings providerconfig.CompatSettings, models []seam.ProviderModel) int {
+	if settings.OperatorPrice != nil {
+		return len(models)
+	}
+	n := 0
+	for _, m := range models {
+		if _, ok := settings.ModelPrices[m.ID]; ok {
+			n++
+		}
+	}
+	return n
 }

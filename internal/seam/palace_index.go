@@ -8,6 +8,43 @@ type PalaceIndexService interface {
 	StartIndex(context.Context, PalaceIndexStart) (PalaceIndexRun, error)
 	ReadIndex(context.Context, PalaceIndexQuery) (PalaceIndexStatus, error)
 	ControlIndex(context.Context, PalaceIndexControl) (PalaceIndexRun, error)
+	EstimateIndex(context.Context, PalaceIndexEstimateQuery) (PalaceIndexEstimate, error)
+}
+
+// PalaceIndexEstimateQuery asks what StartIndex with the same database,
+// archive and mode would embed now, and what it would cost and take.
+type PalaceIndexEstimateQuery struct {
+	Database string          `json:"database"`
+	Archive  PalaceArchive   `json:"archive"`
+	Mode     PalaceIndexMode `json:"mode"`
+}
+
+// PalaceIndexEstimate is that answer. Records is the count StartIndex would
+// select now, by the same selection. InputBytes is the UTF-8 length of their
+// embedding inputs (subject, newline, content). EstimatedTokens is
+// ceil(InputBytes / BytesPerToken). Cost is the price of EstimatedTokens at
+// the hosted account's rate: nil for a local embedder (CostCause "local") or
+// when no rate applies (CostCause names why). EstimatedSeconds is Records
+// times the per-record rate of the newest completed run of the same model in
+// this database (TimeBasis "prior_run"), else EstimatedTokens times the
+// ledger's measured seconds per token (TimeBasis "request_rate", which counts
+// embedding requests only and not saving), else 0 (TimeBasis "none").
+type PalaceIndexEstimate struct {
+	Database         string          `json:"database"`
+	Archive          PalaceArchive   `json:"archive"`
+	Mode             PalaceIndexMode `json:"mode"`
+	Model            string          `json:"model"`
+	Hosted           bool            `json:"hosted"`
+	Records          int             `json:"records"`
+	InputBytes       int64           `json:"input_bytes"`
+	BytesPerToken    float64         `json:"bytes_per_token"`
+	EstimatedTokens  int64           `json:"estimated_tokens"`
+	Cost             *string         `json:"cost"`
+	Currency         *string         `json:"currency"`
+	CostCause        string          `json:"cost_cause,omitempty"`
+	EstimatedSeconds int64           `json:"estimated_seconds"`
+	TimeBasis        string          `json:"time_basis"`
+	TimeSamples      int             `json:"time_samples"`
 }
 
 type PalaceIndexStart struct {

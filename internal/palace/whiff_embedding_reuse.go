@@ -14,7 +14,7 @@ import (
 // is embeddingInputScheme, recorded on each profile). The revision, keep-alive
 // and the operator's embedding timeout change no vector.
 func sameEmbeddingSource(a, b EmbeddingConfig) bool {
-	return a.OllamaURL == b.OllamaURL && sameEmbeddingModel(a.Model, b.Model)
+	return a.OllamaURL == b.OllamaURL && a.AccountID == b.AccountID && sameEmbeddingModel(a.Model, b.Model)
 }
 
 // embeddingConfigReadFailure keeps the caller's own stop visible when the

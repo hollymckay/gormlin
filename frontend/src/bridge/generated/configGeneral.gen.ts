@@ -39,6 +39,8 @@ export interface GeneralPatch {
   readonly memory_embedding_ollama_url?: string;
   readonly memory_embedding_model?: string;
   readonly memory_embedding_keep_alive?: string;
+  readonly memory_embedding_account_id?: string;
+  readonly memory_embedding_context_tokens?: number;
   readonly memory_embedding_timeout?: number;
   readonly routing_decision_keep_alive?: string;
   readonly web_search_brave_key?: string;
@@ -82,6 +84,8 @@ export interface GeneralSettings {
   readonly memory_embedding_ollama_url: string;
   readonly memory_embedding_model: string;
   readonly memory_embedding_keep_alive: string;
+  readonly memory_embedding_account_id: string;
+  readonly memory_embedding_context_tokens: number;
   readonly memory_embedding_timeout: number;
   readonly routing_decision_keep_alive: string;
   readonly web_search_brave_key_configured: boolean;

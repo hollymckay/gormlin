@@ -73,7 +73,7 @@ func CompatRequestClass(laneClass string, settings CompatSettings, listing strin
 // for want of its listing.
 func CompatAccountListing(settings CompatSettings, models []seam.ProviderModel, read bool) string {
 	switch {
-	case settings.PriceSource == compatdialect.PriceOperator:
+	case settings.PriceSource == compatdialect.PriceOperator, settings.PriceSource == compatdialect.PricePublished:
 		return CompatListingPrices
 	case !CompatListingStatesPrices(settings):
 		return CompatListingNoPrices

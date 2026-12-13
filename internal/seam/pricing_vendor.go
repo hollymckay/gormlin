@@ -13,6 +13,10 @@ const (
 	PricingSourceOpenAI        = "openai"
 	PricingSourceGemini        = "gemini"
 	PricingSourceOllama        = "ollama"
+	// PricingSourceFireworks is Fireworks' published serverless price page.
+	// Fireworks accounts are OpenAI-compatible accounts; one whose price
+	// source is the published page is priced from this source.
+	PricingSourceFireworks = "fireworks"
 )
 
 // PricingSourceVendorID maps exact provider vendor identity to one supported
@@ -29,6 +33,8 @@ func PricingSourceVendorID(providerVendorID string) (string, bool) {
 		return PricingSourceOpenAICompat, true
 	case ProviderVendorOllama, PricingSourceOllama:
 		return PricingSourceOllama, true
+	case PricingSourceFireworks:
+		return PricingSourceFireworks, true
 	default:
 		return "", false
 	}

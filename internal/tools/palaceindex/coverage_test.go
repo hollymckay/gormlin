@@ -160,3 +160,7 @@ func TestCoverageIsInTheAdvertisedSchemaAndDescription(t *testing.T) {
 		t.Error("the tool description does not mention the coverage action")
 	}
 }
+
+func (stubIndex) EstimateIndex(context.Context, seam.PalaceIndexEstimateQuery) (seam.PalaceIndexEstimate, error) {
+	return seam.PalaceIndexEstimate{}, nil
+}

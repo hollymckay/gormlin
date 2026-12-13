@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jeffpierce/gormlin/internal/providerhost"
 	"io"
 	"log/slog"
 
@@ -71,6 +72,9 @@ func runHeadless(ctx context.Context, flags cliFlags, stdout io.Writer, db *home
 			return palaceErr
 		}
 		defer func() { err = errors.Join(err, closePalace()) }()
+		if side.store != nil && providers != nil {
+			side.store.SetRemoteEmbedder(providerhost.NewPalaceEmbedder(authority, providers, log))
+		}
 		// The receipt an operator reads to know the headless host can answer a
 		// recall and serve a whiff, without reading source: recall_wired says the
 		// service exists, whiff_databases says which explicitly named databases
@@ -184,13 +188,15 @@ func openHeadlessPalace(ctx context.Context, authority *config.Authority, rootOw
 	migrateRetiredRoleTools(ctx, palace, log)
 	palace.ConfigureEmbedding(palacestore.EmbeddingConfig{OllamaURL: cfg.MemoryEmbeddingOllamaURL,
 		Model: cfg.MemoryEmbeddingModel, KeepAlive: cfg.MemoryEmbeddingKeepAlive,
-		TimeoutSeconds: cfg.MemoryEmbeddingTimeout})
+		TimeoutSeconds: cfg.MemoryEmbeddingTimeout,
+		AccountID:      cfg.MemoryEmbeddingAccountID, ContextTokens: cfg.MemoryEmbeddingContextTokens})
 	palace.SetEmbeddingConfigReader(func(readCtx context.Context) (palacestore.EmbeddingConfig, error) {
 		live, readErr := authority.Read(readCtx)
 		liveCfg := live.Config
 		return palacestore.EmbeddingConfig{Revision: live.Revision, OllamaURL: liveCfg.MemoryEmbeddingOllamaURL,
 			Model: liveCfg.MemoryEmbeddingModel, KeepAlive: liveCfg.MemoryEmbeddingKeepAlive,
-			TimeoutSeconds: liveCfg.MemoryEmbeddingTimeout}, readErr
+			TimeoutSeconds: liveCfg.MemoryEmbeddingTimeout,
+			AccountID:      liveCfg.MemoryEmbeddingAccountID, ContextTokens: liveCfg.MemoryEmbeddingContextTokens}, readErr
 	})
 	// The index service the palace_index family mounts on, with the headless run's
 	// own lifetime, exactly as window_normal.go builds it with the window's.

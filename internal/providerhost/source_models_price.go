@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 
+	"github.com/jeffpierce/gormlin/internal/provider/compatdialect"
 	"github.com/jeffpierce/gormlin/internal/providerconfig"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -16,7 +17,8 @@ type ModelRateQuoter interface {
 
 // WithModelRates lets the Chat model menu show the vendor's published rate for
 // a model whose own listing states none: every vendor Gormlin reads a published
-// price page for (Anthropic, OpenAI, Gemini, Ollama). An OpenAI-compatible host
+// price page for (Anthropic, OpenAI, Gemini, Ollama, and an OpenAI-compatible
+// Fireworks account priced by its page). Any other OpenAI-compatible host
 // states its rates in its listing. The rate is read through the same Quote as
 // route costs: nothing is copied.
 func WithModelRates(quoter ModelRateQuoter) SourceModelsOption {
@@ -60,7 +62,16 @@ func (c *SourceModelsCommand) withCatalogRates(ctx context.Context, route Source
 		}
 	}
 	vendor, ok := seam.PricingSourceVendorID(route.VendorID)
-	if c.rates == nil || !ok || vendor == seam.PricingSourceOpenAICompat {
+	if ok && vendor == seam.PricingSourceOpenAICompat {
+		// A host priced by its published page (Fireworks) is quoted under
+		// the account's identity, which pricing resolves to that page's
+		// snapshot; any other host states its rates in its listing.
+		if route.Compat == nil || route.Compat.PriceSource != compatdialect.PricePublished {
+			return models
+		}
+		vendor = seam.PricingVendorForCompatAccount(route.AccountID)
+	}
+	if c.rates == nil || !ok {
 		return models
 	}
 	priced, missing := 0, 0

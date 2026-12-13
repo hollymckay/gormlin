@@ -144,6 +144,8 @@ func TestPDFStartupStuckReportsOnceThenRecovers(t *testing.T) {
 	}
 	wantCode(t, errs, "ERR-PREVIEW-PDF-STARTUP", "startup limit 50ms")
 	wantCode(t, waiters(3, time.Minute), "ERR-PREVIEW-PDF-STARTUP", "startup limit 50ms")
+	// The owner logs the WARN; a waiter can fail fast before that line is written.
+	lines.waitLine(t, "WARN", "PDF renderer startup stuck past its guard")
 	if n := lines.count("WARN", "PDF renderer startup stuck past its guard"); n != 1 {
 		t.Fatalf("stuck startup logged %d WARN lines, want 1: %s", n, lines.String())
 	}

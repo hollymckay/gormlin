@@ -30,6 +30,8 @@ type (
 	APIKeyConnectCommand         = seam.APIKeyConnectCommand
 	APIKeyConnectReply           = seam.APIKeyConnectReply
 	CompatPresetsRequest         = seam.CompatPresetsRequest
+	PalaceEmbeddersRequest       = seam.PalaceEmbeddersRequest
+	PalaceEmbeddersReply         = seam.PalaceEmbeddersReply
 	CompatPresetsReply           = seam.CompatPresetsReply
 )
 
@@ -49,4 +51,5 @@ const (
 	ClaudeCodeInstallCommandLine  = seam.ClaudeCodeInstallCommandLine
 	OnboardingAPIKeySchema        = seam.OnboardingAPIKeySchema
 	CompatPresetsSchema           = seam.CompatPresetsSchema
+	PalaceEmbeddersSchema         = seam.PalaceEmbeddersSchema
 )

@@ -23,10 +23,6 @@ func boundedClient() *http.Client {
 	}}
 }
 
-func fetchPage(ctx context.Context, client *http.Client, source string) ([]byte, string, error) {
-	return fetchDocument(ctx, client, source, "text/html")
-}
-
 // fetchDocument GETs one published document of the expected media type.
 func fetchDocument(ctx context.Context, client *http.Client, source, mediaType string) ([]byte, string, error) {
 	u, err := url.Parse(source)

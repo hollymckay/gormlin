@@ -38,3 +38,7 @@ func TestPalaceIndexStopRouteNamesOperator(t *testing.T) {
 		t.Fatal("Stop route never invoked Palace control")
 	}
 }
+
+func (palaceIndexCancelRecorder) EstimateIndex(context.Context, seam.PalaceIndexEstimateQuery) (seam.PalaceIndexEstimate, error) {
+	return seam.PalaceIndexEstimate{}, nil
+}

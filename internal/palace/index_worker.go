@@ -48,7 +48,21 @@ func (s *IndexService) runWorker(ctx context.Context, database, runID string, ha
 	}
 
 	queue := indexIDs(run)
+	batch := &indexBatchState{unit: unit}
+	batch.settle = func() error { batch.abandon(); committed = committed || batch.committed; return settle() }
 	for {
+		if batch.inflight != nil || len(queue) > 0 && indexBatchReady(run) {
+			var halt bool
+			queue, halt = s.runIndexBatch(ctx, batch, database, runID, queue)
+			committed = committed || batch.committed
+			if batch.recordCause.Type != "" || batch.recordCause.Code != "" {
+				recordCause = batch.recordCause
+			}
+			if halt {
+				return
+			}
+			continue
+		}
 		if len(queue) == 0 && run.Mode == "repair" {
 			// A repair run that still has no size probes again (index_repair_dims.go).
 			probe, probeErr := s.addNextRepairProbe(database, runID)

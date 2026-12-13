@@ -39,6 +39,12 @@ func (c *capturedRates) PublishCompatRates(_ string, source string, rates []seam
 	c.source, c.rates = source, rates
 }
 
+func (c *capturedRates) PublishCompatSource(_ string, vendor string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.source, c.rates = seam.CompatRateSourcePublished+":"+vendor, nil
+}
+
 // The factory builds a compat route from stored settings, lists the host's
 // models with the account key, sends the stated rates to pricing and hands out
 // one adapter per binding: the account to listing to price path, end to end.

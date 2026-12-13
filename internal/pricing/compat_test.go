@@ -69,3 +69,27 @@ func TestCompatTypedPricePricesEveryModelOfItsAccountOnly(t *testing.T) {
 		t.Fatalf("a typed 0 values a request at 0, complete: %+v", zero)
 	}
 }
+
+// A model's own typed row prices it ahead of the account-wide row, and with no
+// account-wide row a model without its own row is unpriced, never $0.
+func TestCompatModelRowBeatsEveryModelRow(t *testing.T) {
+	s := NewStore(nil, nil, nil)
+	s.PublishCompatRates("acct-table", seam.CompatRateSourceOperator, []seam.CompatModelRate{
+		{Model: seam.CompatEveryModel, InputPerMillion: "0", OutputPerMillion: "0"},
+		{Model: "accounts/fireworks/models/kimi", InputPerMillion: "0.15", OutputPerMillion: "0.60"}})
+	got, err := s.Estimate(context.Background(), compatRequest("acct-table", "accounts/fireworks/models/kimi"))
+	if err != nil || got.Coverage != "complete" || got.Amount == nil || *got.Amount != "0.6" {
+		t.Fatalf("model row: coverage %q amount %v err %v, want 0.6 complete", got.Coverage, got.Amount, err)
+	}
+	if rest, _ := s.Estimate(context.Background(), compatRequest("acct-table", "other/model")); rest.Coverage != "complete" || rest.Amount == nil || *rest.Amount != "0" {
+		t.Fatalf("account-wide row: %+v, want 0 complete", rest)
+	}
+	s.PublishCompatRates("acct-rows", seam.CompatRateSourceOperator, []seam.CompatModelRate{
+		{Model: "accounts/fireworks/models/kimi", InputPerMillion: "0.15", OutputPerMillion: "0.60"}})
+	if priced, _ := s.Estimate(context.Background(), compatRequest("acct-rows", "accounts/fireworks/models/kimi")); priced.Coverage != "complete" {
+		t.Fatalf("listed row not priced: %+v", priced)
+	}
+	if un, _ := s.Estimate(context.Background(), compatRequest("acct-rows", "other/model")); un.Coverage == "complete" || un.Amount != nil {
+		t.Fatalf("model without a row: coverage %q amount %v, want no amount", un.Coverage, un.Amount)
+	}
+}

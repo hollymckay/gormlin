@@ -9,7 +9,7 @@ import { pricingVendorName } from './pricingClient';
 import { mergeSnapshotRows, type SnapshotHistoryRead } from './pricingHistoryState';
 import './pricing.css';
 
-const vendors: readonly PricingVendor[] = ['openai', 'anthropic', 'gemini', 'ollama'];
+const vendors: readonly PricingVendor[] = ['openai', 'anthropic', 'gemini', 'ollama', 'fireworks'];
 
 function duration(seconds: number): string {
   if (seconds % 86400 === 0) return `${seconds / 86400} days`;

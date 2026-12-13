@@ -120,4 +120,4 @@ export interface PricingStatusReply {
   readonly refresh_policy?: PricingRefreshPolicy;
 }
 
-export type PricingVendor = 'openai' | 'anthropic' | 'gemini' | 'ollama';
+export type PricingVendor = 'openai' | 'anthropic' | 'gemini' | 'ollama' | 'fireworks';

@@ -147,6 +147,8 @@ type Deps struct {
 	// produces a typed route-unavailable reply.
 	CredentialDiscovery seam.CredentialDiscovery
 	SourceModels        seam.SourceModels
+	// PalaceEmbedders lists embedder choices for Admin; nil refuses route-unavailable.
+	PalaceEmbedders seam.PalaceEmbedderLister
 	// The two Claude Code setup callbacks: installation retains explicit consent,
 	// while sign-in is a direct operator launch. Nil is a valid, unwired state that
 	// refuses capability-not-wired rather than reporting an action that never ran.

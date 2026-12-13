@@ -32,9 +32,13 @@ func (h *pricingHost) settledQuote(quote func(context.Context, seam.UsageAttempt
 			return estimate, cause
 		}
 		if vendor == seam.PricingSourceOpenAICompat {
-			// An OpenAI-format host's prices come from its own settings or
-			// its own model listing, not from a published page.
-			return h.settledCompatQuote(ctx, view, quote, estimate, cause)
+			// An OpenAI-format host's prices come from its own settings, its
+			// own model listing, or (Fireworks) its published page.
+			published, bound := h.Store.CompatSource(seam.PricingVendorForCompatAccount(compatAccount(view)))
+			if !bound {
+				return h.settledCompatQuote(ctx, view, quote, estimate, cause)
+			}
+			vendor = published
 		}
 		started := time.Now()
 		action := h.settle(ctx, vendor)
@@ -62,10 +66,7 @@ func (h *pricingHost) settledQuote(quote func(context.Context, seam.UsageAttempt
 // list was not read, not that the model has no price.
 func (h *pricingHost) settledCompatQuote(ctx context.Context, view seam.UsageAttemptView, quote func(context.Context, seam.UsageAttemptView) (seam.PricingEstimate, string),
 	estimate seam.PricingEstimate, cause string) (seam.PricingEstimate, string) {
-	account := string(view.Attribution.SelectedBinding.AccountID)
-	if route := view.Attribution.SelectedRouteModel; route != nil {
-		account = string(route.AccountID)
-	}
+	account := compatAccount(view)
 	if h.compatPriceList == nil || account == "" {
 		return estimate, cause
 	}
@@ -99,6 +100,15 @@ func (h *pricingHost) settledCompatQuote(ctx context.Context, view seam.UsageAtt
 		"vendor_model_id", view.Attribution.SelectedBinding.VendorModelID, "action", action, "cause_before", cause,
 		"cause_after", after, "priced_after", after == "", "elapsed_ms", time.Since(started).Milliseconds())
 	return settled, after
+}
+
+// compatAccount is the account a request ran on: the accepted route model's,
+// else the selected binding's.
+func compatAccount(view seam.UsageAttemptView) string {
+	if route := view.Attribution.SelectedRouteModel; route != nil {
+		return string(route.AccountID)
+	}
+	return string(view.Attribution.SelectedBinding.AccountID)
 }
 
 // settle brings one published price source up to date and names what it did.

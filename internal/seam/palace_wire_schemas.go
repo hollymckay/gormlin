@@ -12,6 +12,7 @@ const (
 	SchemaPalaceIndexStart          = "gormlin.palace.index.start.v1"
 	SchemaPalaceIndexStatus         = "gormlin.palace.index.status.v1"
 	SchemaPalaceIndexControl        = "gormlin.palace.index.control.v1"
+	SchemaPalaceIndexEstimate       = "gormlin.palace.index.estimate.v1"
 	SchemaPalaceMemoryQuery         = "gormlin.palace.memory.query.v1"
 	SchemaPalaceMemoryGet           = "gormlin.palace.memory.get.v1"
 	SchemaPalaceMemoryMutate        = "gormlin.palace.memory.mutate.v1"

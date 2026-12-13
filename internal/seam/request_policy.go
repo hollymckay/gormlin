@@ -76,20 +76,22 @@ type GeneralSettings struct {
 	Onboarding                      OnboardingPreference `json:"onboarding"`
 	// PersonName is what the person asked their agents to call them; empty is not set.
 	// It is personal data: diagnostics carry only whether it is set and its length.
-	PersonName               string                  `json:"person_name"`
-	PageAccessibilityPolicy  PageAccessibilityPolicy `json:"page_accessibility_policy"`
-	MaxTokens                int64                   `json:"max_tokens"`
-	SessionBudgetTokens      int64                   `json:"session_budget_tokens"`
-	ThinkingLevel            string                  `json:"thinking_level"`
-	Temperature              float64                 `json:"temperature"`
-	EditorExecutable         string                  `json:"editor_executable"`
-	EditorArguments          []string                `json:"editor_arguments"`
-	MemoryDatabaseDirectory  string                  `json:"memory_database_directory"`
-	MemoryDefaultDatabase    string                  `json:"memory_default_database"`
-	MemoryEmbeddingOllamaURL string                  `json:"memory_embedding_ollama_url"`
-	MemoryEmbeddingModel     string                  `json:"memory_embedding_model"`
-	MemoryEmbeddingKeepAlive string                  `json:"memory_embedding_keep_alive"`
-	MemoryEmbeddingTimeout   int                     `json:"memory_embedding_timeout"`
+	PersonName                   string                  `json:"person_name"`
+	PageAccessibilityPolicy      PageAccessibilityPolicy `json:"page_accessibility_policy"`
+	MaxTokens                    int64                   `json:"max_tokens"`
+	SessionBudgetTokens          int64                   `json:"session_budget_tokens"`
+	ThinkingLevel                string                  `json:"thinking_level"`
+	Temperature                  float64                 `json:"temperature"`
+	EditorExecutable             string                  `json:"editor_executable"`
+	EditorArguments              []string                `json:"editor_arguments"`
+	MemoryDatabaseDirectory      string                  `json:"memory_database_directory"`
+	MemoryDefaultDatabase        string                  `json:"memory_default_database"`
+	MemoryEmbeddingOllamaURL     string                  `json:"memory_embedding_ollama_url"`
+	MemoryEmbeddingModel         string                  `json:"memory_embedding_model"`
+	MemoryEmbeddingKeepAlive     string                  `json:"memory_embedding_keep_alive"`
+	MemoryEmbeddingAccountID     string                  `json:"memory_embedding_account_id"`
+	MemoryEmbeddingContextTokens int                     `json:"memory_embedding_context_tokens"`
+	MemoryEmbeddingTimeout       int                     `json:"memory_embedding_timeout"`
 	// RoutingDecisionKeepAlive is the Ollama keep_alive Auto sends with each
 	// router decision ("30m": unload after 30 idle minutes, "-1m": keep
 	// loaded, "0": unload after every decision).
@@ -135,21 +137,23 @@ type GeneralPatch struct {
 	SessionMode                 *string               `json:"session_mode,omitempty"`
 	Onboarding                  *OnboardingPreference `json:"onboarding,omitempty"`
 	// PersonName sets what the agents call the person; an empty string clears it.
-	PersonName               *string                  `json:"person_name,omitempty"`
-	PageAccessibilityPolicy  *PageAccessibilityPolicy `json:"page_accessibility_policy,omitempty"`
-	MaxTokens                *int64                   `json:"max_tokens,omitempty"`
-	SessionBudgetTokens      *int64                   `json:"session_budget_tokens,omitempty"`
-	ThinkingLevel            *string                  `json:"thinking_level,omitempty"`
-	Temperature              *float64                 `json:"temperature,omitempty"`
-	EditorExecutable         *string                  `json:"editor_executable,omitempty"`
-	EditorArguments          *[]string                `json:"editor_arguments,omitempty"`
-	MemoryDatabaseDirectory  *string                  `json:"memory_database_directory,omitempty"`
-	MemoryDefaultDatabase    *string                  `json:"memory_default_database,omitempty"`
-	MemoryEmbeddingOllamaURL *string                  `json:"memory_embedding_ollama_url,omitempty"`
-	MemoryEmbeddingModel     *string                  `json:"memory_embedding_model,omitempty"`
-	MemoryEmbeddingKeepAlive *string                  `json:"memory_embedding_keep_alive,omitempty"`
-	MemoryEmbeddingTimeout   *int                     `json:"memory_embedding_timeout,omitempty"`
-	RoutingDecisionKeepAlive *string                  `json:"routing_decision_keep_alive,omitempty"`
+	PersonName                   *string                  `json:"person_name,omitempty"`
+	PageAccessibilityPolicy      *PageAccessibilityPolicy `json:"page_accessibility_policy,omitempty"`
+	MaxTokens                    *int64                   `json:"max_tokens,omitempty"`
+	SessionBudgetTokens          *int64                   `json:"session_budget_tokens,omitempty"`
+	ThinkingLevel                *string                  `json:"thinking_level,omitempty"`
+	Temperature                  *float64                 `json:"temperature,omitempty"`
+	EditorExecutable             *string                  `json:"editor_executable,omitempty"`
+	EditorArguments              *[]string                `json:"editor_arguments,omitempty"`
+	MemoryDatabaseDirectory      *string                  `json:"memory_database_directory,omitempty"`
+	MemoryDefaultDatabase        *string                  `json:"memory_default_database,omitempty"`
+	MemoryEmbeddingOllamaURL     *string                  `json:"memory_embedding_ollama_url,omitempty"`
+	MemoryEmbeddingModel         *string                  `json:"memory_embedding_model,omitempty"`
+	MemoryEmbeddingKeepAlive     *string                  `json:"memory_embedding_keep_alive,omitempty"`
+	MemoryEmbeddingAccountID     *string                  `json:"memory_embedding_account_id,omitempty"`
+	MemoryEmbeddingContextTokens *int                     `json:"memory_embedding_context_tokens,omitempty"`
+	MemoryEmbeddingTimeout       *int                     `json:"memory_embedding_timeout,omitempty"`
+	RoutingDecisionKeepAlive     *string                  `json:"routing_decision_keep_alive,omitempty"`
 	// WebSearchBraveKey is write-only; an empty string clears the stored key.
 	WebSearchBraveKey *string                    `json:"web_search_brave_key,omitempty"`
 	ContextCompaction *ContextCompactionSettings `json:"context_compaction,omitempty"`

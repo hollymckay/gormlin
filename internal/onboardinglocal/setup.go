@@ -16,11 +16,20 @@ func (m *Manager) StartEmbeddingSetup(ctx context.Context, commandID string, con
 	return seam.LocalModelSnapshot{}, &Error{Cause: "principal_required", Message: "Setup requires a qualified operator."}
 }
 
+// ErrEmbeddingAccountSelected is what the embedding config reader returns
+// when a provider account is the embedder. The configured model then names
+// that provider's model, not one on the local Ollama, so setup must neither
+// look for it locally nor pull it.
+var ErrEmbeddingAccountSelected = errors.New("onboardinglocal: embedding account selected")
+
 func (m *Manager) embeddingConfig(ctx context.Context) (uint64, string, string, error) {
 	if m.readEmbeddingConfig == nil {
 		return 0, "", "", &Error{Cause: "config_unavailable", Message: "The configured embedding endpoint and model are unavailable."}
 	}
 	revision, endpoint, model, err := m.readEmbeddingConfig(ctx)
+	if errors.Is(err, ErrEmbeddingAccountSelected) {
+		return 0, "", "", &Error{Cause: "embedding_account_selected", Message: "Embeddings use a provider account, so there is no local Ollama embedding model to set up."}
+	}
 	if err != nil {
 		return 0, "", "", &Error{Cause: "config_unavailable", Message: "The configured embedding endpoint and model could not be read."}
 	}

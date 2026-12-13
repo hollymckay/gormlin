@@ -16,6 +16,13 @@ import (
 // and policy guards and every selected count/time/money ceiling at admission.
 func (a *AccountAdmin) probeUsage(ctx context.Context, snapshot config.Snapshot, route providerconfig.Route, request seam.ProviderAccountUpdate,
 	cred seam.HTTPCredentialHandle) (*compatinfo.ProbeUsage, error) {
+	return a.routeUsage(ctx, snapshot, route, request, cred, "compatibility_probe")
+}
+
+// routeUsage is the usage attribution of one request to route for
+// request.Model, under purpose ("compatibility_probe", "palace_embedding").
+func (a *AccountAdmin) routeUsage(ctx context.Context, snapshot config.Snapshot, route providerconfig.Route, request seam.ProviderAccountUpdate,
+	cred seam.HTTPCredentialHandle, purpose string) (*compatinfo.ProbeUsage, error) {
 	if a.resources.Usage == nil {
 		return nil, accountError(seam.CodeRouteUnavailable, "account_probe_usage_unavailable")
 	}
@@ -50,7 +57,7 @@ func (a *AccountAdmin) probeUsage(ctx context.Context, snapshot config.Snapshot,
 		return nil, accountError(seam.CodeConfigInvalid, "account_probe_source_unqualified")
 	}
 	auth := string(cred.AuthClass())
-	attr := seam.UsageAttribution{Purpose: "compatibility_probe", ReplyMaxTokens: 64,
+	attr := seam.UsageAttribution{Purpose: purpose, ReplyMaxTokens: 64,
 		OperationID: request.CommandID, CommandID: request.CommandID, TraceID: request.CommandID,
 		RequestedBinding: coordinate.BindingProjection(), SelectedBinding: coordinate.BindingProjection(), SelectedRouteModel: &coordinate,
 		Metadata: metadata, CredentialReferenceID: cred.ReferenceID(), CredentialGeneration: cred.Generation(), CredentialSource: source,

@@ -192,20 +192,34 @@ type ProviderTopologyRoute struct {
 	Compat *CompatRouteView `json:"compat,omitempty"`
 }
 
+// CompatModelPriceView is one typed per-model price, decimal USD per million tokens.
+type CompatModelPriceView struct {
+	Model            string `json:"model"`
+	InputPerMillion  string `json:"input_per_million"`
+	OutputPerMillion string `json:"output_per_million"`
+}
+
 // CompatRouteView is the non-secret registration of one OpenAI-compatible route.
 // OnThisComputer and ReadsPriceList are the host's own answers to what decides
 // the price choices Admin offers for it; the operator prices are set when the
 // price source is operator.
 type CompatRouteView struct {
-	DisplayName              string              `json:"display_name"`
-	HostKind                 CompatHostKind      `json:"host_kind"`
-	BaseURL                  string              `json:"base_url"`
-	PriceSource              CompatPriceSource   `json:"price_source"`
-	OperatorInputPerMillion  string              `json:"operator_input_per_million,omitempty"`
-	OperatorOutputPerMillion string              `json:"operator_output_per_million,omitempty"`
-	OnThisComputer           bool                `json:"on_this_computer"`
-	ReadsPriceList           bool                `json:"reads_price_list"`
-	Dialect                  []CompatDialectView `json:"dialect"`
+	DisplayName              string            `json:"display_name"`
+	HostKind                 CompatHostKind    `json:"host_kind"`
+	BaseURL                  string            `json:"base_url"`
+	PriceSource              CompatPriceSource `json:"price_source"`
+	OperatorInputPerMillion  string            `json:"operator_input_per_million,omitempty"`
+	OperatorOutputPerMillion string            `json:"operator_output_per_million,omitempty"`
+	// ModelPrices is the typed per-model table, sorted by model. A model's
+	// row prices it ahead of the account-wide pair above; a model with
+	// neither is unpriced.
+	ModelPrices    []CompatModelPriceView `json:"model_prices"`
+	OnThisComputer bool                   `json:"on_this_computer"`
+	ReadsPriceList bool                   `json:"reads_price_list"`
+	// PublishedPrices is whether Gormlin tracks this host's published price
+	// page (Fireworks): only then is the published price source offered.
+	PublishedPrices bool                `json:"published_prices"`
+	Dialect         []CompatDialectView `json:"dialect"`
 }
 
 type ProviderTopologyBinding struct {

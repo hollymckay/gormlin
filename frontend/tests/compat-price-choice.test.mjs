@@ -10,12 +10,12 @@ const chunk = (Array.isArray(built) ? built : [built]).flatMap((o) => o.output).
 const { compatHostOnThisComputer, offeredPriceSources, defaultPriceSource, priceProblem, priceMissing, PRICE_REQUIRED_SENTENCE, PRICE_CHOICE_LABELS,
   compatFormFromPreset, compatFormPlace, editCompatForm } = await import('data:text/javascript;base64,' + Buffer.from(chunk.code).toString('base64'));
 
-// The host's presets as the bridge sends them. Fireworks still carries the old "unpriced" default here:
-// the form's starting price must come from where the host is, not from that field.
+// The host's presets as the bridge sends them. Fireworks carries an old "unpriced" default here: the
+// form's starting price must come from where the host is and what Gormlin reads for it, not that field.
 const PRESETS = [
-  { kind: 'openrouter', label: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1', price_source: 'listing', reads_price_list: true },
-  { kind: 'fireworks', label: 'Fireworks', base_url: 'https://api.fireworks.ai/inference/v1', price_source: 'unpriced', reads_price_list: false },
-  { kind: 'custom', label: 'Custom host', base_url: '', price_source: 'operator', reads_price_list: false },
+  { kind: 'openrouter', label: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1', price_source: 'listing', reads_price_list: true, published_prices: false },
+  { kind: 'fireworks', label: 'Fireworks', base_url: 'https://api.fireworks.ai/inference/v1', price_source: 'unpriced', reads_price_list: false, published_prices: true },
+  { kind: 'custom', label: 'Custom host', base_url: '', price_source: 'operator', reads_price_list: false, published_prices: false },
 ];
 const SENTENCE = 'A host that is not on this computer needs a price. Enter one, or 0 if it is free.';
 
@@ -38,9 +38,12 @@ test('offered choices and the starting choice for each kind of host', () => {
   assert.deepEqual(offeredPriceSources(compatFormPlace('openrouter', openrouter.values.baseURL, PRESETS)), ['listing', 'operator']);
   assert.equal(openrouter.values.priceSource, 'listing');
   const fireworks = compatFormFromPreset('fireworks', PRESETS);
-  assert.deepEqual(offeredPriceSources(compatFormPlace('fireworks', fireworks.values.baseURL, PRESETS)), ['operator']);
-  assert.deepEqual([fireworks.values.priceSource, fireworks.values.inputPrice, fireworks.values.outputPrice], ['operator', '', '']);
-  assert.equal(defaultPriceSource({ onThisComputer: true, readsPriceList: false }), 'unpriced');
+  // Fireworks' published page is tracked by pricing: it is offered first and is the starting choice.
+  assert.deepEqual(offeredPriceSources(compatFormPlace('fireworks', fireworks.values.baseURL, PRESETS)), ['published', 'operator']);
+  assert.deepEqual([fireworks.values.priceSource, fireworks.values.inputPrice, fireworks.values.outputPrice], ['published', '', '']);
+  assert.equal(priceProblem(fireworks.values, compatFormPlace('fireworks', fireworks.values.baseURL, PRESETS)), undefined);
+  assert.equal(priceMissing('published', { onThisComputer: false, readsPriceList: false, publishedPrices: false }), true);
+  assert.equal(defaultPriceSource({ onThisComputer: true, readsPriceList: false, publishedPrices: false }), 'unpriced');
   assert.equal(PRICE_CHOICE_LABELS.unpriced, 'No price: runs on this computer');
   assert.equal(PRICE_REQUIRED_SENTENCE, SENTENCE);
 });
@@ -71,14 +74,14 @@ test('moving the URL between this computer and elsewhere changes the choice at o
 });
 
 test('prices are plain numbers of 0 or more; a saved host off this computer without one is missing its price', () => {
-  const place = { onThisComputer: false, readsPriceList: false };
+  const place = { onThisComputer: false, readsPriceList: false, publishedPrices: false };
   const typed = (inputPrice, outputPrice) => priceProblem({ priceSource: 'operator', inputPrice, outputPrice }, place);
   for (const [input, output] of [['0', '0'], ['0.25', '1'], ['12.5', '0.000001']]) assert.equal(typed(input, output), undefined, `${input}/${output}`);
   for (const [input, output] of [['-1', '0'], ['abc', '0'], ['.5', '0'], ['0', '1e3'], ['0', '']]) assert.notEqual(typed(input, output), undefined, `${input}/${output}`);
   assert.equal(priceProblem({ priceSource: 'unpriced', inputPrice: '', outputPrice: '' }, place), SENTENCE);
   assert.equal(priceMissing('unpriced', place), true);
   assert.equal(priceMissing('listing', place), true, 'a listing Gormlin does not read states no price');
-  assert.equal(priceMissing('listing', { onThisComputer: false, readsPriceList: true }), false);
+  assert.equal(priceMissing('listing', { onThisComputer: false, readsPriceList: true, publishedPrices: false }), false);
   assert.equal(priceMissing('operator', place), false);
-  assert.equal(priceMissing('unpriced', { onThisComputer: true, readsPriceList: false }), false);
+  assert.equal(priceMissing('unpriced', { onThisComputer: true, readsPriceList: false, publishedPrices: false }), false);
 });

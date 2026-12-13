@@ -253,6 +253,14 @@ func cloneControlCommand(cmd seam.ConfigApplyCommand) seam.ConfigApplyCommand {
 			value := *v.MemoryEmbeddingKeepAlive
 			v.MemoryEmbeddingKeepAlive = &value
 		}
+		if v.MemoryEmbeddingAccountID != nil {
+			value := *v.MemoryEmbeddingAccountID
+			v.MemoryEmbeddingAccountID = &value
+		}
+		if v.MemoryEmbeddingContextTokens != nil {
+			value := *v.MemoryEmbeddingContextTokens
+			v.MemoryEmbeddingContextTokens = &value
+		}
 		if v.MemoryEmbeddingTimeout != nil {
 			value := *v.MemoryEmbeddingTimeout
 			v.MemoryEmbeddingTimeout = &value

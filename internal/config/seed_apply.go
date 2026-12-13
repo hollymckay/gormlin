@@ -167,6 +167,14 @@ func applyFileConfig(cfg *Config, from map[string]string, file fileConfig) error
 		cfg.MemoryEmbeddingKeepAlive = *file.MemoryEmbeddingKeepAlive
 		from["MemoryEmbeddingKeepAlive"] = "file"
 	}
+	if file.MemoryEmbeddingAccountID != nil {
+		cfg.MemoryEmbeddingAccountID = *file.MemoryEmbeddingAccountID
+		from["MemoryEmbeddingAccountID"] = "file"
+	}
+	if file.MemoryEmbeddingContextTokens != nil {
+		cfg.MemoryEmbeddingContextTokens = *file.MemoryEmbeddingContextTokens
+		from["MemoryEmbeddingContextTokens"] = "file"
+	}
 	if file.MemoryEmbeddingTimeout != nil {
 		cfg.MemoryEmbeddingTimeout = *file.MemoryEmbeddingTimeout
 		from["MemoryEmbeddingTimeout"] = "file"

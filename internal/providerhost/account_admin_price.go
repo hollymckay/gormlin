@@ -24,7 +24,17 @@ func validateAccountPriceFields(request seam.ProviderAccountUpdate, secretLength
 		return nil
 	}
 	operator := request.PriceSource == seam.CompatPriceOperator
-	if secretLength != 0 || request.Model != "" || !compatdialect.ValidPriceSource(string(request.PriceSource)) ||
+	if request.Model != "" {
+		// One row of the typed table: operator sets it, unpriced removes it.
+		// "*" is the account-wide row.
+		if secretLength != 0 || (request.PriceSource != seam.CompatPriceOperator && request.PriceSource != seam.CompatPriceUnpriced) ||
+			typed != operator || (operator && (request.OperatorInputPerMillion == "" || request.OperatorOutputPerMillion == "")) ||
+			(request.Model != seam.CompatEveryModel && providerconfig.ValidCompatPriceModel(request.Model) != nil) {
+			return accountError(seam.CodeProtocolUnqualified, "account_request_invalid")
+		}
+		return nil
+	}
+	if secretLength != 0 || !compatdialect.ValidPriceSource(string(request.PriceSource)) ||
 		typed != operator || (operator && (request.OperatorInputPerMillion == "" || request.OperatorOutputPerMillion == "")) {
 		return accountError(seam.CodeProtocolUnqualified, "account_request_invalid")
 	}
@@ -82,10 +92,18 @@ func patchCompatPrice(saved json.RawMessage, request seam.ProviderAccountUpdate)
 	if err := json.Unmarshal(saved, &fields); err != nil {
 		return nil, providerconfig.CompatSettings{}, err
 	}
-	fields["price_source"], _ = json.Marshal(string(request.PriceSource))
-	delete(fields, "operator_price")
-	if request.PriceSource == seam.CompatPriceOperator {
-		fields["operator_price"], _ = json.Marshal(providerconfig.OperatorPrice{InputPerMillion: request.OperatorInputPerMillion, OutputPerMillion: request.OperatorOutputPerMillion})
+	if request.Model != "" {
+		if err := patchCompatPriceRow(fields, request); err != nil {
+			return nil, providerconfig.CompatSettings{}, err
+		}
+	} else {
+		fields["price_source"], _ = json.Marshal(string(request.PriceSource))
+		delete(fields, "operator_price")
+		if request.PriceSource != seam.CompatPriceOperator {
+			delete(fields, "model_prices")
+		} else {
+			fields["operator_price"], _ = json.Marshal(providerconfig.OperatorPrice{InputPerMillion: request.OperatorInputPerMillion, OutputPerMillion: request.OperatorOutputPerMillion})
+		}
 	}
 	raw, err := json.Marshal(fields)
 	if err != nil {
@@ -147,4 +165,53 @@ func (a *AccountAdmin) knownCompatModels(ctx context.Context, revision uint64, s
 		}
 	}
 	return models
+}
+
+// patchCompatPriceRow sets (operator) or removes (unpriced) one row of the
+// typed price table: request.Model, or the account-wide row for "*". The
+// account's price source becomes operator while any row remains, and
+// unpriced when the last row is removed; the price rule then decides whether
+// that save is allowed.
+func patchCompatPriceRow(fields map[string]json.RawMessage, request seam.ProviderAccountUpdate) error {
+	var rows map[string]providerconfig.OperatorPrice
+	if raw, ok := fields["model_prices"]; ok {
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			return err
+		}
+	}
+	if rows == nil {
+		rows = map[string]providerconfig.OperatorPrice{}
+	}
+	var source string
+	if raw, ok := fields["price_source"]; ok {
+		if err := json.Unmarshal(raw, &source); err != nil {
+			return err
+		}
+	}
+	if source != compatdialect.PriceOperator {
+		delete(fields, "operator_price")
+		rows = map[string]providerconfig.OperatorPrice{}
+	}
+	price := providerconfig.OperatorPrice{InputPerMillion: request.OperatorInputPerMillion, OutputPerMillion: request.OperatorOutputPerMillion}
+	set := request.PriceSource == seam.CompatPriceOperator
+	switch {
+	case request.Model == seam.CompatEveryModel && set:
+		fields["operator_price"], _ = json.Marshal(price)
+	case request.Model == seam.CompatEveryModel:
+		delete(fields, "operator_price")
+	case set:
+		rows[request.Model] = price
+	default:
+		delete(rows, request.Model)
+	}
+	delete(fields, "model_prices")
+	if len(rows) > 0 {
+		fields["model_prices"], _ = json.Marshal(rows)
+	}
+	source = compatdialect.PriceOperator
+	if _, has := fields["operator_price"]; !has && len(rows) == 0 {
+		source = compatdialect.PriceUnpriced
+	}
+	fields["price_source"], _ = json.Marshal(source)
+	return nil
 }

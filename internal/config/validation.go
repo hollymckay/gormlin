@@ -146,6 +146,13 @@ func (c Config) validateBase() error {
 		// save values this side accepted and the embedder refused.
 		return &FieldError{Field: "MemoryEmbeddingTimeout", Reason: fmt.Sprintf("must be whole seconds from 1 to %d", seam.MaxPalaceEmbeddingTimeoutSeconds)}
 	}
+	if n := c.MemoryEmbeddingContextTokens; n != 0 && (n < seam.MinPalaceEmbeddingContextTokens || n > seam.MaxPalaceEmbeddingContextTokens) {
+		return &FieldError{Field: "MemoryEmbeddingContextTokens", Reason: fmt.Sprintf("must be 0 (the model's maximum) or %d to %d tokens",
+			seam.MinPalaceEmbeddingContextTokens, seam.MaxPalaceEmbeddingContextTokens)}
+	}
+	if len(c.MemoryEmbeddingAccountID) > 128 {
+		return &FieldError{Field: "MemoryEmbeddingAccountID", Reason: "must be an account id of at most 128 bytes"}
+	}
 	if c.ContextCompaction != nil {
 		if err := c.ContextCompaction.Validate(); err != nil {
 			return &FieldError{Field: "ContextCompaction", Reason: err.Error()}

@@ -85,7 +85,13 @@ At the bottom, **Index maintenance** builds the vectors that Similarity and the 
 - **Repair**: entries with a missing or incompatible vector.
 - **All records**: re-embed everything.
 
-Then press **Start index**. It works through the entries in the background and shows the run's state, progress (succeeded, failed, stale and pending counts out of the total), the model and dimensions it is using, the current entry, and the last error. **Stop** halts it; **Resume unfinished** continues a stopped, interrupted, or finished-with-errors run. Failed entries are listed under "Issues" with a reason. "Completed with errors" is not a complete index. Indexing never embeds unsaved editor text, so save your draft first.
+Then press **Start index…**. Nothing starts yet: it first shows an estimate for that mode in that database:
+
+- **Records**: how many entries the run would embed now, their size in bytes, and the token count estimated from it (bytes ÷ 2.94, measured on Qwen3 embedding input). The usage ledger records the tokens the host actually bills.
+- **Cost**: for a hosted embedder, the price of those tokens at the account's rate, by the same pricing the usage ledger uses. A local embedder has no charge. If no rate is known, it says so and why.
+- **Time**: from the last completed run of the same model in this database, if there is one. Otherwise, for a hosted embedder, from the median speed of its last 20 large embedding requests in the usage ledger, which counts the requests only and not the time to save the vectors. With neither, it says there is no measured rate yet.
+
+Press the button under the estimate (for example **Re-embed 18,477 records · about $0.42 · about 9 min**) to start the run, or **Cancel**. Changing the database, the archive scope or the mode drops the estimate. The run works through the entries in the background and shows the run's state, progress (succeeded, failed, stale and pending counts out of the total), the model and dimensions it is using, the current entry, the last error, and while it runs, the time remaining at its own rate so far. **Stop** halts it; **Resume unfinished** continues a stopped, interrupted, or finished-with-errors run. Failed entries are listed under "Issues" with a reason. "Completed with errors" is not a complete index. Indexing never embeds unsaved editor text, so save your draft first.
 
 Pressing **Stop** or **Resume unfinished** again is always safe, including after a restart or a reply that never arrived: stopping a run that is not running, or resuming one that already is, leaves it as it is and shows its current state.
 

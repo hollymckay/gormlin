@@ -41,8 +41,9 @@ export function compatFormProblems(values: CompatFormValues, place: CompatPriceP
 }
 
 export function compatFormPlace(kind: CompatHostKind, baseURL: string, presets: readonly CompatPreset[] | null): CompatPricePlace {
+  const preset = presets?.find((p) => p.kind === kind);
   return { onThisComputer: compatHostOnThisComputer(baseURL.trim()),
-    readsPriceList: presets?.find((preset) => preset.kind === kind)?.reads_price_list ?? false };
+    readsPriceList: preset?.reads_price_list ?? false, publishedPrices: preset?.published_prices ?? false };
 }
 
 /** A preset's starting values: its name and URL, and the starting price for where that URL is. */

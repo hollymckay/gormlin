@@ -32,7 +32,7 @@ import { OnboardingLocalModelsSchema } from './generated/onboardingLocal.gen';
 import { OnboardingWorkspaceSchema } from './generated/onboardingWorkspace.gen';
 import { SchemaConversationWorkspace as CONVERSATION_WORKSPACE } from './generated/conversationWorkspace.gen';
 import { SchemaConversationSelection as CONVERSATION_SELECTION, SchemaAgentRoute as AGENT_ROUTE } from './generated/conversationContinuity.gen'; import { HeartbeatControlSchema } from './generated/heartbeat.gen';
-import { SchemaPalaceIndexControl, SchemaPalaceIndexStart, SchemaPalaceIndexStatus, SchemaPalaceMemoryGet, SchemaPalaceMemoryMutate, SchemaPalaceMemoryQuery, SchemaPalaceSemanticEmbed, SchemaPalaceSemanticSearch } from './generated/palace.gen';
+import { SchemaPalaceIndexControl, SchemaPalaceIndexEstimate, SchemaPalaceIndexStart, SchemaPalaceIndexStatus, SchemaPalaceMemoryGet, SchemaPalaceMemoryMutate, SchemaPalaceMemoryQuery, SchemaPalaceSemanticEmbed, SchemaPalaceSemanticSearch } from './generated/palace.gen';
 export { Schema, type SchemaValue } from './schemaNames';
 /** Stable errors from the message, bridge and conversation seams (generated from seam.Code). */
 export type ErrorCode = Code;
@@ -131,7 +131,7 @@ const INBOUND_SCHEMA_VALUES: ReadonlySet<string> = new Set([
   CredentialDiscoverySchema, SourceModelsSchema, SourceModelsReadSchema, Schema.NativeFilePick,
   CodexInstallSchema, ClaudeCodeInstallSchema, ClaudeCodeSignInSchema,
   Schema.PalaceDatabases, Schema.PalaceDatabaseCreate, Schema.PalaceRecent, Schema.PalaceSet,
-  SchemaPalaceMemoryQuery, SchemaPalaceMemoryGet, SchemaPalaceMemoryMutate, Schema.PalaceGraphQuery, Schema.PalaceGraphMutate, SchemaPalaceSemanticEmbed, SchemaPalaceSemanticSearch, SchemaPalaceIndexStart, SchemaPalaceIndexStatus, SchemaPalaceIndexControl,
+  SchemaPalaceMemoryQuery, SchemaPalaceMemoryGet, SchemaPalaceMemoryMutate, Schema.PalaceGraphQuery, Schema.PalaceGraphMutate, SchemaPalaceSemanticEmbed, SchemaPalaceSemanticSearch, SchemaPalaceIndexStart, SchemaPalaceIndexStatus, SchemaPalaceIndexControl, SchemaPalaceIndexEstimate,
   Schema.PalaceRecallQuery, Schema.PalaceCitationsQuery, Schema.PalaceSimilarityNeighbors, Schema.PalaceSimilarityStats, Schema.PalaceSimilarityTask,
   // Right-click menu clipboard requests and Browser-page outcomes arrive as host events.
   SchemaClipboardRequest, SchemaClipboardOutcome, Schema.ShellContextMenuCommand, Schema.ShellContextMenuNotice,

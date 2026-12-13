@@ -67,9 +67,20 @@ type compatPriceHost struct {
 
 func launchCompatPriceHost(t *testing.T) *compatPriceHost {
 	t.Helper()
+	return launchCompatPriceHostServing(t, nil)
+}
+
+// launchCompatPriceHostServing is launchCompatPriceHost whose host also
+// answers POST /v1/embeddings with embed, when it is set.
+func launchCompatPriceHostServing(t *testing.T, embed http.HandlerFunc) *compatPriceHost {
+	t.Helper()
 	ctx := context.Background()
 	listings := &atomic.Int32{}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if embed != nil && r.URL.Path == "/v1/embeddings" {
+			embed(w, r)
+			return
+		}
 		listings.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"object":"list","data":[{"id":"test/model-a","object":"model"}]}`)

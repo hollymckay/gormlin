@@ -190,3 +190,38 @@ type publisherFunc func(account, source string, rates []seam.CompatModelRate)
 func (f publisherFunc) PublishCompatRates(account, source string, rates []seam.CompatModelRate) {
 	f(account, source, rates)
 }
+
+func (f publisherFunc) PublishCompatSource(account, vendor string) {
+	f(account, seam.CompatRateSourcePublished+":"+vendor, nil)
+}
+
+// A Fireworks account priced by its published page is bound to the Fireworks
+// source from its settings alone, before and after pricing opens; only a host
+// kind with a tracked page may save that source.
+func TestCompatPublishedPriceSourceBindsTheHostPage(t *testing.T) {
+	fireworks := providerconfig.CompatSettings{PriceSource: compatdialect.PricePublished, HostKind: compatdialect.KindFireworks}
+	hub := &CompatRateHub{}
+	if source, vendor, ok := hub.publishSettled("acct-fw", fireworks); !ok || source != seam.CompatRateSourcePublished || vendor != "fireworks" {
+		t.Fatalf("publishSettled = %q %q %v", source, vendor, ok)
+	}
+	got := map[string]string{}
+	hub.Set(publisherFunc(func(account, source string, _ []seam.CompatModelRate) { got[account] = source }))
+	hub.publish("acct-fw2", fireworks, nil)
+	want := seam.CompatRateSourcePublished + ":fireworks"
+	if got["acct-fw"] != want || got["acct-fw2"] != want {
+		t.Fatalf("handed over %v", got)
+	}
+	if validateAccountPriceFields(seam.ProviderAccountUpdate{Action: seam.ProviderAccountSetPrice, PriceSource: seam.CompatPricePublished}, 0) != nil {
+		t.Fatal("set_price published was refused")
+	}
+	if !providerconfig.CompatStatesPrice(fireworks) {
+		t.Fatal("a published page does not state a price")
+	}
+	for kind, ok := range map[string]bool{compatdialect.KindFireworks: true, compatdialect.KindOpenRouter: false, compatdialect.KindCustom: false} {
+		s := providerconfig.CompatSettings{SchemaVersion: providerconfig.SchemaVersion, BaseURL: "https://h.example/v1", DisplayName: "h", HostKind: kind, PriceSource: compatdialect.PricePublished}
+		s.Dialect = s.Dialect.Normalize()
+		if err := s.Validate(); (err == nil) != ok {
+			t.Errorf("%s: published validate err %v, want ok=%v", kind, err, ok)
+		}
+	}
+}

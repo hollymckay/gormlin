@@ -8,7 +8,7 @@ func init() {
 			"PalaceDatabase", "PalaceDatabaseCreate", "PalaceDatabaseCreateReceipt",
 			"PalaceMemory", "PalaceMemoryQuery", "PalaceMemoryPage", "PalaceMemoryMutation", "PalaceMemoryReceipt",
 			"PalaceGraphQuery", "PalaceGraphPage", "PalaceGraphMutation", "PalaceGraphReceipt",
-			"PalaceIndexStart", "PalaceIndexQuery", "PalaceIndexControl", "PalaceIndexRun", "PalaceIndexStatus",
+			"PalaceIndexStart", "PalaceIndexQuery", "PalaceIndexControl", "PalaceIndexRun", "PalaceIndexStatus", "PalaceIndexEstimateQuery", "PalaceIndexEstimate",
 			"PalaceEmbedRequest", "PalaceEmbedReceipt", "PalaceSemanticQuery", "PalaceSemanticPage",
 			"PalaceRecallRequest", "PalaceRecallPage",
 			"PalaceCitationsQuery", "PalaceCitationsReply",
@@ -17,7 +17,7 @@ func init() {
 			"PalaceSimilarityTaskRequest", "PalaceSimilarityTaskReply",
 			"PalaceDatabasesReply", "PalaceRecentRequest", "PalaceRecentReply", "PalaceSetRequest", "PalaceMemoryGetRequest",
 		},
-		Schemas: []string{"SchemaPalaceDatabases", "SchemaPalaceRecent", "SchemaPalaceSet", "SchemaPalaceDatabaseCreate", "SchemaPalaceGraphQuery", "SchemaPalaceGraphMutate", "SchemaPalaceIndexStart", "SchemaPalaceIndexStatus", "SchemaPalaceIndexControl", "SchemaPalaceMemoryQuery", "SchemaPalaceMemoryGet", "SchemaPalaceMemoryMutate", "SchemaPalaceRecallQuery", "SchemaPalaceCitationsQuery", "SchemaPalaceBootstrap", "SchemaPalaceSimilarityNeighbors", "SchemaPalaceSimilarityStats", "SchemaPalaceSimilarityTask", "SchemaPalaceSemanticEmbed", "SchemaPalaceSemanticSearch"},
+		Schemas: []string{"SchemaPalaceDatabases", "SchemaPalaceRecent", "SchemaPalaceSet", "SchemaPalaceDatabaseCreate", "SchemaPalaceGraphQuery", "SchemaPalaceGraphMutate", "SchemaPalaceIndexStart", "SchemaPalaceIndexStatus", "SchemaPalaceIndexControl", "SchemaPalaceIndexEstimate", "SchemaPalaceMemoryQuery", "SchemaPalaceMemoryGet", "SchemaPalaceMemoryMutate", "SchemaPalaceRecallQuery", "SchemaPalaceCitationsQuery", "SchemaPalaceBootstrap", "SchemaPalaceSimilarityNeighbors", "SchemaPalaceSimilarityStats", "SchemaPalaceSimilarityTask", "SchemaPalaceSemanticEmbed", "SchemaPalaceSemanticSearch"},
 		Open:    []string{"OpaqueID"},
 	})
 }

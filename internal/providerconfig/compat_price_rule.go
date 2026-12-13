@@ -22,10 +22,11 @@ const CompatPriceRequiredMessage = "A host that is not on this computer needs a 
 var ErrCompatPriceRequired = errors.New(CompatPriceRequiredCause)
 
 // CompatStatesPrice says whether an account's settings give its models a
-// price: a price the operator typed (0 included), or a listing whose prices
-// Gormlin reads.
+// price: a price the operator typed (0 included), the host's published price
+// page, or a listing whose prices Gormlin reads.
 func CompatStatesPrice(settings CompatSettings) bool {
-	return settings.PriceSource == compatdialect.PriceOperator || CompatListingStatesPrices(settings)
+	return settings.PriceSource == compatdialect.PriceOperator || settings.PriceSource == compatdialect.PricePublished ||
+		CompatListingStatesPrices(settings)
 }
 
 // CompatNeedsPrice says whether an account breaks the rule: a host that is not

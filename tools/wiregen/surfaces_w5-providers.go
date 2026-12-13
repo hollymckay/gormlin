@@ -16,11 +16,13 @@ func init() {
 				"CodexInstallRequest", "CodexInstallObservation",
 				"ClaudeCodeInstallCommand", "ClaudeCodeInstallReply", "ClaudeCodeSignInCommand", "ClaudeCodeSignInReply",
 				"APIKeyConnectCommand", "APIKeyConnectReply", "CompatPresetsRequest", "CompatPresetsReply",
+				"PalaceEmbeddersRequest", "PalaceEmbeddersReply",
 			},
 			Schemas: []string{
 				"ProviderProbeOutcomeSchema", "ProviderTopologySchema", "ProviderAccountUpdateSchema", "ProviderAccountSignInSchema", "ProviderRouteEnrollmentSchema",
 				"ProviderModelsReadSchema", "ProviderModelsRefreshSchema", "SourceModelsSchema", "SourceModelsReadSchema", "CredentialDiscoverySchema",
 				"CodexInstallSchema", "ClaudeCodeInstallSchema", "ClaudeCodeSignInSchema", "ClaudeCodeInstallCommandLine", "OnboardingAPIKeySchema", "CompatPresetsSchema",
+				"PalaceEmbeddersSchema",
 			},
 			Open: []string{"OpaqueID", "CredentialReferenceID"},
 		},
