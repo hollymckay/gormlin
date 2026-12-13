@@ -27,8 +27,9 @@ type decideRequest struct {
 	Model     string              `json:"model"`
 	State     string              `json:"state"`
 	Questions map[string]question `json:"questions"`
-	// KeepAlive keeps the model loaded between decisions (routing.DecisionKeepAlive).
-	KeepAlive int `json:"keep_alive"`
+	// KeepAlive is the operator's Ollama keep_alive for the decision model, sent
+	// as configured ("30m", "-1m", "0").
+	KeepAlive string `json:"keep_alive"`
 }
 
 // decideReply is one request's answers (shapes read from Ollama 0.40.4): a
@@ -61,7 +62,7 @@ type asked struct {
 // ask sends one question on the state, alone in its own request.
 func (c *Client) ask(ctx context.Context, spec routing.DecisionSpec, state, id string, q question) asked {
 	call := asked{id: id}
-	body, err := json.Marshal(decideRequest{Model: spec.Model, State: state, Questions: map[string]question{id: q}, KeepAlive: routing.DecisionKeepAlive})
+	body, err := json.Marshal(decideRequest{Model: spec.Model, State: state, Questions: map[string]question{id: q}, KeepAlive: c.keepAliveValue()})
 	if err != nil {
 		call.err = fmt.Errorf("the request could not be built: %w", err)
 		return call

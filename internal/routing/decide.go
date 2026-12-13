@@ -57,11 +57,13 @@ type DeciderStatus struct {
 	FoundDigest   string `json:"found_digest,omitempty"`
 	// CanDownload is true when the operator's Download action can fix Cause.
 	CanDownload bool `json:"can_download"`
-	// KeepAlive is what Gormlin asks Ollama to keep the model loaded for (-1: until
-	// Ollama quits); ResidentBytes is what Ollama holds for it right now (/api/ps
-	// size), 0 while it is not loaded.
-	KeepAlive     int   `json:"keep_alive"`
-	ResidentBytes int64 `json:"resident_bytes,omitempty"`
+	// KeepAlive is the Ollama keep_alive Gormlin sends for the model, from the
+	// operator's Auto router keep-alive setting ("30m": unload after 30 idle
+	// minutes, "-1m": keep loaded, "0": unload after each decision);
+	// ResidentBytes is what Ollama holds for it right now (/api/ps size), 0 while
+	// it is not loaded.
+	KeepAlive     string `json:"keep_alive"`
+	ResidentBytes int64  `json:"resident_bytes,omitempty"`
 	// Processor is what Ollama declared about where it runs the decision model
 	// (ProcessorGPU, ProcessorCPU or ProcessorUnknown) and SelectionWhy says,
 	// with the evidence, why Model is the active decision model.

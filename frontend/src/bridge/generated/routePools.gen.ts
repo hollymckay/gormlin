@@ -56,7 +56,7 @@ export interface DeciderStatus {
   readonly ollama_version?: string;
   readonly found_digest?: string;
   readonly can_download: boolean;
-  readonly keep_alive: number;
+  readonly keep_alive: string;
   readonly resident_bytes?: number;
   readonly processor: string;
   readonly selection_why: string;

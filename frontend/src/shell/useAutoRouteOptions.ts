@@ -40,10 +40,10 @@ export function autoBases(options: readonly ComposerModelOption[], selected: Rou
 }
 
 const sizeText = (bytes: number) => (bytes >= 1_000_000_000 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.floor(bytes / 1_000_000)} MB`);
-/** Where the decision model's memory goes, from the host: it is asked to stay loaded (keep_alive -1), so Auto never pays the cold start. */
+/** What Ollama does with the decision model between decisions: the host's bound keep_alive says when it unloads, so Auto's residency is stated, not assumed. */
 const residencyText = (decider: RouteDeciderStatus) => (decider.resident_bytes
-  ? `The model stays loaded in Ollama, holding ${sizeText(decider.resident_bytes)} of memory.`
-  : `The model loads on the first message, then stays loaded in Ollama (more than its ${sizeText(decider.download_bytes)} download).`);
+  ? `The model is loaded in Ollama now, holding ${sizeText(decider.resident_bytes)} of memory; keep_alive ${decider.keep_alive} decides when it unloads.`
+  : `The model loads on the first message; keep_alive ${decider.keep_alive} decides when it unloads (more than its ${sizeText(decider.download_bytes)} download).`);
 
 function levelText(view: RouteAutoView): string {
   return view.pool.members.map((member) => `${member.level ?? '?'} ${modelDisplayName(member.route_model.vendor_model_id)}`).join(' · ');
@@ -65,7 +65,7 @@ function autoOption(base: AutoBase, read: AutoRead | undefined, view: ProviderTo
     // The row says what Auto does in a few words. How it does it is the row's tooltip: the levels, the decision model
     // and why it is the active one, and the memory it holds.
     const decision = auto.decider.selection_why ? `${auto.decider.selection_why} ` : `Decision model: ${auto.decider.model}. `;
-    const residency = auto.decider.selection_why && auto.decider.resident_bytes ? 'It stays loaded in Ollama.' : residencyText(auto.decider);
+    const residency = residencyText(auto.decider);
     return { ...row, poolEffort: auto.pool.members.map((member) => member.effort ?? ''), modelNote: 'Picks a model for each message',
       detail: `A level (0 to 3) is decided for each message, then the cheapest model at or above it runs, cache counted. Levels: ${levelText(auto)}. ${decision}${residency}` };
   }
