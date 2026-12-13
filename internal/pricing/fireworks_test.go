@@ -3,6 +3,7 @@ package pricing
 import (
 	"context"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -204,5 +205,58 @@ func TestFireworksPricesInputWithoutACacheWriteCount(t *testing.T) {
 	// 275 × $0.30/M + 3 × $1.20/M = $0.0000825 + $0.0000036
 	if got.Coverage != "complete" || got.Amount == nil || *got.Amount != "0.0000861" {
 		t.Fatalf("coverage %q amount %v missing %v, want complete 0.0000861", got.Coverage, got.Amount, got.MissingCategories)
+	}
+}
+
+// Every model ID Fireworks' mode pages list (snapshots in testdata, fetched
+// 2026-12-12) has an available standard rate for each category. These are the
+// IDs that select Spot, Fast, Ultra-fast or Flex without a service_tier
+// parameter, plus the base IDs they stand beside.
+func TestFireworksModeIDsPriceEveryPublishedID(t *testing.T) {
+	page, err := parseSource(context.Background(), "fireworks", fireworksFixture(t), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	standard := map[string]int{}
+	for _, r := range page.rates {
+		if r.rate.ServiceTier == "standard" && r.rate.Available {
+			standard[r.rate.VendorModelID]++
+		}
+	}
+	id := regexp.MustCompile("`(accounts/fireworks/(?:models|routers)/[a-z0-9.-]+)`")
+	checked := 0
+	for _, name := range []string{"testdata/fireworks_spot_serverless.md", "testdata/fireworks_serverless_modes.md"} {
+		body, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range id.FindAllStringSubmatch(string(body), -1) {
+			checked++
+			if standard[m[1]] != len(fireworksTierCategories) {
+				t.Errorf("%s (%s): %d available standard rates, want %d", m[1], name, standard[m[1]], len(fireworksTierCategories))
+			}
+		}
+	}
+	if checked < 30 {
+		t.Fatalf("checked %d published IDs; the snapshots no longer list them", checked)
+	}
+}
+
+// The 2026-12-12 21:23 PST probe on the Spot model ID
+// (accounts/fireworks/routers/deepseek-v4p1-flash-spot: 275 in, 146 cached,
+// 23 out) was recorded as unpriced. Spot rates are $0.15 / $0.003 / $0.60:
+// 129 × 0.15 + 146 × 0.003 + 23 × 0.60 = 33.588 per 1M = $0.000033588.
+func TestFireworksSpotModelIDPricedAtSpotRates(t *testing.T) {
+	store := fireworksStore(t)
+	store.PublishCompatSource("acct-fw", "fireworks")
+	n := func(v int64) *int64 { return &v }
+	request := compatRequest("acct-fw", "accounts/fireworks/routers/deepseek-v4p1-flash-spot")
+	request.Counters = seam.UsageCounters{InputTokens: n(275), CacheReadTokens: n(146), OutputTokens: n(23)}
+	got, err := store.Estimate(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Coverage != "complete" || got.Amount == nil || *got.Amount != "0.000033588" {
+		t.Fatalf("coverage %q amount %v missing %v, want complete 0.000033588", got.Coverage, got.Amount, got.MissingCategories)
 	}
 }

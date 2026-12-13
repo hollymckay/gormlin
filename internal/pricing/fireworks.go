@@ -175,8 +175,47 @@ func fireworksTierTable(table fireworksTable, add fireworksAdd) error {
 				if err := add(rate, model); err != nil {
 					return err
 				}
+				if prefix != "" {
+					continue
+				}
+				for _, alias := range fireworksModeIDs(match[2], tier) {
+					aliased := rate
+					aliased.VendorModelID, aliased.ServiceTier = alias, "standard"
+					if err := add(aliased, alias); err != nil {
+						return err
+					}
+				}
 			}
 		}
+	}
+	return nil
+}
+
+// fireworksModeIDs names the model IDs that select a tier without a
+// service_tier parameter. Fireworks' Serverless Modes and Spot Serverless pages
+// (snapshotted in testdata, observed 2026-12-12) list them, and every listed ID
+// follows these suffix rules. A request for such an ID reaches the host
+// with no tier, so it is priced as tier "standard" under that ID. The rates are
+// copies of the tier's own rates and keep its source cell. Cost: the rule
+// also names IDs for tiers that no listed ID uses. Those IDs are never
+// requested, so they price nothing. If Fireworks renames a mode,
+// TestFireworksModeIDsPriceEveryPublishedID fails against the new page
+// snapshot.
+func fireworksModeIDs(slug, tier string) []string {
+	const routers = "accounts/fireworks/routers/"
+	switch tier {
+	case "spot":
+		return []string{routers + slug + "-spot", fireworksModelPrefix + slug + "-spot"}
+	case "us-spot":
+		return []string{routers + slug + "-us-spot"}
+	case "flex-spot":
+		return []string{routers + slug + "-flex-spot"}
+	case "fast-standard":
+		return []string{routers + slug + "-fast"}
+	case "ultra-fast-standard":
+		return []string{routers + slug + "-ultrafast"}
+	case "flex-standard":
+		return []string{routers + slug + "-flex"}
 	}
 	return nil
 }
