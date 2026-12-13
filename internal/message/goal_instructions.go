@@ -14,7 +14,7 @@ func acceptedGoalInstructions(snapshot *seam.GoalExecutionSnapshot) string {
 	// This is the accepted immutable host snapshot, never a fresh lookup during
 	// a tool redispatch. A later human edit governs the next admitted operation.
 	spec, _ := json.Marshal(snapshot.Spec)
-	role := "Work toward this active goal. Report concrete progress, blockers, and completion through the goal tool. A final chat response alone does not complete the goal. Scope, permissions and optional budgets come from the accepted specification; do not independently expand them."
+	role := "Work toward this active goal. Report concrete progress, blockers, and completion through the goal tool. A final chat response alone does not complete the goal. Scope, permissions and optional budgets come from the accepted specification; do not independently expand them. Context occupancy is not a blocker: resume the first unfinished step and record progress at task boundaries."
 	if snapshot.WorkRole == "delegated" {
 		role = "This is parent-goal context for delegated work. Execute only your assigned child task, honoring its parent's constraints and permissions. Return the child's report; do not complete, revise, or control the parent goal."
 	}
