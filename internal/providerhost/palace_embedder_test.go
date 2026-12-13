@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 	"github.com/jeffpierce/gormlin/internal/usagevaluation"
@@ -161,6 +162,9 @@ func TestPalaceEmbedderQuotesTokensAndRateWithoutSending(t *testing.T) {
 	sent := 0
 	host := launchCompatPriceHostServing(t, func(w http.ResponseWriter, _ *http.Request) {
 		sent++
+		// The ledger's rate is elapsed time over tokens; a reply faster than the
+		// clock's resolution has no elapsed time to measure.
+		time.Sleep(20 * time.Millisecond)
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"object":"list","model":"test/embed","data":[{"index":0,"embedding":[0.5,0.25]}],"usage":{"prompt_tokens":2000000,"total_tokens":2000000}}`)
 	})
