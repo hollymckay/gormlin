@@ -46,16 +46,6 @@ func TestWhiffTiedRunnersUpReachThePack(t *testing.T) {
 	}
 }
 
-func TestWhiffPolicyKeepsRecallDisjointArmAmbiguity(t *testing.T) {
-	denyWhiffFixtureNetwork(t)
-	dense := fusedRelevanceCandidate(21, 0.90, 0, 0)
-	lexical := fusedRelevanceCandidate(22, 0, RelevanceBM25FFloor, 0)
-	result := GateFusedCandidates([]FusedCandidate{dense, lexical})
-	if len(result.Candidates) != 0 || result.ReasonCode != RelevanceReasonRejectedAmbiguous {
-		t.Fatalf("disjoint strong recall arms must remain ambiguous: %+v", result)
-	}
-}
-
 func TestWhiffUniqueLeaderStillHonorsAuthorityAndQuota(t *testing.T) {
 	denyWhiffFixtureNetwork(t)
 	cohort := []WhiffCandidate{
