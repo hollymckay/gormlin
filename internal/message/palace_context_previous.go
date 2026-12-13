@@ -14,6 +14,10 @@ import (
 // before seam.PalacePreviousTurn.QueryText cuts it to its final size.
 const palacePreviousReadBytes = 2 * seam.PalacePreviousTurnMaxBytes
 
+// palacePreviousShapeReadBytes bounds the assistant text the shape cue reads
+// from the previous entry (the whole reply, not the tail QueryText keeps).
+const palacePreviousShapeReadBytes = 64 * 1024
+
 // rolloverProducerKind is the provenance the conversation owner writes on a
 // successor's first entry, the controlled-compaction handoff
 // (conversation/context_rollover_handoff_entry.go).
@@ -38,8 +42,22 @@ func (a *Authority) palacePreviousTurn(ctx context.Context, log *slog.Logger, le
 		source = seam.PalacePreviousSourceHandoff
 	}
 	user, _, _ := palaceHumanPromptBounded(seam.SendCommand{Input: entry.Input, InboxBatch: entry.InboxItems})
-	return seam.PalacePreviousTurn{Source: source, User: palacePreviousMasked(headText(user, palacePreviousReadBytes)),
+	previous := seam.PalacePreviousTurn{Source: source, User: palacePreviousMasked(headText(user, palacePreviousReadBytes)),
 		Assistant: palacePreviousMasked(assistantTail(entry, palacePreviousReadBytes))}
+	if source == seam.PalacePreviousSourceTurn {
+		// The shape cue predicts a format lesson from the agent's own reply;
+		// the lesson itself is worded for the correction that follows it.
+		reply := assistantText(entry, palacePreviousShapeReadBytes)
+		prior := 0
+		if len(history.Entries) >= 2 {
+			prior = len(assistantText(history.Entries[len(history.Entries)-2], palacePreviousShapeReadBytes))
+		}
+		previous.Shape = seam.PalaceReplyShape(reply, prior)
+		listLines, bold := seam.PalaceReplyShapeCounts(reply)
+		log.Log(ctx, level, "message: automatic Palace previous-turn shape", "decision_point", "palace_context",
+			"list_lines", listLines, "bold", bold, "chars", len(reply), "prior_chars", prior, "cue_emitted", previous.Shape != "")
+	}
+	return previous
 }
 
 // palaceHandoffPrevious reports the in-place handoff when the conversation's
@@ -101,6 +119,36 @@ func assistantTail(entry seam.TranscriptEntry, limit int) string {
 		cut++
 	}
 	return text[cut:]
+}
+
+// assistantText is the entry's assistant text: every working turn's
+// assistant text blocks in order when retained, else its response, at most
+// limit bytes from the start (the end is dropped). The shape cue reads it
+// whole; it is never rendered to the model.
+func assistantText(entry seam.TranscriptEntry, limit int) string {
+	var parts []string
+	size := 0
+	add := func(content seam.Content) {
+		for _, block := range content.Blocks {
+			if size >= limit {
+				return
+			}
+			if block.Type == seam.ContentBlockText && strings.TrimSpace(block.Text) != "" {
+				parts = append(parts, block.Text)
+				size += len(block.Text) + 1
+			}
+		}
+	}
+	if entry.WorkingTurns != nil {
+		for _, turn := range entry.WorkingTurns.Turns {
+			if turn.Role == seam.WorkingTurnAssistant {
+				add(turn.Content)
+			}
+		}
+	} else if entry.Response != nil {
+		add(*entry.Response)
+	}
+	return headText(strings.Join(parts, "\n"), limit)
 }
 
 // headText is text's first limit bytes, cut on a rune boundary.

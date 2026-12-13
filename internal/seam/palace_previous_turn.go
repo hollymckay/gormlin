@@ -1,6 +1,8 @@
 package seam
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -29,29 +31,87 @@ type PalacePreviousTurn struct {
 	Source    string
 	User      string
 	Assistant string
+	// Shape is a one-sentence description of the agent's own previous reply
+	// shape (list lines, bold headers, a length drop); never the user's tone
+	// or content. Appended last to QueryText when non-empty.
+	Shape string
 }
 
 // QueryText is the bounded text the whiff searches with: the head of the
 // user message, a newline, then the tail of the assistant reply (where
-// options and questions usually sit). It is at most PalacePreviousTurnMaxBytes,
-// cut on rune boundaries; the reply takes at most
-// palacePreviousAssistantMaxBytes and the message the rest. Empty when there
-// was no previous turn. (One query: tools/whiffeval found separate message
-// and reply queries no better and twice the cost.)
+// options and questions usually sit), then the Shape line when there is one.
+// It is at most PalacePreviousTurnMaxBytes, cut on rune boundaries; the reply
+// takes at most palacePreviousAssistantMaxBytes less the shape line's cost,
+// and the message the rest. Empty when there was no previous turn. (One
+// query: tools/whiffeval found separate message and reply queries no better
+// and twice the cost.)
 func (p PalacePreviousTurn) QueryText() string {
-	assistant := tailRunes(strings.TrimSpace(p.Assistant), palacePreviousAssistantMaxBytes)
-	room := PalacePreviousTurnMaxBytes - len(assistant)
+	shapeCost := 0
+	if p.Shape != "" {
+		shapeCost = len(p.Shape) + 1 // the shape line's own newline
+	}
+	assistantLimit := palacePreviousAssistantMaxBytes - shapeCost
+	if assistantLimit < 0 {
+		assistantLimit = 0
+	}
+	assistant := tailRunes(strings.TrimSpace(p.Assistant), assistantLimit)
+	room := PalacePreviousTurnMaxBytes - len(assistant) - shapeCost
 	if assistant != "" {
 		room-- // the joining newline
 	}
 	user := headRunes(strings.TrimSpace(p.User), room)
+	var text string
 	switch {
 	case user == "":
-		return assistant
+		text = assistant
 	case assistant == "":
-		return user
+		text = user
+	default:
+		text = user + "\n" + assistant
 	}
-	return user + "\n" + assistant
+	if p.Shape != "" {
+		if text == "" {
+			return p.Shape
+		}
+		return text + "\n" + p.Shape
+	}
+	return text
+}
+
+var (
+	palaceListLinePattern = regexp.MustCompile(`(?m)^\s*(?:[-*]|\d+\.)\s`)
+	palaceBoldPattern     = regexp.MustCompile(`\*\*[^*]+\*\*`)
+)
+
+// PalaceReplyShape describes the agent's own previous reply's shape when it
+// gives the whiff a cue the lesson vocabulary cannot (the correction arrives
+// after the failure; the reply that precedes it does not). It returns ""
+// unless a signal fires: three or more bullet/numbered list lines, three or
+// more bold spans, or a length collapse (reply under half of a previous
+// reply of at least 1500 bytes; lengths are byte counts). It never reads the
+// user's text or tone.
+func PalaceReplyShape(reply string, priorChars int) string {
+	listLines, bold := PalaceReplyShapeCounts(reply)
+	var parts []string
+	if listLines >= 3 {
+		parts = append(parts, fmt.Sprintf("%d bullet or numbered list lines", listLines))
+	}
+	if bold >= 3 {
+		parts = append(parts, fmt.Sprintf("%d bold headers", bold))
+	}
+	if priorChars >= 1500 && len(reply) < priorChars/2 {
+		parts = append(parts, fmt.Sprintf("a length drop from %d to %d characters", priorChars, len(reply)))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Shape of my previous reply: " + strings.Join(parts, ", ") + "."
+}
+
+// PalaceReplyShapeCounts is the signal counts PalaceReplyShape decides on, for
+// the caller's log line (counts only, never the reply text).
+func PalaceReplyShapeCounts(reply string) (listLines, bold int) {
+	return len(palaceListLinePattern.FindAllStringIndex(reply, -1)), len(palaceBoldPattern.FindAllStringIndex(reply, -1))
 }
 
 func headRunes(text string, limit int) string {
