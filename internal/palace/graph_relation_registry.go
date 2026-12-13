@@ -94,6 +94,14 @@ var relationTypeRegistry = [...]RelationTypeDefinition{
 		QueryBehavior:  "Exclusionary deduplication; the target leaves the search candidate pool. Query canonical and duplicate sides.",
 	},
 	{
+		Type:           RelationOccurrenceOf,
+		Direction:      RelationDirectionDirected,
+		Inverse:        "has_occurrence",
+		Classification: RelationClassificationNeutral,
+		Status:         RelationStatusActive,
+		QueryBehavior:  "Promotive: the source is one occurrence of the target ur-memory. Both stay searchable; a matching occurrence is shown as its ur-memory, which ranks higher the more recent occurrences point at it.",
+	},
+	{
 		Type:           RelationRelatesTo,
 		Direction:      RelationDirectionSymmetric,
 		Symmetric:      true,

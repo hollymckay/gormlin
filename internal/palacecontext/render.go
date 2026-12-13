@@ -70,12 +70,13 @@ func (hits modelWhiffHits) MarshalJSON() ([]byte, error) {
 		Snippet       string
 		Arm           palace.WhiffArm
 		MatchedFields []string
+		MatchedVia    string `json:",omitempty"`
 	}
 	ordered := palace.OrderWhiffHits(hits)
 	out := make([]hit, 0, len(ordered))
 	for _, item := range ordered {
 		out = append(out, hit{Database: item.Database, MemoryID: item.MemoryID, Subject: item.Subject,
-			Snippet: item.Snippet, Arm: item.Arm, MatchedFields: item.MatchedFields})
+			Snippet: item.Snippet, Arm: item.Arm, MatchedFields: item.MatchedFields, MatchedVia: item.MatchedVia})
 	}
 	return json.Marshal(out)
 }

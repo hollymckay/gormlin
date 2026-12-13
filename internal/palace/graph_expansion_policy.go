@@ -54,6 +54,11 @@ var xpolRelationPolicies = [...]xpolRelationPolicy{
 		historical: xpolDirectionPolicy{outgoing: true, incoming: true},
 	},
 	{
+		relation:   RelationOccurrenceOf,
+		current:    xpolDirectionPolicy{outgoing: true, incoming: true},
+		historical: xpolDirectionPolicy{outgoing: true, incoming: true},
+	},
+	{
 		relation:   RelationRelatesTo,
 		current:    xpolDirectionPolicy{outgoing: true, incoming: true},
 		historical: xpolDirectionPolicy{outgoing: true, incoming: true},
