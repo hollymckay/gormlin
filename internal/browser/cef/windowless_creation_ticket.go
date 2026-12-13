@@ -86,5 +86,5 @@ func (t *AgentCreationTicket) Wait(ctx context.Context) (AgentCreationObservatio
 	return agentCreationObservation(o), err
 }
 func (h *Host) OpenAgentBrowserTicket(ctx context.Context, url string) *AgentCreationTicket {
-	return &AgentCreationTicket{h.createWindowless(ctx, url, true)}
+	return &AgentCreationTicket{h.createWindowless(ctx, url, "", true)}
 }

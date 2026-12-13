@@ -33,6 +33,7 @@ typedef struct shim_slot_t {
   unsigned char* agent_frame;
   int agent_frame_w, agent_frame_h;
   unsigned long long agent_frame_seq;
+  int fetch_language; /* fetch browser loading its URL after an about:blank placeholder */
   struct shim_slot_t* next; /* table-private; use handle iteration */
 } shim_slot_t;
 

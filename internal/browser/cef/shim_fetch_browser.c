@@ -3,6 +3,7 @@
 #include "shim_internal.h"
 #include "shim_slot_state.h"
 #include "shim_fetch.h"
+#include "shim_fetch_language.h"
 
 /* Windowless browsers for the agent web_fetch tool and for headless agent browsing. Each one gets its own
  * client (so popups, downloads and rendering are decided here and the
@@ -104,7 +105,7 @@ static void CEF_CALLBACK f_load_end(cef_load_handler_t* self,
   (void)self;
   if (frame != NULL && frame->is_main(frame)) {
     h = fetch_handle(browser);
-    if (h != 0) shim_emit_event(h, SHIM_EV_FETCH_LOADEND, NULL, status);
+    if (h != 0 && !shim_fetch_frame_is_placeholder(h, frame)) shim_emit_event(h, SHIM_EV_FETCH_LOADEND, NULL, status);
   }
   if (frame) frame->base.release(&frame->base);
   if (browser) browser->base.release(&browser->base);
@@ -116,10 +117,10 @@ static void CEF_CALLBACK f_load_error(cef_load_handler_t* self,
                                       const cef_string_t* text,
                                       const cef_string_t* url) {
   int h;
-  (void)self; (void)text; (void)url;
+  (void)self; (void)text;
   if (frame != NULL && frame->is_main(frame)) {
     h = fetch_handle(browser);
-    if (h != 0) shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, (int)code);
+    if (h != 0 && !shim_fetch_placeholder_url(h, url)) shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, (int)code);
   }
   if (frame) frame->base.release(&frame->base);
   if (browser) browser->base.release(&browser->base);
@@ -203,9 +204,12 @@ static void fetch_client_init(void) {
   g_fclient->on_process_message_received = shim_read_client_process_message;
 }
 
-static int create_windowless(const unsigned short* url, int url_len, int kind) {
+static int create_windowless(const unsigned short* url, int url_len,
+                             const unsigned short* language, int language_len,
+                             int kind) {
   cef_request_context_settings_t rs;
   cef_request_context_t* context;
+  shim_fetch_language_t* language_context = NULL;
   cef_window_info_t wi;
   cef_browser_settings_t bs;
   cef_string_t u;
@@ -218,14 +222,19 @@ static int create_windowless(const unsigned short* url, int url_len, int kind) {
   fetch_client_init();
   memset(&rs, 0, sizeof(rs));
   rs.size = sizeof(rs); /* cache_path left empty: in memory, nothing persisted */
-  context = p_cef_request_context_create_context(&rs, NULL);
-  if (context == NULL) return shim_creation_fail("fetch_context_create_failed");
+  language_context = shim_fetch_language_new(language, language_len, url, url_len);
+  if (language != NULL && language_len > 0 && language_context == NULL) return shim_creation_fail("fetch_language_handler_allocation_failed");
+  context = p_cef_request_context_create_context(
+      &rs, shim_fetch_language_handler(language_context));
+  if (context == NULL) { shim_fetch_language_drop(language_context); return shim_creation_fail("fetch_context_create_failed"); }
   handle = shim_table_alloc();
   if (handle == 0) {
     context->base.base.release(&context->base.base);
+    shim_fetch_language_drop(language_context);
     return 0;
   }
   shim_slot_get(handle)->context_kind = kind;
+  shim_slot_get(handle)->fetch_language = language_context != NULL;
   memset(&wi, 0, sizeof(wi));
   wi.size = sizeof(wi);
   wi.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
@@ -236,9 +245,9 @@ static int create_windowless(const unsigned short* url, int url_len, int kind) {
   bs.size = sizeof(bs);
   bs.windowless_frame_rate = kind == SHIM_CONTEXT_AGENT ? 10 : 5;
   if (kind == SHIM_CONTEXT_AGENT) bs.background_color = 0xFFFFFFFFu; /* opaque white page background */
-  shim_set_str(&u, url, url_len);
+  shim_fetch_initial_url(language_context, &u, url, url_len); /* about:blank first for a language fetch */
   cef_client_t* client=shim_lifecycle_client_for(g_fclient,handle,kind);
-  if(!client){context->base.base.release(&context->base.base);shim_table_free(handle);return 0;}
+  if(!client){context->base.base.release(&context->base.base);shim_table_free(handle);shim_fetch_language_drop(language_context);return 0;}
   previous = g_pending_handle;
   g_pending_handle = handle;
   /* CEF consumes the client and context transfer references. Any retained
@@ -248,6 +257,7 @@ static int create_windowless(const unsigned short* url, int url_len, int kind) {
   g_pending_handle = previous;
   if (browser == NULL) {
     shim_table_free(handle);
+    shim_fetch_language_drop(language_context);
     return shim_creation_fail("cef_fetch_browser_creation_failed");
   }
   {
@@ -260,20 +270,25 @@ static int create_windowless(const unsigned short* url, int url_len, int kind) {
     }
   }
   browser = shim_table_get(handle);
-  if (browser == NULL) return shim_creation_fail("fetch_browser_retired_during_creation");
+  if (browser == NULL) { shim_fetch_language_drop(language_context); return shim_creation_fail("fetch_browser_retired_during_creation"); }
   if (!shim_fetch_context_isolated(browser)) {
     /* The retained creation result owns exact-key cleanup after this error. */
+    shim_fetch_language_drop(language_context);
     return shim_creation_fail("fetch_context_not_isolated");
   }
+  shim_fetch_language_attach(language_context, handle); /* the URL follows the language */
   return handle;
 }
 
-int shim_create_fetch_browser(const unsigned short* url, int url_len) {
-  return create_windowless(url, url_len, SHIM_CONTEXT_FETCH);
+int shim_create_fetch_browser(const unsigned short* url, int url_len,
+                              const unsigned short* language,
+                              int language_len) {
+  return create_windowless(url, url_len, language, language_len,
+                           SHIM_CONTEXT_FETCH);
 }
 
 int shim_create_agent_browser(const unsigned short* url, int url_len) {
-  return create_windowless(url, url_len, SHIM_CONTEXT_AGENT);
+  return create_windowless(url, url_len, NULL, 0, SHIM_CONTEXT_AGENT);
 }
 
 void shim_close_fetch_browser(int handle) {

@@ -28,7 +28,7 @@ func (f *fakeSession) Close(context.Context) error        { f.closed = true; ret
 
 type fakeOpener struct{ session *fakeSession }
 
-func (o fakeOpener) Open(context.Context, string) (Session, error) { return o.session, nil }
+func (o fakeOpener) Open(context.Context, string, string) (Session, error) { return o.session, nil }
 
 func call(url string) tools.ToolCall {
 	args, _ := json.Marshal(map[string]string{"url": url})

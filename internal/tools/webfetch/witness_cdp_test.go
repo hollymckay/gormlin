@@ -148,7 +148,7 @@ func (o *cdpOpener) call(ctx context.Context, session, method string, params any
 	}
 }
 
-func (o *cdpOpener) Open(ctx context.Context, url string) (Session, error) {
+func (o *cdpOpener) Open(ctx context.Context, url, _ string) (Session, error) {
 	o.opens.Add(1)
 	raw, err := o.call(ctx, "", "Target.createTarget", map[string]any{"url": "about:blank"})
 	if err != nil {

@@ -21,8 +21,11 @@ struct _cef_browser_t;
 int shim_fetch_context_isolated(struct _cef_browser_t* browser);
 
 /* Windowless, in-memory-context browser for web_fetch. Returns the
- * handle, or 0 with shim_creation_error() naming the cause. */
-int shim_create_fetch_browser(const unsigned short* url, int url_len);
+ * handle, or 0 with shim_creation_error() naming the cause. language, when
+ * not NULL/0, is the Accept-Language of this browser's private request
+ * context (UTF-16, an Accept-Language value such as "ja-JP,ja;q=0.9"). */
+int shim_create_fetch_browser(const unsigned short* url, int url_len,
+                              const unsigned short* language, int language_len);
 void shim_close_fetch_browser(int handle);
 
 /* Same windowless, in-memory-context browser, driven by an agent: it keeps its
