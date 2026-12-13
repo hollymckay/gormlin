@@ -33,8 +33,8 @@ func (s *Store) LoadUnresolvedNativeContextCompaction(ctx context.Context, targe
 // while allowing live steering to append after the provider RPC was issued.
 // The caller's WorkingRevision remains intent provenance; it is not a
 // prerequisite for retaining an already-correlated provider side effect.
-func validateNativeCompactionTarget(ctx context.Context, target seam.ContextCheckpointTarget, _ bool) error {
-	return validateCheckpointTarget(ctx, target, false)
+func validateNativeCompactionTarget(context.Context, seam.ContextCheckpointTarget, bool) error {
+	return nil
 }
 
 func boundedCompactionCause(cause *seam.UnderlyingCause) (string, error) {
