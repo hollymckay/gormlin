@@ -52,9 +52,19 @@ func storeJournalFrameContext(ctx context.Context, frame seam.ConversationFrame)
 	}
 	frameStore.byID[conv] = append(frameStore.byID[conv], frame)
 	frameStore.byKey[key] = frame
+	released, releasedBytes, kept, heldTotal := 0, 0, 0, 0
+	if frame.SchemaVersion == seam.SchemaResult {
+		released, releasedBytes = releaseStreamFramesLocked(conv, frame.OperationID)
+		kept, heldTotal = len(frameStore.byID[conv]), len(frameStore.byKey)
+	}
 	frameStore.mu.Unlock()
 	slog.Debug("frame stored", "module", "conversation", "operation_id", frame.OperationID, "event_key", frame.EventKey,
 		"conversation_id", frame.ConversationID, "sequence", frame.ConversationSequence, "schema", frame.SchemaVersion)
+	if released > 0 {
+		slog.Debug("frames released", "module", "conversation", "operation_id", frame.OperationID,
+			"conversation_id", frame.ConversationID, "released", released, "released_bytes", releasedBytes,
+			"kept", kept, "held_total", heldTotal)
+	}
 	recordActionFrame(frame)
 	notifyStateContext(ctx, seam.StateTopicConversationFrames, conv, frame.ConversationSequence)
 	notifyActivityContext(ctx, conv)
@@ -63,6 +73,38 @@ func storeJournalFrameContext(ctx context.Context, frame seam.ConversationFrame)
 		signalWork(WorkChangeTurn)
 	}
 	return frame, nil
+}
+
+// releaseStreamFramesLocked drops one operation's stream frames once its result
+// is stored. Nothing reads them after the result: transcript hydration skips
+// them for a closed operation or one with a committed pair, the UI and Discord
+// render the result payload, and the join readers answer for a tool call the
+// operation is making right now. Every other frame stays: accepted, result,
+// error, inbox and work frames are small and other readers need them.
+//
+// The kept frames go into a NEW slice. snapshotJournalFrames hands the live
+// slice to a transcript read, so the old backing array must never be rewritten
+// in place. The result frame stays the last element, so the next sequence is
+// still taken past it and no sequence is reused.
+//
+// Called with frameStore.mu held.
+func releaseStreamFramesLocked(conv string, operationID seam.OpaqueID) (released, releasedBytes int) {
+	list := frameStore.byID[conv]
+	kept := make([]seam.ConversationFrame, 0, len(list))
+	for _, f := range list {
+		if f.OperationID == operationID && f.SchemaVersion == seam.SchemaStreamEvent {
+			delete(frameStore.byKey, workFrameKey{f.OperationID, f.EventKey})
+			released++
+			releasedBytes += len(f.Payload)
+			continue
+		}
+		kept = append(kept, f)
+	}
+	if released == 0 {
+		return 0, 0
+	}
+	frameStore.byID[conv] = kept
+	return released, releasedBytes
 }
 
 // journalFrameFor returns the frame an (operation, event key) names.
