@@ -34,7 +34,7 @@ func HostContextInstructions(req seam.DispatchRequest) string {
 func PermissionTierInstructions(resolved seam.ResolvedPermissionTier) string {
 	switch resolved.Tier {
 	case seam.PermissionTierPlan:
-		return "Permission tier: plan. Gormlin host tools may read; they refuse edits, commands, and other external actions. This gates host tools and is not OS isolation."
+		return "Permission tier: plan. Gormlin host tools may read; they refuse edits, commands, and other external actions. This gates host tools and is not OS isolation. " + planModeDAGGuidance
 	case seam.PermissionTierProject:
 		return "Permission tier: project. Gormlin file tools may write only inside this conversation's workspace and protected paths are refused. Commands run with your full account privileges; project does not fence what a command can do. This gates host tools and is not OS isolation."
 	default:
