@@ -20,25 +20,45 @@ func (s *Store) SetEmbeddingConfigReader(read func(context.Context) (EmbeddingCo
 	s.embeddingReader = read
 }
 
+// localEmbeddingRequests bounds requests in flight to a local Ollama embedder
+// (unchanged from the source baseline). remoteEmbeddingRequests bounds them to
+// a hosted one: an index run's wave (indexRemoteRequests) plus the local bound,
+// so recall and automatic embedding still get a slot while one run is going.
+// Fixed, not configurable.
+const (
+	localEmbeddingRequests  = 2
+	remoteEmbeddingRequests = indexRemoteRequests + localEmbeddingRequests
+)
+
+// embeddingRuntime returns the configuration the operation runs under and the
+// gate that bounds its requests: the hosted gate when the configuration names
+// an account, the local gate otherwise.
 func (s *Store) embeddingRuntime(ctx context.Context) (EmbeddingConfig, chan struct{}, error) {
 	s.mu.Lock()
 	reader, cfg := s.embeddingReader, s.embedding
 	if s.embeddingGate == nil {
-		s.embeddingGate = make(chan struct{}, 2)
+		s.embeddingGate = make(chan struct{}, localEmbeddingRequests)
+		s.remoteEmbeddingGate = make(chan struct{}, remoteEmbeddingRequests)
 	}
-	gate := s.embeddingGate
+	local, remote := s.embeddingGate, s.remoteEmbeddingGate
 	s.mu.Unlock()
+	gate := func(cfg EmbeddingConfig) chan struct{} {
+		if cfg.AccountID != "" {
+			return remote
+		}
+		return local
+	}
 	if ctx != nil {
 		if capture, ok := ctx.Value(capturedEmbeddingKey{}).(capturedEmbedding); ok {
-			return capture.config, gate, nil
+			return capture.config, gate(capture.config), nil
 		}
 	}
 	if reader != nil {
 		var err error
 		cfg, err = reader(ctx)
-		return cfg, gate, err
+		return cfg, gate(cfg), err
 	}
-	return cfg, gate, nil
+	return cfg, gate(cfg), nil
 }
 
 func (s *Store) EmbeddingConfig() EmbeddingConfig {

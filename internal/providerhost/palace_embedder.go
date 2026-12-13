@@ -33,14 +33,20 @@ type PalaceEmbedder struct {
 	client *http.Client
 }
 
+// palaceEmbedIdleConns keeps one idle connection per request Palace may have
+// in flight to a hosted embedder (palace remoteEmbeddingRequests: 16 for an
+// index run's wave plus 2), so a wave reuses its connections instead of
+// opening new TLS sessions each time. Fixed, not configurable.
+const palaceEmbedIdleConns = 18
+
 // NewPalaceEmbedder builds the sender. One keep-alive client is shared by all
-// requests: an index run sends one request per batch, back to back.
+// requests: an index run sends up to 16 batch requests at once.
 func NewPalaceEmbedder(authority *config.Authority, resources *Resources, log *slog.Logger) *PalaceEmbedder {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &PalaceEmbedder{admin: &AccountAdmin{config: authority, resources: resources, log: log},
-		client: &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: 4, IdleConnTimeout: 90 * time.Second},
+		client: &http.Client{Transport: &http.Transport{Proxy: nil, MaxIdleConnsPerHost: palaceEmbedIdleConns, IdleConnTimeout: 90 * time.Second},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 

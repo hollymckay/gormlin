@@ -26,7 +26,8 @@ type Store struct {
 	engines               map[string]*snapshotData
 	embedding             EmbeddingConfig
 	embeddingReader       func(context.Context) (EmbeddingConfig, error)
-	embeddingGate         chan struct{}
+	embeddingGate         chan struct{} // local embedder requests in flight (embedding_config.go)
+	remoteEmbeddingGate   chan struct{} // hosted embedder requests in flight
 	remoteEmbedder        seam.PalaceRemoteEmbedder
 	embeddingPool         embeddingPool // one keep-alive transport to the embedder (embedding_pool.go)
 	autoIndex             *IndexService

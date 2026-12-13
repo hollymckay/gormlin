@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -206,10 +207,12 @@ func TestRemoteIndexRunSendsOneRequestPerBatch(t *testing.T) {
 	for _, r := range remote.requests {
 		sizes = append(sizes, len(r.Inputs))
 	}
-	// First record alone (learns the profile), a 32-record batch, the
-	// 32-record batch holding the poison (refused whole, then 32 singles), and
-	// the last 5 as one request.
-	want := "[1 32 32 " + strings.TrimSpace(strings.Repeat("1 ", 32)) + " 5]"
+	// First record alone (learns the profile), then one wave in flight at
+	// once: a 32-record batch, the 32-record batch holding the poison (refused
+	// whole, then 32 singles), and the last 5. Requests in a wave race, so
+	// their sizes are compared in sorted order.
+	sort.Ints(sizes)
+	want := "[" + strings.Repeat("1 ", 33) + "5 32 32]"
 	if fmt.Sprint(sizes) != want {
 		t.Fatalf("request sizes %v\nwant %s", sizes, want)
 	}
@@ -287,9 +290,10 @@ func TestRemoteRepairRunBatchesAndSkipsRowsEmbeddedMeanwhile(t *testing.T) {
 	}
 	remote.mu.Unlock()
 	// The learning record alone, the record embedded meanwhile, then the 38
-	// left as 32 + 6: the dropped record is never sent again.
-	if fmt.Sprint(sizes) != "[1 1 32 6]" {
-		t.Fatalf("request sizes %v, want [1 1 32 6]", sizes)
+	// left as 32 + 6 in one wave: the dropped record is never sent again.
+	sort.Ints(sizes)
+	if fmt.Sprint(sizes) != "[1 1 6 32]" {
+		t.Fatalf("request sizes %v, want [1 1 6 32] in any order", sizes)
 	}
 	for _, id := range ids {
 		memory, err := store.Get(ctx, "main", id)
@@ -299,5 +303,155 @@ func TestRemoteRepairRunBatchesAndSkipsRowsEmbeddedMeanwhile(t *testing.T) {
 		if memory.EmbedModel != "remote-embed" {
 			t.Fatalf("memory %d embedded by %q", id, memory.EmbedModel)
 		}
+	}
+}
+
+// A hosted index run keeps indexRemoteRequests batches in flight at once: the
+// fake holds every request until that many are waiting together, so the run
+// can finish only if they really are concurrent. The vectors still commit in
+// record order: each memory's vector is the one its own input got.
+func TestRemoteIndexRunSendsBatchesConcurrently(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, t.TempDir(), "main", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	// 1 learning record, then exactly one full wave of full batches.
+	records := 1 + indexRemoteRequests*indexBatchRecords
+	var ids []int64
+	for i := 0; i < records; i++ {
+		receipt, err := store.MutateMemory(writerCtx(primeAgent), saveMutation(fmt.Sprintf("wave-%04d", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, receipt.Memory.ID)
+	}
+	var mu sync.Mutex
+	waiting, peak := 0, 0
+	release := make(chan struct{})
+	remote := &fakeRemoteEmbedder{}
+	remote.fail = func(r seam.PalaceRemoteEmbedRequest) error {
+		if len(r.Inputs) == 1 {
+			return nil // the learning request goes alone
+		}
+		mu.Lock()
+		waiting++
+		peak = max(peak, waiting)
+		if waiting == indexRemoteRequests {
+			close(release)
+		}
+		mu.Unlock()
+		select {
+		case <-release:
+			return nil
+		case <-time.After(5 * time.Second):
+			return errors.New("requests were not concurrent")
+		}
+	}
+	// The vector's second component encodes which memory it was for: the
+	// fake's per-input vector is [1, i+1]; replace it with the memory's number.
+	store.ConfigureEmbedding(EmbeddingConfig{Revision: 1, OllamaURL: "http://127.0.0.1:1", Model: "remote-embed", TimeoutSeconds: 10, AccountID: "acct"})
+	store.SetRemoteEmbedder(numberingRemote{remote})
+	// Automatic embeddings of the saves may run alongside: they are single
+	// requests (let through above) and get the same numbered vectors.
+	owner := NewIndexService(ctx, store)
+	t.Cleanup(func() { _ = owner.Close() })
+	started, err := owner.StartIndex(writerCtx(primeAgent), seam.PalaceIndexStart{CommandID: "idx-wave", Database: "main", Mode: "all"})
+	if err != nil || started.Total != records {
+		t.Fatalf("start = %+v, %v", started, err)
+	}
+	settled := waitIndexRunSettled(t, owner, started.RunID)
+	if settled.Succeeded != records || settled.Failed != 0 {
+		t.Fatalf("run settled as %+v; want all %d succeeded (peak in flight %d)", settled, records, peak)
+	}
+	if peak != indexRemoteRequests {
+		t.Fatalf("peak requests in flight %d, want %d", peak, indexRemoteRequests)
+	}
+	for i, id := range ids {
+		memory, err := store.Get(ctx, "main", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(memory.Vector) != 2 || memory.Vector[1] != float32(i) {
+			t.Fatalf("memory %d (wave-%04d) has vector %v, want [1 %d]", id, i, memory.Vector, i)
+		}
+	}
+}
+
+// numberingRemote answers each input with [1, n], n read from the input's
+// "wave-NNNN" command text, so a vector committed to the wrong memory shows.
+type numberingRemote struct{ *fakeRemoteEmbedder }
+
+func (n numberingRemote) EmbedRemote(ctx context.Context, r seam.PalaceRemoteEmbedRequest) (seam.PalaceRemoteEmbedReply, error) {
+	out, err := n.fakeRemoteEmbedder.EmbedRemote(ctx, r)
+	if err != nil {
+		return out, err
+	}
+	for i, in := range r.Inputs {
+		at := strings.Index(in, "wave-")
+		var k int
+		if at >= 0 {
+			fmt.Sscanf(in[at+len("wave-"):], "%04d", &k)
+		}
+		out.Embeddings[i] = []float32{1, float32(k)}
+	}
+	return out, nil
+}
+
+// A rate limit is retried, whole, after a wait; it never falls back to one
+// request per record (that would send the same refused traffic 32 times).
+func TestRemoteIndexRunRetriesARateLimitWithoutSplitting(t *testing.T) {
+	saved := indexRemoteRetryDelays
+	indexRemoteRetryDelays = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	t.Cleanup(func() { indexRemoteRetryDelays = saved })
+	ctx := context.Background()
+	store, err := Open(ctx, t.TempDir(), "main", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	const records = 33
+	for i := 0; i < records; i++ {
+		if _, err := store.MutateMemory(writerCtx(primeAgent), saveMutation(fmt.Sprintf("limit-%02d", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	limited := seam.TypedError{UnderlyingCause: seam.UnderlyingCause{Type: "embedding_http_429", Message: "embedding_http_429"}}
+	var refusals atomic.Int32
+	remote := &fakeRemoteEmbedder{}
+	remote.fail = func(r seam.PalaceRemoteEmbedRequest) error {
+		if len(r.Inputs) > 1 && refusals.Add(1) <= 2 {
+			return limited
+		}
+		return nil
+	}
+	store.ConfigureEmbedding(EmbeddingConfig{Revision: 1, OllamaURL: "http://127.0.0.1:1", Model: "remote-embed", TimeoutSeconds: 10, AccountID: "acct"})
+	store.SetRemoteEmbedder(remote)
+	owner := NewIndexService(ctx, store)
+	t.Cleanup(func() { _ = owner.Close() })
+	waitNoQueuedAutoEmbeds(t, store)
+	started, err := owner.StartIndex(writerCtx(primeAgent), seam.PalaceIndexStart{CommandID: "idx-limit", Database: "main", Mode: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if settled := waitIndexRunSettled(t, owner, started.RunID); settled.Succeeded != records {
+		t.Fatalf("run settled as %+v", settled)
+	}
+	remote.mu.Lock()
+	var sizes []int
+	for _, r := range remote.requests {
+		sizes = append(sizes, len(r.Inputs))
+	}
+	remote.mu.Unlock()
+	// The learning record, then the 32-record batch three times: refused,
+	// refused, accepted. No single-record requests.
+	if fmt.Sprint(sizes) != "[1 32 32 32]" {
+		t.Fatalf("request sizes %v, want [1 32 32 32]", sizes)
+	}
+	// A limit that outlasts every retry fails the batch's records with the
+	// limit, still without splitting.
+	if !remoteOutage(limited) || remoteOutage(seam.TypedError{UnderlyingCause: seam.UnderlyingCause{Type: embeddingInputTooLongCause}}) {
+		t.Fatal("remoteOutage misclassifies")
 	}
 }
