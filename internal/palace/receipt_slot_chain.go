@@ -65,6 +65,33 @@ func ownReceiptSlots(receipts map[string]semanticEmbeddingReceipt, key string, n
 	return own
 }
 
+// receiptChains returns the entries of receipts that lie in the chain of any
+// key in keys: the key itself or key+receiptCollisionSuffix+N, N spelled as
+// strconv.Itoa(N) >= 1 (the membership ownReceiptSlots tests). chooseReceiptSlot
+// reads only a key's chain, so it decides the same over this subset as over
+// the whole map, in one pass for a whole batch instead of one per record. A
+// chain member's suffix is its last receiptCollisionSuffix: N is digits, and
+// the suffix's leading '#' occurs nowhere else in it, so no later occurrence
+// can start inside it.
+func receiptChains(receipts map[string]semanticEmbeddingReceipt, keys map[string]bool) map[string]semanticEmbeddingReceipt {
+	out := make(map[string]semanticEmbeddingReceipt, len(keys))
+	for k, receipt := range receipts {
+		if keys[k] {
+			out[k] = receipt
+			continue
+		}
+		at := strings.LastIndex(k, receiptCollisionSuffix)
+		if at < 0 || !keys[k[:at]] {
+			continue
+		}
+		rest := k[at+len(receiptCollisionSuffix):]
+		if v, err := strconv.Atoi(rest); err == nil && v >= 1 && strconv.Itoa(v) == rest {
+			out[k] = receipt
+		}
+	}
+	return out
+}
+
 // firstFreeReceiptSlot is the first key of key's chain that receipts does not
 // hold. The probed keys are pairwise distinct and the map is not written
 // during the walk (the caller holds the Store lock), so at most len(receipts)

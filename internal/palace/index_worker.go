@@ -49,9 +49,9 @@ func (s *IndexService) runWorker(ctx context.Context, database, runID string, ha
 
 	queue := indexIDs(run)
 	batch := &indexBatchState{unit: unit}
-	batch.settle = func() error { committed = committed || batch.committed; return settle() }
+	batch.settle = func() error { batch.abandon(); committed = committed || batch.committed; return settle() }
 	for {
-		if len(queue) > 0 && indexBatchReady(run) {
+		if batch.inflight != nil || len(queue) > 0 && indexBatchReady(run) {
 			var halt bool
 			queue, halt = s.runIndexBatch(ctx, batch, database, runID, queue)
 			committed = committed || batch.committed

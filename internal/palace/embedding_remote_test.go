@@ -455,3 +455,76 @@ func TestRemoteIndexRunRetriesARateLimitWithoutSplitting(t *testing.T) {
 		t.Fatal("remoteOutage misclassifies")
 	}
 }
+
+// The next wave's requests are sent before the previous wave commits: the
+// first index commit is held at the Store lock (embeddingCommitLockWaited)
+// until a batch of the second wave reaches the provider. Before the pipeline
+// the second wave was read only after the first committed, so the hold timed
+// out.
+func TestRemoteIndexRunSendsTheNextWaveWhileCommitting(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, t.TempDir(), "main", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	// 1 learning record, then two full waves of full batches.
+	records := 1 + 2*indexRemoteRequests*indexBatchRecords
+	var ids []int64
+	for i := 0; i < records; i++ {
+		receipt, err := store.MutateMemory(writerCtx(primeAgent), saveMutation(fmt.Sprintf("wave-%04d", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, receipt.Memory.ID)
+	}
+	var batches atomic.Int64
+	secondWave := make(chan struct{})
+	var once atomic.Bool
+	remote := &fakeRemoteEmbedder{}
+	remote.fail = func(r seam.PalaceRemoteEmbedRequest) error {
+		if len(r.Inputs) > 1 && batches.Add(1) == indexRemoteRequests+1 {
+			close(secondWave)
+		}
+		return nil
+	}
+	var overlapped atomic.Bool
+	var held atomic.Bool
+	previous := embeddingCommitLockWaited
+	embeddingCommitLockWaited = func(context.Context) {
+		if batches.Load() < indexRemoteRequests || !once.CompareAndSwap(false, true) {
+			return
+		}
+		held.Store(true)
+		select {
+		case <-secondWave:
+			overlapped.Store(true)
+		case <-time.After(5 * time.Second):
+		}
+	}
+	t.Cleanup(func() { embeddingCommitLockWaited = previous })
+	store.ConfigureEmbedding(EmbeddingConfig{Revision: 1, OllamaURL: "http://127.0.0.1:1", Model: "remote-embed", TimeoutSeconds: 10, AccountID: "acct"})
+	store.SetRemoteEmbedder(numberingRemote{remote})
+	owner := NewIndexService(ctx, store)
+	t.Cleanup(func() { _ = owner.Close() })
+	started, err := owner.StartIndex(writerCtx(primeAgent), seam.PalaceIndexStart{CommandID: "idx-overlap", Database: "main", Mode: "all"})
+	if err != nil || started.Total != records {
+		t.Fatalf("start = %+v, %v", started, err)
+	}
+	settled := waitIndexRunSettled(t, owner, started.RunID)
+	if settled.Succeeded != records || settled.Failed != 0 {
+		t.Fatalf("run settled as %+v; want all %d succeeded", settled, records)
+	}
+	if !held.Load() || !overlapped.Load() {
+		t.Fatalf("held %v, overlapped %v: the second wave was not in flight during the first commit", held.Load(), overlapped.Load())
+	}
+	for i, id := range ids {
+		memory, err := store.Get(ctx, "main", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(memory.Vector) != 2 || memory.Vector[1] != float32(i) {
+			t.Fatalf("memory %d (wave-%04d) has vector %v, want [1 %d]", id, i, memory.Vector, i)
+		}
+	}
+}

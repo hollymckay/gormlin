@@ -98,6 +98,20 @@ type indexBatchState struct {
 	settle      func() error
 	committed   bool
 	recordCause seam.Cause
+	// inflight is the next wave, already sent while the previous one
+	// committed; nil when none is.
+	inflight *indexWave
+}
+
+// abandon cancels the wave in flight, if any, and waits for its requests to
+// end. Its vectors are not committed; the requests already answered are
+// billed. Called on every halt, so no request outlives its worker.
+func (st *indexBatchState) abandon() {
+	if st.inflight != nil {
+		st.inflight.cancel()
+		st.inflight.wait()
+		st.inflight = nil
+	}
 }
 
 // runIndexBatch embeds and commits one wave from the head of queue (one batch
@@ -105,25 +119,57 @@ type indexBatchState struct {
 // and returns the queue left. halt reports that the attempt has ended (settled or
 // failed) and the worker must return.
 func (s *IndexService) runIndexBatch(ctx context.Context, st *indexBatchState, database, runID string, queue []int64) ([]int64, bool) {
-	unit := st.unit
 	if ctx.Err() != nil {
+		st.abandon()
 		st.settle()
 		return queue, true
 	}
-	// A hosted embedder takes a wave of up to indexRemoteRequests batches in
-	// flight at once (index_batch_commit.go); local Ollama takes one.
+	// The wave launched by the previous call is already in flight; otherwise
+	// read and launch one now.
+	current := st.inflight
+	st.inflight = nil
+	if current == nil {
+		var halt bool
+		if current, queue, halt = s.readIndexWave(ctx, st, database, runID, queue); halt || current == nil {
+			return queue, halt
+		}
+	}
+	current.wait()
+	// The next wave is read and sent before this one commits, so its requests
+	// are in flight during the commit (on vgc the commit held the Store lock
+	// 456 ms per wave, median, with nothing in flight).
+	if len(queue) > 0 && ctx.Err() == nil {
+		var halt bool
+		if st.inflight, queue, halt = s.readIndexWave(ctx, st, database, runID, queue); halt {
+			current.release()
+			return queue, true
+		}
+	}
+	queue, halt := s.finishIndexWave(ctx, st, database, runID, current, queue)
+	if halt {
+		st.abandon()
+	}
+	return queue, halt
+}
+
+// readIndexWave reads a wave from the head of queue (one batch for local
+// Ollama, up to indexRemoteRequests batches for a hosted embedder), records
+// its first record as the run's current one and starts embedding it. It
+// returns nil when every entry it consumed needed no embedding.
+func (s *IndexService) readIndexWave(ctx context.Context, st *indexBatchState, database, runID string, queue []int64) (*indexWave, []int64, bool) {
+	unit := st.unit
 	waveSize := 1
 	if s.store.embeddingIsRemote(ctx) {
 		waveSize = indexRemoteRequests
 	}
 	var run indexRun
-	var wave []indexBatchGroup
-	for len(wave) < waveSize && len(queue) > 0 {
+	var groups []indexBatchGroup
+	for len(groups) < waveSize && len(queue) > 0 {
 		current, items, unneeded, used, err := s.pendingIndexBatch(database, runID, queue)
 		if err != nil {
 			s.markRuntimeFailure(database, runID, "The index run could not be read by its owner.")
 			indexRunFailed(unit, "read_failed", seam.PhaseReconciliation, "run_unavailable", err)
-			return queue, true
+			return nil, queue, true
 		}
 		run = current
 		queue = queue[used:]
@@ -132,7 +178,7 @@ func (s *IndexService) runIndexBatch(ctx context.Context, st *indexBatchState, d
 				s.markRuntimeFailure(database, runID, "The index run halted because progress could not be persisted.")
 				unit.Set("memory_id", unneeded[0])
 				indexRunFailed(unit, "skip_persist_failed", seam.PhaseCommit, "snapshot_save_failed", err)
-				return queue, true
+				return nil, queue, true
 			}
 			st.committed = true
 		}
@@ -143,7 +189,7 @@ func (s *IndexService) runIndexBatch(ctx context.Context, st *indexBatchState, d
 		if err != nil {
 			s.markRuntimeFailure(database, runID, "The index run could not be read by its owner.")
 			indexRunFailed(unit, "read_failed", seam.PhaseReconciliation, "run_unavailable", err)
-			return queue, true
+			return nil, queue, true
 		}
 		// Items past the byte bound go back to the head of the queue, in order.
 		if read < len(items) {
@@ -153,12 +199,12 @@ func (s *IndexService) runIndexBatch(ctx context.Context, st *indexBatchState, d
 			}
 			queue = append(rest, queue...)
 		}
-		wave = append(wave, indexBatchGroup{examined: items[:read], ready: ready, inputs: inputs, early: early})
+		groups = append(groups, indexBatchGroup{examined: items[:read], ready: ready, inputs: inputs, early: early})
 	}
-	if len(wave) == 0 {
-		return queue, false
+	if len(groups) == 0 {
+		return nil, queue, false
 	}
-	first := wave[0].examined[0].id
+	first := groups[0].examined[0].id
 	stop := unit.Stage("persist")
 	_, err := s.persistRunFields(database, runID, func(current *indexRun) { current.CurrentMemoryID, current.UpdatedAt = first, indexNow() })
 	stop()
@@ -166,10 +212,20 @@ func (s *IndexService) runIndexBatch(ctx context.Context, st *indexBatchState, d
 		s.markRuntimeFailure(database, runID, "The index run halted because progress could not be persisted.")
 		unit.Set("memory_id", first)
 		indexRunFailed(unit, "progress_persist_failed", seam.PhaseCommit, "snapshot_save_failed", err)
-		return queue, true
+		return nil, queue, true
 	}
+	captured := withCapturedEmbedding(withIndexRunTrace(workerContext(ctx, WriterKindIndexWorker, run.RunID), run.RunID), run.Config, &run.Profile)
+	return s.launchIndexWave(captured, groups, first), queue, false
+}
+
+// finishIndexWave settles a wave whose embedding has ended: its records that
+// needed no embedding, then one commit of every vector it got, then each
+// record's own outcome.
+func (s *IndexService) finishIndexWave(ctx context.Context, st *indexBatchState, database, runID string, w *indexWave, queue []int64) ([]int64, bool) {
+	unit := st.unit
+	defer w.release()
 	embedding := false
-	for _, group := range wave {
+	for _, group := range w.groups {
 		unit.Count("records_attempted", int64(len(group.ready)+len(group.early)))
 		for _, item := range group.examined {
 			if recordErr, ok := group.early[item.id]; ok {
@@ -184,24 +240,24 @@ func (s *IndexService) runIndexBatch(ctx context.Context, st *indexBatchState, d
 	if !embedding {
 		return queue, false
 	}
-	captured := withCapturedEmbedding(withIndexRunTrace(workerContext(ctx, WriterKindIndexWorker, run.RunID), run.RunID), run.Config, &run.Profile)
-	stop = unit.Stage("embed")
-	results, err := s.embedIndexWave(captured, database, runID, wave)
+	stop := unit.Stage("embed")
+	results, err := s.commitIndexWave(database, runID, w)
 	stop()
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+			st.abandon()
 			st.settle()
 			return queue, true
 		}
-		// embedIndexWave returns an error only for a stop or a failed commit;
+		// commitIndexWave returns an error only for a stop or a failed commit;
 		// a record's own refusal is in results.
 		s.markRuntimeFailure(database, runID, "The index run halted because an embedding batch could not be persisted.")
-		unit.Set("memory_id", first)
+		unit.Set("memory_id", w.first)
 		indexRunFailed(unit, "embedding_persist_failed", seam.PhaseCommit, "snapshot_save_failed", err)
 		return queue, true
 	}
 	st.committed = true
-	for g, group := range wave {
+	for g, group := range w.groups {
 		for i, item := range group.ready {
 			if results[g][i] == nil {
 				continue

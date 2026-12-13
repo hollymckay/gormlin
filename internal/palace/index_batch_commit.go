@@ -130,6 +130,17 @@ func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID str
 	touch := stateTouch{command: ready[0].command, run: runID}
 	savedAt := time.Now().UTC().Format(time.RFC3339Nano)
 	var choices []receiptSlotChoice
+	// One pass over the receipts finds every slot of this batch's key chains
+	// (receiptChains); each record's slot choice then reads only those. The
+	// choice per record over the whole map cost O(receipts) each: on vgc, 512
+	// records x some 300k receipts per wave.
+	keys := make(map[string]bool, fresh)
+	for i, item := range ready {
+		if results[i] == nil {
+			keys[embeddingReceiptKey(stampPtr(writer), item.command, profile.Model)] = true
+		}
+	}
+	chains := receiptChains(c.base.EmbeddingReceipts, keys)
 	for i, item := range ready {
 		if results[i] != nil {
 			continue
@@ -139,7 +150,11 @@ func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID str
 		if !ok {
 			return nil, errors.New("index target unavailable")
 		}
-		updated := detached(*current)
+		// The old vector is replaced, so it is not copied (on vgc its pages
+		// are mostly cold: the copy cost 4.6 s per minute of a run).
+		prior := *current
+		prior.Vector = nil
+		updated := detached(prior)
 		updated.Vector = append([]float32(nil), vectors[i]...)
 		updated.EmbedModel, updated.EmbedModelVersion, updated.EmbedModelDigest = profile.Model, embeddingInputScheme, profile.ModelDigest
 		c.memories()[item.id] = &updated
@@ -152,8 +167,9 @@ func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID str
 		sum := sha256.Sum256([]byte(inputs[i]))
 		receipt := semanticEmbeddingReceipt{CommandID: item.command, Database: database, MemoryID: item.id, SourceUpdatedAt: item.revision,
 			InputSHA256: hex.EncodeToString(sum[:]), InputBytes: len(inputs[i]), Profile: profile, SavedAt: savedAt, Writer: stampPtr(writer)}
-		choice := s.store.chooseReceiptSlot(c.receipts(), embeddingReceiptKey(receipt.Writer, item.command, profile.Model), receipt)
+		choice := s.store.chooseReceiptSlot(chains, embeddingReceiptKey(receipt.Writer, item.command, profile.Model), receipt)
 		c.receipts()[choice.slot] = receipt
+		chains[choice.slot] = receipt
 		touch.receipts = append(touch.receipts, choice.slot)
 		choices = append(choices, choice)
 		target.State, target.Code, target.Message = "succeeded", "", ""
@@ -190,11 +206,34 @@ type indexBatchGroup struct {
 	early    map[int64]error
 }
 
-// embedIndexWave embeds every group of wave, all at once (the embedder's gate
-// bounds the requests in flight, embedding_config.go), then commits every
-// vector it got in one frame, in wave order. results[g][i] is the outcome of
-// wave[g].ready[i]. A record the provider refuses fails alone; the rest still
-// commit. Cancellation and persistence failures end the whole wave.
+// indexWave is one wave of batches whose embedding runs in the background:
+// launchIndexWave starts it, wait blocks until every request has ended, and
+// commitIndexWave commits what it got. Its context is the worker's, plus a
+// cancel of its own so a halting worker can end it (indexBatchState.abandon).
+type indexWave struct {
+	ctx    context.Context
+	stop   context.CancelFunc
+	groups []indexBatchGroup
+	first  int64 // the wave's first record, for a failure's memory_id
+	out    []embeddedGroup
+	done   chan struct{}
+}
+
+type embeddedGroup struct {
+	vectors  [][]float32
+	results  []error
+	profile  seam.PalaceEmbeddingProfile
+	profiled bool
+	err      error
+}
+
+func (w *indexWave) wait()    { <-w.done }
+func (w *indexWave) release() { w.stop() }
+func (w *indexWave) cancel()  { w.stop() }
+
+// launchIndexWave embeds every group of a wave at once (the embedder's gate
+// bounds the requests in flight, embedding_config.go) and returns without
+// waiting, so the worker can commit the previous wave meanwhile.
 //
 // Measured on Fireworks qwen3-embedding-8b, 32 inputs of about 1.4 KB per
 // request (tools/fwconc, 2026-12-13): 26 records/s with 1 request in flight,
@@ -202,59 +241,61 @@ type indexBatchGroup struct {
 // Local Ollama is fastest at one input per request on this hardware (14.2
 // records/s at 1 input, 12.6 at 4 to 32), so its wave is one group, embedded
 // a record per request.
-func (s *IndexService) embedIndexWave(ctx context.Context, database, runID string, wave []indexBatchGroup) ([][]error, error) {
-	type embedded struct {
-		vectors  [][]float32
-		results  []error
-		profile  seam.PalaceEmbeddingProfile
-		profiled bool
-		err      error
-	}
-	out := make([]embedded, len(wave))
+func (s *IndexService) launchIndexWave(ctx context.Context, groups []indexBatchGroup, first int64) *indexWave {
+	ctx, stop := context.WithCancel(ctx)
+	w := &indexWave{ctx: ctx, stop: stop, groups: groups, first: first, out: make([]embeddedGroup, len(groups)), done: make(chan struct{})}
 	var wg sync.WaitGroup
-	for g := range wave {
-		if len(wave[g].ready) == 0 {
+	for g := range groups {
+		if len(groups[g].ready) == 0 {
 			continue
 		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			e := &out[g]
-			e.vectors, e.results, e.profile, e.profiled, e.err = s.embedIndexGroup(ctx, wave[g].inputs)
+			e := &w.out[g]
+			e.vectors, e.results, e.profile, e.profiled, e.err = s.embedIndexGroup(ctx, groups[g].inputs)
 		}()
 	}
-	wg.Wait()
-	results := make([][]error, len(wave))
+	go func() { wg.Wait(); close(w.done) }()
+	return w
+}
+
+// commitIndexWave commits every vector an ended wave got in one frame, in
+// wave order. results[g][i] is the outcome of w.groups[g].ready[i]. A record
+// the provider refused fails alone; the rest still commit. Cancellation and
+// persistence failures end the whole wave.
+func (s *IndexService) commitIndexWave(database, runID string, w *indexWave) ([][]error, error) {
+	results := make([][]error, len(w.groups))
 	var items []indexBatchItem
 	var inputs []string
 	var vectors [][]float32
 	var at [][2]int
 	var profile seam.PalaceEmbeddingProfile
 	profiled := false
-	for g, group := range wave {
-		if out[g].err != nil {
-			return nil, out[g].err
+	for g, group := range w.groups {
+		if w.out[g].err != nil {
+			return nil, w.out[g].err
 		}
 		results[g] = make([]error, len(group.ready))
 		for i, item := range group.ready {
-			if out[g].results[i] != nil {
-				results[g][i] = out[g].results[i]
+			if w.out[g].results[i] != nil {
+				results[g][i] = w.out[g].results[i]
 				continue
 			}
-			items, inputs, vectors = append(items, item), append(inputs, group.inputs[i]), append(vectors, out[g].vectors[i])
+			items, inputs, vectors = append(items, item), append(inputs, group.inputs[i]), append(vectors, w.out[g].vectors[i])
 			at = append(at, [2]int{g, i})
 		}
-		if out[g].profiled && !profiled {
-			profile, profiled = out[g].profile, true
+		if w.out[g].profiled && !profiled {
+			profile, profiled = w.out[g].profile, true
 		}
 	}
 	if len(items) == 0 {
 		return results, nil
 	}
-	if err := memoryContext(ctx); err != nil {
+	if err := memoryContext(w.ctx); err != nil {
 		return nil, err
 	}
-	committed, err := s.commitIndexBatch(ctx, database, runID, items, inputs, vectors, profile)
+	committed, err := s.commitIndexBatch(w.ctx, database, runID, items, inputs, vectors, profile)
 	if err != nil {
 		return nil, err
 	}
