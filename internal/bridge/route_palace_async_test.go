@@ -109,3 +109,7 @@ func TestPalaceProviderWorkLeavesBridgeLanesAvailable(t *testing.T) {
 		}
 	}
 }
+
+func (*blockingPalaceIndex) EstimateIndex(context.Context, seam.PalaceIndexEstimateQuery) (seam.PalaceIndexEstimate, error) {
+	return seam.PalaceIndexEstimate{}, nil
+}

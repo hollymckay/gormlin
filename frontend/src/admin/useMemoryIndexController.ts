@@ -2,7 +2,7 @@ import { subscribePushedRead } from '../bridge/stateTopic';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
 import { PALACE_INDEX_PAGE_SIZE } from '../bridge/palaceConstants';
-import type { PalaceArchive as PalaceIndexArchive, PalaceIndexAction, PalaceIndexControl, PalaceIndexMode, PalaceIndexRun, PalaceIndexStart, PalaceIndexStatus } from '../bridge/generated/palace.gen';
+import type { PalaceArchive as PalaceIndexArchive, PalaceIndexAction, PalaceIndexControl, PalaceIndexEstimate, PalaceIndexMode, PalaceIndexRun, PalaceIndexStart, PalaceIndexStatus } from '../bridge/generated/palace.gen';
 import type { MemoryBankController } from './useMemoryBankController';
 
 export interface MemoryIndexController {
@@ -20,6 +20,11 @@ export interface MemoryIndexController {
   readonly refresh: () => void;
   readonly loadIssues: (offset: number) => void;
   readonly start: () => void;
+  /** Start asks for an estimate first; the run starts only on confirmStart. */
+  readonly estimate: PalaceIndexEstimate | null;
+  readonly estimating: boolean;
+  readonly confirmStart: () => void;
+  readonly cancelEstimate: () => void;
   readonly stop: () => void;
   readonly resume: () => void;
   readonly retry: () => void;
@@ -53,6 +58,9 @@ export function useMemoryIndexController(client: HostClient | null, memory: Memo
   const [readError, setReadError] = useState<string | null>(null);
   const [pending, setPending] = useState<PalaceIndexStart | PalaceIndexControl | null>(null);
   const [pollKick, setPollKick] = useState(0);
+  const [estimate, setEstimate] = useState<PalaceIndexEstimate | null>(null);
+  const [estimating, setEstimating] = useState(false);
+  const estimateSequence = useRef(0);
   const mounted = useRef(true);
   const statusRef = useRef<PalaceIndexStatus | null>(null);
   const pendingRef = useRef<PalaceIndexStart | PalaceIndexControl | null>(null);
@@ -68,6 +76,7 @@ export function useMemoryIndexController(client: HostClient | null, memory: Memo
   statusRef.current = status;
 
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; readSequence.current += 1; }; }, []);
+  useEffect(() => { estimateSequence.current += 1; setEstimate(null); setEstimating(false); }, [memory.database, memory.archive, mode]);
   useEffect(() => { readSequence.current += 1; statusRef.current = null; setStatus(null); setIssueOffset(0); issueOffsetRef.current = 0; setError(null); setNotice(null); setReadError(null); setLoading(false); }, [memory.database]);
 
   const read = useCallback(async (offset = issueOffsetRef.current): Promise<void> => {
@@ -148,13 +157,31 @@ export function useMemoryIndexController(client: HostClient | null, memory: Memo
     }).finally(() => { commandBusy.current = false; if (mounted.current) setBusy(false); });
   }, [applyFailure, client, enabled, read]);
 
-  const start = useCallback(() => {
+  const canStart = useCallback((): boolean => {
     const run = statusRef.current?.run ?? null;
-    if (!client || !enabled || !memory.database || memory.dirty || pendingRef.current || preparationStopPendingRef.current || isLive(run)) return;
+    return !!client && enabled && !!memory.database && !memory.dirty && !pendingRef.current && !preparationStopPendingRef.current && !isLive(run);
+  }, [client, enabled, memory.database, memory.dirty]);
+  // Start reads the estimate for exactly the database, archive and mode it
+  // would run; the run is sent only when that estimate is confirmed.
+  const start = useCallback(() => {
+    if (!client || !canStart()) return;
+    const sequence = ++estimateSequence.current;
+    const query = { database: memory.database, archive: memory.archive, mode };
+    setEstimating(true); setEstimate(null); setError(null); setNotice(null);
+    void client.palaceIndexEstimate(query)
+      .then((next) => { if (mounted.current && sequence === estimateSequence.current) setEstimate(next); })
+      .catch((cause) => { if (mounted.current && sequence === estimateSequence.current) setError(message(cause, 'The estimate could not be read. Nothing was started.')); })
+      .finally(() => { if (mounted.current && sequence === estimateSequence.current) setEstimating(false); });
+  }, [canStart, client, memory.archive, memory.database, mode]);
+  const confirmStart = useCallback(() => {
+    const confirmed = estimate;
+    if (!confirmed || confirmed.database !== memory.database || confirmed.archive !== memory.archive || confirmed.mode !== mode || !canStart()) return;
+    estimateSequence.current += 1;
+    setEstimate(null);
     preparationStopTarget.current = null;
-    setNotice(null);
-    execute({ command_id: commandID(), database: memory.database, archive: memory.archive, mode });
-  }, [client, enabled, execute, memory.archive, memory.database, memory.dirty, mode]);
+    execute({ command_id: commandID(), database: confirmed.database, archive: confirmed.archive, mode: confirmed.mode });
+  }, [canStart, estimate, execute, memory.archive, memory.database, mode]);
+  const cancelEstimate = useCallback(() => { estimateSequence.current += 1; setEstimate(null); setEstimating(false); }, []);
   const sendPreparationStop = useCallback((payload: PalaceIndexControl) => {
     if (!client || preparationStopBusy.current) return;
     preparationStopBusy.current = true;
@@ -192,5 +219,5 @@ export function useMemoryIndexController(client: HostClient | null, memory: Memo
   const retry = useCallback(() => { if (pendingRef.current) execute(pendingRef.current, true); }, [execute]);
   const retryPreparationStop = useCallback(() => { if (preparationStopPendingRef.current) sendPreparationStop(preparationStopPendingRef.current); }, [sendPreparationStop]);
   const dismissPreparationStop = useCallback(() => { if (preparationStopBusy.current) return; preparationStopPendingRef.current = null; setPreparationStopPending(null); setError(null); void read(); }, [read]);
-  return { archive: memory.archive, mode, setMode, status, loading, busy, error: error ?? readError, notice, stoppingPreparation, preparationStopPending, pending, refresh, loadIssues, start, stop: () => control('stop'), resume: () => control('resume'), retry, retryPreparationStop, dismissPreparationStop, crossTargetBusy: busy || pending !== null || preparationStopPending !== null };
+  return { archive: memory.archive, mode, setMode, status, loading, busy, error: error ?? readError, notice, stoppingPreparation, preparationStopPending, pending, refresh, loadIssues, start, estimate, estimating, confirmStart, cancelEstimate, stop: () => control('stop'), resume: () => control('resume'), retry, retryPreparationStop, dismissPreparationStop, crossTargetBusy: busy || pending !== null || preparationStopPending !== null };
 }

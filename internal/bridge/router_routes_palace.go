@@ -18,7 +18,7 @@ func (r *Router) routeForPalace(schema string) routeHandler {
 		return r.routePalaceCitations
 	case SchemaPalaceSimilarityNeighbors, SchemaPalaceSimilarityStats, SchemaPalaceSimilarityTask:
 		return r.routePalaceSimilarity
-	case SchemaPalaceIndexStart, SchemaPalaceIndexStatus, SchemaPalaceIndexControl:
+	case SchemaPalaceIndexStart, SchemaPalaceIndexStatus, SchemaPalaceIndexControl, SchemaPalaceIndexEstimate:
 		return r.routePalaceIndex
 	case SchemaPalaceGraphQuery:
 		return r.routePalaceGraph

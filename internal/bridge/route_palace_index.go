@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	SchemaPalaceIndexStart   = seam.SchemaPalaceIndexStart
-	SchemaPalaceIndexStatus  = seam.SchemaPalaceIndexStatus
-	SchemaPalaceIndexControl = seam.SchemaPalaceIndexControl
+	SchemaPalaceIndexStart    = seam.SchemaPalaceIndexStart
+	SchemaPalaceIndexStatus   = seam.SchemaPalaceIndexStatus
+	SchemaPalaceIndexControl  = seam.SchemaPalaceIndexControl
+	SchemaPalaceIndexEstimate = seam.SchemaPalaceIndexEstimate
 )
 
 func init() {
@@ -24,6 +25,8 @@ func init() {
 	schemaTable[KindReply][SchemaPalaceIndexStatus] = struct{}{}
 	schemaTable[KindCommand][SchemaPalaceIndexControl] = struct{}{}
 	schemaTable[KindReply][SchemaPalaceIndexControl] = struct{}{}
+	schemaTable[KindQuery][SchemaPalaceIndexEstimate] = struct{}{}
+	schemaTable[KindReply][SchemaPalaceIndexEstimate] = struct{}{}
 }
 
 func decodePalaceIndex(raw []byte, target any) error {
@@ -79,6 +82,12 @@ func (r *Router) routePalaceIndex(env Envelope, deps Deps, log *slog.Logger) {
 			err = decodePalaceIndex(env.Payload, &control)
 			if err == nil {
 				body, err = deps.PalaceIndex.ControlIndex(seam.WithCancelActor(ctx, seam.CancelActorOperator, "palace.index.control"), control)
+			}
+		case SchemaPalaceIndexEstimate:
+			var query seam.PalaceIndexEstimateQuery
+			err = decodePalaceIndex(env.Payload, &query)
+			if err == nil {
+				body, err = deps.PalaceIndex.EstimateIndex(ctx, query)
 			}
 		default:
 			err = errors.New("unknown Palace index schema")

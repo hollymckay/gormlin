@@ -152,3 +152,35 @@ func TestPalaceEmbedderRecordsAndPricesThroughTheLedger(t *testing.T) {
 		t.Fatalf("priced: cause %q coverage %q amount %v missing %v", cause, estimate.Coverage, estimate.Amount, estimate.MissingCategories)
 	}
 }
+
+// QuoteRemote prices input tokens on the embedding account by the same
+// quoter money admission uses, and reports the ledger's measured rate from
+// the request already sent. It sends nothing.
+func TestPalaceEmbedderQuotesTokensAndRateWithoutSending(t *testing.T) {
+	ctx := context.Background()
+	sent := 0
+	host := launchCompatPriceHostServing(t, func(w http.ResponseWriter, _ *http.Request) {
+		sent++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","model":"test/embed","data":[{"index":0,"embedding":[0.5,0.25]}],"usage":{"prompt_tokens":2000000,"total_tokens":2000000}}`)
+	})
+	host.saveSettingsDirectly(t, map[string]any{"price_source": "operator", "model_prices": map[string]any{"test/embed": map[string]string{"input_per_million": "0.10", "output_per_million": "0"}}})
+	host.resources.Usage.SetMoneyPriceQuoter(usagevaluation.New(host.resources.Usage, host.prices, "standard").Quote)
+	embedder := NewPalaceEmbedder(host.authority, host.resources, slog.New(slog.NewTextHandler(host.logs, nil)))
+	if _, err := embedder.EmbedRemote(ctx, seam.PalaceRemoteEmbedRequest{AccountID: host.account, Model: "test/embed", Inputs: []string{"hello"}}); err != nil {
+		t.Fatalf("embed: %v", err)
+	}
+	quote, err := embedder.QuoteRemote(ctx, seam.PalaceRemoteQuoteRequest{AccountID: host.account, Model: "test/embed", InputTokens: 3000000})
+	if err != nil {
+		t.Fatalf("quote: %v", err)
+	}
+	if quote.Cause != "" || quote.Amount == nil || *quote.Amount != "0.3" {
+		t.Fatalf("quote amount %v cause %q; want 0.3 (3M tokens at $0.10/M)", quote.Amount, quote.Cause)
+	}
+	if quote.RateSamples != 1 || quote.SecondsPerToken <= 0 {
+		t.Fatalf("rate %v over %d samples; want the one 2M-token request", quote.SecondsPerToken, quote.RateSamples)
+	}
+	if sent != 1 {
+		t.Fatalf("the quote sent a request: %d sent", sent)
+	}
+}

@@ -235,3 +235,7 @@ func TestIndexCoverageRouteReturnsLastStampedViewAfterRepeatedGenerationMoves(t 
 		t.Fatalf("last-view receipt missing: %s", logs.String())
 	}
 }
+
+func (indexRunNoop) EstimateIndex(context.Context, seam.PalaceIndexEstimateQuery) (seam.PalaceIndexEstimate, error) {
+	return seam.PalaceIndexEstimate{}, nil
+}

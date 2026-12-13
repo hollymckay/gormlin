@@ -91,10 +91,16 @@ func (s *Store) probeMoneyPrice(ctx context.Context, a seam.UsageAttribution) mo
 // at its admission time (Ollama's peak and off-peak rates differ), and where
 // its model last ran on this route.
 func moneyProbeView(a seam.UsageAttribution, destination seam.ObservedDestination) seam.UsageAttemptView {
+	return quoteView(a, destination, moneyProbeTokens, moneyProbeTokens)
+}
+
+// quoteView is a request of input and output tokens with no cache use, at
+// the standard tier, sent at its admission time, as valuation reads one.
+func quoteView(a seam.UsageAttribution, destination seam.ObservedDestination, input, output int64) seam.UsageAttemptView {
 	count := func(n int64) *int64 { return &n }
 	at := a.AdmittedAt.UTC()
 	return seam.UsageAttemptView{Attribution: a, Outcome: "admitted", Coverage: "complete",
-		Counters: seam.UsageCounters{InputTokens: count(moneyProbeTokens), OutputTokens: count(moneyProbeTokens),
+		Counters: seam.UsageCounters{InputTokens: count(input), OutputTokens: count(output),
 			CacheReadTokens: count(0), CacheWriteTokens: count(0), CacheWrite5mTokens: count(0), CacheWrite1hTokens: count(0)},
 		LastObservation: &seam.UsageObservation{ObservedServiceTier: "standard"}, ObservedDestination: destination,
 		EffectAt: &at, DispatchedAt: &at}

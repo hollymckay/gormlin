@@ -146,3 +146,7 @@ func TestMountCrosslinkFamilyNeedsBothHalves(t *testing.T) {
 		}
 	}
 }
+
+func (stubIndex) EstimateIndex(context.Context, seam.PalaceIndexEstimateQuery) (seam.PalaceIndexEstimate, error) {
+	return seam.PalaceIndexEstimate{}, nil
+}

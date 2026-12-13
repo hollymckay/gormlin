@@ -19,8 +19,17 @@ import (
 type fakeRemoteEmbedder struct {
 	mu       sync.Mutex
 	requests []seam.PalaceRemoteEmbedRequest
+	quotes   []seam.PalaceRemoteQuoteRequest
+	quote    seam.PalaceRemoteQuote
 	fail     func(seam.PalaceRemoteEmbedRequest) error
 	model    string
+}
+
+func (f *fakeRemoteEmbedder) QuoteRemote(_ context.Context, r seam.PalaceRemoteQuoteRequest) (seam.PalaceRemoteQuote, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.quotes = append(f.quotes, r)
+	return f.quote, nil
 }
 
 func (f *fakeRemoteEmbedder) EmbedRemote(_ context.Context, r seam.PalaceRemoteEmbedRequest) (seam.PalaceRemoteEmbedReply, error) {
