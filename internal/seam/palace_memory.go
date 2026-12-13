@@ -84,4 +84,39 @@ type PalaceMemoryReceipt struct {
 	// CitationEdges is what this write did to the stored citation edges of
 	// the memory it wrote or deleted (palace_citation_edges.go).
 	CitationEdges *PalaceCitationEdgeOutcome `json:"citation_edges,omitempty"`
+	// Occurrence is the save-time occurrence check's outcome for a NEW memory
+	// (a save that carried no memory id); nil on every other mutation. Linked
+	// means an occurrence_of edge was written to a named existing memory;
+	// suggested means Possible names memories the saver may link by hand;
+	// none means nothing matched; unavailable means the check itself could
+	// not run, and the save still succeeded.
+	Occurrence *PalaceOccurrenceOutcome `json:"occurrence,omitempty"`
+}
+
+// PalaceOccurrenceOutcome is what the save-time occurrence check decided about
+// a newly saved memory. It is a receipt field only: nothing a caller sends is
+// read from it.
+type PalaceOccurrenceOutcome struct {
+	// Outcome is one of linked, suggested, none or unavailable.
+	Outcome string `json:"outcome"`
+	// LinkedTo is the existing memory an occurrence_of edge was written to
+	// (linked only).
+	LinkedTo *PalaceOccurrenceCandidate `json:"linked_to,omitempty"`
+	// Possible names up to three memories the saver may link by hand
+	// (suggested only).
+	Possible []PalaceOccurrenceCandidate `json:"possible,omitempty"`
+	// Cause is the short typed reason the check was unavailable; never content
+	// (unavailable only).
+	Cause string `json:"cause,omitempty"`
+}
+
+// PalaceOccurrenceCandidate is one existing memory a new memory may be another
+// occurrence of, with the evidence the retrieval arms gave for it. Lexical is
+// the keyword arm having matched; DenseCosine is the meaning arm's raw cosine.
+type PalaceOccurrenceCandidate struct {
+	MemoryID    int64   `json:"memory_id"`
+	Subject     string  `json:"subject,omitempty"`
+	MemoryType  string  `json:"memory_type,omitempty"`
+	Lexical     bool    `json:"lexical,omitempty"`
+	DenseCosine float64 `json:"dense_cosine,omitempty"`
 }

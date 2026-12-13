@@ -43,7 +43,8 @@ func Definition() tools.ToolDefinition {
 		Description: "Find and manage Palace memories. databases lists the databases and your default (takes no database). query searches with text (archive: active, archived or all). get reads one memory by memory_id. save writes one. edit applies ordered exact search/replace edits to the current content by memory_id; replace omitted deletes the match. copy_forward duplicates a memory byte-for-byte into a new entry by memory_id. delete removes one by memory_id. " +
 			"Omit database to use your personal database, then the global default. Saving to a database name that does not exist creates it (1-64 letters, digits, _ or -, starting with a letter or digit). " +
 			"save without memory_id creates a memory and returns its id; content is required. save with memory_id updates it: subject, memory_type, content, keywords, tags and foundational you leave out stay as they are. archived is always applied (leaving it out saves false). Send an empty list to clear keywords or tags, foundational false to unset it. Content may not be empty and may be up to 8 MiB. " +
-			"get returns up to max_bytes (default 65536) of content from offset_bytes, with the total size and the next offset.",
+			"get returns up to max_bytes (default 65536) of content from offset_bytes, with the total size and the next offset. " +
+			"A new memory may come back linked occurrence_of an existing one (keyword and meaning agreed) or with possible occurrences listed; unlink with palace graph if the link is wrong.",
 		InputSchema: []byte(schema),
 	}
 }
@@ -116,7 +117,7 @@ func Handler(service seam.PalaceMemoryService) tools.RichHandler {
 				return tools.ToolResult{}, serviceErrorFor(ctx, service, callErr)
 			}
 			if p.Action != "edit" && p.Action != "copy_forward" {
-				return boundedJSON(mutationResult{Database: receipt.Database, MemoryID: receipt.Memory.ID, CitationEdges: receipt.CitationEdges})
+				return boundedJSON(mutationResult{Database: receipt.Database, MemoryID: receipt.Memory.ID, CitationEdges: receipt.CitationEdges, Occurrence: receipt.Occurrence})
 			}
 			before := len([]byte(receipt.Memory.Content))
 			prior := receipt.ReplacedUpdatedAt
@@ -192,6 +193,9 @@ type mutationResult struct {
 	Database      string                          `json:"database"`
 	MemoryID      int64                           `json:"memory_id"`
 	CitationEdges *seam.PalaceCitationEdgeOutcome `json:"citation_edges,omitempty"`
+	// Occurrence is what the save-time occurrence check decided for a new
+	// memory (see internal/toolface/occurrence_on_save.go); absent on delete.
+	Occurrence *seam.PalaceOccurrenceOutcome `json:"occurrence,omitempty"`
 }
 
 type editCopyResult struct {
