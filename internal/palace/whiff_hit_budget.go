@@ -52,6 +52,9 @@ type WhiffBudget struct {
 	DroppedHabituated      int
 	PulledIn               int
 	PulledInShown          int
+	// OccurrencesPromoted is how many matching occurrences were shown as
+	// their ur-memory instead (whiff_occurrence.go).
+	OccurrencesPromoted int
 }
 
 // whiffHitCap is the run's cap for this many added databases.

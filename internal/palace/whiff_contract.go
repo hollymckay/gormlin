@@ -164,6 +164,12 @@ type WhiffCandidate struct {
 	Arm           WhiffArm
 	MatchedFields []string
 
+	// MatchedVia names the occurrences that matched this memory, comma-joined
+	// "<database>:<id>" best rank first. Empty when the memory matched on its
+	// own; set only when the whiff shows a ur-memory for a matching occurrence
+	// (whiff_occurrence.go).
+	MatchedVia string
+
 	// ExactAnchor is true when this candidate was reached by exact-identifier
 	// evidence, which is independently qualifying and length-independent. It is
 	// exactly Arm == WhiffArmAnchor; the bool is kept because every score-reading
@@ -217,6 +223,10 @@ type WhiffRenderedHit struct {
 	// evidence; that is the one case the face may render as unknown.
 	Arm           WhiffArm
 	MatchedFields []string
+
+	// MatchedVia names the occurrences a shown ur-memory was matched by,
+	// comma-joined "<database>:<id>" best rank first; empty otherwise.
+	MatchedVia string
 }
 
 // WhiffPayload is what reaches the model. An empty Hits slice is a normal,

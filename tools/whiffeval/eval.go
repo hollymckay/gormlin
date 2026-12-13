@@ -75,6 +75,9 @@ type injectedWhiff struct {
 	MemoryID int64
 	Subject  string
 	Snippet  string
+	// MatchedVia names the occurrences this ur-memory was shown for
+	// (whiff_occurrence.go); empty when it matched on its own.
+	MatchedVia string `json:"MatchedVia"`
 }
 
 // runCases sends every case through palacecontext's turn preparation as the
@@ -117,7 +120,11 @@ func runCases(ctx context.Context, out io.Writer, service *palacecontext.Service
 		for i, w := range whiffs {
 			ref := w.Database + ":" + strconv.FormatInt(w.MemoryID, 10)
 			rank[ref] = i + 1
-			injected = append(injected, fmt.Sprintf("%d:%s", i+1, ref))
+			shown := ref
+			if w.MatchedVia != "" {
+				shown += "(via " + w.MatchedVia + ")"
+			}
+			injected = append(injected, fmt.Sprintf("%d:%s", i+1, shown))
 			result.Injected = append(result.Injected, ref)
 		}
 		var hits, misses []string

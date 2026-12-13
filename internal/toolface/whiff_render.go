@@ -93,6 +93,11 @@ func FormatWhiffs(hits []palace.WhiffRenderedHit) string {
 	// reordering the payload the pipeline recorded.
 	for _, hit := range palace.OrderWhiffHits(hits) {
 		tag := provenanceTag(hit)
+		if hit.MatchedVia != "" {
+			// The hit is a ur-memory shown for the occurrences that matched it
+			// (whiff_occurrence.go); name them after the arm tag.
+			tag += " via " + hit.MatchedVia
+		}
 		// TASK #13 INVARIANT — DO NOT TRUNCATE hit.Subject, EVER, "for
 		// tidiness" or otherwise (earlier finding, 2026-07-27): across
 		// a full logged session, zero whiffs were ever chased with a

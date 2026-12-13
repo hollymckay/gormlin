@@ -99,6 +99,7 @@ type whiffRun struct {
 	ranks   map[whiffCandidateKey]whiffRankEvidence
 	weights map[int]float64
 	budget  whiffBudgetReport
+	clock   whiffClock // the run's now; nil means time.Now (whiff_occurrence.go)
 }
 
 func (p *WhiffPipeline) newRun(ctx context.Context, observation *WhiffObservation, modelContext, prompt string) *whiffRun {

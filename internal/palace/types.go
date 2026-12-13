@@ -76,18 +76,19 @@ const (
 type RelationType = string
 
 const (
-	RelationRelatesTo   RelationType = "relates_to"
-	RelationSupersedes  RelationType = "supersedes"
-	RelationDerivedFrom RelationType = "derived_from"
-	RelationReferences  RelationType = "references"
-	RelationAmends      RelationType = "amends"
-	RelationContradicts RelationType = "contradicts"
-	RelationDuplicateOf RelationType = "duplicate_of"
-	RelationImplements  RelationType = "implements"
-	RelationDependsOn   RelationType = "depends_on"
-	RelationResolves    RelationType = "resolves"
-	RelationCausedBy    RelationType = "caused_by"
-	RelationPartOf      RelationType = "part_of"
+	RelationRelatesTo    RelationType = "relates_to"
+	RelationSupersedes   RelationType = "supersedes"
+	RelationDerivedFrom  RelationType = "derived_from"
+	RelationReferences   RelationType = "references"
+	RelationAmends       RelationType = "amends"
+	RelationContradicts  RelationType = "contradicts"
+	RelationDuplicateOf  RelationType = "duplicate_of"
+	RelationOccurrenceOf RelationType = "occurrence_of"
+	RelationImplements   RelationType = "implements"
+	RelationDependsOn    RelationType = "depends_on"
+	RelationResolves     RelationType = "resolves"
+	RelationCausedBy     RelationType = "caused_by"
+	RelationPartOf       RelationType = "part_of"
 )
 
 // EdgeDirection is the traversal direction of one graph row, always relative

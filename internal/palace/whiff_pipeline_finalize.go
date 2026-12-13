@@ -63,6 +63,9 @@ func (b *whiffBudgetReport) countArm(arm WhiffArm) {
 // hit), less what the session already showed on this topic, cut to the run's
 // hit budget (whiff_hit_budget.go).
 func (p *WhiffPipeline) finalize(run *whiffRun, survivors []WhiffCandidate) []WhiffCandidate {
+	// Occurrences are shown as their ur-memory before anything is ordered: a
+	// repeated lesson ranks and packs as one entry (whiff_occurrence.go).
+	survivors = run.promoteOccurrences(survivors)
 	run.orderWhiffSurvivors(survivors)
 	pulled, seeds := run.pullCited(survivors, p.databases, p.extra)
 	run.orderWhiffSurvivors(pulled)
@@ -218,6 +221,7 @@ func (p *WhiffPipeline) recordWhiffBudget(unit *diag.Unit, run *whiffRun, observ
 	unit.Set("dropped_extra_budget", hits.DroppedExtraBudget)
 	unit.Set("dropped_pull_in_budget", hits.DroppedPullInBudget)
 	unit.Set("dropped_over_quota", hits.DroppedOverQuota)
+	unit.Set("occurrences_promoted", hits.OccurrencesPromoted)
 }
 
 // WhiffHitBytes is what the shown hits weigh: subjects plus snippets.
