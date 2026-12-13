@@ -19,10 +19,14 @@ import (
 type fakeRemoteEmbedder struct {
 	mu       sync.Mutex
 	requests []seam.PalaceRemoteEmbedRequest
-	quotes   []seam.PalaceRemoteQuoteRequest
-	quote    seam.PalaceRemoteQuote
-	fail     func(seam.PalaceRemoteEmbedRequest) error
-	model    string
+	// auto counts requests from automatic embedding of a save (command
+	// palace-auto-...), which runs on its own and may race a test's index
+	// run; they are kept out of requests.
+	auto   int
+	quotes []seam.PalaceRemoteQuoteRequest
+	quote  seam.PalaceRemoteQuote
+	fail   func(seam.PalaceRemoteEmbedRequest) error
+	model  string
 }
 
 func (f *fakeRemoteEmbedder) QuoteRemote(_ context.Context, r seam.PalaceRemoteQuoteRequest) (seam.PalaceRemoteQuote, error) {
@@ -32,9 +36,14 @@ func (f *fakeRemoteEmbedder) QuoteRemote(_ context.Context, r seam.PalaceRemoteQ
 	return f.quote, nil
 }
 
-func (f *fakeRemoteEmbedder) EmbedRemote(_ context.Context, r seam.PalaceRemoteEmbedRequest) (seam.PalaceRemoteEmbedReply, error) {
+func (f *fakeRemoteEmbedder) EmbedRemote(ctx context.Context, r seam.PalaceRemoteEmbedRequest) (seam.PalaceRemoteEmbedReply, error) {
+	trace, _ := ctx.Value(embeddingTraceKey{}).(embeddingTrace)
 	f.mu.Lock()
-	f.requests = append(f.requests, r)
+	if strings.HasPrefix(trace.CommandID, "palace-auto-") {
+		f.auto++
+	} else {
+		f.requests = append(f.requests, r)
+	}
 	f.mu.Unlock()
 	if f.fail != nil {
 		if err := f.fail(r); err != nil {

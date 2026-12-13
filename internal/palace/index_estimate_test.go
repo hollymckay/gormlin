@@ -57,8 +57,11 @@ func TestEstimateIndexMatchesStartAndPricesTokens(t *testing.T) {
 	if got.Records != records || got.InputBytes != wantBytes || got.EstimatedTokens != wantTokens || !got.Hosted || got.Model != "remote-embed" {
 		t.Fatalf("estimate %+v; want %d records, %d bytes, %d tokens", got, records, wantBytes, wantTokens)
 	}
-	if len(remote.quotes) != 1 || remote.quotes[0] != (seam.PalaceRemoteQuoteRequest{AccountID: "acct", Model: "remote-embed", InputTokens: wantTokens}) {
-		t.Fatalf("quotes %+v", remote.quotes)
+	remote.mu.Lock()
+	quoted := append([]seam.PalaceRemoteQuoteRequest(nil), remote.quotes...)
+	remote.mu.Unlock()
+	if len(quoted) != 1 || quoted[0] != (seam.PalaceRemoteQuoteRequest{AccountID: "acct", Model: "remote-embed", InputTokens: wantTokens}) {
+		t.Fatalf("quotes %+v", quoted)
 	}
 	if got.Cost == nil || *got.Cost != amount || got.CostCause != "" {
 		t.Fatalf("cost %v cause %q", got.Cost, got.CostCause)
@@ -66,8 +69,11 @@ func TestEstimateIndexMatchesStartAndPricesTokens(t *testing.T) {
 	if got.TimeBasis != "request_rate" || got.TimeSamples != 7 || got.EstimatedSeconds != int64(math.Ceil(0.001*float64(wantTokens))) {
 		t.Fatalf("time %d s basis %s samples %d", got.EstimatedSeconds, got.TimeBasis, got.TimeSamples)
 	}
-	if len(remote.requests) != 0 {
-		t.Fatalf("an estimate sent %d embedding requests", len(remote.requests))
+	remote.mu.Lock()
+	sent := len(remote.requests)
+	remote.mu.Unlock()
+	if sent != 0 {
+		t.Fatalf("an estimate sent %d embedding requests", sent)
 	}
 
 	started, err := owner.StartIndex(writerCtx(primeAgent), seam.PalaceIndexStart{CommandID: "idx-estimate", Database: "main", Mode: "all"})
@@ -87,9 +93,14 @@ func TestEstimateIndexMatchesStartAndPricesTokens(t *testing.T) {
 	}
 
 	store.ConfigureEmbedding(EmbeddingConfig{Revision: 2, OllamaURL: "http://127.0.0.1:1", Model: "local-embed", TimeoutSeconds: 10})
+	remote.mu.Lock()
 	quotes := len(remote.quotes)
+	remote.mu.Unlock()
 	local, err := owner.EstimateIndex(ctx, seam.PalaceIndexEstimateQuery{Database: "main", Mode: "all"})
-	if err != nil || local.Hosted || local.Cost != nil || local.CostCause != "local" || local.TimeBasis != "none" || len(remote.quotes) != quotes {
-		t.Fatalf("local estimate %+v, %v (quotes %d -> %d)", local, err, quotes, len(remote.quotes))
+	remote.mu.Lock()
+	after := len(remote.quotes)
+	remote.mu.Unlock()
+	if err != nil || local.Hosted || local.Cost != nil || local.CostCause != "local" || local.TimeBasis != "none" || after != quotes {
+		t.Fatalf("local estimate %+v, %v (quotes %d -> %d)", local, err, quotes, after)
 	}
 }
