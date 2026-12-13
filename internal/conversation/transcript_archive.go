@@ -121,7 +121,6 @@ func (f *TranscriptFiles) moveToArchiveWith(conversationID string, pre *precompr
 	}
 	forgetSummary(f.root, conversationID)
 	forgetSummary(f.archiveRoot(), conversationID)
-	f.notePlacementChange()
 	f.dropOpen(conversationID)
 	return archiveSizes{original: read, compressed: written}, nil
 }
@@ -175,7 +174,6 @@ func (f *TranscriptFiles) moveFromArchive(conversationID string) error {
 	forgetSummary(f.root, conversationID)
 	forgetSummary(f.archiveRoot(), conversationID)
 	forgetArchivedMonth(f.archiveRoot(), conversationID)
-	f.notePlacementChange()
 	f.dropOpen(conversationID)
 	return nil
 }
@@ -206,7 +204,6 @@ func (f *TranscriptFiles) dropArchivedDuplicate(conversationID string) (bool, er
 	forgetSummary(f.archiveRoot(), conversationID)
 	f.dropExpanded(conversationID)
 	forgetArchivedMonth(f.archiveRoot(), conversationID)
-	f.notePlacementChange()
 	return true, nil
 }
 
@@ -269,7 +266,6 @@ func (f *TranscriptFiles) removeTranscriptFiles(conversationID string, archivedO
 		forgetArchivedMonth(f.archiveRoot(), conversationID)
 	}
 	workCommandIndexFor(f).forget(conversationID) // the file is gone, so none of its lines is evidence now
-	f.notePlacementChange()
 	f.dropOpen(conversationID)
 	return removedArchive && !removedActive, nil
 }

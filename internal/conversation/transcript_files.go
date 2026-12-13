@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,6 +78,9 @@ type transcriptFileLine struct {
 	Origin *seam.AcceptedOrigin `json:"origin,omitempty"`
 	Fact   string               `json:"fact,omitempty"`
 	Value  json.RawMessage      `json:"value,omitempty"`
+	// offset is where the line starts in its file, when the reader knew it.
+	// History pages name their older cursor by it (transcript_history_chunk.go).
+	offset int64
 }
 
 // transcriptFileState is one transcript as parsed. Lines are only appended
@@ -97,6 +101,10 @@ type transcriptFileState struct {
 	// line its parse skipped or a write that failed after it. A reader that must
 	// prove absence (strictInboxClaimHistory) reads the file strictly instead.
 	tailUncertain bool
+	// carryFloor is set on a read window whose context floor was written
+	// before floors carried the sticky facts; carryBefore is the offset of its
+	// oldest line (transcript_sticky_facts.go).
+	carryFloor, carryBefore int64
 }
 
 // TranscriptFiles implements the earlier implementation's append-only JSONL generation model
@@ -221,6 +229,14 @@ func (f *TranscriptFiles) stateParsed(conversationID string) (*transcriptFileSta
 	if err != nil {
 		return nil, "", "", false, err
 	}
+	if state.carryFloor > 0 && !f.quiet {
+		if carryErr := f.carryOlderStickyFactsHeld(conversationID, path, state, state.carryFloor, state.carryBefore); carryErr != nil {
+			slog.Default().Warn("conversation sticky facts could not be carried past the context floor", "module", string(seam.ModuleConversation),
+				"conversation_id", conversationID, "covered_generation", state.carryFloor, "cause", carryErr.Error(),
+				"effect", "facts written before the floor (title, model choice) read as unset until the next open tries again")
+		}
+		state.carryFloor, state.carryBefore = 0, 0
+	}
 	memo, reread := f.takeEvicted(conversationID)
 	cacheOutcome := parseKept
 	if reread {
@@ -229,6 +245,7 @@ func (f *TranscriptFiles) stateParsed(conversationID string) (*transcriptFileSta
 	} else {
 		indexLoadedInboxIdentities(state)
 	}
+	noteWindowLines(f, conversationID, state)
 	f.logParsed(conversationID, bytes, state, time.Since(parseStarted), cacheOutcome)
 	f.putOpen(conversationID, state, bytes)
 	if !f.quiet && !reread {

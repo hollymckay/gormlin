@@ -65,40 +65,19 @@ func (f *TranscriptFiles) AppendFact(ctx context.Context, conversationID, name s
 	return nil
 }
 
-// ReadFact decodes the last line of a fact into out. found is false when the
-// conversation has never written that fact.
+// ReadFact decodes the last line of a fact in the conversation's read window
+// (transcript_window.go) into out. found is false when the window has no
+// such fact.
 func (f *TranscriptFiles) ReadFact(ctx context.Context, conversationID, name string, out any) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	unlock := f.lockConv(conversationID, "read_fact")
-	state := f.openState(conversationID)
-	if state != nil || name == factHead || name == factRoot || name == factMeta {
-		if state == nil && (name == factRoot || name == factMeta) {
-			slog.Default().Debug("conversation set-once fact uses parsed transcript state", "module", string(seam.ModuleConversation),
-				"conversation_id", conversationID, "fact", name, "cause", "fact_is_at_transcript_head", "effect", "parse_once_then_reuse_state")
-		}
-		if state == nil {
-			var err error
-			state, _, _, err = f.state(conversationID)
-			if err != nil {
-				unlock()
-				return false, err
-			}
-		}
-		found, err := readStateFact(conversationID, state, name, out)
-		unlock()
-		return found, err
+	defer f.lockConv(conversationID, "read_fact")()
+	state, _, _, err := f.state(conversationID)
+	if err != nil {
+		return false, err
 	}
-	unlock()
-	raw, found, err := f.latestFact(ctx, conversationID, name)
-	if err != nil || !found {
-		return found, err
-	}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return false, fmt.Errorf("decode conversation fact %q for %s: %w", name, conversationID, err)
-	}
-	return true, nil
+	return readStateFact(conversationID, state, name, out)
 }
 
 // readStateFact is ReadFact over a parsed transcript; the caller holds the

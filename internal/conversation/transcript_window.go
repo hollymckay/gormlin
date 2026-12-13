@@ -55,19 +55,25 @@ func (f *TranscriptFiles) readTranscriptWindow(ctx context.Context, path, conver
 		transcriptParseHook(conversationID)
 	}
 	var newest []transcriptFileLine
-	var floor int64
+	var floor, carried int64
 	forward := false // a compressed (archived) file streams oldest first, whole
+	// The scan itself stops at the context floor (transcript_reverse.go).
 	stats, err := f.scanTranscriptNewest(ctx, conversationID, transcriptID, "window", time.Time{}, func(line transcriptFileLine, newestFirst bool) bool {
 		if !newestFirst {
 			forward = true
 			newest = append(newest, line)
 			return true
 		}
-		if floor > 0 && line.Kind == "message" && line.ConversationGeneration < floor {
-			return false
-		}
-		if floor == 0 && line.Kind == factKinds {
-			floor = floorOfFact(line)
+		if line.Kind == factKinds {
+			if floor == 0 {
+				floor = floorOfFact(line)
+			}
+			if line.Fact == factStickyCarried {
+				var fact stickyCarriedFact
+				if json.Unmarshal(line.Value, &fact) == nil {
+					carried = max(carried, fact.CoveredGeneration)
+				}
+			}
 		}
 		newest = append(newest, line)
 		return true
@@ -94,6 +100,10 @@ func (f *TranscriptFiles) readTranscriptWindow(ctx context.Context, path, conver
 		state.ordered = append(state.ordered, line)
 	}
 	state.tailUncertain = stats.tornTailIgnored
+	if stats.stop == "context_floor" && carried < floor && len(newest) > 0 {
+		// The floor was written before floors carried the sticky facts.
+		state.carryFloor, state.carryBefore = floor, newest[len(newest)-1].offset
+	}
 	return state, stats.bytes + headBytes, nil
 }
 
@@ -127,15 +137,17 @@ func readTranscriptHead(path, conversationID, transcriptID string) ([]transcript
 	var read int64
 	for read < windowHeadMaxBytes {
 		raw, readErr := reader.ReadBytes('\n')
+		start := read
 		read += int64(len(raw))
 		if len(raw) > 0 && raw[len(raw)-1] == '\n' {
 			if lineKind(raw) == "message" {
 				break
 			}
-			line, decodeErr := decodeTranscriptLine(raw, -1, conversationID, transcriptID)
+			line, decodeErr := decodeTranscriptLine(raw, -int(start)-1, conversationID, transcriptID)
 			if decodeErr != nil {
 				logUnreadableLine(conversationID, "head", decodeErr)
 			} else {
+				line.offset = start
 				lines = append(lines, line)
 			}
 		}
@@ -265,7 +277,11 @@ func (f *TranscriptFiles) operationMessages(ctx context.Context, conversationID,
 	return pair, err
 }
 
-// appendContextFloor writes the compaction boundary a window read stops at.
+// appendContextFloor writes the compaction boundary a window read stops at,
+// and carries the sticky facts past it (transcript_sticky_facts.go).
 func (f *TranscriptFiles) appendContextFloor(ctx context.Context, conversationID string, covered int64, checkpointID string) error {
-	return f.AppendFact(ctx, conversationID, factContextFloor, contextFloorFact{CoveredGeneration: covered, CheckpointID: checkpointID, At: time.Now().UTC()})
+	if err := f.AppendFact(ctx, conversationID, factContextFloor, contextFloorFact{CoveredGeneration: covered, CheckpointID: checkpointID, At: time.Now().UTC()}); err != nil {
+		return err
+	}
+	return f.carryStickyFacts(ctx, conversationID, covered)
 }

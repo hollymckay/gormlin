@@ -89,6 +89,7 @@ func (f *TranscriptFiles) scanTranscriptNewest(ctx context.Context, id, transcri
 	// can proceed without waiting for a multi-chunk historical read.
 	defer file.Close()
 	gzipLine := 0
+	var floor int64
 	decode := func(raw []byte, byteOffset int64, backward bool) (bool, error) {
 		lineNumber := gzipLine
 		if backward {
@@ -98,6 +99,18 @@ func (f *TranscriptFiles) scanTranscriptNewest(ctx context.Context, id, transcri
 		if decodeErr != nil {
 			logUnreadableLine(id, sourceRef, decodeErr)
 			return true, nil
+		}
+		if backward {
+			line.offset = byteOffset
+			// Nothing is read past the context floor: the turns it covers are in
+			// the saved summary and are never read back (transcript_window.go).
+			if floor > 0 && line.Kind == "message" && line.ConversationGeneration < floor {
+				stats.stop = "context_floor"
+				return false, nil
+			}
+			if floor == 0 && line.Kind == factKinds {
+				floor = floorOfFact(line)
+			}
 		}
 		stats.lines++
 		return visit(line, stats.direction == "backward"), nil
@@ -140,7 +153,9 @@ func (f *TranscriptFiles) scanTranscriptNewest(ctx context.Context, id, transcri
 					return stats, decodeErr
 				}
 				if !stop {
-					stats.stop = "visitor"
+					if stats.stop == "" {
+						stats.stop = "visitor"
+					}
 					goto done
 				}
 				data = data[newline+1:]
@@ -230,7 +245,9 @@ func (f *TranscriptFiles) scanTranscriptNewest(ctx context.Context, id, transcri
 						return stats, decodeErr
 					}
 					if !stop {
-						stats.stop = "visitor"
+						if stats.stop == "" {
+							stats.stop = "visitor"
+						}
 						goto done
 					}
 				}
@@ -245,7 +262,9 @@ func (f *TranscriptFiles) scanTranscriptNewest(ctx context.Context, id, transcri
 				return stats, decodeErr
 			}
 			if !stop {
-				stats.stop = "visitor"
+				if stats.stop == "" {
+					stats.stop = "visitor"
+				}
 			} else {
 				stats.stop = "start"
 			}

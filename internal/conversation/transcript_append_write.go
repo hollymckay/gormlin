@@ -32,11 +32,12 @@ var transcriptSyncBackoff = []time.Duration{time.Second, 5 * time.Second, 30 * t
 //     state like any other append, and the Sync is retried in the background
 //     (syncTranscriptInBackground). Nothing reads the file back or re-parses it.
 //
-// The caller holds the conversation's state lock.
-func (f *TranscriptFiles) writeTranscriptBytes(conversationID, path, entry string, body []byte) error {
+// at is where the bytes start in the file (-1 when the size could not be
+// read). The caller holds the conversation's state lock.
+func (f *TranscriptFiles) writeTranscriptBytes(conversationID, path, entry string, body []byte) (at int64, err error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
-		return err
+		return -1, err
 	}
 	before := int64(-1)
 	if info, statErr := file.Stat(); statErr == nil {
@@ -50,12 +51,12 @@ func (f *TranscriptFiles) writeTranscriptBytes(conversationID, path, entry strin
 	closeErr := file.Close()
 	if writeErr != nil {
 		f.cutFailedWrite(conversationID, path, entry, before, writeErr)
-		return writeErr
+		return -1, writeErr
 	}
 	if durable := errors.Join(syncErr, closeErr); durable != nil {
 		f.syncTranscriptInBackground(conversationID, path, entry, durable)
 	}
-	return nil
+	return before, nil
 }
 
 // cutFailedWrite removes whatever a failed write left in the file, so the next

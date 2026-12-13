@@ -27,6 +27,7 @@ func (f *TranscriptFiles) AppendCopiedMessages(ctx context.Context, conversation
 	refs := make([]TranscriptFileRef, len(messages))
 	pending := make([]transcriptFileLine, 0, len(messages))
 	pendingIndex := make([]int, 0, len(messages))
+	sizes := make([]int64, 0, len(messages))
 	var body []byte
 	for i, message := range messages {
 		if message.ConversationID != conversationID || message.MessageID == "" || (message.Role != "user" && message.Role != "assistant") {
@@ -62,6 +63,7 @@ func (f *TranscriptFiles) AppendCopiedMessages(ctx context.Context, conversation
 			return nil, err
 		}
 		body = append(append(body, data...), '\n')
+		sizes = append(sizes, int64(len(data))+1)
 		pending = append(pending, retained)
 		pendingIndex = append(pendingIndex, i)
 	}
@@ -71,11 +73,16 @@ func (f *TranscriptFiles) AppendCopiedMessages(ctx context.Context, conversation
 	if err := repairTornTranscriptTail(path); err != nil {
 		return nil, err
 	}
-	if err := f.writeTranscriptBytes(conversationID, path, pending[0].EntryID, body); err != nil {
+	at, err := f.writeTranscriptBytes(conversationID, path, pending[0].EntryID, body)
+	if err != nil {
 		state.tailUncertain = true
 		return nil, fmt.Errorf("append copied conversation history: %w", err)
 	}
 	for n, line := range pending {
+		if at >= 0 {
+			line.offset = at
+			at += sizes[n]
+		}
 		state.byID[line.EntryID] = line
 		state.ordered = append(state.ordered, line)
 		refs[pendingIndex[n]] = transcriptRef(line)

@@ -19,7 +19,7 @@ func (s *Store) ReadConversationHistory(ctx context.Context, request seam.Conver
 	if err != nil {
 		return seam.ConversationHistoryPage{}, err
 	}
-	attachment, err := historyAttachment(request.Endpoint, request.ConversationID, cursor.AttachmentID)
+	attachment, err := historyAttachment(request.Endpoint, request.ConversationID, "")
 	if err != nil {
 		return seam.ConversationHistoryPage{}, err
 	}
@@ -89,13 +89,12 @@ func (s *Store) historyPage(conversationID seam.OpaqueID, snapshot historySnapsh
 		kept++
 	}
 	page.Items = append(page.Items, items[len(groups)-kept:]...)
-	older := snapshot.next
+	older := snapshot.older
 	if stats.shortened {
-		older = snapshot.base
-		older.BeforeLine = groups[len(groups)-kept].position
+		older = groups[len(groups)-kept].line.offset
 	}
 	var err error
-	if page.OlderCursor, err = older.encode(); err != nil {
+	if page.OlderCursor, err = encodeHistoryCursor(snapshot.transcriptID, older); err != nil {
 		return page, err
 	}
 	s.logHistoryPage(conversationID, snapshot, page, stats, time.Since(began))
@@ -150,11 +149,11 @@ func (s *Store) historyItem(conversationID seam.OpaqueID, group historyGroup, bo
 func (s *Store) logHistoryPage(conversationID seam.OpaqueID, snapshot historySnapshot, page seam.ConversationHistoryPage, stats historyPageStats, projectTook time.Duration) {
 	read := snapshot.read
 	conversationLogger(s.log).Info("conversation history page", "module", string(seam.ModuleConversation), "receipt", true,
-		"conversation_id", conversationID, "source", read.source, "parse_cause", read.cause, "bounded", !snapshot.legacy,
+		"conversation_id", conversationID, "source", read.source, "bounded", !snapshot.legacy,
 		"bytes", stats.bytes, "items", len(page.Items), "groups_selected", len(snapshot.groups), "shortened_by_byte_cap", stats.shortened,
 		"truncated_results", stats.truncated, "responses_elided", stats.elided, "has_older", page.OlderCursor != "",
-		"read_ms", read.ms, "project_ms", projectTook.Milliseconds(), "index_ms", read.indexMS,
-		"file_bytes", read.fileBytes, "file_lines", read.fileLines, "decoded_lines", read.decodedLines, "decoded_bytes", read.decodedBytes)
+		"read_ms", read.ms, "project_ms", projectTook.Milliseconds(),
+		"file_bytes", read.fileBytes, "decoded_lines", read.decodedLines, "bytes_read", read.decodedBytes)
 }
 func historyTerminalFrames(conversationID seam.OpaqueID, line, admission transcriptFileLine) ([]seam.ConversationFrame, error) {
 	var result seam.Result

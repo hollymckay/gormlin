@@ -1,47 +1,22 @@
 package conversation
 
 import (
-	"context"
 	"encoding/json"
-	"log/slog"
-	"path/filepath"
 	"sync"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// workCommandIndex says, for one transcript folder (its active home and its
-// archive, compressed or not), which retained transcripts hold
-//
-//   - an admission line or a work decision of a command id. Those two lines
-//     are all that readRetainedWorkCommand recognises, so a transcript the
-//     index does not name for a command cannot hold that command, and the
-//     duplicate-send guard reads only the transcripts the index names instead
-//     of every retained byte;
-//   - a terminal result line of an operation id, which is all that
-//     FindOperationOutcome reads, so it parses the one transcript named
-//     instead of every conversation.
-//
-// It is built once per process from the transcripts (build): boot starts it
-// after the first window is published (StartWorkCommandIndex), and a lookup
-// that comes first starts it and waits. It is kept by this process's own
-// writes, the only writes a transcript gets (writeTranscriptBytes):
-// appendLineLocked adds the id before the line's bytes are written, so a line
-// on disk is never missing from the index; a write that then fails leaves an
-// extra name, which a lookup reads, finds empty and logs. A deleted transcript
-// is forgotten after its file is gone. Archiving and restoring keep the
-// conversation id, so they change nothing here.
+// workCommandIndex says, for one transcript folder, which conversations hold
+// an admission line or a work decision of a command id, or the result line of
+// an operation id. It is learned from what this process reads and writes: the
+// lines of every read window it loads (noteWindowLines) and every line it
+// appends (noteWorkCommandLine). Nothing reads a transcript to build it, so a
+// command or operation from before this start, in a conversation not opened
+// since, is not in it, and a lookup reads it as new.
 type workCommandIndex struct {
-	root  string // the active home; its archive is root/archive
-	once  sync.Once
-	ready chan struct{}
-
-	mu        sync.Mutex
-	names     map[indexKey][]string // command or operation id -> conversations whose lines name it
-	unread    map[string]string     // conversation -> why its lines could not be indexed
-	building  bool
-	forgotten map[string]bool // deleted while the build ran; the build does not add them back
-	unusable  error           // the build could not list a home; lookups read every transcript
+	mu    sync.Mutex
+	byKey map[indexKey][]string // command or operation id -> conversations whose lines name it
 }
 
 // indexKey is a work command id (admission or decision) or, with operation
@@ -62,76 +37,37 @@ func workCommandIndexFor(files *TranscriptFiles) *workCommandIndex {
 	if value, ok := workCommandIndexes.Load(key); ok {
 		return value.(*workCommandIndex)
 	}
-	value, _ := workCommandIndexes.LoadOrStore(key, &workCommandIndex{root: filepath.Clean(root), ready: make(chan struct{}),
-		names: map[indexKey][]string{}, unread: map[string]string{}, forgotten: map[string]bool{}})
+	value, _ := workCommandIndexes.LoadOrStore(key, &workCommandIndex{byKey: map[indexKey][]string{}})
 	return value.(*workCommandIndex)
 }
 
-// start begins the one build of this folder's index in the background.
-func (x *workCommandIndex) start() { x.once.Do(func() { go x.build() }) }
+// StartWorkCommandIndex is kept for the boot sequence; the index needs no
+// build.
+func (s *Store) StartWorkCommandIndex() {}
 
-// StartWorkCommandIndex begins reading the transcripts into the work command
-// and operation index in the background. Boot calls it once the chat is up,
-// so the read does not compete with the first paint.
-func (s *Store) StartWorkCommandIndex() {
-	if files, err := s.archiveFiles(); err == nil {
-		workCommandIndexFor(files).start()
-	}
-}
-
-// workCommandLookup is what the index holds for one id.
-type workCommandLookup struct {
-	conversations []string // transcripts with a line naming the id
-	unread        []string // transcripts whose lines could not be indexed; each may hold any id
-	unusable      error    // the index was not built; every transcript must be read
-}
-
-// lookup waits for the build (started here if nothing started it) and
-// returns the transcripts that can hold key.
-func (x *workCommandIndex) lookup(ctx context.Context, key indexKey) (workCommandLookup, error) {
-	x.start()
-	select {
-	case <-x.ready:
-	case <-ctx.Done():
-		return workCommandLookup{}, ctx.Err()
-	}
+// names lists the conversations whose lines named key, oldest first.
+func (x *workCommandIndex) names(key indexKey) []string {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	out := workCommandLookup{conversations: append([]string(nil), x.names[key]...), unusable: x.unusable}
-	for conversation := range x.unread {
-		out.unread = append(out.unread, conversation)
-	}
-	return out, nil
+	return append([]string(nil), x.byKey[key]...)
 }
 
-func (x *workCommandIndex) add(key indexKey, conversation string, fromBuild bool) {
+func (x *workCommandIndex) add(key indexKey, conversation string) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	if fromBuild && x.forgotten[conversation] {
-		return
-	}
-	for _, known := range x.names[key] {
+	for _, known := range x.byKey[key] {
 		if known == conversation {
 			return
 		}
 	}
-	x.names[key] = append(x.names[key], conversation)
-}
-
-func (x *workCommandIndex) markUnread(conversation, cause string, fromBuild bool) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if fromBuild && x.forgotten[conversation] {
-		return
-	}
-	x.unread[conversation] = cause
+	x.byKey[key] = append(x.byKey[key], conversation)
 }
 
 // forget drops a deleted transcript. It is called after the file is gone.
 func (x *workCommandIndex) forget(conversation string) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	for key, conversations := range x.names {
+	for key, conversations := range x.byKey {
 		for i, known := range conversations {
 			if known == conversation {
 				conversations = append(conversations[:i:i], conversations[i+1:]...)
@@ -139,56 +75,53 @@ func (x *workCommandIndex) forget(conversation string) {
 			}
 		}
 		if len(conversations) == 0 {
-			delete(x.names, key)
+			delete(x.byKey, key)
 		} else {
-			x.names[key] = conversations
+			x.byKey[key] = conversations
 		}
-	}
-	delete(x.unread, conversation)
-	if x.building {
-		x.forgotten[conversation] = true
 	}
 }
 
-// noteWorkCommandLine indexes line before appendLineLocked writes it, and
-// returns the command id it indexed ("" for a line that names none, and for a
-// result line, indexed by its operation). A line whose payload cannot be read
-// is marked unread, so every lookup whose id its bytes contain reads its
-// transcript, as the scan before the index did. An empty id read cleanly
-// names nothing and is not indexed.
+// noteWorkCommandLine indexes a line appendLineLocked is writing and returns
+// the command id it indexed ("" when the line names none).
 func noteWorkCommandLine(f *TranscriptFiles, conversation string, line transcriptFileLine) seam.OpaqueID {
+	key, ok := workCommandKey(line)
+	if !ok {
+		return ""
+	}
+	workCommandIndexFor(f).add(key, conversation)
+	if key.operation {
+		return ""
+	}
+	return key.id
+}
+
+// noteWindowLines indexes the lines of a read window just loaded.
+func noteWindowLines(f *TranscriptFiles, conversation string, state *transcriptFileState) {
+	x := workCommandIndexFor(f)
+	for _, line := range state.ordered {
+		if key, ok := workCommandKey(line); ok {
+			x.add(key, conversation)
+		}
+	}
+}
+
+// workCommandKey is what a line names: the operation of a result line, the
+// command of an admission line or of a work decision fact.
+func workCommandKey(line transcriptFileLine) (indexKey, bool) {
 	var command seam.OpaqueID
-	var err error
 	switch {
 	case line.Kind == "result":
-		if line.OperationID != "" {
-			workCommandIndexFor(f).add(indexKey{operation: true, id: seam.OpaqueID(line.OperationID)}, conversation, false)
-		}
-		return ""
+		return indexKey{operation: true, id: seam.OpaqueID(line.OperationID)}, line.OperationID != ""
 	case line.Kind == "admission":
-		command, err = admissionCommandID(line.Accepted)
+		command, _ = admissionCommandID(line.Accepted)
 	case line.Kind == factKinds && line.Fact == workDecisionFact:
-		command, err = decisionCommandID(line.Value)
-	default:
-		return ""
+		command, _ = decisionCommandID(line.Value)
 	}
-	if err == nil && command == "" {
-		return "" // no lookup asks for an empty id, so the line is evidence of nothing
-	}
-	x := workCommandIndexFor(f)
-	if err != nil {
-		cause := err.Error()
-		x.markUnread(conversation, cause, false)
-		slog.Default().Warn("work command index cannot read the command id of a line being written", "module", string(seam.ModuleConversation),
-			"conversation_id", conversation, "entry_id", line.EntryID, "kind", line.Kind, "cause", cause,
-			"effect", "every work command lookup reads this transcript directly until the next start")
-		return ""
-	}
-	x.add(indexKey{id: command}, conversation, false)
-	return command
+	return indexKey{id: command}, command != ""
 }
 
-// admissionCommandID is the command_id of an admission line's accepted payload, the field readRetainedWorkCommand compares.
+// admissionCommandID is the command_id of an admission line's accepted payload.
 func admissionCommandID(accepted json.RawMessage) (seam.OpaqueID, error) {
 	var value struct {
 		CommandID seam.OpaqueID `json:"command_id"`
@@ -197,7 +130,7 @@ func admissionCommandID(accepted json.RawMessage) (seam.OpaqueID, error) {
 	return value.CommandID, err
 }
 
-// decisionCommandID is decision.command.command_id of a work decision fact, the field readWorkDecisionFact compares.
+// decisionCommandID is decision.command.command_id of a work decision fact.
 func decisionCommandID(value json.RawMessage) (seam.OpaqueID, error) {
 	var decision struct {
 		Decision struct {

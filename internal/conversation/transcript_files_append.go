@@ -39,6 +39,13 @@ func (f *TranscriptFiles) appendLineDurable(conversationID string, line transcri
 // holds gets the line too.
 func (f *TranscriptFiles) appendLineLocked(conversationID string, line transcriptFileLine) (TranscriptFileRef, error) {
 	defer f.lockConv(conversationID, "append")()
+	return f.appendLineHeld(conversationID, line, nil)
+}
+
+// appendLineHeld is appendLineLocked for a caller that holds the
+// conversation's lock. The line also goes into state, or into the cached read
+// window when state is nil.
+func (f *TranscriptFiles) appendLineHeld(conversationID string, line transcriptFileLine, state *transcriptFileState) (TranscriptFileRef, error) {
 	path, transcriptID, err := f.path(conversationID)
 	if err != nil {
 		return TranscriptFileRef{}, err
@@ -62,8 +69,11 @@ func (f *TranscriptFiles) appendLineLocked(conversationID string, line transcrip
 	// The command index learns the line before its bytes exist, so no line on
 	// disk is missing from it (work_command_index.go).
 	indexed := noteWorkCommandLine(f, conversationID, line)
-	state := f.openState(conversationID)
-	if err := f.writeTranscriptBytes(conversationID, path, line.EntryID, append(data, '\n')); err != nil {
+	if state == nil {
+		state = f.openState(conversationID)
+	}
+	at, err := f.writeTranscriptBytes(conversationID, path, line.EntryID, append(data, '\n'))
+	if err != nil {
 		if state != nil {
 			state.tailUncertain = true
 		}
@@ -74,6 +84,7 @@ func (f *TranscriptFiles) appendLineLocked(conversationID string, line transcrip
 		}
 		return TranscriptFileRef{}, &TranscriptAppendError{conversationID, line.EntryID, false, err}
 	}
+	retained.offset = at
 	if state != nil {
 		state.byID[line.EntryID] = retained
 		state.ordered = append(state.ordered, retained)

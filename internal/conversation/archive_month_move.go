@@ -89,15 +89,6 @@ func (s *Store) MoveArchiveIntoMonths(ctx context.Context) (report ArchiveMonthM
 		return report, nil
 	}
 
-	// This one boot scan reads by the path it listed. Let it finish before
-	// moving anything so command and operation evidence cannot slip past it.
-	index := workCommandIndexFor(files)
-	index.start()
-	select {
-	case <-ctx.Done():
-		return report, ctx.Err()
-	case <-index.ready:
-	}
 	for _, id := range flatIDs {
 		if err := ctx.Err(); err != nil {
 			return report, err
@@ -199,7 +190,6 @@ func (s *Store) fileArchivedChat(files *TranscriptFiles, id string) (string, err
 		s.log.Debug("conversation archive month move: summary not moved with its chat", "module", "conversation", "conversation_id", id,
 			"cause", err.Error(), "effect", "it is made again from the transcript the next time it is needed; the leftover is removed by the storage sweep")
 	}
-	files.notePlacementChange()
 	if !moved {
 		return "", nil // the receipt's initial census already counted the monthly transcript
 	}
