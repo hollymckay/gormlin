@@ -2,6 +2,7 @@ package fs
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -131,7 +132,7 @@ func Write(ctx context.Context, params map[string]interface{}) (it.ToolResult, e
 			return it.ToolResult{}, err
 		}
 		defer unlock()
-		file, openErr := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		file, created, openErr := openAppend(path)
 		if openErr != nil {
 			slog.Default().ErrorContext(ctx, "fs write append open failed", "module", fsModule, "action", "write", "path", path, "error", openErr, "receipt", true)
 			return it.ToolResult{}, newToolError(CodePath, fmt.Sprintf("the file %q could not be opened for appending", rawPath), openErr)
@@ -145,6 +146,15 @@ func Write(ctx context.Context, params map[string]interface{}) (it.ToolResult, e
 		if closeErr != nil {
 			slog.Default().ErrorContext(ctx, "fs write append close failed", "module", fsModule, "action", "write", "path", path, "error", closeErr, "receipt", true)
 			return it.ToolResult{}, newToolError(CodePath, fmt.Sprintf("the appended file %q could not be closed", rawPath), closeErr)
+		}
+		// A new name is a directory change; an append to an existing file is not.
+		if created {
+			if flushErr := flushParent(path); flushErr != nil {
+				slog.Default().ErrorContext(ctx, "fs write append directory flush failed", "module", fsModule, "action", "write", "path", path, "cause", "append_create_dir_flush_failed", "error", flushErr, "receipt", true)
+				failure := newToolError(CodePath, fmt.Sprintf("the content was appended and %q was created, but its directory could not be flushed to disk; the new name may not survive a power loss", rawPath), flushErr)
+				return it.ToolResult{}, it.WithUncertainEffect(failure)
+			}
+			slog.Default().InfoContext(ctx, "fs write append created", "module", fsModule, "action", "write", "path", path, "dir_flushed", true, "receipt", true)
 		}
 	} else {
 		// A missing target is published with no-replace even when overwrite was
@@ -181,6 +191,21 @@ func Write(ctx context.Context, params map[string]interface{}) (it.ToolResult, e
 	result["hash"] = finalHash
 	slog.Default().InfoContext(ctx, "fs write completed", "module", fsModule, "action", "write", "path", path, "size", info.Size(), "append", appendMode, "receipt", true)
 	return jsonResult(result)
+}
+
+// openAppend reports whether this call created the file. Only a create changes
+// the directory, so only a create needs its directory flushed; an append to an
+// existing name must not report a create just because O_CREATE was accepted.
+func openAppend(path string) (*os.File, bool, error) {
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err == nil {
+		return file, true, nil
+	}
+	if !errors.Is(err, os.ErrExist) {
+		return nil, false, err
+	}
+	file, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0644)
+	return file, false, err
 }
 
 func readBackHash(path string) (string, bool, error) {
