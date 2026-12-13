@@ -21,7 +21,7 @@ first move.
 - **Standing agent and role.** An agent is Palace entries (soul, role, agent_instructions)
   plus an agent_def. `agents action=list` returns your standing_agent_id and each agent's
   entry numbers. A role may start with a `tools[n]: ...` line that limits which tools the
-  turn is offered; a role with no list, and Prime, get every tool. A call outside the list is
+  turn is offered; a role with no list, or with the `*` item, gets every tool. A call outside the list is
   refused `ERR-TOOL-ROLE-DENIED`, not silently ignored.
 - **Permission tier.** `plan`, `project` or `full`, frozen per turn and shown in the keyframe
   as `mode:<tier>`. plan allows reads only; project adds writes and command execution inside
@@ -169,14 +169,16 @@ retry only once the named fact changed. Do not repeat the identical call.
   means estimated; `?` means no usable measurement.
 - Policy defaults: warn at 90% of usable and automatic summarization only after the usable
   budget is exceeded; the operator can change `warn_at` and `hard_at`.
-- Automatic compaction keeps the conversation, its tab, its goal and its inbox. Your next
-  request carries a one-line framing, the handoff and Palace subject stubs in place of the
-  earlier history; a native provider thread starts fresh, and a work invocation continues in
-  a successor conversation.
-- `compact_controlled` is the preferred manual path: you write `session_summary` (the record
-  for the sessions database) and `handoff` (the brief that returns to context). After this
-  turn ends the host saves both and the same chat continues from the handoff.
-  `compact_summarize` asks the host to write that brief before its next model request; if
-  nothing new arrived since the last summary it returns that checkpoint instead.
+- Automatic compaction happens between requests, even inside one turn: the host summarizes
+  older history into a brief and the next request carries that brief plus the current input
+  and recent rows. The conversation, its transcript, goal, jobs and inbox are untouched, so
+  keep working; recover an exact old value from its saved source (goal, Palace, job output)
+  when the brief omits it.
+- For an explicit handoff, `compact_controlled` takes `session_summary` (the record for the
+  sessions database) and `handoff` (the brief that returns to context); after this turn ends
+  the host saves both and the same chat continues from the handoff, with Palace subject stubs
+  in place of the earlier history. `compact_summarize` asks the host to write the automatic
+  brief before its next model request; if nothing new arrived since the last summary it
+  returns that checkpoint instead.
 - The ctx figure is a measurement, not a stopping reason. At a task boundary, record the
   outcome and the exact next action (goal step, report, note), then keep working.
