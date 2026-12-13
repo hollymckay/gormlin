@@ -3,10 +3,15 @@ package providerhost
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/jeffpierce/gormlin/internal/seam"
+	"github.com/jeffpierce/gormlin/internal/usagevaluation"
 )
 
 func TestOrderedEmbeddingsSortsByIndexAndRefusesGaps(t *testing.T) {
@@ -105,5 +110,45 @@ func TestFireworksEmbeddersPagesAndFiltersTheCatalog(t *testing.T) {
 	}
 	if len(auth) != 2 || auth[0] != "Bearer k" {
 		t.Fatalf("requests carried auth %v, want the lease credential on both pages", auth)
+	}
+}
+
+// One hosted embedding, end to end through the real usage ledger and a
+// pricing store bound to a published-style rate: the request is recorded
+// complete with the host's prompt tokens, and is priced at input × rate.
+// This is the path a unit test with a fake writer cannot see: the ledger
+// refuses an observation it does not accept.
+func TestPalaceEmbedderRecordsAndPricesThroughTheLedger(t *testing.T) {
+	ctx := context.Background()
+	host := launchCompatPriceHostServing(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"object":"list","model":"test/embed","data":[{"index":0,"embedding":[0.5,0.25]}],"usage":{"prompt_tokens":2000000,"total_tokens":2000000}}`)
+	})
+	// A host that states a price is metered even on this computer.
+	host.saveSettingsDirectly(t, map[string]any{"price_source": "operator", "model_prices": map[string]any{"test/embed": map[string]string{"input_per_million": "0.10", "output_per_million": "0"}}})
+	embedder := NewPalaceEmbedder(host.authority, host.resources, slog.New(slog.NewTextHandler(host.logs, nil)))
+	reply, err := embedder.EmbedRemote(ctx, seam.PalaceRemoteEmbedRequest{AccountID: host.account, Model: "test/embed", Inputs: []string{"hello"}})
+	if err != nil {
+		t.Fatalf("embed: %v", err)
+	}
+	if len(reply.Embeddings) != 1 || reply.PromptTokens != 2000000 {
+		t.Fatalf("reply = %d vectors, %d tokens", len(reply.Embeddings), reply.PromptTokens)
+	}
+	lines := host.logs.lines("palace embedding request")
+	if len(lines) != 1 || !strings.Contains(lines[0], "outcome=observed") {
+		t.Fatalf("request log = %q", lines)
+	}
+	attempt := regexp.MustCompile(`attempt_id=(\w+)`).FindStringSubmatch(lines[0])
+	views, err := host.resources.Usage.AttemptsByID(ctx, []seam.OpaqueID{seam.OpaqueID(attempt[1])})
+	if err != nil || len(views) != 1 {
+		t.Fatalf("attempt %s: %v %d", attempt[1], err, len(views))
+	}
+	v := views[0]
+	if v.Outcome != "completed" || v.Counters.InputTokens == nil || *v.Counters.InputTokens != 2000000 || v.Attribution.Purpose != "palace_embedding" {
+		t.Fatalf("ledger row: outcome %q purpose %q counters %+v", v.Outcome, v.Attribution.Purpose, v.Counters)
+	}
+	estimate, cause := usagevaluation.New(host.resources.Usage, host.prices, "standard").Quote(ctx, v)
+	if cause != "" || estimate.Coverage != "complete" || estimate.Amount == nil || *estimate.Amount != "0.2" {
+		t.Fatalf("priced: cause %q coverage %q amount %v missing %v", cause, estimate.Coverage, estimate.Amount, estimate.MissingCategories)
 	}
 }

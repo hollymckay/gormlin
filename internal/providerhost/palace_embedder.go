@@ -191,11 +191,21 @@ func (e *PalaceEmbedder) EmbedRemote(ctx context.Context, request seam.PalaceRem
 	tokens := int64(-1)
 	if reply.Usage != nil {
 		tokens = reply.Usage.PromptTokens
-		input, output, total := reply.Usage.PromptTokens, int64(0), reply.Usage.TotalTokens
-		if oerr := usage.Writer.Observe(ctx, attr.AttemptID, seam.UsageObservation{Source: "openai_embeddings_usage", SourceKey: string(attr.AttemptID),
-			Scope: "request", Counters: seam.UsageCounters{InputTokens: &input, OutputTokens: &output, TotalTokens: &total},
-			ProviderRequestID: requestID, ObservedAt: time.Now().UTC()}); oerr != nil && sendErr == nil {
-			sendErr = palaceEmbedError("embedding_usage_capture_failed", "The usage ledger did not record the request's tokens.")
+		// The ledger's request-scoped observation, as every chat adapter
+		// sends it. An embedding has no output and no prompt cache, so both
+		// are stated as 0: the price is input tokens only.
+		input, total, zero := reply.Usage.PromptTokens, reply.Usage.TotalTokens, int64(0)
+		output, cacheRead, cacheWrite := zero, zero, zero
+		observation := seam.UsageObservation{Source: "openai_embeddings.usage", SourceKey: string(attr.AttemptID), Scope: "request_cumulative",
+			Counters:          seam.UsageCounters{InputTokens: &input, OutputTokens: &output, TotalTokens: &total, CacheReadTokens: &cacheRead, CacheWriteTokens: &cacheWrite},
+			ProviderRequestID: requestID, ObservedAt: time.Now().UTC(), EvidenceClass: "vendor_asserted", Complete: true, Reason: "complete"}
+		if oerr := usage.Writer.Observe(ctx, attr.AttemptID, observation); oerr != nil {
+			// The host has answered and charged for these vectors: keeping
+			// them costs nothing more, while refusing them makes Palace send
+			// (and pay for) the same text again. The attempt stays in the
+			// ledger without counters, shown as unpriced, never as $0.
+			e.admin.log.Warn("palace embedding tokens not recorded", "module", "providerhost", "receipt", true, "attempt_id", attr.AttemptID,
+				"prompt_tokens", tokens, "error", oerr.Error(), "effect", "the request is listed in usage without its tokens; its vectors are kept")
 		}
 	}
 	out.PromptTokens = tokens
