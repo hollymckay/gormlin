@@ -72,6 +72,8 @@ type Client struct {
 	pushes  int64
 	// progressPush is armed while a download progress push waits (pull_push.go).
 	progressPush *time.Timer
+	// keepAlive is what this bound child sends on every decision request.
+	keepAlive string
 }
 
 func New(cfg Config) *Client {
@@ -104,7 +106,7 @@ func (c *Client) digestOf(spec routing.DecisionSpec) string {
 
 func (c *Client) pinned(base string, spec routing.DecisionSpec) routing.DeciderStatus {
 	return routing.DeciderStatus{Model: spec.Model, Digest: c.digestOf(spec), DownloadBytes: spec.Bytes,
-		DigestSource: c.digestSource, OllamaURL: c.endpointLabel(), KeepAlive: routing.DecisionKeepAlive}
+		DigestSource: c.digestSource, OllamaURL: c.endpointLabel(), KeepAlive: c.keepAliveValue()}
 }
 
 // probe reads Ollama's version and the pinned model's presence now, reading

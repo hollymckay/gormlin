@@ -66,6 +66,7 @@ func renderedSources(cfg Config, from map[string]string) []Source {
 		{field: "MemoryEmbeddingModel", value: cfg.MemoryEmbeddingModel},
 		{field: "MemoryEmbeddingKeepAlive", value: cfg.MemoryEmbeddingKeepAlive},
 		{field: "MemoryEmbeddingTimeout", value: fmt.Sprintf("%d", cfg.MemoryEmbeddingTimeout)},
+		{field: "RoutingDecisionKeepAlive", value: cfg.RoutingDecisionKeepAlive},
 		{field: "Bindings", value: fmt.Sprintf("%v", cfg.Bindings)},
 		// The three palace.* fields added to this layer report their
 		// effective value beside the layer that supplied it, exactly as every row

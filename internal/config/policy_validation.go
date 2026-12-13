@@ -73,6 +73,9 @@ func validateSnapshot(c Config) (Config, error) {
 	if c.MemoryEmbeddingTimeout == 0 {
 		c.MemoryEmbeddingTimeout = defaultMemoryEmbeddingTimeout
 	}
+	if c.RoutingDecisionKeepAlive == "" {
+		c.RoutingDecisionKeepAlive = defaultRoutingDecisionKeepAlive
+	}
 	if c.ContextCompaction == nil {
 		policy := seam.DefaultContextCompactionSettings()
 		c.ContextCompaction = &policy

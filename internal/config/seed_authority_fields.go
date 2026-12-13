@@ -30,7 +30,8 @@ package config
 // browser_homepage, logging_level, session_mode, max_tokens, thinking_level,
 // temperature, editor_executable, editor_arguments, memory_database_directory,
 // memory_default_database, memory_embedding_ollama_url, memory_embedding_model,
-// memory_embedding_keep_alive, memory_embedding_timeout, tools.
+// memory_embedding_keep_alive, memory_embedding_timeout,
+// routing_decision_keep_alive, tools.
 //
 // Authority-owned value fields the seed LACKED, added here, one line each on why
 // the authority owns it:

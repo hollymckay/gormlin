@@ -32,6 +32,7 @@ func Defaults() Config {
 	cfg.MemoryEmbeddingModel = defaultMemoryEmbeddingModel
 	cfg.MemoryEmbeddingKeepAlive = defaultMemoryEmbeddingKeepAlive
 	cfg.MemoryEmbeddingTimeout = defaultMemoryEmbeddingTimeout
+	cfg.RoutingDecisionKeepAlive = defaultRoutingDecisionKeepAlive
 	contextCompaction := seam.DefaultContextCompactionSettings()
 	cfg.ContextCompaction = &contextCompaction
 	cfg.PalaceToolFaces = DefaultPalaceToolFaces()
@@ -60,3 +61,7 @@ const defaultMemoryEmbeddingOllamaURL = "http://localhost:11434"
 const defaultMemoryEmbeddingModel = "qwen3-embedding:0.6b"
 const defaultMemoryEmbeddingKeepAlive = "0"
 const defaultMemoryEmbeddingTimeout = 120
+
+// defaultRoutingDecisionKeepAlive unloads the Auto router from Ollama after 30
+// idle minutes, so an unused router does not stay resident.
+const defaultRoutingDecisionKeepAlive = "30m"

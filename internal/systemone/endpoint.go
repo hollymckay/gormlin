@@ -17,6 +17,26 @@ import (
 type Endpoint struct {
 	URL      string
 	Revision uint64
+	// KeepAlive is the operator's Ollama keep_alive for the decision model
+	// (Admin's Auto router keep-alive). Empty takes defaultDecisionKeepAlive.
+	KeepAlive string
+}
+
+// defaultDecisionKeepAlive is what Auto asks Ollama to keep the decision model
+// loaded for when the captured setting is empty (a capture without the field).
+// It matches the configuration default (defaultRoutingDecisionKeepAlive): after
+// 30 idle minutes Ollama unloads the router, so an unused router does not hold
+// memory.
+const defaultDecisionKeepAlive = "30m"
+
+// effectiveKeepAlive is the string sent on every decision request: the bound
+// setting as-is, or defaultDecisionKeepAlive when it is empty.
+func effectiveKeepAlive(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return defaultDecisionKeepAlive
+	}
+	return value
 }
 
 func (c *Client) capture(ctx context.Context) (*Client, error) {
@@ -57,14 +77,15 @@ func (c *Client) Bind(endpoint Endpoint) (*Client, error) {
 			label + " is not this machine. Configure localhost or a loopback address to use Auto."}}
 	}
 
-	key := fmt.Sprintf("%d:%s", endpoint.Revision, raw)
+	keepAlive := effectiveKeepAlive(endpoint.KeepAlive)
+	key := fmt.Sprintf("%d:%s:%s", endpoint.Revision, raw, keepAlive)
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
 	if child := owner.children[key]; child != nil {
 		return child, nil
 	}
 	transport := localTransport(parsed)
-	child := &Client{bound: true, revision: endpoint.Revision, owner: owner, base: raw,
+	child := &Client{bound: true, revision: endpoint.Revision, owner: owner, base: raw, keepAlive: keepAlive,
 		digest: owner.digest, digestSource: owner.digestSource, lifetime: owner.lifetime,
 		http: &http.Client{Transport: transport, CheckRedirect: transport.redirect}, log: owner.log.With("decision_endpoint", parsed.Scheme+"://"+parsed.Host, "decision_config_revision", endpoint.Revision)}
 	// Only retained lookup entries are bounded. An operation keeps its own client
@@ -75,6 +96,10 @@ func (c *Client) Bind(endpoint Endpoint) (*Client, error) {
 	owner.children[key] = child
 	return child, nil
 }
+
+// keepAliveValue is what this client sends as keep_alive: its bound setting, or
+// defaultDecisionKeepAlive for a client that never bound one.
+func (c *Client) keepAliveValue() string { return effectiveKeepAlive(c.keepAlive) }
 
 func (c *Client) endpointLabel() string {
 	u, err := url.Parse(c.base)
