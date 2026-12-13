@@ -2,7 +2,6 @@ package conversation
 
 import (
 	"context"
-	"log/slog"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -24,21 +23,13 @@ func (s *Store) archiveWorkLineage(ctx context.Context, id seam.OpaqueID) ([]sea
 		}
 		link, found := committedRolloverInto(current)
 		if !found {
-			slog.Default().Info("conversation.archive.lineage_walked", "module", string(seam.ModuleConversation), "conversation_id", id,
-				"conversations", len(out), "ended_at", current, "cause", "no committed rollover continues into this conversation")
 			return out, nil
 		}
 		next := link.Predecessor.ConversationID
 		if seen[next] {
-			slog.Default().Warn("conversation.archive.lineage_walked", "module", string(seam.ModuleConversation), "conversation_id", id,
-				"conversations", len(out), "ended_at", current, "returns_to", next, "rollover_command_id", link.CommandID,
-				"cause", "the recorded links return to a conversation already walked")
 			return out, nil
 		}
 		if _, err := s.archiveTranscriptView(next); err != nil {
-			slog.Default().Warn("conversation.archive.lineage_walked", "module", string(seam.ModuleConversation), "conversation_id", id,
-				"conversations", len(out), "ended_at", current, "predecessor_conversation_id", next, "rollover_command_id", link.CommandID,
-				"cause", err.Error(), "effect", "the predecessor and anything before it are left out of this action")
 			return out, nil
 		}
 		seen[next] = true

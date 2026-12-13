@@ -68,21 +68,12 @@ func (w *WorkDispatch) replay(ctx context.Context) (*seam.Accepted, error) {
 		return nil, err
 	}
 	sequence := normalizedWorkSequence(w.command.Sequence)
-	stored, latest, found, err := readWorkInvocationSequence(ctx, w.command.WorkOriginID, sequence)
+	stored, _, found, err := readWorkInvocationSequence(ctx, w.command.WorkOriginID, sequence)
 	if err != nil {
 		return nil, err
 	}
-	if !found && (latest == 0 || sequence > 1 && latest+1 == sequence) {
-		// The prior invocation is the exact predecessor; this plan is the next
-		// not-yet-admitted successor, not a replay of the original dispatch.
-		return nil, nil
-	}
 	if !found {
-		return nil, journalError(seam.CodeRouteUnavailable, "work_invocation_sequence_unknown", "The requested work invocation sequence is not retained in its chain.")
-	}
-	retained, marshalErr := json.Marshal(stored.Invocation.Command)
-	if marshalErr != nil || stored.CommandJSON == "" || string(retained) != stored.CommandJSON {
-		return nil, admissionProtocol("work_replay_evidence", "The retained work request cannot be qualified for replay.")
+		return nil, nil // not an invocation this process holds: new work
 	}
 	requested, marshalErr := json.Marshal(w.command)
 	if marshalErr != nil {

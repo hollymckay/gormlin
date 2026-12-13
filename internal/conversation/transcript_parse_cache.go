@@ -79,24 +79,6 @@ func (c *parseCache) dropLocked(id string) {
 	delete(c.entries, id)
 }
 
-// noteCachedSize sets the transcript bytes of a cached state after an append
-// grew its file. A state that is no longer the cached one is left alone.
-func (f *TranscriptFiles) noteCachedSize(id string, state *transcriptFileState, bytes int64) {
-	f.mapMu.Lock()
-	el := f.cache.entries[id]
-	over := false
-	if el != nil && el.Value.(*cacheEntry).state == state {
-		entry := el.Value.(*cacheEntry)
-		f.cache.bytes += bytes - entry.bytes
-		entry.bytes = bytes
-		over = f.cache.bytes > transcriptCacheBudget
-	}
-	f.mapMu.Unlock()
-	if over {
-		f.startEviction()
-	}
-}
-
 // takeEvicted returns, and forgets, what the cache kept of a conversation it
 // dropped; false when the cache did not drop it.
 func (f *TranscriptFiles) takeEvicted(id string) (evictedMemo, bool) {

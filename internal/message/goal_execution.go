@@ -36,17 +36,15 @@ func (a *Authority) captureGoalExecution(ctx context.Context, job *dispatchJob, 
 		StandingAgentID: cmd.StandingAgentID, ConversationID: cmd.ConversationID, WorkRole: "primary"}
 	request.WorkRole, request.InheritedParentOperationID, request.InheritedWorkOriginID = goalWorkAttribution(cmd.Origin)
 	if cmd.Origin != nil && cmd.Origin.Work != nil && cmd.Origin.Work.Producer.Kind == "dag.run" {
+		// A Jobs worker belongs to the goal its run was submitted under; a run
+		// with no goal to name leaves the worker's turn outside every goal.
 		reader := a.dagGoalSourceReader()
 		if reader == nil {
-			job.op.goalCaptureErr = fmt.Errorf("message: Jobs goal provenance reader unavailable")
-			log.Warn("message: Jobs goal provenance unavailable", "effect", "the goal snapshot is not captured for this operation", "decision_point", "goal_snapshot_capture", "operation_id", job.op.operationID)
 			return
 		}
 		source, sourceErr := reader.ReadDAGGoalSource(ctx, seam.DAGWorkerIdentity{OperationID: job.op.operationID,
 			StandingAgentID: cmd.StandingAgentID, ConfigRevision: job.op.configRevision, Origin: *cmd.Origin})
 		if sourceErr != nil {
-			job.op.goalCaptureErr = sourceErr
-			log.Warn("message: Jobs goal provenance unavailable", "effect", "the goal snapshot is not captured for this operation", "decision_point", "goal_snapshot_capture", "operation_id", job.op.operationID, "cause", sourceErr.Error())
 			return
 		}
 		request.WorkRole, request.DAGSource = "delegated", &source
@@ -60,8 +58,7 @@ func (a *Authority) captureGoalExecution(ctx context.Context, job *dispatchJob, 
 		events, err := a.goalInboxControlEvents(ctx, job)
 		stages["control_events"] = time.Since(stage).Milliseconds()
 		if err != nil {
-			job.op.goalCaptureErr = err
-			log.Warn("message: goal inbox attribution unavailable", "effect", "the goal snapshot is not captured for this operation", "decision_point", "goal_snapshot_capture", "cause_type", fmt.Sprintf("%T", err))
+			job.op.goalCaptureErr = err // logged once, with its cause, where the request is sent
 			return
 		}
 		for _, event := range events {
@@ -93,10 +90,7 @@ func (a *Authority) captureGoalExecution(ctx context.Context, job *dispatchJob, 
 		return
 	}
 	if err != nil {
-		job.op.goalCaptureErr = err
-		log.Warn("message: goal operation snapshot unavailable", "effect", "the goal snapshot is not captured for this operation", "decision_point", "goal_snapshot_capture", "work_role", request.WorkRole,
-			"parent_operation_id", request.InheritedParentOperationID, "work_origin_id", request.InheritedWorkOriginID,
-			"cause_type", fmt.Sprintf("%T", err), "cause", err.Error())
+		job.op.goalCaptureErr = err // logged once, with its cause, where the request is sent
 		return
 	}
 	if reply.Selected {

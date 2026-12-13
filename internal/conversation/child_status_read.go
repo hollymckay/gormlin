@@ -79,12 +79,6 @@ func (s *Store) ReadScopedChildStatus(ctx context.Context, operation, standing, 
 		}
 		decision = "committed_successor"
 	}
-	if err = validateArchiveChildRecord(job, record); err != nil {
-		return out, fmt.Errorf("validate child assignment: %w", err)
-	}
-	if err = validateRetainedChildRefusals(record); err != nil {
-		return out, fmt.Errorf("validate child capture refusals: %w", err)
-	}
 
 	out.Admission = record.Admission
 	out.Archived, out.JobState = archived, job.State

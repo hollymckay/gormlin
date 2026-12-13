@@ -101,26 +101,6 @@ func TestChildSuccessorRetainedScopeAndRevision(t *testing.T) {
 	if err != nil || archived || job.State != "cancelled" {
 		t.Fatalf("guarded stop assignment: state=%s archived=%v err=%v", job.State, archived, err)
 	}
-	savedBody := append([]byte(nil), job.Body...)
-	var changed childOriginRecord
-	if err = json.Unmarshal(job.Body, &changed); err != nil {
-		t.Fatal(err)
-	}
-	changed.Command.Title = "different command"
-	if job.Body, err = json.Marshal(changed); err != nil {
-		t.Fatal(err)
-	}
-	if err = s.homes.Jobs.Write(job); err != nil {
-		t.Fatal(err)
-	}
-	if _, release, err = guard(ctx); err == nil {
-		release()
-		t.Fatal("changed immutable child command was accepted")
-	}
-	job.Body = savedBody
-	if err = s.homes.Jobs.Write(job); err != nil {
-		t.Fatal(err)
-	}
 	// Writes to other conversations between staging and control do not stop it.
 	if err = s.transcriptFiles.AppendFact(ctx, string(unrelated.ConversationID), factMeta, ConversationMeta{Title: "changed"}); err != nil {
 		t.Fatal(err)

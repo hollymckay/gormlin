@@ -80,14 +80,8 @@ func (s *Store) readWorkerRosterPage(ctx context.Context, principal, parentConve
 			return page, err
 		}
 		adm := rec.Admission
-		if adm.Producer.PrincipalID == "" {
-			return page, admissionProtocol("worker_roster_principal_unknown", "A retained worker has no saved principal, so this worker list cannot be verified as complete. Inspect its retained assignment before retrying.")
-		}
 		if adm.Producer.PrincipalID != principal {
 			continue
-		}
-		if !validWorkerRosterAdmission(adm) {
-			return page, admissionProtocol("worker_roster_producer_identity", "A retained worker's producer identity is incomplete or inconsistent. Inspect its assignment before retrying.")
 		}
 		created := adm.CreatedAt.UTC().Format(time.RFC3339Nano)
 		if scope != nil && !scope[adm.Source.ConversationID] {

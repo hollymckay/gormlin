@@ -23,17 +23,6 @@ func prepareWakeInbox(producer seam.WorkProducerIdentity, cmd seam.WakeCreateCom
 	if cmd.InboxChildResult != nil && (origin != "agent" || cmd.InboxChildResult.Kind != seam.InboxChildResultV1 || cmd.InboxChildResult.ResultID == "") {
 		return nil, admissionProtocol("inbox_child_result", "Only an agent wake may declare a child result, of a known kind and with its result id.")
 	}
-	if meta := cmd.InboxAgentMessage; meta != nil && (producer.Kind != agentMainMessageProducer || origin != seam.InboxOriginAgent || cmd.InboxChildResult != nil ||
-		meta.SenderID == "" || meta.SenderID == meta.TargetID || meta.TargetID != coordinate.StandingAgentID || meta.SenderName == "" ||
-		(meta.Urgency != "normal" && meta.Urgency != "urgent")) {
-		return nil, admissionProtocol("inbox_agent_message", "Invalid standing-agent message provenance.")
-	}
-	if hold := cmd.InboxDAGHold; producer.Kind == dagHoldWakeProducer || origin == seam.InboxOriginDAGHold || hold != nil {
-		if producer.Kind != dagHoldWakeProducer || origin != seam.InboxOriginDAGHold || hold == nil ||
-			hold.RunID == "" || hold.TaskID == "" || hold.HoldID == "" || hold.Generation <= 0 || hold.OwnerID != coordinate.StandingAgentID {
-			return nil, admissionProtocol("inbox_dag_hold", "Invalid DAG hold notice provenance.")
-		}
-	}
 	if source == "" {
 		source = fmt.Sprintf("%s %s", producer.Kind, producer.ResourceID)
 	}

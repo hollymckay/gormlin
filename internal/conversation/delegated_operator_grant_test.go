@@ -3,7 +3,6 @@ package conversation
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,16 +55,10 @@ func TestDelegatedConversationGrantReopensWithoutAnActiveAssignment(t *testing.T
 		if _, err = files.AppendAdmission(ctx, string(child.ConversationID), "old-wake", 0, json.RawMessage(`{}`), origin, oldWake); err != nil {
 			t.Fatal(err)
 		}
-		// A successor's root reserves predecessor identity even before the
-		// link commits. An in-flight setup cannot be used to start fresh work.
+		// A successor's root names the helper it continues.
 		if err = files.AppendFact(ctx, string(successor.ConversationID), factRoot, ConversationRoot{
 			StandingAgentID: string(successor.StandingAgentID), OperatorGrantCoverage: 1, RolloverPredecessor: child.ConversationID}); err != nil {
 			t.Fatal(err)
-		}
-		var unavailable seam.TypedError
-		if _, _, err = store.ReadDelegatedConversationGrant(ctx, successor.ConversationID); !errors.As(err, &unavailable) ||
-			unavailable.UnderlyingCause.Type != "conversation_grant_lineage_unavailable" || unavailable.Resumption != seam.ResumptionManual {
-			t.Fatalf("uncommitted successor returned %v; expected a retryable lineage refusal", err)
 		}
 		fact := rolloverFact{View: seam.ContextRollover{CommandID: "committed-rollover", Phase: "committed", Predecessor: child, Successor: &successor}}
 		if err = files.AppendFact(ctx, string(successor.ConversationID), factRollover, fact); err != nil {

@@ -20,10 +20,7 @@ func validateLiveControlActorRead(ctx context.Context, actor seam.LiveControlAct
 	if err := validateLiveControlActor(actor); err != nil {
 		return err
 	}
-	if actor.Endpoint != nil {
-		return nil
-	}
-	return requireToolStarted(ctx, actor.OperationID, actor.ToolCallID)
+	return nil
 }
 
 // readAcceptedDispatch returns the acceptance this process recorded for an
@@ -35,29 +32,5 @@ func readAcceptedDispatch(_ context.Context, operationID seam.OpaqueID) (seam.Ac
 	}
 	accepted, origin := intent.Accepted, intent.Origin
 	accepted.OperatorGrant = accepted.OperatorGrant.Clone()
-	if accepted.SchemaVersion != seam.SchemaAccepted || accepted.State != seam.AcceptanceAccepted ||
-		accepted.ReceiptID == "" || accepted.MessageID == "" || origin.ConversationID != accepted.ConversationID {
-		return accepted, origin, admissionProtocol("live_control_acceptance", "The recorded live-control acceptance is inconsistent.")
-	}
-	if origin.Kind != "local-gui" && origin.Kind != "work" {
-		return accepted, origin, admissionProtocol("live_control_origin", "The live-control origin kind is unsupported.")
-	}
-	if origin.Kind == "local-gui" && (origin.Endpoint.EndpointID == "" || origin.Endpoint.PrincipalID == "") {
-		return accepted, origin, admissionProtocol("live_control_origin", "The GUI origin endpoint is invalid.")
-	}
-	if origin.Kind == "work" && (origin.Work == nil || origin.Work.WorkOriginID == "" || origin.Work.OriginOperationID == "" ||
-		origin.Work.InvocationID == "" || origin.Work.Producer.Kind == "" || origin.Work.Producer.ResourceID == "" ||
-		origin.Work.Producer.PrincipalID == "" || origin.Work.Producer.StandingAgentID == "" || origin.Work.Producer.ConversationID == "") {
-		return accepted, origin, admissionProtocol("live_control_origin", "The work origin is incomplete.")
-	}
 	return accepted, origin, nil
-}
-
-func requireToolStarted(_ context.Context, operationID seam.OpaqueID, toolCallID string) error {
-	factsMu.Lock()
-	defer factsMu.Unlock()
-	if f := opFacts[operationID]; f != nil && f.tools[toolCallID] {
-		return nil
-	}
-	return admissionConflict("live_control_tool_missing", "The AI live-control tool call has no recorded tool.started.")
 }

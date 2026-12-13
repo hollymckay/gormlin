@@ -86,12 +86,9 @@ func (s *Store) SubmitInbox(ctx context.Context, cmd seam.InboxSubmit) (seam.Inb
 	if err != nil {
 		return seam.InboxItem{}, err
 	}
-	if rollover.Phase == "committed" {
+	if rollover.Phase == "committed" && rollover.Successor != nil && rollover.Successor.ConversationID != "" && rollover.Successor.ConversationID != cmd.ConversationID {
 		if cmd.ExactTarget {
 			return seam.InboxItem{}, admissionConflict("inbox_context_ended", "This conversation has ended. Open the new conversation to send your message.")
-		}
-		if rollover.Predecessor.ConversationID != cmd.ConversationID || rollover.Successor == nil || rollover.Successor.ConversationID == "" || rollover.Successor.ConversationID == cmd.ConversationID {
-			return seam.InboxItem{}, admissionConflict("inbox_successor_unavailable", "This conversation's saved successor cannot be verified. Review the conversation before retrying.")
 		}
 		return seam.InboxItem{}, seam.ErrInboxSuccessorChanged
 	}
@@ -116,18 +113,18 @@ func (s *Store) SubmitInbox(ctx context.Context, cmd seam.InboxSubmit) (seam.Inb
 		if old.rehome != nil {
 			return seam.InboxItem{}, inboxRehomeStatus(old.rehome)
 		}
-		// A restored inbox line carries no principal or submission mode. It is
-		// evidence for operator review, not authority to replay this submission.
-		if len(old.requestIdentity) == 0 || old.item.ConversationID != cmd.ConversationID || !bytes.Equal(old.requestIdentity, identity) {
-			return seam.InboxItem{}, admissionConflict("inbox_item_identity_conflict", "This message identity already has different or unverified retained work. Review the saved message before sending again.")
+		// The same item sent again is the item; a different message under the
+		// same id is a client fault, refused rather than dropped.
+		if old.item.ConversationID != cmd.ConversationID || len(old.requestIdentity) > 0 && !bytes.Equal(old.requestIdentity, identity) {
+			return seam.InboxItem{}, inboxIdentityConflict()
 		}
 		return old.item, nil
 	}
 	if pending := f.inboxSubmissions[cmd.ItemID]; pending != nil && pending != reserved {
-		if pending.interrupt != nil || pending.control != nil || pending.item.ConversationID != cmd.ConversationID || !bytes.Equal(pending.requestIdentity, identity) {
-			return seam.InboxItem{}, admissionConflict("inbox_item_identity_conflict", "This message identity already has different or unverified retained work. Review the saved message before sending again.")
+		if pending.interrupt != nil || pending.control != nil || pending.item.ConversationID != cmd.ConversationID {
+			return seam.InboxItem{}, inboxIdentityConflict() // the id is another submission's
 		}
-		return s.finishInboxSubmission(ctx, f, pending)
+		return s.finishInboxSubmission(ctx, f, pending) // the same item, still being queued
 	}
 	if retainedErr != nil {
 		return seam.InboxItem{}, retainedErr

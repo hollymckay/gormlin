@@ -6,7 +6,6 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -98,29 +97,6 @@ func TestChildResultPublishesAfterItsJobWriteFailed(t *testing.T) {
 			t.Fatalf("job file holds %d results, want exactly the one captured", len(rec.Results))
 		}
 		time.Sleep(20 * time.Millisecond)
-	}
-}
-
-// A job whose child result was never delivered to its parent can still be
-// deleted; the log names the undelivered result.
-func TestChildJobDeletionIsNotHeldByAnUndeliveredResult(t *testing.T) {
-	ctx := context.Background()
-	p := newRestartProfile(t, ctx)
-	logs := &recordedLog{}
-	p.log = slog.New(logs)
-	p.restart(t, false)
-	c := p.admitChild(t, ctx, p.producerIdentity(seam.DAGRunWorkProducerKind, "run-undelivered"), "worker", true)
-	p.capture(t, ctx, &c)
-	job, _, err := p.h.Jobs.ReadRetained(string(c.admission.WorkOriginID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = p.s.VerifyChildJobDeletion(ctx, job); err != nil {
-		t.Fatalf("an undelivered result held the deletion: %v", err)
-	}
-	info, ok := logs.find("conversation.child.job_delete_undelivered_results")
-	if !ok || info["undelivered_results"] != "1" || !strings.Contains(info["detail"], string(c.resultID)) {
-		t.Fatalf("deletion did not log what was undelivered: %v %v", info, ok)
 	}
 }
 

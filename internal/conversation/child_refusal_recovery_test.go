@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/homes"
-	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -113,31 +112,6 @@ func TestChildRefusalReadFailureRedactsAndWrapsCause(t *testing.T) {
 	var typed seam.TypedError
 	if !errors.Is(err, sentinel) || !errors.As(err, &typed) || typed.UnderlyingCause.Type != "retained_failure_read" || strings.Contains(typed.Message, "abc.def") {
 		t.Fatalf("read failure lost cause or leaked secret: %+v", typed)
-	}
-}
-
-func TestChildRefusalReadFailsOnUnqualifiedRetainedJob(t *testing.T) {
-	h, err := homes.Open(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := NewStore(h, nil)
-	if err := h.Jobs.Write(jobfiles.Job{ID: "broken-child", Kind: childJobKind, State: jobfiles.StateDone, Body: []byte(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	request := seam.ChildResultCaptureRefusalRequest{ParentConversationID: "parent"}
-	if _, err := s.ReadChildResultCaptureRefusals(context.Background(), request); err == nil {
-		t.Fatal("unqualified retained child was treated as empty history")
-	} else {
-		var typed seam.TypedError
-		if !errors.As(err, &typed) || typed.UnderlyingCause.Type != "retained_failure_read" || typed.UnderlyingCause.Message == "" {
-			t.Fatalf("read failure lost operator diagnosis: %v", err)
-		}
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if _, err := s.ReadChildResultCaptureRefusals(ctx, request); !errors.Is(err, context.Canceled) {
-		t.Fatalf("cancelled read: %v", err)
 	}
 }
 

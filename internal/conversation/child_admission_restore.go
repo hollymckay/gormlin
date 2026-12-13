@@ -116,16 +116,6 @@ func (s *Store) restoreChildAssignment(ctx context.Context, expected childOrigin
 		step = "validate_assignment"
 		if job.Kind != childJobKind || json.Unmarshal(job.Body, &retained) != nil {
 			err = fmt.Errorf("retained child assignment %s is unreadable or has another kind", newJob.ID)
-		} else if !reflect.DeepEqual(retained.Admission, expected.Admission) || !sameChildCommand(retained, expected) ||
-			(expected.Delivery != nil && !reflect.DeepEqual(retained.Delivery, expected.Delivery)) {
-			err = admissionConflict("retained_child_changed", "The retained child assignment differs from the owner's exact admission.")
-		} else if !created {
-			if invalid := validateArchiveChildRecord(job, retained); invalid != nil {
-				err = fmt.Errorf("retained child assignment %s is inconsistent: %w", newJob.ID, invalid)
-			}
-			if failureErr := validateRetainedChildRefusals(retained); failureErr != nil {
-				err = fmt.Errorf("retained child assignment %s has inconsistent failure facts: %w", newJob.ID, failureErr)
-			}
 		}
 	}
 	childJobMu.Unlock()

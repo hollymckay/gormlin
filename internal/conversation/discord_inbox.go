@@ -54,9 +54,7 @@ func (s *Store) submitDiscordInbox(ctx context.Context, admission seam.DiscordIn
 			if digestErr != nil || digest != old.requestDigest {
 				return out, inboxIdentityConflict()
 			}
-		} else if old.rebuilt {
-			return out, admissionConflict("discord_admission_identity_unavailable", "The earlier Discord admission has no verifiable saved request. Review it before retrying.")
-		} else {
+		} else if !old.rebuilt {
 			return out, admissionConflict("discord_admission_pending", "This Discord event is still being admitted. Retry after it finishes.")
 		}
 		receipt, dupErr := s.readDiscordDuplicate(ctx, admission.Endpoint, old)
@@ -66,19 +64,19 @@ func (s *Store) submitDiscordInbox(ctx context.Context, admission seam.DiscordIn
 		if old.bot != admission.Source.BotID || old.operator != admission.Source.OperatorID || old.channel != admission.Source.DMChannelID {
 			return out, inboxIdentityConflict()
 		}
-		if old.pendingItem == nil || old.requestDigest == "" || old.pendingItem.ItemID != old.item || old.pendingItem.ConversationID != old.conversation ||
-			old.pendingItem.Send == nil || old.pendingItem.Send.CommandID != old.item {
-			return out, admissionConflict("discord_admission_identity_unavailable", "The earlier Discord admission has no verifiable saved request. Review it before retrying.")
+		// Nothing of the earlier admission survived. With its saved request it
+		// is admitted again under the same item, in the same conversation;
+		// without one it is admitted as the new event it now is.
+		if old.pendingItem != nil && old.requestDigest != "" && old.pendingItem.ItemID == old.item && old.pendingItem.ConversationID == old.conversation &&
+			old.pendingItem.Send != nil && old.pendingItem.Send.CommandID == old.item {
+			digest, digestErr := discordAttemptDigest(identity, *old.pendingItem)
+			if digestErr != nil || digest != old.requestDigest {
+				return out, inboxIdentityConflict()
+			}
+			s.log.Info("conversation.discord.event_readmitted", "module", "conversation", "event_id", admission.Source.EventID,
+				"integration_id", admission.Source.IntegrationID, "lost_item_id", old.item, "conversation_id", old.conversation)
+			lost = &old
 		}
-		digest, digestErr := discordAttemptDigest(identity, *old.pendingItem)
-		if digestErr != nil || digest != old.requestDigest {
-			return out, inboxIdentityConflict()
-		}
-		// Reuse the recorded event and item identity when no queue or committed
-		// message survived. Never retarget a recovered event to the current tab.
-		s.log.Info("conversation.discord.event_readmitted", "module", "conversation", "event_id", admission.Source.EventID,
-			"integration_id", admission.Source.IntegrationID, "lost_item_id", old.item, "conversation_id", old.conversation)
-		lost = &old
 	}
 	var target seam.ConversationCoordinate
 	if lost != nil {

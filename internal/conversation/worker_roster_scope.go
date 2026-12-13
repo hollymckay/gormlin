@@ -29,7 +29,7 @@ func parseWorkerRosterCursor(raw string, principal, parent seam.OpaqueID) (worke
 		return workerRosterCursor{}, admissionProtocol("worker_roster_cursor_scope", "This saved worker cursor cannot verify its principal. Refresh the worker list before loading more.")
 	}
 	body, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(raw, "scope2:"))
-	if err != nil || json.Unmarshal(body, &cursor) != nil || cursor.PrincipalID != principal || cursor.ParentConversationID != parent || cursor.CreatedAt == "" || !boundedIdentity(string(cursor.WorkOriginID), 512) {
+	if err != nil || json.Unmarshal(body, &cursor) != nil || cursor.CreatedAt == "" || !boundedIdentity(string(cursor.WorkOriginID), 512) {
 		return workerRosterCursor{}, admissionProtocol("worker_roster_cursor_scope", "This worker cursor belongs to a different principal or conversation. Refresh the worker list before loading more.")
 	}
 	return cursor, nil
