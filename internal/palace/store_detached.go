@@ -14,6 +14,13 @@ func detached(memory Memory) Memory {
 	memory.Keywords = append([]string(nil), memory.Keywords...)
 	memory.Tags = append([]string(nil), memory.Tags...)
 	memory.Vector = append([]float32(nil), memory.Vector...)
+	if memory.PieceVectors != nil {
+		pieces := make([][]float32, len(memory.PieceVectors))
+		for i, v := range memory.PieceVectors {
+			pieces[i] = append([]float32(nil), v...)
+		}
+		memory.PieceVectors = pieces
+	}
 	memory.AllowedInstances = append([]string(nil), memory.AllowedInstances...)
 	if memory.CreatedBy != nil {
 		writer := *memory.CreatedBy

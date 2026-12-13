@@ -6,7 +6,7 @@ export type { PalaceEmbedderOption };
 import { adminErrorText } from './adminErrorText';
 
 /** The seam bounds on the embedder context window (seam.Min/MaxPalaceEmbeddingContextTokens). */
-export const EMBEDDING_CONTEXT_MIN = 512;
+export const EMBEDDING_CONTEXT_MIN = 4096 + 128;
 export const EMBEDDING_CONTEXT_MAX = 1 << 20;
 
 export interface EmbedderChoice { readonly account: string; readonly model: string; readonly context: string }

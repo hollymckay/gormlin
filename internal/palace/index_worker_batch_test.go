@@ -103,7 +103,7 @@ func TestIndexRunEmbedsInBatchesAndIsolatesARefusedRecord(t *testing.T) {
 		t.Fatalf("embed requests = %d, want one per record (%d)", requests, records)
 	}
 	// 70 records: the first commits alone (it learns the profile), then the
-	// rest in batches of indexBatchRecords; the refused record is not stored.
+	// rest in batches of indexBatchInputs; the refused record is not stored.
 	var batchSizes []float64
 	for _, rec := range logs.records(t) {
 		if rec["action"] == "embed_batch" {

@@ -46,6 +46,16 @@ type PalaceSemanticQuery struct {
 type PalaceSemanticHit struct {
 	Memory PalaceMemorySummary `json:"memory"`
 	Score  float64             `json:"score"`
+	// Piece is the byte range of the best-matching piece in the memory's
+	// content, set only for a memory embedded as several pieces; absent, the
+	// score is the whole memory's.
+	Piece *PalaceTextRange `json:"piece,omitempty"`
+}
+
+// PalaceTextRange is a byte range [Start, End) of a memory's content.
+type PalaceTextRange struct {
+	Start int `json:"start"`
+	End   int `json:"end"`
 }
 
 type PalaceSemanticPage struct {

@@ -60,7 +60,7 @@ func (s *Store) transitionStandingAgent(ctx context.Context, id seam.OpaqueID, a
 		// than leaving queued work targeting the pre-transition revision.
 		if job, ok := candidate.AutoEmbeds[n]; ok && job.State == "queued" {
 			queueAutoEmbed(candidate, AgentsDatabase, updated)
-		} else if !archived && len(updated.Vector) == 0 {
+		} else if !archived && !memoryVectorsComplete(updated) {
 			queueAutoEmbed(candidate, AgentsDatabase, updated)
 		}
 		changed = append(changed, n)

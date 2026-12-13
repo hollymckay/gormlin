@@ -14,6 +14,7 @@ import (
 type semanticCandidate struct {
 	memory *Memory
 	score  float64
+	piece  int
 }
 
 // SearchMemories embeds the query once, then scores only the current native
@@ -64,7 +65,7 @@ func (s *Store) SearchMemories(ctx context.Context, in seam.PalaceSemanticQuery)
 		}
 		eligible++
 		memory := pointer
-		if len(memory.Vector) == 0 {
+		if memoryVectorMissing(*memory) {
 			missing++
 			continue
 		}
@@ -73,13 +74,13 @@ func (s *Store) SearchMemories(ctx context.Context, in seam.PalaceSemanticQuery)
 			continue
 		}
 		indexed++
-		score := cosine(vector, memory.Vector)
+		score, piece := bestPieceCosine(vector, memory)
 		if math.IsNaN(score) || math.IsInf(score, 0) {
 			incompatible++
 			indexed--
 			continue
 		}
-		candidates = append(candidates, semanticCandidate{memory: memory, score: score})
+		candidates = append(candidates, semanticCandidate{memory: memory, score: score, piece: piece})
 	}
 	sort.Slice(candidates, func(i, j int) bool {
 		if candidates[i].score == candidates[j].score {
@@ -92,7 +93,8 @@ func (s *Store) SearchMemories(ctx context.Context, in seam.PalaceSemanticQuery)
 	}
 	hits := make([]seam.PalaceSemanticHit, 0, len(candidates))
 	for _, candidate := range candidates {
-		hits = append(hits, seam.PalaceSemanticHit{Memory: s.semanticSummary(*candidate.memory), Score: candidate.score})
+		hits = append(hits, seam.PalaceSemanticHit{Memory: s.semanticSummary(*candidate.memory), Score: candidate.score,
+			Piece: memoryPieceRange(*candidate.memory, candidate.piece)})
 	}
 	s.semanticDiagnostic("info", "palace semantic search", "action", "search", "database", in.Database, "input_sha256", queryHash, "input_bytes", len([]byte(in.Text)), "outcome", "completed", "config_revision", profile.ConfigRevision,
 		"model", profile.Model, "model_digest", profile.ModelDigest, "dimensions", profile.Dimensions, "eligible", eligible, "indexed", indexed, "missing", missing, "incompatible", incompatible, "hits", len(hits))
@@ -124,7 +126,19 @@ func archiveMatches(memory Memory, archive string) bool {
 // re-checking it would reject every vector written before (jeff 2026-11-27 14:58).
 func embeddingCompatible(memory Memory, profile seam.PalaceEmbeddingProfile) bool {
 	return sameEmbeddingModel(memory.EmbedModel, profile.Model) && memory.EmbedModelVersion == embeddingInputScheme &&
-		len(memory.Vector) == profile.Dimensions && validEmbeddingVector(memory.Vector)
+		len(memory.Vector) == profile.Dimensions && memoryVectorsComplete(memory)
+}
+
+// bestPieceCosine is the highest cosine of query to any of memory's piece
+// vectors, and that piece's index; the lowest index wins a tie.
+func bestPieceCosine(query []float32, memory *Memory) (float64, int) {
+	best, at := cosine(query, memory.Vector), 0
+	for i, v := range memory.PieceVectors {
+		if score := cosine(query, v); score > best {
+			best, at = score, i+1
+		}
+	}
+	return best, at
 }
 
 func cosine(left, right []float32) float64 {

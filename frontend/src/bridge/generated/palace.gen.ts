@@ -539,6 +539,7 @@ export interface PalaceRecallEvidence {
   readonly bm25f_matched_fields?: readonly string[];
   readonly dense_raw_cosine?: number;
   readonly dense_cohort?: string;
+  readonly dense_piece?: PalaceTextRange;
   readonly anchor_kind?: string;
 }
 
@@ -635,6 +636,7 @@ export interface PalaceScopedIndexCoverageReply {
 export interface PalaceSemanticHit {
   readonly memory: PalaceMemorySummary;
   readonly score: number;
+  readonly piece?: PalaceTextRange;
 }
 
 export interface PalaceSemanticPage {
@@ -792,6 +794,11 @@ export interface PalaceSimilarityTaskRequest {
   readonly operation_id: string;
   readonly neighbors?: PalaceSimilarityNeighborsRequest;
   readonly stats?: PalaceSimilarityStatsRequest;
+}
+
+export interface PalaceTextRange {
+  readonly start: number;
+  readonly end: number;
 }
 
 export interface WrittenBy {

@@ -110,8 +110,9 @@ func TestRemoteEmbeddingRefusesAnotherModelAndMissingSender(t *testing.T) {
 // is refused with the over-context cause and nothing is sent.
 func TestRemoteEmbeddingContextWindowRefusesBeforeSending(t *testing.T) {
 	remote := &fakeRemoteEmbedder{}
-	store := openRemoteStore(t, remote, 512)
-	long := strings.Repeat("x", 512*3)
+	window := seam.MinPalaceEmbeddingContextTokens
+	store := openRemoteStore(t, remote, window)
+	long := strings.Repeat("x", window*3)
 	if _, _, err := store.generateEmbeddings(context.Background(), []string{long}); errCause(err) != embeddingInputTooLongCause {
 		t.Fatalf("over-window input: %v", err)
 	}
@@ -138,7 +139,7 @@ func TestOllamaNumCtxFollowsContextTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	for i, n := range []int{0, 4096} {
+	for i, n := range []int{0, 8192} {
 		store.ConfigureEmbedding(EmbeddingConfig{Revision: uint64(i + 1), OllamaURL: server.URL, Model: "fixture", KeepAlive: "0", TimeoutSeconds: 10, ContextTokens: n})
 		if _, _, err := store.generateEmbeddings(context.Background(), []string{"x"}); err != nil {
 			t.Fatal(err)
@@ -147,8 +148,8 @@ func TestOllamaNumCtxFollowsContextTokens(t *testing.T) {
 	if _, has := bodies[0]["options"]; has {
 		t.Fatalf("options sent with no window: %v", bodies[0])
 	}
-	if opts, _ := bodies[1]["options"].(map[string]any); opts["num_ctx"] != float64(4096) {
-		t.Fatalf("options = %v, want num_ctx 4096", bodies[1]["options"])
+	if opts, _ := bodies[1]["options"].(map[string]any); opts["num_ctx"] != float64(8192) {
+		t.Fatalf("options = %v, want num_ctx 8192", bodies[1]["options"])
 	}
 }
 
@@ -318,7 +319,7 @@ func TestRemoteIndexRunSendsBatchesConcurrently(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	// 1 learning record, then exactly one full wave of full batches.
-	records := 1 + indexRemoteRequests*indexBatchRecords
+	records := 1 + indexRemoteRequests*indexBatchInputs
 	var ids []int64
 	for i := 0; i < records; i++ {
 		receipt, err := store.MutateMemory(writerCtx(primeAgent), saveMutation(fmt.Sprintf("wave-%04d", i)))
@@ -469,7 +470,7 @@ func TestRemoteIndexRunSendsTheNextWaveWhileCommitting(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	// 1 learning record, then two full waves of full batches.
-	records := 1 + 2*indexRemoteRequests*indexBatchRecords
+	records := 1 + 2*indexRemoteRequests*indexBatchInputs
 	var ids []int64
 	for i := 0; i < records; i++ {
 		receipt, err := store.MutateMemory(writerCtx(primeAgent), saveMutation(fmt.Sprintf("wave-%04d", i)))

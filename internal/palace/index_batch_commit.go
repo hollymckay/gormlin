@@ -11,8 +11,6 @@ package palace
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"strings"
 	"sync"
@@ -22,18 +20,23 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// Each batch is bounded by records and by input bytes (the inputs and vectors
-// a batch holds in memory until its commit); a batch always holds
-// at least one record, so a single record larger than the byte bound still
-// goes alone, as it did before batching. Fixed, not configurable.
+// Each batch is bounded by embedding inputs (one per piece of a record,
+// embedding_pieces.go; a record of one piece is one input) and by input bytes
+// (the inputs and vectors a batch holds in memory until its commit); a batch
+// always holds at least one record, so a single record over either bound
+// still goes alone, as it did before batching. A hosted embedder gets one
+// request per indexBatchInputs inputs. Fixed, not configurable.
 //
-// indexRemoteRequests is how many batches a hosted embedder's wave holds in
-// flight (measurements at embedIndexWave). A wave holds at most
-// indexRemoteRequests x indexBatchBytes of input (4 MiB) and its vectors
-// (512 records x 4096 dimensions x 4 bytes = 8 MiB for qwen3-embedding-8b)
-// until its one commit.
+// indexRemoteRequests is how many requests a hosted embedder's wave holds in
+// flight (measurements at launchIndexWave). A wave of records of one piece
+// holds at most indexRemoteRequests x indexBatchBytes of input (4 MiB) and
+// its vectors (512 inputs x 4096 dimensions x 4 bytes = 8 MiB for
+// qwen3-embedding-8b) until its one commit. A wave also stops adding batches
+// at indexRemoteRequests x indexBatchInputs inputs, so a record of many pieces
+// is a wave alone: at most 5,855 pieces (embedding_pieces.go), 24 MiB of input
+// and 92 MiB of vectors at 4096 dimensions.
 const (
-	indexBatchRecords   = 32
+	indexBatchInputs    = 32
 	indexBatchBytes     = 256 << 10
 	indexRemoteRequests = 16
 )
@@ -50,7 +53,7 @@ type indexBatchItem struct {
 // fits the batch bounds. early holds a per-item error (missing record, changed
 // revision) for items that need no embedding; ready are the items whose inputs
 // are returned. used counts the items examined; the rest stay queued.
-func (s *IndexService) readIndexBatch(database string, items []indexBatchItem) (ready []indexBatchItem, inputs []string, early map[int64]error, used int, err error) {
+func (s *IndexService) readIndexBatch(database string, items []indexBatchItem) (ready []indexBatchItem, inputs [][]string, early map[int64]error, used int, err error) {
 	hold := s.store.lockFor("embed_read", database)
 	defer hold.unlock()
 	engine, err := s.store.readExistingEngineLocked(database)
@@ -58,9 +61,9 @@ func (s *IndexService) readIndexBatch(database string, items []indexBatchItem) (
 		return nil, nil, nil, 0, semanticError(seam.CodeRouteUnavailable, seam.PhaseRouting, seam.RetryExplicitPolicyOnly, "The named Palace database is unavailable.", "snapshot_unavailable")
 	}
 	early = map[int64]error{}
-	total := 0
+	total, count := 0, 0
 	for _, item := range items {
-		if len(ready) == indexBatchRecords {
+		if count >= indexBatchInputs {
 			break
 		}
 		memory := engine.Memories[item.id]
@@ -74,26 +77,27 @@ func (s *IndexService) readIndexBatch(database string, items []indexBatchItem) (
 			used++
 			continue
 		}
-		input := memory.Content
-		if memory.Subject != "" {
-			input = memory.Subject + "\n" + memory.Content
+		pieces := embeddingPieceInputs(memory.Subject, memory.Content)
+		size := 0
+		for _, input := range pieces {
+			size += len(input)
 		}
-		if len(ready) > 0 && total+len(input) > indexBatchBytes {
+		if len(ready) > 0 && (total+size > indexBatchBytes || count+len(pieces) > indexBatchInputs) {
 			break
 		}
-		total += len(input)
-		ready, inputs = append(ready, item), append(inputs, input)
+		total, count = total+size, count+len(pieces)
+		ready, inputs = append(ready, item), append(inputs, pieces)
 		used++
 	}
 	return ready, inputs, early, used, nil
 }
 
-// commitIndexBatch stores the vectors of ready (inputs[i] embedded as
-// vectors[i]) and marks their targets succeeded, in one frame. A record saved
-// again since it was read is left alone and gets a stale error, as the
-// per-record commit does; every other entry of the result is nil.
-func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID string, ready []indexBatchItem, inputs []string,
-	vectors [][]float32, profile seam.PalaceEmbeddingProfile) ([]error, error) {
+// commitIndexBatch stores the vectors of ready (inputs[i], one per piece,
+// embedded as vectors[i]) and marks their targets succeeded, in one frame. A
+// record saved again since it was read is left alone and gets a stale error,
+// as the per-record commit does; every other entry of the result is nil.
+func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID string, ready []indexBatchItem, inputs [][]string,
+	vectors [][][]float32, profile seam.PalaceEmbeddingProfile) ([]error, error) {
 	writer := s.store.writerStamp(ctx, "EmbedMemory")
 	embeddingCommitLockWaited(ctx)
 	hold := s.store.lockFor("embed_commit", database)
@@ -153,9 +157,16 @@ func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID str
 		// The old vector is replaced, so it is not copied (on vgc its pages
 		// are mostly cold: the copy cost 4.6 s per minute of a run).
 		prior := *current
-		prior.Vector = nil
+		prior.Vector, prior.PieceVectors = nil, nil
 		updated := detached(prior)
-		updated.Vector = append([]float32(nil), vectors[i]...)
+		updated.Vector = append([]float32(nil), vectors[i][0]...)
+		updated.PieceVectors = nil
+		if len(vectors[i]) > 1 {
+			updated.PieceVectors = make([][]float32, len(vectors[i])-1)
+			for k, v := range vectors[i][1:] {
+				updated.PieceVectors[k] = append([]float32(nil), v...)
+			}
+		}
 		updated.EmbedModel, updated.EmbedModelVersion, updated.EmbedModelDigest = profile.Model, embeddingInputScheme, profile.ModelDigest
 		c.memories()[item.id] = &updated
 		touch.memories = append(touch.memories, item.id)
@@ -164,9 +175,9 @@ func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID str
 			c.autoEmbeds()[item.id] = job
 			touch.autoEmbeds = append(touch.autoEmbeds, item.id)
 		}
-		sum := sha256.Sum256([]byte(inputs[i]))
+		inputBytes, inputDigest := embeddingInputsFingerprint(inputs[i])
 		receipt := semanticEmbeddingReceipt{CommandID: item.command, Database: database, MemoryID: item.id, SourceUpdatedAt: item.revision,
-			InputSHA256: hex.EncodeToString(sum[:]), InputBytes: len(inputs[i]), Profile: profile, SavedAt: savedAt, Writer: stampPtr(writer)}
+			InputSHA256: inputDigest, InputBytes: inputBytes, Profile: profile, SavedAt: savedAt, Writer: stampPtr(writer)}
 		choice := s.store.chooseReceiptSlot(chains, embeddingReceiptKey(receipt.Writer, item.command, profile.Model), receipt)
 		c.receipts()[choice.slot] = receipt
 		chains[choice.slot] = receipt
@@ -202,7 +213,7 @@ func (s *IndexService) commitIndexBatch(ctx context.Context, database, runID str
 type indexBatchGroup struct {
 	examined []indexBatchItem
 	ready    []indexBatchItem
-	inputs   []string
+	inputs   [][]string // per ready item, one input per piece
 	early    map[int64]error
 }
 
@@ -220,7 +231,7 @@ type indexWave struct {
 }
 
 type embeddedGroup struct {
-	vectors  [][]float32
+	vectors  [][][]float32
 	results  []error
 	profile  seam.PalaceEmbeddingProfile
 	profiled bool
@@ -267,8 +278,8 @@ func (s *IndexService) launchIndexWave(ctx context.Context, groups []indexBatchG
 func (s *IndexService) commitIndexWave(database, runID string, w *indexWave) ([][]error, error) {
 	results := make([][]error, len(w.groups))
 	var items []indexBatchItem
-	var inputs []string
-	var vectors [][]float32
+	var inputs [][]string
+	var vectors [][][]float32
 	var at [][2]int
 	var profile seam.PalaceEmbeddingProfile
 	profiled := false
@@ -303,55 +314,6 @@ func (s *IndexService) commitIndexWave(database, runID string, w *indexWave) ([]
 		results[a[0]][a[1]] = committed[k]
 	}
 	return results, nil
-}
-
-// embedIndexGroup embeds one batch's inputs. A hosted embedder gets the whole
-// batch in one request. If that is refused for a reason of its own (not a rate
-// limit or an outage), each input is sent alone, so one refused record fails
-// alone. A rate limit or outage that outlasts the retries (embedRemoteRetrying)
-// fails every record of the batch with its cause: sending them one by one would
-// only repeat the refusal 32 times. Local Ollama gets one input per request.
-// err is set only for cancellation; vectors[i] is set where results[i] is nil.
-func (s *IndexService) embedIndexGroup(ctx context.Context, inputs []string) (vectors [][]float32, results []error, profile seam.PalaceEmbeddingProfile, profiled bool, err error) {
-	vectors, results = make([][]float32, len(inputs)), make([]error, len(inputs))
-	remote := s.store.embeddingIsRemote(ctx)
-	if remote && len(inputs) > 1 {
-		got, p, batchErr := s.embedRemoteRetrying(ctx, inputs)
-		if ctx.Err() != nil {
-			return nil, nil, profile, false, ctx.Err()
-		}
-		if batchErr == nil {
-			return got, results, p, true, nil
-		}
-		if remoteOutage(batchErr) {
-			for i := range results {
-				results[i] = batchErr
-			}
-			return vectors, results, profile, false, nil
-		}
-	}
-	for i := range inputs {
-		var got [][]float32
-		var p seam.PalaceEmbeddingProfile
-		var oneErr error
-		if remote {
-			got, p, oneErr = s.embedRemoteRetrying(ctx, inputs[i:i+1])
-		} else {
-			got, p, oneErr = s.store.generateEmbeddings(ctx, inputs[i:i+1])
-		}
-		if errors.Is(oneErr, context.Canceled) || errors.Is(oneErr, context.DeadlineExceeded) || ctx.Err() != nil {
-			if ctx.Err() != nil {
-				oneErr = ctx.Err()
-			}
-			return nil, nil, profile, false, oneErr
-		}
-		if oneErr != nil {
-			results[i] = oneErr
-			continue
-		}
-		vectors[i], profile, profiled = got[0], p, true
-	}
-	return vectors, results, profile, profiled, nil
 }
 
 // indexRemoteRetryDelays are the waits before each resend of a hosted request

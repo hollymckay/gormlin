@@ -2,8 +2,6 @@ package palace
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"strconv"
 	"time"
@@ -80,17 +78,16 @@ func (s *Store) embedAttempt(ctx context.Context, in seam.PalaceEmbedRequest, wo
 	subject, content := memory.Subject, memory.Content
 	read.unlock()
 
-	input := content
-	if subject != "" {
-		input = subject + "\n" + content
-	}
+	inputs := embeddingPieceInputs(subject, content)
 	ctx = context.WithValue(ctx, embeddingTraceKey{}, embeddingTrace{PalaceEmbedRequest: in, sourceUpdatedAt: sourceUpdatedAt})
-	vector, profile, err := s.generateEmbedding(ctx, input)
+	vectors, profile, err := s.embedPieces(ctx, inputs)
 	if err != nil {
 		return seam.PalaceEmbedReceipt{}, false, err
 	}
-	if !validEmbeddingVector(vector) || profile.InputScheme != embeddingInputScheme || profile.Model == "" || profile.Dimensions != len(vector) {
-		return seam.PalaceEmbedReceipt{}, false, semanticError(seam.CodeProviderRejected, seam.PhaseProvider, seam.RetryCauseDependent, "The embedding provider returned an unusable result.", "invalid_embedding_result")
+	for _, vector := range vectors {
+		if !validEmbeddingVector(vector) || profile.InputScheme != embeddingInputScheme || profile.Model == "" || profile.Dimensions != len(vector) {
+			return seam.PalaceEmbedReceipt{}, false, semanticError(seam.CodeProviderRejected, seam.PhaseProvider, seam.RetryCauseDependent, "The embedding provider returned an unusable result.", "invalid_embedding_result")
+		}
 	}
 	if err := memoryContext(ctx); err != nil {
 		return seam.PalaceEmbedReceipt{}, false, err
@@ -149,7 +146,10 @@ func (s *Store) embedAttempt(ctx context.Context, in seam.PalaceEmbedRequest, wo
 	candidate := c.next
 	updated := detached(*candidate.Memories[in.MemoryID])
 	replacedVector := len(updated.Vector) > 0
-	updated.Vector = append([]float32(nil), vector...)
+	updated.Vector, updated.PieceVectors = vectors[0], nil
+	if len(vectors) > 1 {
+		updated.PieceVectors = vectors[1:]
+	}
 	updated.EmbedModel = profile.Model
 	updated.EmbedModelVersion = embeddingInputScheme
 	updated.EmbedModelDigest = profile.ModelDigest
@@ -161,9 +161,9 @@ func (s *Store) embedAttempt(ctx context.Context, in seam.PalaceEmbedRequest, wo
 		touch.autoEmbeds = []int64{in.MemoryID}
 	}
 	savedAt := time.Now().UTC().Format(time.RFC3339Nano)
-	sum := sha256.Sum256([]byte(input))
+	inputBytes, inputDigest := embeddingInputsFingerprint(inputs)
 	receipt := semanticEmbeddingReceipt{CommandID: in.CommandID, Database: in.Database, MemoryID: in.MemoryID,
-		SourceUpdatedAt: sourceUpdatedAt, InputSHA256: hex.EncodeToString(sum[:]), InputBytes: len([]byte(input)), Profile: profile, SavedAt: savedAt, Writer: stampPtr(writer)}
+		SourceUpdatedAt: sourceUpdatedAt, InputSHA256: inputDigest, InputBytes: inputBytes, Profile: profile, SavedAt: savedAt, Writer: stampPtr(writer)}
 	slotChoice := s.chooseReceiptSlot(c.receipts(), embeddingReceiptKey(receipt.Writer, in.CommandID, profile.Model), receipt)
 	receiptKey := slotChoice.slot
 	c.receipts()[receiptKey] = receipt
@@ -180,6 +180,35 @@ func (s *Store) embedAttempt(ctx context.Context, in seam.PalaceEmbedRequest, wo
 	// The slot lines say the receipt was replaced or stored; only a durable frame makes that true.
 	s.logReceiptSlotChoice(slotChoice)
 	return semanticReceiptWire(receipt), false, nil
+}
+
+// embedPieces embeds a memory's piece inputs (embeddingPieceInputs), one
+// vector per input. One piece goes through generateEmbedding, as every embed
+// did before pieces; several go indexBatchInputs per request, in order. Every
+// request's vectors must share one profile, or the memory would hold vectors
+// of two models.
+func (s *Store) embedPieces(ctx context.Context, inputs []string) ([][]float32, seam.PalaceEmbeddingProfile, error) {
+	if len(inputs) == 1 {
+		vector, profile, err := s.generateEmbedding(ctx, inputs[0])
+		if err != nil {
+			return nil, profile, err
+		}
+		return [][]float32{vector}, profile, nil
+	}
+	var profile seam.PalaceEmbeddingProfile
+	vectors := make([][]float32, 0, len(inputs))
+	for lo := 0; lo < len(inputs); lo += indexBatchInputs {
+		got, p, err := s.generateEmbeddings(ctx, inputs[lo:min(lo+indexBatchInputs, len(inputs))])
+		if err != nil {
+			return nil, p, err
+		}
+		if lo > 0 && (p.Model != profile.Model || p.Dimensions != profile.Dimensions) {
+			return nil, p, semanticError(seam.CodeProviderRejected, seam.PhaseProvider, seam.RetryCauseDependent, "The embedding provider changed models while embedding one memory.", "embedding_profile_changed")
+		}
+		profile = p
+		vectors = append(vectors, got...)
+	}
+	return vectors, profile, nil
 }
 
 // embeddingReceiptKey keys an embedding receipt by writer, command_id and the

@@ -54,7 +54,7 @@ func (s *IndexService) dropUnneededRepairTargets(database, runID string, ids []i
 }
 
 // pendingIndexBatch reads, under the Store lock and without copying the run's
-// targets, the run and up to indexBatchRecords pending targets from the head
+// targets, the run and up to indexBatchInputs pending targets from the head
 // of queue. used is how many queue entries were consumed (settled ones are
 // dropped, as the per-record path drops them). unneeded are the repair
 // targets repairTargetUnneeded holds for; they are not in items. The returned
@@ -75,7 +75,7 @@ func (s *IndexService) pendingIndexBatch(database, runID string, queue []int64) 
 	var unneeded []int64
 	used := 0
 	for _, id := range queue {
-		if len(items) == indexBatchRecords {
+		if len(items) == indexBatchInputs {
 			break
 		}
 		used++
@@ -164,7 +164,8 @@ func (s *IndexService) readIndexWave(ctx context.Context, st *indexBatchState, d
 	}
 	var run indexRun
 	var groups []indexBatchGroup
-	for len(groups) < waveSize && len(queue) > 0 {
+	inputs := 0
+	for len(groups) < waveSize && inputs < waveSize*indexBatchInputs && len(queue) > 0 {
 		current, items, unneeded, used, err := s.pendingIndexBatch(database, runID, queue)
 		if err != nil {
 			s.markRuntimeFailure(database, runID, "The index run could not be read by its owner.")
@@ -185,7 +186,7 @@ func (s *IndexService) readIndexWave(ctx context.Context, st *indexBatchState, d
 		if len(items) == 0 {
 			continue
 		}
-		ready, inputs, early, read, err := s.readIndexBatch(database, items)
+		ready, batch, early, read, err := s.readIndexBatch(database, items)
 		if err != nil {
 			s.markRuntimeFailure(database, runID, "The index run could not be read by its owner.")
 			indexRunFailed(unit, "read_failed", seam.PhaseReconciliation, "run_unavailable", err)
@@ -199,7 +200,10 @@ func (s *IndexService) readIndexWave(ctx context.Context, st *indexBatchState, d
 			}
 			queue = append(rest, queue...)
 		}
-		groups = append(groups, indexBatchGroup{examined: items[:read], ready: ready, inputs: inputs, early: early})
+		for _, pieces := range batch {
+			inputs += len(pieces)
+		}
+		groups = append(groups, indexBatchGroup{examined: items[:read], ready: ready, inputs: batch, early: early})
 	}
 	if len(groups) == 0 {
 		return nil, queue, false

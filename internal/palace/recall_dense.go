@@ -22,6 +22,8 @@ import (
 	"context"
 	"math"
 	"sort"
+
+	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 // DenseCandidate is one raw-cosine result from the dense candidate arm.
@@ -31,6 +33,10 @@ type DenseCandidate struct {
 	ID        int64
 	RawCosine float64
 	Cohort    VectorCohort
+	// Piece is the best-matching piece's byte range in the memory's content,
+	// set only for a memory embedded as several pieces (embedding_pieces.go).
+	// RawCosine is that piece's.
+	Piece *seam.PalaceTextRange
 }
 
 // DenseCandidateReport contains the dense arm's ranked candidates. Missing
@@ -65,22 +71,50 @@ func DenseCandidates(ctx context.Context, view View, cohort VectorCohort, pool m
 	}
 
 	var scanFailure error
+	pieces := map[int64]int{}
+	split := map[int64]Memory{}
 	err := view.EachVector(ctx, cohort, func(id int64, vector []float32, archived bool) bool {
-		if _, ok := pool[id]; !ok {
+		member, ok := pool[id]
+		if !ok {
 			return true
 		}
-		if len(vector) != len(query) {
-			scanFailure = projectionUnavailable("The recall vector view returned an invalid cohort vector.", "recall_cohort_vector_invalid")
-			return false
+		// A memory embedded as several pieces scores as its best piece. The
+		// view yields piece 1 (Vector) of a memory whose pieces are all stored
+		// (memoryVectorsComplete); the rest are read from the view's own record,
+		// never from the pool's copy, which another generation may have made.
+		var rest [][]float32
+		if !embeddingFitsOnePiece(member.Subject, member.Content) {
+			stored, found := view.Memory(id)
+			if !found {
+				return true
+			}
+			split[id], rest = stored, stored.PieceVectors
 		}
-		score := denseCosine(query, vector, queryNorm)
-		if math.IsNaN(score) || math.IsInf(score, 0) {
-			scanFailure = projectionUnavailable("The recall vector view returned an invalid cohort vector.", "recall_cohort_vector_invalid")
-			return false
+		best, at := 0.0, 0
+		for i := 0; i <= len(rest); i++ {
+			v := vector
+			if i > 0 {
+				v = rest[i-1]
+			}
+			if len(v) != len(query) {
+				scanFailure = projectionUnavailable("The recall vector view returned an invalid cohort vector.", "recall_cohort_vector_invalid")
+				return false
+			}
+			score := denseCosine(query, v, queryNorm)
+			if math.IsNaN(score) || math.IsInf(score, 0) {
+				scanFailure = projectionUnavailable("The recall vector view returned an invalid cohort vector.", "recall_cohort_vector_invalid")
+				return false
+			}
+			if i == 0 || score > best {
+				best, at = score, i
+			}
+		}
+		if len(rest) > 0 {
+			pieces[id] = at
 		}
 		report.Candidates = append(report.Candidates, DenseCandidate{
 			ID:        id,
-			RawCosine: score,
+			RawCosine: best,
 			Cohort:    cohort,
 		})
 		return true
@@ -101,6 +135,11 @@ func DenseCandidates(ctx context.Context, view View, cohort VectorCohort, pool m
 	})
 	if len(report.Candidates) > k {
 		report.Candidates = report.Candidates[:k]
+	}
+	for i := range report.Candidates {
+		if at, ok := pieces[report.Candidates[i].ID]; ok {
+			report.Candidates[i].Piece = memoryPieceRange(split[report.Candidates[i].ID], at)
+		}
 	}
 	return report, nil
 }

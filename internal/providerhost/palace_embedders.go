@@ -29,6 +29,15 @@ const (
 	localOllamaAccountLabel = "Local Ollama"
 )
 
+// embedderWindowRefused reports a declared window below the one every Palace
+// embedding input fits (seam.MinPalaceEmbeddingContextTokens). Such a model is
+// not listed, so it cannot be picked. An undeclared window (0) is listed: the
+// operator's context setting, bounded below by the same minimum, or the
+// host's own refusal of an input decides it.
+func embedderWindowRefused(window int) bool {
+	return window > 0 && window < seam.MinPalaceEmbeddingContextTokens
+}
+
 // ListPalaceEmbedders lists the embedding models the operator can pick. Each
 // source is listed on its own; one that fails is reported in Failures and does
 // not hide the others.
@@ -98,6 +107,9 @@ func (e *PalaceEmbedder) ollamaEmbedders(ctx context.Context, base string) ([]se
 				_ = json.Unmarshal(raw, &window)
 			}
 		}
+		if embedderWindowRefused(window) {
+			continue
+		}
 		out = append(out, seam.PalaceEmbedderOption{AccountLabel: localOllamaAccountLabel, Model: m.Name, ContextTokens: window, Verified: true})
 	}
 	return out, nil
@@ -158,7 +170,7 @@ func (e *PalaceEmbedder) fireworksEmbedders(ctx context.Context, inferenceBase s
 			return out, err
 		}
 		for _, m := range body.Models {
-			if m.Kind == "EMBEDDING_MODEL" && m.SupportsServerless && !strings.Contains(strings.ToLower(m.Name), "rerank") {
+			if m.Kind == "EMBEDDING_MODEL" && m.SupportsServerless && !strings.Contains(strings.ToLower(m.Name), "rerank") && !embedderWindowRefused(m.ContextLength) {
 				out = append(out, seam.PalaceEmbedderOption{AccountID: accountID, AccountLabel: label, Model: m.Name, ContextTokens: m.ContextLength, Verified: true})
 			}
 		}

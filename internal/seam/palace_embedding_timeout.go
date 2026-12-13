@@ -23,12 +23,27 @@ func PalaceEmbeddingTimeout(seconds int) (time.Duration, bool) {
 	return time.Duration(seconds) * time.Second, true
 }
 
+// PalaceEmbeddingPieceBytes bounds every embedding input Palace sends: a
+// memory whose subject, newline and content fit in it is sent whole, and a
+// larger one is sent as pieces of at most this many bytes (internal/palace
+// embedding_pieces.go).
+const PalaceEmbeddingPieceBytes = 4096
+
 // The embedder context window setting (MemoryEmbeddingContextTokens): 0 is
 // the model's own maximum; otherwise a value in this range, and Admin also
 // keeps it at or below the maximum the selected model declares
 // (palace.embedders.list). The upper constant only bounds the field; it is
 // not a model fact.
+//
+// The minimum is the window every input fits by construction. A byte-level
+// BPE or WordPiece tokenizer gives each token at least one byte of text, so
+// an input of PalaceEmbeddingPieceBytes bytes is at most that many tokens;
+// 128 more cover the special tokens a model adds. An embedder whose declared
+// window is below it is refused (not listed, not configurable): some input
+// would not fit. The bound is a property of those tokenizer families, not of
+// every tokenizer; a model that breaks it is still refused per input by its
+// host (Ollama truncate:false, a hosted 400), never truncated.
 const (
-	MinPalaceEmbeddingContextTokens = 512
+	MinPalaceEmbeddingContextTokens = PalaceEmbeddingPieceBytes + 128
 	MaxPalaceEmbeddingContextTokens = 1 << 20
 )

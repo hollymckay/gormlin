@@ -233,7 +233,7 @@ func saveMemoryCandidate(engine *snapshotData, in seam.PalaceMemory, now time.Ti
 	memory.Foundational, memory.IsArchived, memory.UpdatedAt = in.Foundational, in.Archived, now
 	memory.UpdatedBy = stampPtr(writer) // CreatedBy is kept as stored, nil for a legacy row
 	if textChanged {
-		memory.Vector = nil
+		memory.Vector, memory.PieceVectors = nil, nil
 		memory.EmbedModel, memory.EmbedModelVersion, memory.EmbedModelDigest = "", "", ""
 	}
 	engine.Memories[memory.ID] = &memory

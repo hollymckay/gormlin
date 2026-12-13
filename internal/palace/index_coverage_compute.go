@@ -99,10 +99,10 @@ func computeIndexCoverageWithinBudget(ctx context.Context, view View, cohort Vec
 			counts.Foundational++
 		}
 		switch {
-		case len(memory.Vector) == 0:
+		case memoryVectorMissing(memory):
 			counts.Missing++
 			return addSample(&missingSample, memory.ID)
-		case !validEmbeddingVector(memory.Vector):
+		case !memoryVectorsComplete(memory):
 			counts.NonFinite++
 		default:
 			mc := storedVectorCohort(memory)

@@ -25,16 +25,20 @@ type EmbeddingConfig struct {
 // Memory matches the durable Palace memory record, including fields needed to
 // read existing earlier gob snapshots without dropping their metadata.
 type Memory struct {
-	ID                                              int64
-	CreatedAt, UpdatedAt                            time.Time
-	InstanceID                                      string
-	Project                                         []string
-	MemoryType, Subject, Content                    string
-	Keywords, Tags                                  []string
-	Foundational, IsArchived                        bool
-	AccessCount                                     int64
-	LastAccessed                                    time.Time
-	Vector                                          []float32
+	ID                           int64
+	CreatedAt, UpdatedAt         time.Time
+	InstanceID                   string
+	Project                      []string
+	MemoryType, Subject, Content string
+	Keywords, Tags               []string
+	Foundational, IsArchived     bool
+	AccessCount                  int64
+	LastAccessed                 time.Time
+	Vector                       []float32
+	// PieceVectors are the vectors of pieces 2..n of a memory embedded as
+	// several pieces (embedding_pieces.go); Vector is piece 1's. nil for a
+	// memory that is one piece. Additive gob field: older snapshots decode nil.
+	PieceVectors                                    [][]float32
 	SourceType, SourceContext, SourceSessionID      string
 	ExpiresAt                                       *time.Time
 	Private                                         bool

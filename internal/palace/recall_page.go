@@ -45,6 +45,7 @@ func recallEvidence(trace *FusionTrace) *seam.PalaceRecallEvidence {
 	if trace.Dense != nil {
 		evidence.DenseRawCosine = trace.DenseRawCosine
 		evidence.DenseCohort = trace.DenseCohort.Model
+		evidence.DensePiece = trace.Dense.Piece
 	}
 	return &evidence
 }

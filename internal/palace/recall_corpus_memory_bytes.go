@@ -21,6 +21,12 @@ import (
 func memoryHeapBytes(m Memory) (text, vectors, other int64) {
 	text = goNoscanBytes(int64(len(m.Subject))) + goNoscanBytes(int64(len(m.Content)))
 	vectors = goNoscanBytes(int64(cap(m.Vector)) * 4)
+	if m.PieceVectors != nil {
+		vectors += goAllocBytes(int64(cap(m.PieceVectors)) * goSliceHeader)
+		for _, v := range m.PieceVectors {
+			vectors += goNoscanBytes(int64(cap(v)) * 4)
+		}
+	}
 	for _, s := range [...]string{m.InstanceID, m.MemoryType, m.SourceType, m.SourceContext, m.SourceSessionID,
 		m.EmbedModel, m.EmbedModelVersion, m.EmbedModelDigest} {
 		other += goNoscanBytes(int64(len(s)))

@@ -42,7 +42,7 @@ func (s *Store) Set(ctx context.Context, database string, input seam.PalaceMemor
 		memory.Keywords, memory.Tags = append([]string(nil), input.Keywords...), append([]string(nil), input.Tags...)
 		memory.Foundational, memory.IsArchived = input.Foundational, input.Archived
 		if textChanged {
-			memory.Vector = nil
+			memory.Vector, memory.PieceVectors = nil, nil
 			memory.EmbedModel, memory.EmbedModelVersion, memory.EmbedModelDigest = "", "", ""
 		}
 	}

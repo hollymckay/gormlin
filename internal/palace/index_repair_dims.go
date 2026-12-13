@@ -34,7 +34,7 @@ func embeddingDimensionsChanged(want, got int) error {
 // under the current input scheme: the vectors whose dimensions are the open
 // question for a repair run.
 func sameModelVector(memory Memory, profile seam.PalaceEmbeddingProfile) bool {
-	return validEmbeddingVector(memory.Vector) && sameEmbeddingModel(memory.EmbedModel, profile.Model) &&
+	return memoryVectorsComplete(memory) && sameEmbeddingModel(memory.EmbedModel, profile.Model) &&
 		memory.EmbedModelVersion == profile.InputScheme
 }
 

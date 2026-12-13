@@ -45,10 +45,7 @@ func (s *IndexService) EstimateIndex(ctx context.Context, in seam.PalaceIndexEst
 	for _, memory := range engine.Memories {
 		if memory != nil && archiveIndexMatch(*memory, string(start.Archive)) && indexTargetEligible(*memory, string(start.Mode), profile) {
 			out.Records++
-			out.InputBytes += int64(len(memory.Content))
-			if memory.Subject != "" {
-				out.InputBytes += int64(len(memory.Subject)) + 1
-			}
+			out.InputBytes += int64(embeddingInputBytes(memory.Subject, memory.Content))
 		}
 	}
 	perRecord, priorRecords := priorRunRate(engine.IndexRuns, start.Database, cfg.Model)
@@ -81,14 +78,14 @@ func (s *IndexService) EstimateIndex(ctx context.Context, in seam.PalaceIndexEst
 
 // priorRunRate is the seconds per succeeded record of the database's newest
 // completed run (by run sequence) of model with at least one batch
-// (indexBatchRecords) succeeded, from its creation to its last update, and
+// (indexBatchInputs) succeeded, from its creation to its last update, and
 // that run's succeeded count; 0, 0 when there is none. Time a run spent
 // stopped is counted, so a run that was paused overstates the rate.
 func priorRunRate(runs map[string]indexRun, database, model string) (float64, int) {
 	var best *indexRun
 	for id := range runs {
 		run := runs[id]
-		if run.Database != database || run.State != indexStateCompleted || run.Succeeded < indexBatchRecords || !sameEmbeddingModel(run.Profile.Model, model) {
+		if run.Database != database || run.State != indexStateCompleted || run.Succeeded < indexBatchInputs || !sameEmbeddingModel(run.Profile.Model, model) {
 			continue
 		}
 		if best == nil || run.Sequence > best.Sequence {

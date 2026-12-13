@@ -125,7 +125,11 @@ type PalaceRecallEvidence struct {
 	BM25FMatchedFields []string `json:"bm25f_matched_fields,omitempty"`
 	DenseRawCosine     float64  `json:"dense_raw_cosine,omitempty"`
 	DenseCohort        string   `json:"dense_cohort,omitempty"`
-	AnchorKind         string   `json:"anchor_kind,omitempty"`
+	// DensePiece is the byte range in the content of the piece the dense arm
+	// matched, for a memory embedded as several pieces; absent, it matched
+	// the whole memory.
+	DensePiece *PalaceTextRange `json:"dense_piece,omitempty"`
+	AnchorKind string           `json:"anchor_kind,omitempty"`
 
 	// BM25FMatchedTerms is the distinct query terms the lexical arm matched,
 	// across all fields, in query order. In-process only (json:"-"): the

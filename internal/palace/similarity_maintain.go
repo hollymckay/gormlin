@@ -147,7 +147,7 @@ func (d *similarityDiff) apply() {
 // similarityEligibleVector is newSimilarityCorpus's eligibility rule for one
 // memory: live, not excluded, a usable vector in the cohort.
 func similarityEligibleVector(m *Memory, cohort VectorCohort, excluded bool) ([]float32, bool) {
-	if m == nil || m.IsArchived || excluded || !validEmbeddingVector(m.Vector) || !sameVectorCohort(storedVectorCohort(*m), cohort) {
+	if m == nil || m.IsArchived || excluded || !memoryVectorsComplete(*m) || !sameVectorCohort(storedVectorCohort(*m), cohort) {
 		return nil, false
 	}
 	return m.Vector, true

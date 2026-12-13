@@ -69,7 +69,7 @@ func (m *MaintenanceService) repairApply(ctx context.Context, in seam.PalaceMain
 			// The old vector described the old text; clear it (and its model
 			// stamp) rather than leave it claiming to describe the new subject.
 			// Admit the new revision to the durable automatic index queue.
-			updated.Vector = nil
+			updated.Vector, updated.PieceVectors = nil, nil
 			updated.EmbedModel, updated.EmbedModelVersion, updated.EmbedModelDigest = "", "", ""
 			candidate.Memories[updated.ID] = &updated
 			queueAutoEmbed(candidate, in.Database, updated)

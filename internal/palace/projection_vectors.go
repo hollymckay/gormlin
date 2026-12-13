@@ -33,7 +33,7 @@ func (v *storeView) VectorCohorts(ctx context.Context) ([]VectorCohortStat, erro
 			continue
 		}
 		cohort := VectorCohort{}
-		if validEmbeddingVector(stored.Vector) {
+		if memoryVectorsComplete(*stored) {
 			cohort = storedVectorCohort(*stored)
 		}
 		stat := stats[cohort]
@@ -70,7 +70,7 @@ func (v *storeView) EachVector(ctx context.Context, cohort VectorCohort, fn func
 			return err
 		}
 		stored := v.snap.Memories[id]
-		if stored == nil || !validEmbeddingVector(stored.Vector) || !sameVectorCohort(storedVectorCohort(*stored), cohort) {
+		if stored == nil || !memoryVectorsComplete(*stored) || !sameVectorCohort(storedVectorCohort(*stored), cohort) {
 			continue
 		}
 		if !fn(stored.ID, stored.Vector, stored.IsArchived) {
