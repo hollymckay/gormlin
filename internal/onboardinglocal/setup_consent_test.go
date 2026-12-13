@@ -200,3 +200,23 @@ func TestSetupResolvesCurrentTarget(t *testing.T) {
 		t.Fatalf("result=%+v", result)
 	}
 }
+
+// With a provider account as the embedder, the configured model is that
+// provider's (accounts/fireworks/models/qwen3-embedding-8b, observed
+// 2026-12-12 21:34 PST). Before this rule, setup looked for it on the local
+// Ollama and reported embedding_missing with a Pull offer. Now setup refuses with its own cause,
+// and nothing is pulled or installed.
+func TestSetupRefusesWhenAProviderAccountEmbeds(t *testing.T) {
+	manager, transport, installer, consent := setupSyntheticManager(t)
+	manager.SetEmbeddingSetupConfig(func(context.Context) (uint64, string, string, error) {
+		return 0, "", "", ErrEmbeddingAccountSelected
+	})
+	_, err := startSetup(manager, "account", consent)
+	var typed *Error
+	if !errors.As(err, &typed) || typed.Cause != "embedding_account_selected" {
+		t.Fatalf("start err = %v, want cause embedding_account_selected", err)
+	}
+	if transport.pulls.Load() != 0 || installer.installs.Load() != 0 {
+		t.Fatalf("pulls=%d installs=%d, want none", transport.pulls.Load(), installer.installs.Load())
+	}
+}
