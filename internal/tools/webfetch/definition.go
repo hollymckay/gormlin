@@ -45,7 +45,7 @@ func Definition() tools.ToolDefinition {
 			"A call with url loads the page, extracts all of its text once into a snapshot Gormlin keeps, and returns the first page "+
 			"(or the last page with from_end=true) with total_chars (exact), position, page_chars, next_cursor (absent on the last page) and prev_cursor (absent on the first). "+
 			"To read another page pass next_cursor or prev_cursor back as cursor, with no url, selector or from_end: a cursor page comes from the snapshot, loads nothing and does not count against the fetch limits below. "+
-			"language sets the Accept-Language of this fetch's private browser, e.g. ja-JP,ja;q=0.9 to get the Japanese version of a site (the browser also presents it as navigator.languages; a page that did not get it is refused as ERR-WEB-FETCH-LANGUAGE); page text is decoded by the page's own charset. "+
+			"language sets the Accept-Language of this fetch's private browser, e.g. ja-JP,ja;q=0.9 to get the Japanese version of a site that picks its language from that header (the result head also reports whether the page's navigator.languages matched); page text is decoded by the page's own charset. "+
 			"Pages are limit characters (default %d, %d-%d; characters are UTF-16 code units). "+
 			"selector (CSS) reads only the first matching element and reports match_count; a selector that matches nothing is refused as ERR-WEB-FETCH-SELECTOR-NO-MATCH, one that is not valid CSS as ERR-WEB-FETCH-SELECTOR-INVALID. "+
 			"A snapshot holds at most %d MiB of text: a bigger page is refused as ERR-WEB-FETCH-SIZE-LIMIT with its measured size, never cut, "+

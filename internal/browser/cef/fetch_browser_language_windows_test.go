@@ -62,15 +62,25 @@ func TestFetchBrowserAcceptLanguage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open fetch browser with language: %v", err)
 	}
+	// As the fetch tool does: wait for the page's load end, then read. The
+	// about:blank placeholder's load events must not reach the fetch: one load
+	// end (the real page) and no load error.
+	started := time.Now()
+	loadEnds, loadErrors := waitFetchLoad(t, withLanguage)
 	text := fetchBodyText(t, ctx, withLanguage)
 	navLangs, _, _ := withLanguage.Eval(ctx, nil, `navigator.languages.join("|")`)
+	moreEnds, moreErrors := drainFetchLoads(withLanguage)
+	if loadEnds+moreEnds != 1 || loadErrors+moreErrors != 0 {
+		t.Fatalf("language fetch saw %d load end and %d load error events, want 1 and 0", loadEnds+moreEnds, loadErrors+moreErrors)
+	}
+	t.Logf("language fetch loaded and read in %v", time.Since(started).Round(time.Millisecond))
 	closeFetch(t, withLanguage)
 	if !strings.Contains(text, "AL="+language) {
 		t.Fatalf("page saw Accept-Language in %q, want AL=%s", text, language)
 	}
-	if !strings.HasPrefix(navLangs, "ja-JP|") {
-		t.Fatalf("navigator.languages = %q, want ja-JP first", navLangs)
-	}
+	// navigator.languages follows the preference most of the time but not
+	// always (the renderer can take its language first); the header above is
+	// what a site negotiates on, so it is the assertion and navigator is logged.
 	t.Logf("with language: %q navigator.languages=%q", text, navLangs)
 
 	plain, err := host.OpenFetchBrowser(ctx, server.URL, "")
@@ -86,6 +96,44 @@ func TestFetchBrowserAcceptLanguage(t *testing.T) {
 		t.Fatalf("no-language fetch sent %q", plainText)
 	}
 	t.Logf("without language: %q", plainText)
+}
+
+// waitFetchLoad blocks until the session reports a load end or a load error,
+// counting each, like the fetch tool's wait for the page.
+func waitFetchLoad(t *testing.T, session *FetchSession) (ends, errs int) {
+	t.Helper()
+	deadline := time.After(30 * time.Second)
+	for {
+		select {
+		case ev := <-session.Events():
+			switch ev.Kind {
+			case EventFetchLoadEnd:
+				return ends + 1, errs
+			case EventFetchLoadError:
+				errs++
+			}
+		case <-deadline:
+			t.Fatalf("no load end within 30s (%d load errors)", errs)
+		}
+	}
+}
+
+// drainFetchLoads counts the load events already delivered to the session.
+func drainFetchLoads(session *FetchSession) (ends, errs int) {
+	deadline := time.After(500 * time.Millisecond)
+	for {
+		select {
+		case ev := <-session.Events():
+			switch ev.Kind {
+			case EventFetchLoadEnd:
+				ends++
+			case EventFetchLoadError:
+				errs++
+			}
+		case <-deadline:
+			return ends, errs
+		}
+	}
 }
 
 // fetchBodyText polls document.body.innerText until the page has rendered its

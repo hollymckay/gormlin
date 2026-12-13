@@ -3,6 +3,7 @@
 #include "shim_internal.h"
 #include "shim_slot_state.h"
 #include "shim_fetch.h"
+#include "shim_fetch_language.h"
 
 /* Windowless browsers for the agent web_fetch tool and for headless agent browsing. Each one gets its own
  * client (so popups, downloads and rendering are decided here and the
@@ -21,69 +22,6 @@ static cef_load_handler_t* g_fload = NULL;
 static cef_download_handler_t* g_fdownload = NULL;
 static cef_request_handler_t* g_frequest = NULL;
 
-/* Accept-Language for one fetch's private browser. Chromium builds the
- * Accept-Language header (and navigator.languages) from the request context's
- * intl.accept_languages preference and overrides a header set on the request:
- * observed on CEF 158 with the TestFetchBrowserAcceptLanguage witness, where
- * set_header_by_name in on_before_resource_load and a set_preference call
- * right after create_context both left the page seeing en-US. Setting the
- * preference from the context's own on_request_context_initialized callback
- * works: CEF runs that callback on the UI thread after create_context returns
- * and before the new browser's first request (witness order, CEF 158). The
- * fetch tool checks navigator.languages on the loaded page and refuses a page
- * that did not get the requested language, so a wrong-language page is never
- * returned silently. */
-#define FETCH_LANGUAGE_MAX_UNITS 256
-
-typedef struct {
-  cef_request_context_handler_t handler;
-  unsigned short language[FETCH_LANGUAGE_MAX_UNITS];
-  int language_len;
-} fetch_language_context_t;
-
-/* intl.accept_languages is a plain comma list (Chromium adds the q values),
- * so the q parts of the caller's Accept-Language value are dropped and the
- * language order is kept. Returns 1 when the preference was set. */
-static int fetch_apply_language_pref(cef_request_context_t* context,
-                                     const unsigned short* language,
-                                     int language_len) {
-  static const unsigned short kPref[] = {'i', 'n', 't', 'l', '.', 'a', 'c', 'c',
-                                         'e', 'p', 't', '_', 'l', 'a', 'n', 'g',
-                                         'u', 'a', 'g', 'e', 's'};
-  unsigned short list[FETCH_LANGUAGE_MAX_UNITS];
-  int n = 0, skipping = 0, ok;
-  cef_string_t name, value, error;
-  cef_value_t* v;
-  for (int i = 0; i < language_len && n < FETCH_LANGUAGE_MAX_UNITS; i++) {
-    unsigned short c = language[i];
-    if (c == ';') { skipping = 1; continue; }
-    if (c == ',') { skipping = 0; if (n > 0 && list[n - 1] != ',') list[n++] = ','; continue; }
-    if (skipping || c == ' ') continue;
-    list[n++] = c;
-  }
-  while (n > 0 && list[n - 1] == ',') n--;
-  if (n == 0 || context->base.set_preference == NULL || p_cef_value_create == NULL)
-    return 0;
-  v = p_cef_value_create();
-  if (v == NULL) return 0;
-  shim_set_str(&name, kPref, (int)(sizeof(kPref) / sizeof(kPref[0])));
-  shim_set_str(&value, list, n);
-  v->set_string(v, &value);
-  memset(&error, 0, sizeof(error));
-  /* set_preference consumes v's only reference (see shim_profile_prefs.c). */
-  ok = context->base.set_preference(&context->base, &name, v, &error);
-  if (error.dtor != NULL) error.dtor(error.str);
-  return ok ? 1 : 0;
-}
-
-/* UI thread, once the fetch's own request context is ready. */
-static void CEF_CALLBACK f_language_context_initialized(
-    cef_request_context_handler_t* self, cef_request_context_t* request_context) {
-  fetch_language_context_t* c = (fetch_language_context_t*)self;
-  if (request_context == NULL) return;
-  (void)fetch_apply_language_pref(request_context, c->language, c->language_len);
-  request_context->base.base.release(&request_context->base.base);
-}
 static int fetch_handle(cef_browser_t* browser) {
   if (browser == NULL || browser->get_identifier == NULL) return 0;
   return shim_table_find_by_browser_id(browser->get_identifier(browser));
@@ -167,7 +105,7 @@ static void CEF_CALLBACK f_load_end(cef_load_handler_t* self,
   (void)self;
   if (frame != NULL && frame->is_main(frame)) {
     h = fetch_handle(browser);
-    if (h != 0) shim_emit_event(h, SHIM_EV_FETCH_LOADEND, NULL, status);
+    if (h != 0 && !shim_fetch_frame_is_placeholder(h, frame)) shim_emit_event(h, SHIM_EV_FETCH_LOADEND, NULL, status);
   }
   if (frame) frame->base.release(&frame->base);
   if (browser) browser->base.release(&browser->base);
@@ -179,10 +117,10 @@ static void CEF_CALLBACK f_load_error(cef_load_handler_t* self,
                                       const cef_string_t* text,
                                       const cef_string_t* url) {
   int h;
-  (void)self; (void)text; (void)url;
+  (void)self; (void)text;
   if (frame != NULL && frame->is_main(frame)) {
     h = fetch_handle(browser);
-    if (h != 0) shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, (int)code);
+    if (h != 0 && !shim_fetch_placeholder_url(h, url)) shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, (int)code);
   }
   if (frame) frame->base.release(&frame->base);
   if (browser) browser->base.release(&browser->base);
@@ -271,13 +209,12 @@ static int create_windowless(const unsigned short* url, int url_len,
                              int kind) {
   cef_request_context_settings_t rs;
   cef_request_context_t* context;
-  fetch_language_context_t* language_context = NULL;
+  shim_fetch_language_t* language_context = NULL;
   cef_window_info_t wi;
   cef_browser_settings_t bs;
   cef_string_t u;
   cef_browser_t* browser;
   int handle, previous;
-  int language_units = 0;
   shim_creation_begin();
   if (!p_cef_browser_host_create_browser_sync ||
       !p_cef_request_context_create_context)
@@ -285,34 +222,19 @@ static int create_windowless(const unsigned short* url, int url_len,
   fetch_client_init();
   memset(&rs, 0, sizeof(rs));
   rs.size = sizeof(rs); /* cache_path left empty: in memory, nothing persisted */
-  if (language != NULL && language_len > 0) {
-    language_units = language_len > FETCH_LANGUAGE_MAX_UNITS
-                         ? FETCH_LANGUAGE_MAX_UNITS
-                         : language_len;
-    language_context = (fetch_language_context_t*)shim_nav_rc_new(
-        sizeof(cef_request_context_handler_t), sizeof(*language_context));
-    if (language_context == NULL)
-      return shim_creation_fail("fetch_language_handler_allocation_failed");
-    memcpy(language_context->language, language,
-           (size_t)language_units * sizeof(unsigned short));
-    language_context->language_len = language_units;
-    language_context->handler.on_request_context_initialized =
-        f_language_context_initialized;
-    /* The create call adopts one reference; ours is released below. */
-    language_context->handler.base.add_ref(&language_context->handler.base);
-  }
+  language_context = shim_fetch_language_new(language, language_len, url, url_len);
+  if (language != NULL && language_len > 0 && language_context == NULL) return shim_creation_fail("fetch_language_handler_allocation_failed");
   context = p_cef_request_context_create_context(
-      &rs, language_context != NULL ? &language_context->handler : NULL);
-  if (language_context != NULL)
-    language_context->handler.base.release(&language_context->handler.base);
-  if (context == NULL) return shim_creation_fail("fetch_context_create_failed");
-  if (language_units > 0) (void)fetch_apply_language_pref(context, language, language_units);
+      &rs, shim_fetch_language_handler(language_context));
+  if (context == NULL) { shim_fetch_language_drop(language_context); return shim_creation_fail("fetch_context_create_failed"); }
   handle = shim_table_alloc();
   if (handle == 0) {
     context->base.base.release(&context->base.base);
+    shim_fetch_language_drop(language_context);
     return 0;
   }
   shim_slot_get(handle)->context_kind = kind;
+  shim_slot_get(handle)->fetch_language = language_context != NULL;
   memset(&wi, 0, sizeof(wi));
   wi.size = sizeof(wi);
   wi.runtime_style = CEF_RUNTIME_STYLE_ALLOY;
@@ -323,9 +245,9 @@ static int create_windowless(const unsigned short* url, int url_len,
   bs.size = sizeof(bs);
   bs.windowless_frame_rate = kind == SHIM_CONTEXT_AGENT ? 10 : 5;
   if (kind == SHIM_CONTEXT_AGENT) bs.background_color = 0xFFFFFFFFu; /* opaque white page background */
-  shim_set_str(&u, url, url_len);
+  shim_fetch_initial_url(language_context, &u, url, url_len); /* about:blank first for a language fetch */
   cef_client_t* client=shim_lifecycle_client_for(g_fclient,handle,kind);
-  if(!client){context->base.base.release(&context->base.base);shim_table_free(handle);return 0;}
+  if(!client){context->base.base.release(&context->base.base);shim_table_free(handle);shim_fetch_language_drop(language_context);return 0;}
   previous = g_pending_handle;
   g_pending_handle = handle;
   /* CEF consumes the client and context transfer references. Any retained
@@ -335,6 +257,7 @@ static int create_windowless(const unsigned short* url, int url_len,
   g_pending_handle = previous;
   if (browser == NULL) {
     shim_table_free(handle);
+    shim_fetch_language_drop(language_context);
     return shim_creation_fail("cef_fetch_browser_creation_failed");
   }
   {
@@ -347,11 +270,13 @@ static int create_windowless(const unsigned short* url, int url_len,
     }
   }
   browser = shim_table_get(handle);
-  if (browser == NULL) return shim_creation_fail("fetch_browser_retired_during_creation");
+  if (browser == NULL) { shim_fetch_language_drop(language_context); return shim_creation_fail("fetch_browser_retired_during_creation"); }
   if (!shim_fetch_context_isolated(browser)) {
     /* The retained creation result owns exact-key cleanup after this error. */
+    shim_fetch_language_drop(language_context);
     return shim_creation_fail("fetch_context_not_isolated");
   }
+  shim_fetch_language_attach(language_context, handle); /* the URL follows the language */
   return handle;
 }
 

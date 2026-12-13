@@ -1,35 +1,31 @@
 package webfetch
 
 import (
-	"fmt"
 	"strings"
 )
 
-// codeLanguage refuses a page that loaded without the requested language.
-const codeLanguage = "ERR-WEB-FETCH-LANGUAGE"
-
-// checkLanguage compares the first language the caller asked for with the
-// language the loaded page actually got (navigator.languages[0], read from
-// the page itself). It returns "" when no language was requested, "applied"
-// when the primary subtags match (ja-JP asked, ja-JP or ja given), and
-// "unverified" when the page reported no language. A page that reports a
-// different language is refused, never returned as if it were the requested
-// one.
-func checkLanguage(requested, navigator string) (string, *failure) {
+// checkLanguage reports what a language fetch can observe about its own
+// language on the loaded page. The requested language is the Accept-Language
+// header the site negotiates on; the real-CEF witness
+// TestFetchBrowserAcceptLanguage saw it on the wire in 40 of 40 runs.
+// navigator.languages follows it only most of the time (36 of 40 runs: the
+// page's renderer can take its language before the preference reaches it), so
+// it is reported, never used to refuse a page the site served for the right
+// header. It returns "" when no language was requested, "navigator_matches"
+// or "navigator_differs" when the page reported its navigator language, and
+// "navigator_unreported" when it did not.
+func checkLanguage(requested, navigator string) string {
 	if requested == "" {
-		return "", nil
+		return ""
 	}
-	want := firstLanguage(requested)
 	got := strings.TrimSpace(navigator)
 	if got == "" {
-		return "unverified", nil
+		return "navigator_unreported"
 	}
-	if strings.EqualFold(primarySubtag(want), primarySubtag(got)) {
-		return "applied", nil
+	if strings.EqualFold(primarySubtag(firstLanguage(requested)), primarySubtag(got)) {
+		return "navigator_matches"
 	}
-	return "", &failure{code: codeLanguage, message: fmt.Sprintf(
-		"the page loaded with browser language %q instead of the requested %q, so Gormlin withheld it; fetch again",
-		languageForLog(got), languageForLog(want))}
+	return "navigator_differs"
 }
 
 // firstLanguage is the first tag of an Accept-Language value, without its q.

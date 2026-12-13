@@ -29,12 +29,7 @@ func succeed(ctx context.Context, store *readsnap.Store, fetchID, host, agent st
 			"http_status", out.httpStatus, "content_type", mediaType(out.page.ContentType), "body_bytes", out.page.BodyBytes, "text_chars", len([]rune(out.page.Text)))
 		return refuse(ctx, fetchID, host, f, began)
 	}
-	languageCheck, f := checkLanguage(req.Language, out.page.NavigatorLanguage)
-	if f != nil {
-		slog.InfoContext(ctx, "web_fetch language not applied", "module", module, "fetch_id", fetchID, "host", host,
-			"language", languageForLog(req.Language), "navigator_language", languageForLog(out.page.NavigatorLanguage))
-		return refuse(ctx, fetchID, host, f, began)
-	}
+	languageCheck := checkLanguage(req.Language, out.page.NavigatorLanguage)
 	ex := out.extract
 	title := ex.Title
 	if title == "" {
@@ -50,7 +45,7 @@ func succeed(ctx context.Context, store *readsnap.Store, fetchID, host, agent st
 	slog.InfoContext(ctx, "web_fetch finished", "module", module, "fetch_id", fetchID, "host", host,
 		"outcome", "ok", "source", "fetch", "fetch_slot", "taken", "snapshot_id", p.SnapshotID,
 		"position", p.Position, "end", p.End, "page_chars", p.Count, "total_chars", p.Total,
-		"page_bytes", p.ContentBytes, "snapshot_bytes", len(ex.Text), "from_end", req.FromEnd, "limit", p.Limit, "language", languageForLog(req.Language), "language_check", languageCheck,
+		"page_bytes", p.ContentBytes, "snapshot_bytes", len(ex.Text), "from_end", req.FromEnd, "limit", p.Limit, "language", languageForLog(req.Language), "language_check", languageCheck, "navigator_language", languageForLog(out.page.NavigatorLanguage),
 		"selector_present", req.Selector != "", "match_count", ex.MatchCount, "has_next", p.NextCursor != "", "has_prev", p.PrevCursor != "",
 		"walk_ms", ex.Stats.WalkMS, "visited_nodes", ex.Stats.VisitedNodes, "deep_text_nodes_skipped", ex.Stats.DeepTextNodesSkipped,
 		"chunks", ex.Stats.Chunks, "transfer_ms", ex.Stats.TransferMS, "extract_ms", out.extractMS,
@@ -60,7 +55,7 @@ func succeed(ctx context.Context, store *readsnap.Store, fetchID, host, agent st
 		"duration_ms", time.Since(began).Milliseconds())
 	head := fmt.Sprintf("source=fetch http_status=%d popups_refused=%d", out.httpStatus, out.popupsRefused)
 	if req.Language != "" {
-		head += " language=" + languageForLog(req.Language) + " language_check=" + languageCheck
+		head += " language=" + languageForLog(req.Language) + " language_check=" + languageCheck + " navigator_language=" + languageForLog(out.page.NavigatorLanguage)
 	}
 	note := ""
 	if p.Total == 0 {
