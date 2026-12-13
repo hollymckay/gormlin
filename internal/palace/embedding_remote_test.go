@@ -11,7 +11,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -210,5 +212,92 @@ func TestRemoteIndexRunSendsOneRequestPerBatch(t *testing.T) {
 	want := "[1 32 32 " + strings.TrimSpace(strings.Repeat("1 ", 32)) + " 5]"
 	if fmt.Sprint(sizes) != want {
 		t.Fatalf("request sizes %v\nwant %s", sizes, want)
+	}
+}
+
+// A repair run batches like any other once its first embedding has learned the
+// model's size (it went one request per record before: 18,472 records took
+// 18,472 requests). A target that something else embedded with the configured
+// model while the run waited is dropped, not embedded again.
+func TestRemoteRepairRunBatchesAndSkipsRowsEmbeddedMeanwhile(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, t.TempDir(), "main", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	const records = 40
+	var ids []int64
+	for i := 0; i < records; i++ {
+		receipt, err := store.MutateMemory(writerCtx(primeAgent), saveMutation(fmt.Sprintf("repair-%02d", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, receipt.Memory.ID)
+	}
+	// Every record starts with another model's vector: all repair targets.
+	store.ConfigureEmbedding(EmbeddingConfig{Revision: 1, OllamaURL: "http://127.0.0.1:1", Model: "old-embed", TimeoutSeconds: 10, AccountID: "acct"})
+	store.SetRemoteEmbedder(&fakeRemoteEmbedder{})
+	owner := NewIndexService(ctx, store)
+	t.Cleanup(func() { _ = owner.Close() })
+	waitNoQueuedAutoEmbeds(t, store)
+	first, err := owner.StartIndex(writerCtx(primeAgent), seam.PalaceIndexStart{CommandID: "idx-old", Database: "main", Mode: "all"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := waitIndexRunSettled(t, owner, first.RunID); got.Succeeded != records {
+		t.Fatalf("old-model run settled as %+v", got)
+	}
+
+	last := ids[records-1]
+	var once atomic.Bool // not sync.Once: the embed below re-enters this hook
+	remote := &fakeRemoteEmbedder{}
+	remote.fail = func(seam.PalaceRemoteEmbedRequest) error {
+		// During the run's first (learning) request, the last record is
+		// embedded with the configured model by someone else.
+		if once.CompareAndSwap(false, true) {
+			if _, err := store.EmbedMemory(writerCtx(primeAgent), seam.PalaceEmbedRequest{CommandID: "meanwhile", Database: "main", MemoryID: last}); err != nil {
+				t.Errorf("embed meanwhile: %v", err)
+			}
+		}
+		return nil
+	}
+	store.ConfigureEmbedding(EmbeddingConfig{Revision: 2, OllamaURL: "http://127.0.0.1:1", Model: "remote-embed", TimeoutSeconds: 10, AccountID: "acct"})
+	store.SetRemoteEmbedder(remote)
+	waitNoQueuedAutoEmbeds(t, store)
+	// The first run's worker frees its slot just after its end is saved.
+	var started seam.PalaceIndexRun
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		started, err = owner.StartIndex(writerCtx(primeAgent), seam.PalaceIndexStart{CommandID: "idx-repair", Database: "main", Mode: "repair"})
+		if err == nil || !strings.Contains(err.Error(), "Another index run is active") || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err != nil || started.Total != records {
+		t.Fatalf("start = %+v, %v", started, err)
+	}
+	settled := waitIndexRunSettled(t, owner, started.RunID)
+	if settled.State != seam.PalaceIndexState(indexStateCompleted) || settled.Total != records-1 || settled.Succeeded != records-1 || settled.Failed != 0 {
+		t.Fatalf("repair run settled as %+v; want %d succeeded and the record embedded meanwhile dropped", settled, records-1)
+	}
+	remote.mu.Lock()
+	var sizes []int
+	for _, r := range remote.requests {
+		sizes = append(sizes, len(r.Inputs))
+	}
+	remote.mu.Unlock()
+	// The learning record alone, the record embedded meanwhile, then the 38
+	// left as 32 + 6: the dropped record is never sent again.
+	if fmt.Sprint(sizes) != "[1 1 32 6]" {
+		t.Fatalf("request sizes %v, want [1 1 32 6]", sizes)
+	}
+	for _, id := range ids {
+		memory, err := store.Get(ctx, "main", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if memory.EmbedModel != "remote-embed" {
+			t.Fatalf("memory %d embedded by %q", id, memory.EmbedModel)
+		}
 	}
 }

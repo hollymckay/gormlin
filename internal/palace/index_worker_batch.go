@@ -1,10 +1,12 @@
 package palace
 
 // index_worker_batch.go — the index worker's batched pass (index_batch_commit.go).
-// A run that already knows its model's size, and is not a repair run, takes
-// its pending targets a batch at a time. The first embedding of a run, and
-// every repair run, keep the per-record path in index_worker.go, which learns
-// the profile and the repair size targets.
+// A run that already knows its model's size takes its pending targets a batch
+// at a time, whatever its mode. Only a run's first embedding keeps the
+// per-record path in index_worker.go: it learns the profile and, for a repair
+// run, adds the size targets that learning implies (index_repair_dims.go).
+// Once the size is known, a repair batch drops the targets that no longer need
+// an embedding (repairTargetUnneeded) before anything is sent.
 
 import (
 	"context"
@@ -14,28 +16,63 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// indexBatchReady reports that run takes the batched path.
+// indexBatchReady reports that run takes the batched path: its first
+// embedding has recorded the model's size.
 func indexBatchReady(run indexRun) bool {
-	return run.Mode != "repair" && run.Profile.Dimensions > 0
+	return run.Profile.Dimensions > 0
+}
+
+// repairTargetUnneeded is skipUnneededRepairTarget's test (index_repair_dims.go)
+// for a pending target: a repair run that knows its size does not embed a row
+// whose stored vector is already the configured model's, usable and of that
+// size (a probe, or a row something else embedded meanwhile).
+func repairTargetUnneeded(run indexRun, memory *Memory) bool {
+	return run.Mode == "repair" && run.Profile.Dimensions > 0 && memory != nil &&
+		sameModelVector(*memory, run.Profile) && len(memory.Vector) == run.Profile.Dimensions
+}
+
+// dropUnneededRepairTargets removes, in one save, the pending targets of ids
+// that repairTargetUnneeded still holds for under the save's own lock; a
+// target that changed meanwhile stays and is settled as usual.
+func (s *IndexService) dropUnneededRepairTargets(database, runID string, ids []int64) error {
+	_, err := s.persistRunIf(database, runID, func(run *indexRun, memories map[int64]*Memory) bool {
+		dropped := false
+		for _, id := range ids {
+			if target, ok := run.Targets[id]; ok && target.State == "" && repairTargetUnneeded(*run, memories[id]) {
+				delete(run.Targets, id)
+				delete(run.Issues, id)
+				dropped = true
+			}
+		}
+		if dropped {
+			run.UpdatedAt = indexNow()
+			recomputeIndexCounts(run)
+		}
+		return dropped
+	})
+	return err
 }
 
 // pendingIndexBatch reads, under the Store lock and without copying the run's
 // targets, the run and up to indexBatchRecords pending targets from the head
 // of queue. used is how many queue entries were consumed (settled ones are
-// dropped, as the per-record path drops them). The returned run shares its
-// maps with the published engine, which is never written: read only.
-func (s *IndexService) pendingIndexBatch(database, runID string, queue []int64) (indexRun, []indexBatchItem, int, error) {
+// dropped, as the per-record path drops them). unneeded are the repair
+// targets repairTargetUnneeded holds for; they are not in items. The returned
+// run shares its maps with the published engine, which is never written: read
+// only.
+func (s *IndexService) pendingIndexBatch(database, runID string, queue []int64) (indexRun, []indexBatchItem, []int64, int, error) {
 	s.store.mu.Lock()
 	defer s.store.mu.Unlock()
 	engine, err := s.store.readExistingEngineLocked(database)
 	if err != nil {
-		return indexRun{}, nil, 0, err
+		return indexRun{}, nil, nil, 0, err
 	}
 	run, ok := engine.IndexRuns[runID]
 	if !ok {
-		return indexRun{}, nil, 0, errors.New("index run unavailable")
+		return indexRun{}, nil, nil, 0, errors.New("index run unavailable")
 	}
 	var items []indexBatchItem
+	var unneeded []int64
 	used := 0
 	for _, id := range queue {
 		if len(items) == indexBatchRecords {
@@ -46,9 +83,13 @@ func (s *IndexService) pendingIndexBatch(database, runID string, queue []int64) 
 		if !ok || target.State != "" {
 			continue
 		}
+		if repairTargetUnneeded(run, engine.Memories[id]) {
+			unneeded = append(unneeded, id)
+			continue
+		}
 		items = append(items, indexBatchItem{id: id, revision: target.UpdatedAt, command: targetCommandID(runID, id, target.UpdatedAt)})
 	}
-	return run, items, used, nil
+	return run, items, unneeded, used, nil
 }
 
 // indexBatchState is what a worker attempt carries between records.
@@ -68,13 +109,22 @@ func (s *IndexService) runIndexBatch(ctx context.Context, st *indexBatchState, d
 		st.settle()
 		return queue, true
 	}
-	run, items, used, err := s.pendingIndexBatch(database, runID, queue)
+	run, items, unneeded, used, err := s.pendingIndexBatch(database, runID, queue)
 	if err != nil {
 		s.markRuntimeFailure(database, runID, "The index run could not be read by its owner.")
 		indexRunFailed(unit, "read_failed", seam.PhaseReconciliation, "run_unavailable", err)
 		return queue, true
 	}
 	queue = queue[used:]
+	if len(unneeded) > 0 {
+		if err := s.dropUnneededRepairTargets(database, runID, unneeded); err != nil {
+			s.markRuntimeFailure(database, runID, "The index run halted because progress could not be persisted.")
+			unit.Set("memory_id", unneeded[0])
+			indexRunFailed(unit, "skip_persist_failed", seam.PhaseCommit, "snapshot_save_failed", err)
+			return queue, true
+		}
+		st.committed = true
+	}
 	if len(items) == 0 {
 		return queue, false
 	}

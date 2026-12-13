@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -77,6 +78,13 @@ func TestIndexRunEmbedsInBatchesAndIsolatesARefusedRecord(t *testing.T) {
 	store.ConfigureEmbedding(EmbeddingConfig{Revision: 1, OllamaURL: server.URL, Model: "test-embed:latest", TimeoutSeconds: 10})
 	owner := NewIndexService(ctx, store)
 	t.Cleanup(func() { _ = owner.Close() })
+	// The saves' automatic embeddings run on their own and can reach the
+	// embedder after the run starts (an extra request about 1 run in 3); let
+	// them settle, then count only the run's requests.
+	waitNoQueuedAutoEmbeds(t, store)
+	mu.Lock()
+	largest, requests = 0, 0
+	mu.Unlock()
 
 	started, err := owner.StartIndex(writerCtx(primeAgent), seam.PalaceIndexStart{CommandID: "idx-batch", Database: "main", Mode: "all"})
 	if err != nil || started.Total != records {
@@ -132,5 +140,32 @@ func TestIndexRunEmbedsInBatchesAndIsolatesARefusedRecord(t *testing.T) {
 		if embedded := len(memory.Vector) == 3; embedded == (command == "batch-poison") {
 			t.Fatalf("after reopen memory %d (%s) vector=%d", id, command, len(memory.Vector))
 		}
+	}
+}
+
+// waitNoQueuedAutoEmbeds waits until no automatic embedding of "main" is
+// queued, so a test's embedder counts see only what it starts next.
+func waitNoQueuedAutoEmbeds(t *testing.T, store *Store) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		store.mu.Lock()
+		engine, err := store.readExistingEngineLocked("main")
+		queued := 0
+		if err == nil {
+			for _, job := range engine.AutoEmbeds {
+				if job.State == "queued" {
+					queued++
+				}
+			}
+		}
+		store.mu.Unlock()
+		if err == nil && queued == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d automatic embeddings still queued (%v)", queued, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
