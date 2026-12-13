@@ -40,7 +40,8 @@ func preloadFixture(t *testing.T, n int) (*Store, string) {
 	}
 	t.Cleanup(func() { _ = reopened.Close() })
 	// Open's citation sweep may load databases written since the last clean
-	// point; drop big so it is not loaded, as vgc was not at boot.
+	// point; wait for it, then drop big so it is not loaded.
+	<-reopened.citeOpenSwept
 	reopened.mu.Lock()
 	reopened.forgetEngineLocked("big", "")
 	reopened.mu.Unlock()

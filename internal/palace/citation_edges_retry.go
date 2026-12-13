@@ -129,6 +129,9 @@ func (s *Store) citationRetryLoop(delay func(int) time.Duration, stop <-chan str
 		s.similarityMu.Lock()
 		closed = closed || s.similarityClosed
 		s.similarityMu.Unlock()
+		if !closed {
+			s.preloadCitationSweep(stop) // file reads stay off the Store lock
+		}
 		s.mu.Lock()
 		if closed {
 			// Pending rows are in the catalog file; the next Open resumes them.

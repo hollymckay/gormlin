@@ -76,6 +76,7 @@ func newBootstrapFixtureIn(t *testing.T, dir string, roles ...string) (string, *
 		if err != nil {
 			t.Fatalf("Open(%s): %v", role, err)
 		}
+		waitOpenSweep(t, s)
 		store = s
 	}
 	return dir, store
@@ -158,6 +159,7 @@ func TestBootstrap_UnreadableDatabaseIsNotReportedAbsent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open(fresh): %v", err)
 	}
+	waitOpenSweep(t, fresh)
 	svc := NewBootstrapService(fresh, nil, slog.Default())
 	resp, err := svc.Bootstrap(ctx, seam.PalaceBootstrapRequest{Scope: &seam.PalaceBootstrapScope{
 		Personal: "healthy", Handoff: "broken_handoff", Project: "broken_project", Sessions: "missing_sessions",

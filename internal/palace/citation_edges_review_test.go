@@ -70,6 +70,7 @@ func TestStoreSetAndDeleteKeepCitationEdges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, reopened)
 	t.Cleanup(func() { _ = reopened.Close() })
 	if citations, _ := citationEdgeRows(t, ctx, reopened, "prime", set.ID); strings.Join(citations, ",") != "prime:1" {
 		t.Fatalf("after reopen: citations %v, want [prime:1] (same-db row rides in the Set journal frame)", citations)
@@ -144,6 +145,7 @@ func TestCitationSweepAdvancesCleanPointWhenUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, reopened)
 	t.Cleanup(func() { _ = reopened.Close() })
 	if !strings.Contains(logs.String(), "edge_write_outcome=unchanged") {
 		t.Fatalf("want an unchanged sweep receipt:\n%s", logs.String())

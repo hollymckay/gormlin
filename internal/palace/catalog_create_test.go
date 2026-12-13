@@ -17,6 +17,7 @@ func createTestStore(t *testing.T) (*Store, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, store)
 	return store, dir
 }
 
@@ -52,6 +53,7 @@ func TestCreateDatabaseReopensWithoutLosingCatalogFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, reopened)
 	if reopened.crosslinks.revision != 7 {
 		t.Fatalf("crosslink revision lost: %d", reopened.crosslinks.revision)
 	}
@@ -94,6 +96,7 @@ func TestCreateDatabaseCatalogFailureLeavesNoPublishedGhostAndRetryWorks(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, reopened)
 	items, _, err := reopened.Databases(t.Context())
 	if err != nil || len(items) != 1 || items[0].Name != "gormlin" {
 		t.Fatalf("failed create leaked into cold catalog: %+v, %v", items, err)
@@ -118,6 +121,7 @@ func TestCreateDatabaseRecoversOnlyAnEmptyUncataloguedSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, reopened)
 	receipt, err := reopened.CreateDatabase(t.Context(), seam.PalaceDatabaseCreate{CommandID: "recover-orphan", Name: "agents"})
 	if err != nil || receipt.Database.Name != "agents" {
 		t.Fatalf("empty orphan recovery = %+v, %v", receipt, err)

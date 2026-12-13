@@ -63,6 +63,7 @@ func TestCitationIdleBootDoesNotSweepOrRewriteCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, second)
 	_ = second.Close()
 	catalog := filepath.Join(dir, "_gormlin-meta.gob")
 	beforeBytes, _ := os.ReadFile(catalog)
@@ -76,6 +77,7 @@ func TestCitationIdleBootDoesNotSweepOrRewriteCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, third)
 	t.Cleanup(func() { _ = third.Close() })
 	if !strings.Contains(logs.String(), "edge_write_outcome=idle") || !strings.Contains(logs.String(), "databases_scanned=0") {
 		t.Fatalf("want an idle sweep receipt:\n%s", logs.String())

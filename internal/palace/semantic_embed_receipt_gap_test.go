@@ -44,6 +44,7 @@ func reopenForEmbed(t *testing.T, f *receiptKeyFixture, dir string) (*receiptKey
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, store)
 	t.Cleanup(func() { _ = store.Close() })
 	setCheckpointFloor(store, 1<<40)
 	return &receiptKeyFixture{t: t, store: store, url: f.url, rev: f.rev}, copied, logs

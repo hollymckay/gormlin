@@ -2,7 +2,7 @@ package palace
 
 // citation_edges_crash_test.go - a cross-database citation edge whose catalog
 // write failed is not lost when the process then ends: the next Open sweeps
-// the sources written since the catalog's clean point and lands it, with no
+// (after it returns, citation_edges_open_sweep.go) the sources written since the catalog's clean point and lands it, with no
 // retry pass and no operator action. On a7c77b8c6 the pending row lived only
 // in memory and the edge stayed missing after the reopen.
 
@@ -43,6 +43,7 @@ func TestCitationCrossEdgeLostToCatalogFailureLandsOnReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	<-reopened.citeOpenSwept
 	citations, _ := citationEdgeRows(t, ctx, reopened, "prime", saved.Memory.ID)
 	if strings.Join(citations, ",") != "prime:1,vault:1" {
 		t.Fatalf("after reopen: citations %v, want [prime:1 vault:1]\n%s", citations, logs.String())
@@ -72,6 +73,7 @@ func TestCitationCrossEdgeLostToCatalogFailureLandsOnReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	<-again.citeOpenSwept
 	if strings.Contains(logs.String(), "edge_write_outcome=applied") {
 		t.Fatalf("second sweep changed rows:\n%s", logs.String())
 	}
@@ -101,6 +103,7 @@ func TestCitationCrossEdgeIntoDeletedTargetSweptOnReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	<-reopened.citeOpenSwept
 	if citations, _ := citationEdgeRows(t, ctx, reopened, "prime", src.Memory.ID); len(citations) != 0 {
 		t.Fatalf("crosslink into the deleted vault:1 after reopen: %v, want none", citations)
 	}

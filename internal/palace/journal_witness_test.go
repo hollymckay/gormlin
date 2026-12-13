@@ -20,6 +20,7 @@ func TestNativeMemoryJournalWitness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, store)
 	legacyView, err := store.AcquireView(ctx, "main")
 	if err != nil {
 		t.Fatal(err)
@@ -63,6 +64,7 @@ func TestNativeMemoryJournalWitness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, reopened)
 
 	// Seed an existing vector through a checkpoint, then prove a metadata-only
 	// per-memory update preserves both vector and model identity in its WAL image.
@@ -127,6 +129,7 @@ func TestNativeMemoryJournalWitness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, checkpointReopen)
 	checkpointReadback, err := checkpointReopen.Get(ctx, "main", created.Memory.ID)
 	if err != nil || len(checkpointReadback.Vector) != 3 || checkpointReadback.EmbedModelDigest != "abc123" {
 		t.Fatalf("non-memory checkpoint reopen lost vector/model identity: %+v %v", checkpointReadback, err)
@@ -175,6 +178,7 @@ func TestNativeMemoryJournalWitness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, recovered)
 	if _, err := recovered.Get(ctx, "main", created.Memory.ID); err == nil {
 		t.Fatal("deleted memory reappeared after torn-tail recovery")
 	}
@@ -198,6 +202,7 @@ func TestNativeMemoryJournalWitness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("incomplete final payload should recover: %v", err)
 	}
+	waitOpenSweep(t, payloadRecovery)
 	if _, err := payloadRecovery.Get(ctx, "main", created.Memory.ID); err == nil {
 		t.Fatal("deleted memory reappeared while recovering incomplete payload")
 	}
@@ -225,6 +230,7 @@ func TestNativeMemoryJournalWitness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	waitOpenSweep(t, lengthRecovery)
 	if _, err := lengthRecovery.Get(ctx, "main", created.Memory.ID); err == nil {
 		t.Fatal("saved WAL with corrupted frame length opened successfully")
 	}

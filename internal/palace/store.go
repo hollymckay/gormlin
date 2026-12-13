@@ -50,6 +50,9 @@ type Store struct {
 	cite citationRetryState
 	// citeStop is closed by Close and stops the citation retry loop.
 	citeStop chan struct{}
+	// citeOpenSwept is closed when Open's citation sweep has ended
+	// (citation_edges_open_sweep.go).
+	citeOpenSwept chan struct{}
 
 	// published records each engine's files and Generation token; reloadCause
 	// names why a dropped engine reloads (engine_published.go).
@@ -77,7 +80,7 @@ func Open(ctx context.Context, dir, defaultDB string, log *slog.Logger) (*Store,
 		return nil, errors.New("palace: invalid default database name")
 	}
 	s := &Store{dir: filepath.Clean(dir), defaultDB: defaultDB, catalog: map[string]*DatabaseMeta{}, engines: map[string]*snapshotData{},
-		generations: map[string]Generation{}, crosslinks: newCrosslinkState(), log: log, citeStop: make(chan struct{})}
+		generations: map[string]Generation{}, crosslinks: newCrosslinkState(), log: log, citeStop: make(chan struct{}), citeOpenSwept: make(chan struct{})}
 	s.removeStaleTemps() // no checkpoint or journal write can exist before Open returns (store_open_stale_tmp.go)
 	if err := s.loadCatalog(filepath.Join(s.dir, "_gormlin-meta.gob")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("palace: decode catalog: %w", err)
@@ -93,8 +96,10 @@ func Open(ctx context.Context, dir, defaultDB string, log *slog.Logger) (*Store,
 			return nil, err
 		}
 	}
-	s.sweepCitationsSinceLocked("open") // writes since the clean point re-land what a crash lost
-	s.kickCitationRetryLocked()         // a pending follow-up or an unfinished sweep resumes here
+	// Writes since the clean point re-land what a crash lost, and a pending
+	// follow-up resumes, after Open returns (citation_edges_open_sweep.go).
+	s.cite.running = true
+	go s.openCitationSweep(s.citeStop)
 	return s, nil
 }
 
