@@ -56,9 +56,6 @@ func (s *Store) replayChildAdmission(ctx context.Context, producer seam.WorkProd
 	if job.Kind != childJobKind || json.Unmarshal(job.Body, &record) != nil {
 		return seam.ChildAdmission{}, admissionConflict("child_command_identity", "The original child assignment cannot be read.")
 	}
-	if err := validateArchiveChildRecord(job, record); err != nil {
-		return seam.ChildAdmission{}, fmt.Errorf("verify retained child admission: %w", err)
-	}
 	matchesDelivery := binding == nil && route == nil
 	if record.Delivery != nil {
 		matchesDelivery = reflect.DeepEqual(record.Delivery.ParentBinding, binding) && seam.EqualRouteModelCoordinates(record.Delivery.ParentRouteModel, route)

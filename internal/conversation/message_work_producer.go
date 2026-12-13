@@ -99,12 +99,6 @@ func (s *Store) OpenChildMessageProducer(ctx, lifetime context.Context, callerOp
 	if job.Kind != childJobKind || json.Unmarshal(job.Body, &record) != nil {
 		return nil, seam.WorkProducerIdentity{}, producerUnavailable("child_assignment_unreadable")
 	}
-	if err = validateArchiveChildRecord(job, record); err != nil {
-		return nil, seam.WorkProducerIdentity{}, fmt.Errorf("validate retained child assignment: %w", err)
-	}
-	if err = validateRetainedChildRefusals(record); err != nil {
-		return nil, seam.WorkProducerIdentity{}, fmt.Errorf("validate retained child failure facts: %w", err)
-	}
 	wanted := record.Admission.Producer
 	if known, kind, readErr := readWorkOriginProducer(ctx, originID); readErr == nil && (kind != "child" || known != wanted) {
 		return nil, wanted, producerUnavailable("child_original_producer_changed")

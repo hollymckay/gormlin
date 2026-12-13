@@ -110,12 +110,6 @@ func (f *TranscriptFiles) committedView(ctx context.Context, conversationID stri
 	return f.committedMessages(ctx, conversationID, false, "hydrate")
 }
 
-// committedViewFor is committedView for a reader that is not an open chat; site
-// names it in the parse log (transcript_parse_log.go).
-func (f *TranscriptFiles) committedViewFor(ctx context.Context, conversationID, site string) (Head, []Message, error) {
-	return f.committedMessages(ctx, conversationID, false, site)
-}
-
 func (f *TranscriptFiles) committedMessages(ctx context.Context, conversationID string, detach bool, site string) (Head, []Message, error) {
 	head, messages, _, err := f.committedMessagesAfter(ctx, conversationID, detach, site, 0)
 	return head, messages, err

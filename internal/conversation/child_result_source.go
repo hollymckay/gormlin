@@ -62,27 +62,6 @@ func (s *Store) readChildOriginEvidence(ctx context.Context, producer *WorkProdu
 	return childOriginEvidence{}, conversationMissing("work_origin_missing")
 }
 
-// childOriginEvidenceForIdentity finds the admitted child among the
-// children this process knows (admitted now, or read from its job file).
-func childOriginEvidenceForIdentity(_ context.Context, identity seam.WorkProducerIdentity, originID seam.OpaqueID) (childOriginEvidence, error) {
-	for _, rec := range allLoadedChildOrigins() {
-		adm := rec.Admission
-		if adm.WorkOriginID != originID {
-			continue
-		}
-		if err := checkPendingChildCaptureOrigin(rec.loadedRoot, originID); err != nil {
-			return childOriginEvidence{}, err
-		}
-		if adm.Producer != identity {
-			return childOriginEvidence{}, admissionProtocol("child_result_producer_mismatch", "The child assignment belongs to a different work producer.")
-		}
-		origin := dispatchOrigin{kind: "child", operationID: adm.OperationID, target: adm.Child,
-			binding: adm.Binding, routeModel: adm.RouteModel, input: rec.Command.Input, traceID: adm.TraceID, parentUnitID: adm.ParentUnitID}
-		return childOriginEvidence{Origin: origin, Receipt: adm}, nil
-	}
-	return childOriginEvidence{}, conversationMissing("work_origin_missing")
-}
-
 func validateChildResultSource(source seam.ChildResultSource) error {
 	if source.Kind != childSourceAdmission && source.Kind != childSourceProvider && source.Kind != childSourceConversation && source.Kind != childSourceRecovery && source.Kind != childSourceRetire && source.Kind != childSourceStop && source.Kind != childSourceOperatorStop && source.Kind != childSourceNativeAbandon && source.Kind != childSourceOrdinaryAbandon && source.Kind != childSourceRestart {
 		return admissionProtocol("child_result_source_kind", "The child result source kind is unsupported.")

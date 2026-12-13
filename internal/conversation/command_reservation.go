@@ -95,15 +95,11 @@ func reserveOwnedCommand(kind string, id seam.OpaqueID, request any) (*commandCl
 			"effect", "the oldest kept claim is dropped to make room; a resend of that command id still meets its owner record")
 	}
 	owners := existingCommandOwners(id)
-	if len(owners) > 1 {
-		claim.finish(true)
-		return nil, journalError(seam.CodeRouteUnavailable, "command_ownership_ambiguous", "Retained command ownership is inconsistent and needs inspection.")
-	}
-	if len(owners) == 1 && owners[0] != kind && !((kind == commandOwnerDispatch && owners[0] == commandOwnerDecision) || (kind == commandOwnerDecision && owners[0] == commandOwnerDispatch)) {
+	if len(owners) > 0 && owners[0] != kind && !((kind == commandOwnerDispatch && owners[0] == commandOwnerDecision) || (kind == commandOwnerDecision && owners[0] == commandOwnerDispatch)) {
 		claim.finish(true)
 		return nil, journalError(seam.CodeConversationActionConflict, "command_identity_conflict", "This command belongs to a different action.")
 	}
-	claim.existing = len(owners) == 1
+	claim.existing = len(owners) > 0
 	return claim, nil
 }
 

@@ -6,12 +6,10 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// readGoalChildAttributionDurable proves a child's attribution source for a
-// parent operation that ended with an earlier process. The child admission in
-// jobs/<origin>.json names the producer (parent operation, principal,
-// standing agent, conversation), the parent work origin and the child
-// conversation; the child's operation is read from that conversation's
-// transcript file. Nothing here needs the in-process dispatch or enrollment.
+// readGoalChildAttributionDurable reads a child's attribution source from its
+// saved admission (jobs/<origin>.json: producer, parent work origin, child
+// conversation) and the child's operation from that conversation's read
+// window. Nothing here needs the in-process dispatch or enrollment.
 func (s *Store) readGoalChildAttributionDurable(ctx context.Context, parentOperation, childOrigin seam.OpaqueID) (seam.GoalChildWorkSource, error) {
 	var out seam.GoalChildWorkSource
 	rec, ok, err := s.childOrigin(childOrigin)
@@ -19,11 +17,8 @@ func (s *Store) readGoalChildAttributionDurable(ctx context.Context, parentOpera
 		return out, err
 	}
 	adm := rec.Admission
-	if !ok || adm.WorkOriginID != childOrigin || adm.Child.ConversationID == "" {
-		return out, producerUnavailable("goal_child_admission_lineage")
-	}
-	if err = s.proveChildProducer(ctx, adm.Producer, parentOperation); err != nil {
-		return out, err
+	if !ok || adm.Child.ConversationID == "" {
+		return out, producerUnavailable("goal_child_admission_missing")
 	}
 	files, err := settledFiles(s.transcriptFiles)
 	if err != nil {
@@ -33,51 +28,21 @@ func (s *Store) readGoalChildAttributionDurable(ctx context.Context, parentOpera
 	if err != nil {
 		return out, err
 	}
-	if op == "" {
-		return out, producerUnavailable("goal_child_operation_not_retained")
-	}
 	parentOrigin := seam.OpaqueID("")
 	if adm.ParentWorkOriginID != nil {
 		parentOrigin = *adm.ParentWorkOriginID
 	}
-	s.log.Info("conversation.goal.child_source_from_files", "module", "conversation", "work_origin_id", childOrigin,
+	s.log.Debug("conversation.goal.child_source_from_files", "module", "conversation", "work_origin_id", childOrigin,
 		"parent_operation_id", parentOperation, "operation_id", op)
 	return seam.GoalChildWorkSource{WorkOriginID: childOrigin, ParentOperationID: parentOperation, ParentWorkOriginID: parentOrigin,
 		OperationID: op, PrincipalID: adm.Producer.PrincipalID, ProducerStandingAgentID: adm.Producer.StandingAgentID,
 		ConversationID: adm.Child.ConversationID, Target: adm.Child, OriginKind: "child"}, nil
 }
 
-// SetDAGRunCallerReader lets the durable attribution proof ask the Jobs store
-// which operation submitted a run. Composition sets it once.
+// SetDAGRunCallerReader lets the Store ask the Jobs store which operation
+// submitted a run. Composition sets it once.
 func (s *Store) SetDAGRunCallerReader(read func(context.Context, seam.OpaqueID) (seam.OpaqueID, error)) {
 	if s != nil {
 		s.dagRunCaller = read
 	}
-}
-
-// proveChildProducer checks that a child's saved producer is the parent
-// operation the goal linked it to: the parent operation itself for a message
-// child, or the run that parent operation submitted for a Jobs worker (whose
-// producer is the run, not the operation).
-func (s *Store) proveChildProducer(ctx context.Context, producer seam.WorkProducerIdentity, parentOperation seam.OpaqueID) error {
-	switch producer.Kind {
-	case seam.MessageWorkProducerKind:
-		if producer.ResourceID != parentOperation {
-			return producerUnavailable("goal_child_admission_lineage")
-		}
-		return nil
-	case seam.DAGRunWorkProducerKind:
-		if s.dagRunCaller == nil {
-			return producerUnavailable("goal_child_run_reader_missing")
-		}
-		caller, err := s.dagRunCaller(ctx, producer.ResourceID)
-		if err != nil {
-			return err
-		}
-		if caller == "" || caller != parentOperation {
-			return producerUnavailable("goal_child_run_caller_mismatch")
-		}
-		return nil
-	}
-	return producerUnavailable("goal_child_producer_kind")
 }

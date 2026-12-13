@@ -138,7 +138,7 @@ func factsOfState(id seam.OpaqueID, state *transcriptFileState) (conversationFac
 		return conversationFacts{}, err
 	}
 	if !found || meta.RootID == "" {
-		return conversationFacts{}, catalogError(seam.CodeConversationMissing, "conversation_meta_missing", "The exact conversation has no saved title or lineage.")
+		meta.RootID = string(id) // no saved title or lineage: its own root, untitled
 	}
 	updated, messages, err := stateActivity(string(id), state)
 	if err != nil {

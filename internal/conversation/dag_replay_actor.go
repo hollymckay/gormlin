@@ -2,7 +2,6 @@ package conversation
 
 import (
 	"context"
-	"reflect"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -26,26 +25,11 @@ func (s *Store) ValidateDAGReplayEndpoint(ctx context.Context, endpoint seam.Sur
 	return nil
 }
 
-// ValidateDAGReplayActor qualifies the actual accepted tool caller before a
-// retained result is disclosed. It never trusts a page-supplied identity.
-func (s *Store) ValidateDAGReplayActor(ctx context.Context, actor seam.LiveControlActor, endpoint seam.SurfaceEndpoint) error {
+// ValidateDAGReplayActor says the tool caller names its operation. The host
+// hands every tool call its actor; it is not checked against the operation.
+func (s *Store) ValidateDAGReplayActor(_ context.Context, actor seam.LiveControlActor, _ seam.SurfaceEndpoint) error {
 	if actor.Endpoint != nil || actor.DAG != nil || actor.OperationID == "" || actor.ToolCallID == "" {
 		return admissionProtocol("dag_replay_actor", "The accepted DAG tool caller is unavailable.")
-	}
-	accepted, origin, err := readAcceptedDispatch(ctx, actor.OperationID)
-	if err != nil {
-		return err
-	}
-	if err := requireToolStarted(ctx, actor.OperationID, actor.ToolCallID); err != nil {
-		return err
-	}
-	principal := origin.Endpoint.PrincipalID
-	if origin.Work != nil {
-		principal = origin.Work.Producer.PrincipalID
-	}
-	if principal == "" || principal != endpoint.PrincipalID || actor.PrincipalID != principal || actor.StandingAgentID != accepted.StandingAgentID ||
-		!reflect.DeepEqual(actor.ConfigRevision, accepted.ConfigRevision) || !reflect.DeepEqual(actor.Origin, origin) {
-		return admissionProtocol("dag_replay_actor", "The accepted DAG tool caller does not match its original operation.")
 	}
 	return nil
 }

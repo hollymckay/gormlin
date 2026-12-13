@@ -43,18 +43,6 @@ func (s *Store) qualifyJobProducer(ctx context.Context, input seam.JobProducer) 
 	}
 	normalized := input
 	normalizedOrigin := origin
-	if err := requireToolStarted(ctx, input.OperationID, string(input.ToolCallID)); err != nil {
-		return seam.JobProducer{}, parent, err
-	}
-	if origin.Work != nil {
-		// This tool belongs to its exact accepted invocation, which may be a
-		// committed successor. The immutable original remains a separate read.
-		invocation, err := readQualifiedWorkInvocation(ctx, origin.Work.WorkOriginID, accepted.OperationID)
-		if err != nil {
-			return seam.JobProducer{}, parent, err
-		}
-		_ = invocation
-	}
 	attribution, projection, err := readTargetUsage(ctx, input.UsageAttemptID, input.OperationID)
 	if err != nil {
 		return seam.JobProducer{}, parent, err
@@ -80,15 +68,6 @@ func (s *Store) qualifyJobProducer(ctx context.Context, input seam.JobProducer) 
 	}
 	var binding seam.WorkBindingIntent
 	if accepted.SelectedRouteModel == nil {
-		if validationAttribution.SelectedBinding != (seam.BindingCoordinate{}) && validationAttribution.SelectedBinding != accepted.SelectedBinding && s.log != nil {
-			s.log.Warn("conversation.job_source.binding_mismatch", "module", "conversation", "operation_id", input.OperationID,
-				"usage_attempt_id", input.UsageAttemptID, "cause", "job_source_binding_mismatch",
-				"accepted_binding_id", accepted.SelectedBinding.ModelBindingID, "usage_binding_id", validationAttribution.SelectedBinding.ModelBindingID)
-		}
-		if legacyJobSourceDiffers(accepted, validationAttribution) && s.log != nil {
-			s.log.Info("conversation.job_source.legacy_usage_authority", "receipt", true, "module", "conversation", "operation_id", input.OperationID,
-				"usage_attempt_id", input.UsageAttemptID, "cause", "legacy_usage_differs_from_provider_snapshot")
-		}
 		binding, err = legacyJobSourceBinding(accepted, validationAttribution)
 		if err != nil {
 			return seam.JobProducer{}, parent, err
@@ -150,9 +129,6 @@ func (s *Store) qualifyJobActor(ctx context.Context, input seam.JobControlActor)
 	}
 	_, origin, err := readAcceptedDispatch(ctx, input.OperationID)
 	if err != nil {
-		return seam.JobControlActor{}, err
-	}
-	if err := requireToolStarted(ctx, input.OperationID, string(input.ToolCallID)); err != nil {
 		return seam.JobControlActor{}, err
 	}
 	out := input

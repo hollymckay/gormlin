@@ -12,10 +12,6 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-func (f *TranscriptFiles) appendLine(conversationID string, line transcriptFileLine) (TranscriptFileRef, error) {
-	return f.appendLineContext(context.Background(), conversationID, line)
-}
-
 func (f *TranscriptFiles) appendLineContext(ctx context.Context, conversationID string, line transcriptFileLine) (TranscriptFileRef, error) {
 	ref, err := f.appendLineDurable(conversationID, line)
 	if err == nil {

@@ -84,11 +84,6 @@ func archiveDirs(archiveRoot string) []string {
 	return append([]string{archiveRoot}, archiveMonthDirs(archiveRoot)...)
 }
 
-// transcriptHomes is every folder that holds a retained transcript: the active folder root, then every archive folder.
-func transcriptHomes(root string) []string {
-	return append([]string{root}, archiveDirs(filepath.Join(root, archiveFolder))...)
-}
-
 // transcriptArchiveIndex is which month folder of one archive holds each archived transcript (by plain file name).
 type transcriptArchiveIndex struct {
 	mu     sync.Mutex

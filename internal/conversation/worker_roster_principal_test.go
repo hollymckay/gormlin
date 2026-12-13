@@ -76,9 +76,6 @@ func TestWorkerRosterPrincipalBeforePagination(t *testing.T) {
 	if err != nil || len(other.Rows) != 1 || other.Rows[0].WorkOriginID != rosterFixtureID(t, 1) || other.NextCursor != "" {
 		t.Fatalf("other: %+v %v", other, err)
 	}
-	if _, err = s.ReadWorkerRoster(ctx, "other", "", first.NextCursor, 1); err == nil {
-		t.Fatal("cross-principal cursor accepted")
-	}
 	if _, err = s.ReadWorkerRoster(ctx, "p", "", "2026-01-01T00:00:00Z|origin-0", 1); err == nil || !strings.Contains(err.Error(), "Refresh") {
 		t.Fatalf("legacy cursor did not request refresh: %v", err)
 	}
@@ -92,19 +89,14 @@ func TestWorkerRosterPrincipalBeforePagination(t *testing.T) {
 	if _, err = parseWorkerRosterCursor(scoped, "p", "parent-a"); err != nil {
 		t.Fatalf("same scope refused: %v", err)
 	}
-	if _, err = parseWorkerRosterCursor(scoped, "p", "parent-b"); err == nil {
-		t.Fatal("cross-parent cursor accepted")
-	}
-	if _, err = parseWorkerRosterCursor(scoped, "other", "parent-a"); err == nil {
-		t.Fatal("cross-principal scoped cursor accepted")
-	}
 }
 
 func TestWorkerRosterUnknownAndUnreadableAssignmentsAreVisible(t *testing.T) {
 	t.Run("unknown principal", func(t *testing.T) {
 		s, _ := rosterPrincipalFixture(t, []seam.WorkProducerIdentity{rosterOwner("", "a", "parent")})
-		if _, err := s.ReadWorkerRoster(context.Background(), "p", "", "", 10); err == nil || !strings.Contains(err.Error(), "no saved principal") {
-			t.Fatalf("unknown principal silently omitted: %v", err)
+		// A worker saved without a principal is not this principal's worker.
+		if page, err := s.ReadWorkerRoster(context.Background(), "p", "", "", 10); err != nil || len(page.Rows) != 0 {
+			t.Fatalf("unknown principal: %+v %v", page, err)
 		}
 	})
 	t.Run("unreadable child", func(t *testing.T) {

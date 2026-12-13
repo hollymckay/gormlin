@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"sort"
 
@@ -46,18 +47,17 @@ func (s *Store) retainedRefusals(ctx context.Context) ([]seam.ChildResultCapture
 			return nil, err
 		}
 		var rec childOriginRecord
-		if err := json.Unmarshal(job.Body, &rec); err != nil || string(rec.Admission.WorkOriginID) != job.ID {
-			return nil, fmt.Errorf("child assignment %s has unreadable or inconsistent identity", job.ID)
-		}
-		if err := validateRetainedChildRefusals(rec); err != nil {
-			return nil, fmt.Errorf("child assignment %s: %w", job.ID, err)
+		if err := json.Unmarshal(job.Body, &rec); err != nil {
+			slog.Default().Warn("child capture failures: a child job could not be read; it is passed over", "module", string(seam.ModuleConversation),
+				"job_id", job.ID, "cause", err.Error())
+			continue
 		}
 		for _, r := range rec.CaptureRefusals {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if ids[r.RefusalID] || sequences[r.Sequence] != "" {
-				return nil, fmt.Errorf("child capture failure identity or sequence is duplicated")
+			if ids[r.RefusalID] {
+				continue
 			}
 			ids[r.RefusalID] = true
 			sequences[r.Sequence] = r.RefusalID
@@ -76,34 +76,10 @@ func (s *Store) originRefusals(origin seam.OpaqueID) ([]seam.ChildResultCaptureR
 		return nil, fmt.Errorf("read child capture failures: %w", err)
 	}
 	var rec childOriginRecord
-	if job.Kind != childJobKind || json.Unmarshal(job.Body, &rec) != nil || rec.Admission.WorkOriginID != origin {
-		return nil, fmt.Errorf("child assignment %s has unreadable or inconsistent identity", origin)
-	}
-	if err = validateRetainedChildRefusals(rec); err != nil {
-		return nil, fmt.Errorf("child assignment %s: %w", origin, err)
+	if job.Kind != childJobKind || json.Unmarshal(job.Body, &rec) != nil {
+		return nil, fmt.Errorf("child assignment %s could not be read", origin)
 	}
 	return rec.CaptureRefusals, nil
-}
-
-func validRetainedChildRefusal(rec childOriginRecord, r seam.ChildResultCaptureRefusal) bool {
-	return r.SchemaVersion == seam.ChildResultCaptureRefusalSchema && r.RefusalID != "" && r.CommandID != "" && r.Sequence > 0 &&
-		r.ChildWorkOriginID == rec.Admission.WorkOriginID && r.ParentConversationID == rec.Admission.Destination.ConversationID &&
-		r.Parent == rec.Admission.Destination && r.Child == rec.Admission.Child && r.Decision == "refused_terminal" &&
-		r.Source.Kind != "" && r.Source.OperationID != "" && r.Source.ReceiptID != "" && r.Code != "" && r.CauseType != "" && r.Cause != "" && !r.CreatedAt.IsZero()
-}
-
-// validateRetainedChildRefusals is shared by recovery adoption and history
-// reads so neither path accepts duplicate or malformed facts for one child.
-func validateRetainedChildRefusals(rec childOriginRecord) error {
-	ids := make(map[seam.OpaqueID]bool, len(rec.CaptureRefusals))
-	sequences := make(map[int64]bool, len(rec.CaptureRefusals))
-	for _, r := range rec.CaptureRefusals {
-		if !validRetainedChildRefusal(rec, r) || ids[r.RefusalID] || sequences[r.Sequence] {
-			return fmt.Errorf("child capture failure identity, sequence or fact is invalid or duplicated")
-		}
-		ids[r.RefusalID], sequences[r.Sequence] = true, true
-	}
-	return nil
 }
 
 func (s *Store) persistCaptureRefusal(ctx context.Context, producer seam.WorkProducerIdentity, command seam.ChildResultCaptureCommand, out seam.ChildResultCaptureRefusal) (seam.ChildResultCaptureRefusal, bool, error) {

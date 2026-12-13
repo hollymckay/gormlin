@@ -2,7 +2,6 @@ package conversation
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -70,10 +69,9 @@ func TestJobResultWakeRestartClaimAndWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = restart()
-	_, err = s.publishDurableJobResult(ctx, record, producer, parent, 2)
-	var typed seam.TypedError
-	if !errors.As(err, &typed) || typed.UnderlyingCause.Type != "job_result_delivery_unknown" {
-		t.Fatalf("claimed wake was replayable: %v", err)
+	// A wake already claimed into a turn is done: publishing it again is not an error.
+	if _, err = s.publishDurableJobResult(ctx, record, producer, parent, 2); err != nil {
+		t.Fatalf("claimed wake: %v", err)
 	}
 	record.ResultID = "other-result"
 	record.Result.Source.JobID = "other-job"
@@ -85,9 +83,9 @@ func TestJobResultWakeRestartClaimAndWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = restart()
-	_, err = s.publishDurableJobResult(ctx, record, producer, parent, 1)
-	if !errors.As(err, &typed) || typed.UnderlyingCause.Type != "job_result_withdrawn" {
-		t.Fatalf("withdrawn wake was replayable: %v", err)
+	// A wake the operator withdrew is done too.
+	if _, err = s.publishDurableJobResult(ctx, record, producer, parent, 1); err != nil {
+		t.Fatalf("withdrawn wake: %v", err)
 	}
 	record.ResultID = "rollover-result"
 	record.Result.Source.JobID = "rollover-job"
@@ -120,9 +118,8 @@ func TestJobResultWakeRestartClaimAndWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	s = restart()
-	_, err = s.publishDurableJobResult(ctx, record, producer, parent, 3)
-	if !errors.As(err, &typed) || typed.UnderlyingCause.Type != "job_result_delivery_unknown" {
-		t.Fatalf("successor tool-round claim was replayable: %v", err)
+	if _, err = s.publishDurableJobResult(ctx, record, producer, parent, 3); err != nil {
+		t.Fatalf("successor tool-round claim: %v", err)
 	}
 
 }

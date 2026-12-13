@@ -51,14 +51,9 @@ func (s *Store) jobWakeChain(ctx context.Context, original seam.ConversationCoor
 	}
 }
 
-func jobWakeUncertain(kind, message string) error {
-	return seam.TypedError{Code: seam.CodeRouteUnavailable, Phase: seam.PhaseRouting, Retryability: seam.RetryAfterUserAction,
-		Fallback: seam.FallbackNever, Resumption: seam.ResumptionManual, Presentation: seam.PresentationUserAction,
-		Message: message, UnderlyingCause: seam.UnderlyingCause{Source: "internal/conversation", Type: kind}}
-}
-
-// publishDurableJobResult saves identity before exposure and recovers only a
-// proven unclaimed exact wake.
+// publishDurableJobResult wakes the parent conversation with a job's result.
+// A result whose wake was already claimed into a turn, or withdrawn by the
+// operator, is done: it is not published again and is not an error.
 func (s *Store) publishDurableJobResult(ctx context.Context, record seam.JobResultOutboxRecord, qualified seam.JobProducer, parent seam.JobParent, revision uint64) (seam.JobResultPublication, error) {
 	input, err := jobResultInput(record.Result)
 	if err != nil {
@@ -71,15 +66,7 @@ func (s *Store) publishDurableJobResult(ctx context.Context, record seam.JobResu
 	cmd := seam.WakeCreateCommand{CommandID: record.ResultID, ProducerRevision: 1, ParentWorkOriginID: parent.ParentWorkOriginID,
 		Source: parent.Conversation, Binding: parent.Binding, RouteModel: parent.RouteModel, ExpectedConfigRevision: revision,
 		Input: input, InboxOrigin: "job", InboxSourceRef: jobs.JobResultSourceRef(record.Result.Source.JobID)}
-	out, disposition, err := s.publishDurableJobWake(ctx, producer, cmd, true, MergeWakeAttribution{}, nil)
-	if err == nil {
-		switch disposition {
-		case "claimed":
-			err = jobWakeUncertain("job_result_delivery_unknown", "The result wake was claimed; inspect the conversation before retrying.")
-		case "withdrawn":
-			err = jobWakeUncertain("job_result_withdrawn", "The result wake was withdrawn and cannot be replayed.")
-		}
-	}
+	out, _, err := s.publishDurableJobWake(ctx, producer, cmd, true, MergeWakeAttribution{}, nil)
 	return out, err
 }
 

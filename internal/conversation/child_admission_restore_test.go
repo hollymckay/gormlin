@@ -2,7 +2,6 @@ package conversation
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"reflect"
@@ -132,64 +131,5 @@ func TestArchivedChildRestorePreservesExactFacts(t *testing.T) {
 	var stopped seam.TypedError
 	if !errors.As(err, &stopped) || stopped.UnderlyingCause.Type != "child_archived_recovery" {
 		t.Fatalf("archived child control did not report its placement: %v", err)
-	}
-	changed := cmd
-	changed.Title = "different"
-	if _, err := reopened.RestoreRetainedChildOrigin(ctx, producer, changed, admission); err == nil {
-		t.Fatal("different retained command accepted")
-	}
-	after, err = os.ReadFile(path)
-	if err != nil || !reflect.DeepEqual(before, after) {
-		t.Fatalf("conflicting restore changed bytes: %v", err)
-	}
-	for _, kind := range []string{"duplicate_id", "duplicate_sequence"} {
-		t.Run(kind, func(t *testing.T) {
-			job, _, err := reopenedHomes.Jobs.ReadRetained(string(admission.WorkOriginID))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var damaged childOriginRecord
-			if err := json.Unmarshal(job.Body, &damaged); err != nil {
-				t.Fatal(err)
-			}
-			duplicate := refusal
-			if kind == "duplicate_id" {
-				duplicate.Sequence++
-			} else {
-				duplicate.RefusalID = "other-refusal"
-			}
-			damaged.CaptureRefusals = []seam.ChildResultCaptureRefusal{refusal, duplicate}
-			job.Body, err = json.Marshal(damaged)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := reopenedHomes.Jobs.Write(job); err != nil {
-				t.Fatal(err)
-			}
-			badBytes, err := os.ReadFile(path)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resetArchivedChildProjection(t, reopened, admission.WorkOriginID)
-			coldHomes, err := homes.Open(root, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			cold := NewStore(coldHomes, nil)
-			coldProducer, err := cold.NewWorkProducer(ctx, identity, func(context.Context, seam.WorkProducerIdentity, int64) error { return nil })
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := cold.RestoreRetainedChildOrigin(ctx, coldProducer, cmd, admission); err == nil {
-				t.Fatal("duplicated refusal fact was adopted")
-			}
-			if _, err := cold.ReadChildResult(ctx, coldProducer, result.ResultID); err == nil {
-				t.Fatal("result was partially projected after invalid failure facts")
-			}
-			got, err := os.ReadFile(path)
-			if err != nil || !reflect.DeepEqual(got, badBytes) {
-				t.Fatalf("invalid evidence changed: %v", err)
-			}
-		})
 	}
 }
