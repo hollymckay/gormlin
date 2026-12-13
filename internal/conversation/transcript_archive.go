@@ -92,15 +92,13 @@ func (f *TranscriptFiles) moveToArchiveWith(conversationID string, pre *precompr
 	gzTo := to + gzSuffix
 	removeStaleTemps(filepath.Join(f.archiveRoot(), filepath.Base(gzTo)), archiveTempKeep)
 	var read, written int64
-	var proof [32]byte
 	if pre != nil {
-		proof = pre.proof
 		if read, written, err = pre.place(hot, gzTo); err != nil {
 			return archiveSizes{}, fmt.Errorf("archive transcript of conversation %s: %w", conversationID, err)
 		}
 	} else {
 		removeStaleTemps(gzTo, 0)
-		read, written, err = copyThroughTemp(from, gzTo, gzipWithSidecarProof(archiveProofFor(from, &proof)))
+		read, written, err = copyThroughTemp(from, gzTo, gzipTransform)
 		if err != nil {
 			return archiveSizes{}, fmt.Errorf("compress transcript of conversation %s: %w", conversationID, err)
 		}
@@ -113,19 +111,14 @@ func (f *TranscriptFiles) moveToArchiveWith(conversationID string, pre *precompr
 			return archiveSizes{}, fmt.Errorf("remove older archive copy of conversation %s: %w", conversationID, err)
 		}
 		dropTranscriptSummary(f.archiveRoot(), conversationID)
-		retireTranscriptSidecar(existing)
 	}
 	noteArchivedMonth(f.archiveRoot(), conversationID, month) // the compressed copy is in its month folder now
 	if err := archiveStepFails("compressed_copy_in_place"); err != nil {
 		return archiveSizes{}, err
 	}
-	finishSidecar := prepareArchivedSidecar(from, to, proof)
 	if err := os.Remove(from); err != nil {
-		finishSidecar(false)
 		return archiveSizes{}, fmt.Errorf("archive transcript of conversation %s: compressed copy is in place but the active file could not be removed (a repeat finishes it): %w", conversationID, err)
 	}
-	finishSidecar(true)
-	retireTranscriptSidecar(from)
 	f.moveSummary(conversationID, f.root, f.archiveRoot())
 	if gz, statErr := os.Stat(gzTo); statErr == nil {
 		retargetSummary(f.archiveRoot(), conversationID, hot, gz)
@@ -182,7 +175,6 @@ func (f *TranscriptFiles) moveFromArchive(conversationID string) error {
 	default:
 		return fmt.Errorf("unarchive transcript of conversation %s: no archived transcript file: %w", conversationID, os.ErrNotExist)
 	}
-	retireTranscriptSidecar(from)
 	f.dropExpanded(conversationID)
 	f.moveSummary(conversationID, f.archiveRoot(), f.root)
 	forgetArchivedMonth(f.archiveRoot(), conversationID)
@@ -219,7 +211,6 @@ func (f *TranscriptFiles) dropArchivedDuplicate(conversationID string) (bool, er
 		}
 		return false, err
 	}
-	retireTranscriptSidecar(archived)
 	dropTranscriptSummary(f.archiveRoot(), conversationID)
 	f.dropExpanded(conversationID)
 	forgetArchivedMonth(f.archiveRoot(), conversationID)
@@ -271,12 +262,10 @@ func (f *TranscriptFiles) removeTranscriptFiles(conversationID string, archivedO
 			return false, fmt.Errorf("delete transcript of conversation %s: %w", conversationID, rmErr)
 		}
 		if candidate.archived {
-			retireTranscriptSidecar(archive)
 			removedArchive = true
 			dropTranscriptSummary(f.archiveRoot(), conversationID)
 			f.dropExpanded(conversationID)
 		} else {
-			retireTranscriptSidecar(active)
 			removedActive = true
 			dropTranscriptSummary(f.root, conversationID)
 		}

@@ -96,7 +96,8 @@ func (f *TranscriptFiles) scanTranscriptNewest(ctx context.Context, id, transcri
 		}
 		line, decodeErr := decodeTranscriptLine(raw, lineNumber, id, transcript)
 		if decodeErr != nil {
-			return false, decodeErr
+			logUnreadableLine(id, sourceRef, decodeErr)
+			return true, nil
 		}
 		stats.lines++
 		return visit(line, stats.direction == "backward"), nil

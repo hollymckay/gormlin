@@ -3,7 +3,6 @@ package conversation
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 )
 
 // This is a projection of the transcript, never another durable authority.
@@ -35,9 +34,7 @@ type commitCoordinates struct {
 func projectCommitted(conversationID string, lines []transcriptFileLine) (committedTranscript, error) {
 	fold := newCommittedFold(conversationID)
 	for _, line := range lines {
-		if err := fold.add(line); err != nil {
-			return fold.p, err
-		}
+		fold.add(line)
 	}
 	return fold.p, nil
 }
@@ -49,102 +46,53 @@ func (p committedTranscript) generation() int64 {
 	return p.heads[len(p.heads)-1].Generation
 }
 
-func (p *committedTranscript) addPair(head Head, pair [2]transcriptFileLine) error {
-	if head.Generation <= p.generation() {
-		if p.entries[pair[0].EntryID] && p.entries[pair[1].EntryID] {
-			return nil
-		}
-		return fmt.Errorf("conversation generation %d has conflicting committed pairs", head.Generation)
-	}
-	if head.Generation != p.generation()+1 {
-		return fmt.Errorf("conversation committed generation jumps from %d to %d", p.generation(), head.Generation)
-	}
-	p.heads = append(p.heads, head)
-	p.lines = append(p.lines, pair[0], pair[1])
-	p.entries[pair[0].EntryID], p.entries[pair[1].EntryID] = true, true
-	return nil
-}
-
-func resultPair(bodies transcriptBodyIndex, result transcriptFileLine, r commitCoordinates) ([2]transcriptFileLine, bool, error) {
-	var assistant *transcriptFileLine
+// resultPair is the user and assistant messages a result commits: the newest
+// assistant line of its operation (at its generation when the result names
+// one) and the user line of that generation.
+func resultPair(bodies transcriptBodyIndex, result transcriptFileLine, r commitCoordinates) ([2]transcriptFileLine, bool) {
 	candidates := bodies.assistants[result.OperationID]
-	for i := range candidates {
-		b := &candidates[i]
-		if b.Role != "assistant" || b.OperationID != result.OperationID {
+	for i := len(candidates) - 1; i >= 0; i-- {
+		b := candidates[i]
+		if b.Role != "assistant" || (r.Generation != nil && b.ConversationGeneration != *r.Generation) {
 			continue
 		}
-		if r.Generation != nil && b.ConversationGeneration != *r.Generation {
-			continue
-		}
-		if assistant != nil {
-			return [2]transcriptFileLine{}, false, fmt.Errorf("result %s has ambiguous assistant evidence", result.EntryID)
-		}
-		assistant = b
+		return pairForAssistant(bodies, b)
 	}
-	if assistant == nil {
-		return [2]transcriptFileLine{}, false, nil
-	}
-	pair, found, err := pairForAssistant(bodies, *assistant)
-	if err == nil && found && r.MessageID != "" && r.MessageID != pair[0].Message.MessageID {
-		return pair, false, fmt.Errorf("result %s names a different accepted message", result.EntryID)
-	}
-	if !found && err == nil {
-		err = fmt.Errorf("result %s has an assistant but no exact user message", result.EntryID)
-	}
-	return pair, found, err
+	return [2]transcriptFileLine{}, false
 }
 
-func headPair(bodies transcriptBodyIndex, head Head) ([2]transcriptFileLine, bool, error) {
-	for _, b := range bodies.byMessageID[head.MessageID] {
-		if b.Role == "assistant" && b.ConversationGeneration == head.Generation && b.Message.MessageID == head.MessageID {
-			pair, found, err := pairForAssistant(bodies, b)
-			if err != nil || !found {
-				return pair, found, err
-			}
-			// Branch/rollover copies have no operation. Before result commits were
-			// mandatory, recovery adoption wrote generation/role-keyed bodies and
-			// this exact head fact, with no result. Preserve that affirmative proof.
-			// New operation-keyed bodies can ONLY be published by their result.
-			if b.OperationID != "" {
-				for _, line := range pair {
-					if line.EntryID != messageEntryID(head.ConversationID, head.Generation, line.Role) {
-						return pair, false, fmt.Errorf("head %s cannot commit prepared operation bodies without a result", head.HeadID)
-					}
-				}
-			}
-			return pair, true, nil
+func headPair(bodies transcriptBodyIndex, head Head) ([2]transcriptFileLine, bool) {
+	candidates := bodies.byMessageID[head.MessageID]
+	for i := len(candidates) - 1; i >= 0; i-- {
+		b := candidates[i]
+		if b.Role == "assistant" && b.ConversationGeneration == head.Generation {
+			return pairForAssistant(bodies, b)
 		}
 	}
-	return [2]transcriptFileLine{}, false, nil
+	return [2]transcriptFileLine{}, false
 }
 
-func pairForAssistant(bodies transcriptBodyIndex, assistant transcriptFileLine) ([2]transcriptFileLine, bool, error) {
-	pair := [2]transcriptFileLine{{}, assistant}
-	found := false
-	hasExact := false
-	for _, b := range bodies.users[assistant.ConversationGeneration] {
-		if b.Role == "user" && b.ConversationGeneration == assistant.ConversationGeneration && b.OperationID == assistant.OperationID {
-			hasExact = true
+// pairForAssistant pairs an assistant line with the user line of its
+// generation: the newest one of the same operation, else the newest one.
+func pairForAssistant(bodies transcriptBodyIndex, assistant transcriptFileLine) ([2]transcriptFileLine, bool) {
+	users := bodies.users[assistant.ConversationGeneration]
+	var fallback *transcriptFileLine
+	for i := len(users) - 1; i >= 0; i-- {
+		b := users[i]
+		if b.Role != "user" {
+			continue
+		}
+		if b.OperationID == assistant.OperationID {
+			return [2]transcriptFileLine{b, assistant}, true
+		}
+		if fallback == nil {
+			fallback = &users[i]
 		}
 	}
-	for _, b := range bodies.users[assistant.ConversationGeneration] {
-		if b.Role != "user" || b.ConversationGeneration != assistant.ConversationGeneration {
-			continue
-		}
-		// Older files omitted the user operation; only an unambiguous user at
-		// the matching assistant generation may supply that legacy evidence.
-		if b.OperationID != assistant.OperationID && b.OperationID != "" {
-			continue
-		}
-		if hasExact && b.OperationID != assistant.OperationID {
-			continue
-		}
-		if found {
-			return pair, false, fmt.Errorf("generation %d has ambiguous accepted input", assistant.ConversationGeneration)
-		}
-		pair[0], found = b, true
+	if fallback != nil {
+		return [2]transcriptFileLine{*fallback, assistant}, true
 	}
-	return pair, found, nil
+	return [2]transcriptFileLine{{}, assistant}, false
 }
 
 // committedSnapshot is the committed head and messages, each message a copy
@@ -182,10 +130,6 @@ func (f *TranscriptFiles) committedMessagesAfter(ctx context.Context, conversati
 	if err := ctx.Err(); err != nil {
 		return Head{}, nil, 0, err
 	}
-	head, messages, total, err := f.indexedMessagesAfter(ctx, conversationID, site, floor)
-	if !committedIndexUnwired(err) {
-		return head, messages, total, err
-	}
 	return f.legacyCommittedMessagesAfter(ctx, conversationID, detach, site, floor, 0, "")
 }
 
@@ -203,9 +147,7 @@ func (f *TranscriptFiles) legacyCommittedMessagesAfter(ctx context.Context, conv
 	if len(p.heads) == 0 {
 		return Head{}, nil, 0, &NotFoundError{ConversationID: conversationID}
 	}
-	if headID != "" && p.heads[len(p.heads)-1].HeadID != headID {
-		return Head{}, nil, 0, &transcriptIndexError{Cause: transcriptIndexSnapshotChanged}
-	}
+
 	var messages []Message // nil, not empty, for a conversation with no messages
 	keep := keptFloorGeneration(p.lines, floor)
 	if len(p.lines) > 0 {

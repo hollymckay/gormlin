@@ -143,19 +143,9 @@ func readViewerCoordinate(ctx context.Context, files *TranscriptFiles, id seam.O
 	}
 	key := string(id)
 	defer files.lockConv(key, "viewer_startup_coordinate")()
-	state := files.openState(key)
-	if state == nil {
-		if head, owner, ok := files.summaryCoordinate(key); ok {
-			return projectCoordinate(id, head.HeadID, head.Generation, owner, nil)
-		}
-		path, transcriptID, err := files.path(key)
-		if err != nil {
-			return seam.ConversationCoordinate{}, err
-		}
-		state, err = loadTranscriptFile(path, key, transcriptID)
-		if err != nil {
-			return seam.ConversationCoordinate{}, err
-		}
+	state, _, _, err := files.state(key)
+	if err != nil {
+		return seam.ConversationCoordinate{}, err
 	}
 	head, owner, err := coordinateFromState(key, state)
 	return projectCoordinate(id, head.HeadID, head.Generation, owner, err)

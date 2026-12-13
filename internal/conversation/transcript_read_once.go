@@ -34,11 +34,11 @@ func (f *TranscriptFiles) onceView(ctx context.Context, conversationID, site str
 		return f, nil
 	}
 	started := time.Now()
-	state, err := loadTranscriptFile(path, conversationID, transcriptID)
+	state, read, err := f.readTranscriptWindow(ctx, path, conversationID, transcriptID)
 	if err != nil {
 		return nil, err
 	}
-	f.logParsed(conversationID, transcriptFileBytes(path), state, time.Since(started), parseNotKept)
+	f.logParsed(conversationID, read, state, time.Since(started), parseNotKept)
 	return f.viewOf(conversationID, state), nil
 }
 

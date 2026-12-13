@@ -15,7 +15,6 @@ var errTranscriptChanged = errors.New("the transcript was appended to while it w
 // so a large transcript never keeps the global conversation action lock for the length of its compression.
 type precompressed struct {
 	temp          string
-	proof         [32]byte
 	src           os.FileInfo // the transcript as it was when compression began
 	read, written int64
 	used          bool
@@ -40,12 +39,11 @@ func (f *TranscriptFiles) precompress(conversationID string) (*precompressed, er
 	if err := os.MkdirAll(f.archiveRoot(), 0o700); err != nil {
 		return nil, fmt.Errorf("create transcript archive folder: %w", err)
 	}
-	var proof [32]byte
-	temp, read, written, err := writeTemp(from, to+gzSuffix, gzipWithSidecarProof(archiveProofFor(from, &proof)))
+	temp, read, written, err := writeTemp(from, to+gzSuffix, gzipTransform)
 	if err != nil {
 		return nil, fmt.Errorf("compress transcript of conversation %s: %w", conversationID, err)
 	}
-	pre := &precompressed{temp: temp, proof: proof, src: src, read: read, written: written}
+	pre := &precompressed{temp: temp, src: src, read: read, written: written}
 	if after, statErr := os.Stat(from); statErr != nil || read != src.Size() || !sameTranscript(src, after) {
 		pre.discard()
 		return nil, fmt.Errorf("compress transcript of conversation %s: %w", conversationID, errTranscriptChanged)

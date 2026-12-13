@@ -39,7 +39,7 @@ func ReadTranscriptSnapshot(ctx context.Context, root, conversationID string) (T
 	if err != nil {
 		return Transcript{}, err
 	}
-	state, err := readTranscriptFile(path, conversationID, id, true)
+	state, _, err := folder.readTranscriptWindow(ctx, path, conversationID, id)
 	if err != nil {
 		return Transcript{}, err
 	}
@@ -66,14 +66,7 @@ func ReadTranscriptSnapshot(ctx context.Context, root, conversationID string) (T
 		}
 		return Transcript{}, err
 	}
-	if head.ConversationID != conversationID || head.HeadID == "" || head.Generation < 0 {
-		return Transcript{}, fmt.Errorf("conversation %q has an invalid durable head", conversationID)
-	}
-	for _, message := range messages {
-		if message.Generation > head.Generation {
-			return Transcript{}, fmt.Errorf("conversation %q has message generation %d beyond durable head %d; read-only dump did not settle pending state", conversationID, message.Generation, head.Generation)
-		}
-	}
+
 	return Transcript{ConversationID: conversationID, StandingAgentID: owner.StandingAgentID,
 		HeadID: head.HeadID, Generation: head.Generation, Messages: messages}, nil
 }

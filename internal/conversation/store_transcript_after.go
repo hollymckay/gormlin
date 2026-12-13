@@ -20,10 +20,6 @@ func (s *Store) LoadTranscriptAfter(ctx context.Context, conversationID seam.Opa
 	if floor <= 0 || s.transcriptFiles == nil {
 		return s.LoadTranscript(ctx, conversationID)
 	}
-	indexed, err := s.loadIndexedTranscript(ctx, conversationID, floor, "committed_snapshot_after", "", false)
-	if !committedIndexUnwired(err) {
-		return indexed, err
-	}
 	began := time.Now()
 	t, total, err := loadTranscriptAfter(ctx, string(conversationID), int64(floor), s.transcriptFiles)
 	if err != nil {

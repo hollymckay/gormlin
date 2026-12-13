@@ -193,7 +193,6 @@ func (s *Store) fileArchivedChat(files *TranscriptFiles, id string) (string, err
 	} else {
 		moved = true
 	}
-	retireTranscriptSidecar(flatPlain)
 	noteArchivedMonth(root, id, month)
 	from, to := filepath.Join(root, summaryFolder, summaryName), filepath.Join(monthDir, summaryFolder, summaryName)
 	if err := moveFlatArchiveSummary(from, to); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -246,20 +245,7 @@ func (s *Store) flatArchiveActivity(root, id, name, summaryName string, info os.
 	if err == nil && sum.describes(info) && sum.Facts != nil {
 		return sum.Facts.archiveActivity()
 	}
-	transcriptID, err := TranscriptID(id)
-	if err != nil {
-		return time.Time{}
-	}
-	state, err := readTranscriptFile(filepath.Join(root, name), id, transcriptID, true)
-	if err == nil {
-		var facts conversationFacts
-		facts, err = factsOfState(seam.OpaqueID(id), state)
-		if err == nil {
-			return facts.archiveActivity()
-		}
-	}
-	s.log.Debug("conversation archive month move: activity unavailable, using file time", "module", "conversation", "conversation_id", id, "cause", err.Error())
-	return time.Time{}
+	return info.ModTime()
 }
 
 func moveFlatArchiveSummary(from, to string) error {

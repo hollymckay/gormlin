@@ -233,8 +233,8 @@ func historicalCopiedWakeForMessage(id string, user transcriptFileLine, item sea
 			continue
 		}
 		bodies := transcriptBodyIndex{assistants: map[string][]transcriptFileLine{"": {assistant}}, users: map[int64][]transcriptFileLine{user.ConversationGeneration: {user}}, byMessageID: map[string][]transcriptFileLine{}}
-		pair, found, err := pairForAssistant(bodies, assistant)
-		if err == nil && found && pair[0].EntryID == user.EntryID {
+		pair, found := pairForAssistant(bodies, assistant)
+		if found && pair[0].EntryID == user.EntryID {
 			return &TranscriptWake{WorkOriginID: item.ItemID, OperationID: item.OperationID}, true
 		}
 	}
@@ -274,12 +274,6 @@ func historicalWakePair(conversationID string, result transcriptFileLine, bodies
 	if err := json.Unmarshal(result.Result, &coordinates); err != nil {
 		return "", false, err
 	}
-	if coordinates.ConversationID != "" && coordinates.ConversationID != conversationID || coordinates.OperationID != "" && coordinates.OperationID != result.OperationID {
-		return "", false, fmt.Errorf("result %s has conflicting operation or conversation coordinates", result.EntryID)
-	}
-	if coordinates.Generation != nil && result.ConversationGeneration != 0 && *coordinates.Generation != result.ConversationGeneration {
-		return "", false, fmt.Errorf("result %s has conflicting generation coordinates", result.EntryID)
-	}
 	if coordinates.Generation == nil && result.ConversationGeneration != 0 {
 		generation := result.ConversationGeneration
 		coordinates.Generation = &generation
@@ -287,11 +281,8 @@ func historicalWakePair(conversationID string, result transcriptFileLine, bodies
 	if coordinates.HeadID == "" {
 		return "", false, nil
 	}
-	pair, found, err := resultPair(bodies, result, coordinates)
-	if err != nil || !found {
-		return "", false, err
-	}
-	if pair[1].ConversationID != conversationID || pair[1].OperationID != result.OperationID {
+	pair, found := resultPair(bodies, result, coordinates)
+	if !found || pair[0].Message == nil {
 		return "", false, nil
 	}
 	return pair[0].Message.MessageID, true, nil

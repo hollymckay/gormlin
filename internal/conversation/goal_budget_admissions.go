@@ -3,10 +3,13 @@ package conversation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
+	"os"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -57,36 +60,13 @@ type goalAcceptedWorkStart struct {
 func (s *Store) WithGoalAcceptedWorkStart(ctx context.Context, goalID seam.OpaqueID, target seam.ConversationCoordinate, commit func(seam.OpaqueID) error) error {
 	unlock := lockAcceptedWork(target.ConversationID)
 	defer unlock()
-	// A stale or missing target must not prevent goal creation. It simply
-	// cannot carry proof for a different or already replaced conversation.
 	files, err := settledFiles(s.transcriptFiles)
-	if err == nil {
-		var actual seam.ConversationCoordinate
-		actual, err = readCoordinate(ctx, target.ConversationID)
-		if err == nil && actual != target {
-			err = fmt.Errorf("goal target changed before coverage start")
-		}
-	}
-	if err == nil {
-		_, later, lookupErr := joinRolloverByPredecessor(ctx, target.ConversationID)
-		if lookupErr != nil {
-			err = lookupErr
-		} else if later {
-			err = fmt.Errorf("goal target already has a successor")
-		}
-	}
-	var unfinished []string
-	if err == nil {
-		unfinished, err = coveragePriorUnfinished(ctx, files, target)
-	}
 	if err != nil {
-		s.log.Warn("goal.accepted_work.start_unavailable", "module", "conversation", "goal_id", goalID,
-			"conversation_id", target.ConversationID, "cause_type", fmt.Sprintf("%T", err), "cause", err.Error())
 		return commit("")
 	}
 	start := goalAcceptedWorkStart{Version: 1, GoalID: goalID, Token: seam.NewOpaqueID(), Target: target}
 	seen := make(map[string]bool)
-	for _, id := range unfinished {
+	for _, id := range openAdmissions(files, string(target.ConversationID)) {
 		seen[id] = true
 		start.Overlapping = append(start.Overlapping, id)
 	}
@@ -103,178 +83,85 @@ func (s *Store) WithGoalAcceptedWorkStart(ctx context.Context, goalID seam.Opaqu
 	return commit(start.Token)
 }
 
-// Only roots created by this admission implementation establish coverage.
-// An unpaired durable admission may still overlap the new goal after restart.
-func coveragePriorUnfinished(ctx context.Context, files *TranscriptFiles, target seam.ConversationCoordinate) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	// At goal creation, keep result publication ordered with the unfinished
-	// scan so a not-yet-durable terminal result cannot erase overlap evidence.
-	defer files.lockConv(string(target.ConversationID), "goal_coverage_unfinished")()
-	_, path, transcriptID, err := files.state(string(target.ConversationID))
+// openAdmissions are the operations the conversation's read window admitted
+// with no result yet.
+func openAdmissions(files *TranscriptFiles, conversation string) []string {
+	defer files.lockConv(conversation, "goal_open_admissions")()
+	state, _, _, err := files.state(conversation)
 	if err != nil {
-		return nil, err
+		return nil
 	}
-	state, err := readTranscriptFile(path, string(target.ConversationID), transcriptID, true)
-	if err != nil {
-		return nil, err
-	}
-	rootFound := false
-	admissions, terminal := map[string]bool{}, map[string]bool{}
+	admitted, closed := map[string]bool{}, map[string]bool{}
 	for _, line := range state.ordered {
-		if line.Kind == factKinds && line.Fact == factRoot {
-			var root ConversationRoot
-			if json.Unmarshal(line.Value, &root) != nil || rootFound || root.AdmissionCoverageVersion != 1 || root.StandingAgentID != string(target.StandingAgentID) {
-				return nil, fmt.Errorf("conversation: original admission coverage is unavailable")
-			}
-			rootFound = true
-		}
 		switch line.Kind {
 		case "admission":
-			if !rootFound {
-				return nil, fmt.Errorf("conversation: admission precedes coverage root")
-			}
-			admissions[line.OperationID] = true
+			admitted[line.OperationID] = true
 		case "result":
-			terminal[line.OperationID] = true
+			closed[line.OperationID] = true
 		}
 	}
-	if !rootFound {
-		return nil, fmt.Errorf("conversation: original admission coverage is unavailable")
-	}
 	var out []string
-	for id := range admissions {
-		if !terminal[id] {
+	for id := range admitted {
+		if !closed[id] {
 			out = append(out, id)
 		}
 	}
 	sort.Strings(out)
-	return out, nil
+	return out
 }
 
 type goalAcceptedOperation struct {
 	conversation string
 }
 
-// strictCoverageState first reconciles any uncertain append under the writer
-// lock. Strict disk inspection then runs without holding that global file lock:
-// a concurrent non-admission append can only make this observation incomplete.
-func strictCoverageState(files *TranscriptFiles, conversation string) (*transcriptFileState, error) {
-	unlock := files.lockConv(conversation, "goal_strict_coverage")
-	_, path, id, err := files.state(conversation)
-	unlock()
-	if err != nil {
-		return nil, err
-	}
-	return readTranscriptFile(path, conversation, id, true)
-}
-
-// collectGoalAdmissions reads the actual file strictly. Normal replay tolerates
-// a torn tail; a coverage observation must not silently treat it as complete.
-// It keeps the admissions accepted at conversation generation from or later.
+// collectGoalAdmissions keeps the admissions accepted at conversation
+// generation from or later, read from the newest line back.
 func collectGoalAdmissions(ctx context.Context, files *TranscriptFiles, conversation seam.OpaqueID, from int64, operations map[string]goalAcceptedOperation) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	state, err := strictCoverageState(files, string(conversation))
+	_, transcriptID, err := files.path(string(conversation))
 	if err != nil {
 		return err
 	}
-	for _, line := range state.ordered {
-		if err := ctx.Err(); err != nil {
-			return err
+	_, err = files.scanTranscriptNewest(ctx, string(conversation), transcriptID, "goal_admissions", time.Time{}, func(line transcriptFileLine, _ bool) bool {
+		if (line.Kind == "admission" || line.Kind == "message") && line.ConversationGeneration < from {
+			return false
 		}
-		if line.Kind != "admission" {
-			continue
-		}
-		var accepted struct {
-			OperationID    string `json:"operation_id"`
-			ConversationID string `json:"conversation_id"`
-		}
-		if err := json.Unmarshal(line.Accepted, &accepted); err != nil ||
-			accepted.OperationID != line.OperationID || accepted.ConversationID != string(conversation) {
-			return fmt.Errorf("conversation: retained admission identity is unavailable")
-		}
-		if prior, ok := operations[line.OperationID]; ok && prior.conversation != string(conversation) {
-			return fmt.Errorf("conversation: retained admission operation is present in multiple conversations")
-		}
-		if line.ConversationGeneration >= from {
+		if line.Kind == "admission" {
 			operations[line.OperationID] = goalAcceptedOperation{conversation: string(conversation)}
 		}
+		return true
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	return nil
+	return err
 }
 
-// coveredGoalAdmissions folds an exact goal marker in the original transcript,
-// or a versioned successor root, in physical append order. It never infers
-// ordering from wall-clock timestamps.
-func coveredGoalAdmissions(ctx context.Context, files *TranscriptFiles, target seam.ConversationCoordinate, goalID, token seam.OpaqueID, original bool, operations map[string]goalAcceptedOperation, before map[string]bool) error {
-	conversation := target.ConversationID
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	state, err := strictCoverageState(files, string(conversation))
+// coveredGoalAdmissions keeps the admissions after the goal's start marker in
+// its original conversation, read from the newest line back to the marker, or
+// every admission of a successor conversation.
+func coveredGoalAdmissions(ctx context.Context, files *TranscriptFiles, target seam.ConversationCoordinate, _ seam.OpaqueID, token seam.OpaqueID, original bool, operations map[string]goalAcceptedOperation, _ map[string]bool) error {
+	conversation := string(target.ConversationID)
+	_, transcriptID, err := files.path(conversation)
 	if err != nil {
 		return err
 	}
-	started, found, rootFound := false, false, false
-	for _, line := range state.ordered {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if line.Kind == factKinds && original && line.Fact == factGoalAcceptedWorkStart {
+	_, err = files.scanTranscriptNewest(ctx, conversation, transcriptID, "goal_covered_admissions", time.Time{}, func(line transcriptFileLine, _ bool) bool {
+		if original && line.Kind == factKinds && line.Fact == factGoalAcceptedWorkStart {
 			var start goalAcceptedWorkStart
-			if err := json.Unmarshal(line.Value, &start); err != nil {
-				return fmt.Errorf("conversation: unreadable goal coverage marker")
-			}
-			if start.Token == token {
-				if !rootFound || found || start.Version != 1 || start.GoalID != goalID || start.Target != target {
-					return fmt.Errorf("conversation: invalid goal coverage marker")
-				}
-				found, started = true, true
+			if json.Unmarshal(line.Value, &start) == nil && start.Token == token {
 				for _, id := range start.Overlapping {
-					if id == "" {
-						return fmt.Errorf("conversation: invalid overlapping operation")
-					}
-					operations[id] = goalAcceptedOperation{conversation: string(conversation)}
+					operations[id] = goalAcceptedOperation{conversation: conversation}
 				}
+				return false
 			}
 		}
-		if line.Kind == factKinds && line.Fact == factRoot {
-			var root ConversationRoot
-			if json.Unmarshal(line.Value, &root) != nil || rootFound || root.AdmissionCoverageVersion != 1 || root.StandingAgentID != string(target.StandingAgentID) {
-				return fmt.Errorf("conversation: successor admission coverage is unavailable")
-			}
-			rootFound = true
-			if !original {
-				found, started = true, true
-			}
+		if line.Kind == "admission" {
+			operations[line.OperationID] = goalAcceptedOperation{conversation: conversation}
 		}
-		if line.Kind != "admission" {
-			continue
-		}
-		if !started {
-			if !original {
-				return fmt.Errorf("conversation: successor admission precedes its coverage root")
-			}
-			before[line.OperationID] = true
-			continue
-		}
-		var accepted struct {
-			OperationID    string `json:"operation_id"`
-			ConversationID string `json:"conversation_id"`
-		}
-		if json.Unmarshal(line.Accepted, &accepted) != nil || accepted.OperationID != line.OperationID || accepted.ConversationID != string(conversation) {
-			return fmt.Errorf("conversation: retained admission identity is invalid")
-		}
-		if prior, ok := operations[line.OperationID]; ok && prior.conversation != string(conversation) {
-			return fmt.Errorf("conversation: admission operation appears in multiple conversations")
-		}
-		operations[line.OperationID] = goalAcceptedOperation{conversation: string(conversation)}
+		return true
+	})
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	if !found {
-		return fmt.Errorf("conversation: goal admission coverage marker is unavailable")
-	}
-	return nil
+	return err
 }

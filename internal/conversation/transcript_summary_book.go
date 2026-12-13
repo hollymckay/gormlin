@@ -158,7 +158,7 @@ func (f *TranscriptFiles) buildSummary(id, path string) (*transcriptSummary, err
 		if err != nil {
 			return nil, err
 		}
-		state, parseErr := readTranscriptFile(path, id, transcriptID, false)
+		state, _, parseErr := f.readTranscriptWindow(context.Background(), path, id, transcriptID)
 		after, err := statTranscript(path)
 		if err != nil {
 			return nil, err

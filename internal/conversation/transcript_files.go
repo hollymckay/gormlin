@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -189,8 +190,9 @@ func digestID(value string) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// state is the parsed transcript of one conversation. The caller holds that
-// conversation's state lock, which is what makes a cold parse single-flight:
+// state is the read window of one conversation (transcript_window.go): its
+// head lines and its lines back to the context floor. The caller holds that
+// conversation's state lock, which is what makes a cold read single-flight:
 // a second request for the same conversation waits for the first, and no other
 // conversation waits for either.
 func (f *TranscriptFiles) state(conversationID string) (*transcriptFileState, string, string, error) {
@@ -214,12 +216,11 @@ func (f *TranscriptFiles) stateParsed(conversationID string) (*transcriptFileSta
 		return state, path, transcriptID, false, nil
 	}
 	parseStarted := time.Now()
-	state, err := loadTranscriptFile(path, conversationID, transcriptID)
+	state, bytes, err := f.readTranscriptWindow(context.Background(), path, conversationID, transcriptID)
 	f.loads.Add(1)
 	if err != nil {
 		return nil, "", "", false, err
 	}
-	bytes := transcriptFileBytes(path)
 	memo, reread := f.takeEvicted(conversationID)
 	cacheOutcome := parseKept
 	if reread {
