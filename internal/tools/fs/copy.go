@@ -138,6 +138,13 @@ func copyFile(ctx context.Context, source, destination string, overwrite bool) (
 	if ctx != nil && ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	if overwrite {
+		// An overwrite destination was resolved by contentTarget above; the
+		// resolved path must still resolve to itself before the stage replaces it.
+		if err := recheckContentTarget(destination); err != nil {
+			return nil, err
+		}
+	}
 	if err := publishReplacement(stage, destination, overwrite && destinationInfo != nil); err != nil {
 		var uncertain *publicationUncertain
 		keepStage = errors.As(err, &uncertain)
