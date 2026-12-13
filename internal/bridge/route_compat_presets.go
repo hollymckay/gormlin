@@ -28,7 +28,8 @@ func (r *Router) routeCompatPresets(env Envelope, _ Deps, log *slog.Logger) {
 	reply := seam.CompatPresetsReply{SchemaVersion: seam.CompatPresetsSchema}
 	for _, p := range compatdialect.FormPresets() {
 		reply.Presets = append(reply.Presets, seam.CompatPreset{Kind: seam.CompatHostKind(p.Kind), Label: p.Label,
-			BaseURL: p.BaseURL, PriceSource: seam.CompatPriceSource(p.PriceSource), ReadsPriceList: compatdialect.ListingStatesPrices(p.Kind)})
+			BaseURL: p.BaseURL, PriceSource: seam.CompatPriceSource(p.PriceSource), ReadsPriceList: compatdialect.ListingStatesPrices(p.Kind),
+			PublishedPrices: compatdialect.PublishedPriceVendor(p.Kind) != ""})
 	}
 	log.Debug("bridge: compat presets served", "module", string(seam.ModuleBridge), "schema", seam.CompatPresetsSchema,
 		"correlation_id", env.CorrelationID, "presets", len(reply.Presets))

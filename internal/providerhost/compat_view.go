@@ -21,7 +21,8 @@ func compatRouteView(route providerconfig.Route) *seam.CompatRouteView {
 	}
 	view := &seam.CompatRouteView{DisplayName: settings.DisplayName, HostKind: seam.CompatHostKind(settings.HostKind),
 		BaseURL: settings.BaseURL, PriceSource: seam.CompatPriceSource(settings.PriceSource),
-		OnThisComputer: providerconfig.CompatHostOnThisComputer(settings.BaseURL), ReadsPriceList: compatdialect.ListingStatesPrices(settings.HostKind)}
+		OnThisComputer: providerconfig.CompatHostOnThisComputer(settings.BaseURL), ReadsPriceList: compatdialect.ListingStatesPrices(settings.HostKind),
+		PublishedPrices: compatdialect.PublishedPriceVendor(settings.HostKind) != ""}
 	if settings.OperatorPrice != nil {
 		view.OperatorInputPerMillion, view.OperatorOutputPerMillion = settings.OperatorPrice.InputPerMillion, settings.OperatorPrice.OutputPerMillion
 	}

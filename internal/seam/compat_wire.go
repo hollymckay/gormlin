@@ -14,13 +14,16 @@ const (
 )
 
 // CompatPriceSource says who states a model's rate: the host's listing, the
-// operator, or nobody.
+// operator, the host's published price page, or nobody.
 type CompatPriceSource string
 
 const (
 	CompatPriceListing  CompatPriceSource = "listing"
 	CompatPriceOperator CompatPriceSource = "operator"
 	CompatPriceUnpriced CompatPriceSource = "unpriced"
+	// CompatPricePublished prices the account from its host's published price
+	// page (Fireworks), tracked in pricing as its own source.
+	CompatPricePublished CompatPriceSource = "published"
 )
 
 // CompatDialectName names one dialect field a probe can observe.

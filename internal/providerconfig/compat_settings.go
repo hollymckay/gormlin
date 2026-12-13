@@ -83,7 +83,10 @@ func (s CompatSettings) Validate() error {
 		return fmt.Errorf("host_kind %q is not registered", s.HostKind)
 	}
 	if !compatdialect.ValidPriceSource(s.PriceSource) {
-		return fmt.Errorf("price_source %q must be listing, operator or unpriced", s.PriceSource)
+		return fmt.Errorf("price_source %q must be listing, operator, published or unpriced", s.PriceSource)
+	}
+	if s.PriceSource == compatdialect.PricePublished && compatdialect.PublishedPriceVendor(s.HostKind) == "" {
+		return fmt.Errorf("price_source published needs a host kind with a published price page")
 	}
 	if (s.PriceSource == compatdialect.PriceOperator) != (s.OperatorPrice != nil || len(s.ModelPrices) > 0) {
 		return fmt.Errorf("operator_price or model_prices is required exactly when price_source is operator")

@@ -6,13 +6,15 @@ import type { CompatPriceSource } from '../bridge/generated/providers.gen';
  * runs on this computer: a host anywhere else is offered its own price list,
  * where Gormlin reads one, or a price the person types, where 0 says it is
  * free. No price is offered, and is the starting choice, only for a host on
- * this computer. The host applies the same rule when it saves.
+ * this computer. A host whose published price page Gormlin tracks (Fireworks) is offered that page
+ * first. The host applies the same rule when it saves.
  */
 
-/** What decides the choices: where the host is, and whether Gormlin reads its price list. */
+/** What decides the choices: where the host is, and whether Gormlin reads its price list or its published page. */
 export interface CompatPricePlace {
   readonly onThisComputer: boolean;
   readonly readsPriceList: boolean;
+  readonly publishedPrices: boolean;
 }
 
 export interface CompatPriceValues {
@@ -25,24 +27,26 @@ export const PRICE_CHOICE_LABELS: Readonly<Record<CompatPriceSource, string>> = 
   listing: 'Use the price the host publishes',
   operator: 'I type a price per million input and output tokens',
   unpriced: 'No price: runs on this computer',
+  published: 'Use the host\'s published pricing page (shown under Published model pricing)',
 };
 
 /** Said when No price is taken away, and the sentence the host refuses such a save with. */
 export const PRICE_REQUIRED_SENTENCE = 'A host that is not on this computer needs a price. Enter one, or 0 if it is free.';
 
 /** The place of a saved account, as the host states it on the account's route. */
-export const accountPricePlace = (view: { readonly on_this_computer: boolean; readonly reads_price_list: boolean }): CompatPricePlace =>
-  ({ onThisComputer: view.on_this_computer, readsPriceList: view.reads_price_list });
+export const accountPricePlace = (view: { readonly on_this_computer: boolean; readonly reads_price_list: boolean; readonly published_prices: boolean }): CompatPricePlace =>
+  ({ onThisComputer: view.on_this_computer, readsPriceList: view.reads_price_list, publishedPrices: view.published_prices });
 
 /** The choices offered, in the order shown. */
 export function offeredPriceSources(place: CompatPricePlace): readonly CompatPriceSource[] {
-  const offered: CompatPriceSource[] = place.readsPriceList ? ['listing', 'operator'] : ['operator'];
+  const offered: CompatPriceSource[] = place.publishedPrices ? ['published', 'operator']
+    : place.readsPriceList ? ['listing', 'operator'] : ['operator'];
   return place.onThisComputer ? [...offered, 'unpriced'] : offered;
 }
 
-/** The starting choice: the host's price list where Gormlin reads one, No price on this computer, otherwise a typed price. */
+/** The starting choice: the host's published page or price list where Gormlin reads one, No price on this computer, otherwise a typed price. */
 export function defaultPriceSource(place: CompatPricePlace): CompatPriceSource {
-  return place.readsPriceList ? 'listing' : place.onThisComputer ? 'unpriced' : 'operator';
+  return place.publishedPrices ? 'published' : place.readsPriceList ? 'listing' : place.onThisComputer ? 'unpriced' : 'operator';
 }
 
 /** True for a saved account that breaks the rule: a host not on this computer whose price source gives no price. */

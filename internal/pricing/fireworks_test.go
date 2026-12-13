@@ -121,16 +121,7 @@ func TestFireworksPageChangesFailLoudly(t *testing.T) {
 // A request on a Fireworks model is priced from the snapshot like any other
 // published vendor: input, cached input and output at the standard rate.
 func TestFireworksQuote(t *testing.T) {
-	page, err := parseSource(context.Background(), "fireworks", fireworksFixture(t), nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot := seam.PricingSnapshot{SnapshotID: "snap-fw", VendorID: "fireworks", SourceURL: fireworksSourceURL, Currency: "USD"}
-	for _, item := range page.rates {
-		snapshot.Rates = append(snapshot.Rates, item.rate)
-	}
-	store := NewStore(nil, nil, nil)
-	store.mem.addSnapshot(snapshot, seam.PricingStatus{VendorID: "fireworks", State: "available"})
+	store := fireworksStore(t)
 	n := func(v int64) *int64 { return &v }
 	quote, err := store.Quote(context.Background(), seam.PricingEstimateRequest{AttemptID: "a", AccountID: "acct", RouteInstanceID: "route",
 		VendorID: "fireworks", VendorModelID: fireworksModelPrefix + "kimi-k3", ServiceTier: "standard", Kind: seam.PricingEstimatedAPI,
@@ -141,5 +132,56 @@ func TestFireworksQuote(t *testing.T) {
 	// 600,000 × $3 + 400,000 × $0.30 + 100,000 × $15 per 1M = 1.80 + 0.12 + 1.50.
 	if quote.Amount == nil || *quote.Amount != "3.42" || len(quote.MissingCategories) != 0 {
 		t.Fatalf("quote = %v missing %v", quote.Amount, quote.MissingCategories)
+	}
+}
+
+func fireworksStore(t *testing.T) *Store {
+	t.Helper()
+	page, err := parseSource(context.Background(), "fireworks", fireworksFixture(t), nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot := seam.PricingSnapshot{SnapshotID: "snap-fw", VendorID: "fireworks", SourceURL: fireworksSourceURL, Currency: "USD"}
+	for _, item := range page.rates {
+		snapshot.Rates = append(snapshot.Rates, item.rate)
+	}
+	store := NewStore(nil, nil, nil)
+	store.mem.addSnapshot(snapshot, seam.PricingStatus{VendorID: "fireworks", State: "available"})
+	return store
+}
+
+// A Fireworks account whose price source is the published page is valued
+// from the Fireworks snapshot under the Fireworks identity. Typed rates
+// published later replace the binding; a source pricing does not fetch
+// withdraws the account's prices.
+func TestCompatAccountPricedByPublishedFireworksSource(t *testing.T) {
+	store := fireworksStore(t)
+	ctx := context.Background()
+	store.PublishCompatSource("acct-fw", "fireworks")
+	for model, want := range map[string]string{
+		fireworksModelPrefix + "qwen3-embedding-8b": "0.2",  // 2M × $0.10 + 0.5M × $0
+		fireworksModelPrefix + "kimi-k3":            "13.5", // 2M × $3 + 0.5M × $15
+	} {
+		got, err := store.Estimate(ctx, compatRequest("acct-fw", model))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Coverage != "complete" || got.Amount == nil || *got.Amount != want || got.VendorID != "fireworks" {
+			t.Fatalf("%s: coverage %q amount %v vendor %q, want %s from fireworks", model, got.Coverage, got.Amount, got.VendorID, want)
+		}
+	}
+	if got, _ := store.Quote(ctx, compatRequest("acct-other", fireworksModelPrefix+"kimi-k3")); got.Coverage == "complete" {
+		t.Fatal("an account with no binding borrowed the published price")
+	}
+	store.PublishCompatRates("acct-fw", seam.CompatRateSourceOperator, []seam.CompatModelRate{{Model: seam.CompatEveryModel, InputPerMillion: "1", OutputPerMillion: "1"}})
+	if got, _ := store.Quote(ctx, compatRequest("acct-fw", fireworksModelPrefix+"kimi-k3")); got.Amount == nil || *got.Amount != "2.5" {
+		t.Fatalf("typed rates after the binding: %v", got.Amount)
+	}
+	store.PublishCompatSource("acct-fw", "not-a-source")
+	if _, bound := store.CompatSource(seam.PricingVendorForCompatAccount("acct-fw")); bound {
+		t.Fatal("an unknown source was bound")
+	}
+	if got, _ := store.Quote(ctx, compatRequest("acct-fw", fireworksModelPrefix+"kimi-k3")); got.Coverage == "complete" {
+		t.Fatal("an unknown source left the account priced")
 	}
 }

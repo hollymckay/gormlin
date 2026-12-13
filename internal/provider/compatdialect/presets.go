@@ -20,7 +20,21 @@ const (
 	PriceListing  = "listing"
 	PriceOperator = "operator"
 	PriceUnpriced = "unpriced"
+	// PricePublished prices an account from its host's published price page,
+	// a source pricing tracks like OpenAI's or Anthropic's
+	// (PublishedPriceVendor). Only a host kind with such a page may use it.
+	PricePublished = "published"
 )
+
+// PublishedPriceVendor is the pricing source of a host kind's published price
+// page, or "" when Gormlin reads none for it. Only Fireworks has one: its
+// model API states no prices, so its docs page is the only source.
+func PublishedPriceVendor(kind string) string {
+	if kind == KindFireworks {
+		return "fireworks"
+	}
+	return ""
+}
 
 // Presets returns the three first hosts. Only facts read on the vendor docs
 // are declared; everything else stays unknown until the operator probes. A
@@ -30,8 +44,9 @@ func Presets() []Preset {
 	return []Preset{
 		{Kind: KindOpenRouter, Label: "OpenRouter", BaseURL: "https://openrouter.ai/api/v1", PriceSource: PriceListing,
 			Dialect: Dialect{ModelListing: Declare(Supported), ReasoningField: Declare(Reasoning), RequireParameters: Declare(True)}.Normalize()},
-		// Fireworks docs describe no OpenAI-compatible listing, so nothing is declared.
-		{Kind: KindFireworks, Label: "Fireworks", BaseURL: "https://api.fireworks.ai/inference/v1", PriceSource: PriceOperator,
+		// Fireworks docs describe no OpenAI-compatible listing, so nothing is
+		// declared. Its prices are its published page (PublishedPriceVendor).
+		{Kind: KindFireworks, Label: "Fireworks", BaseURL: "https://api.fireworks.ai/inference/v1", PriceSource: PricePublished,
 			Dialect: Dialect{}.Normalize()},
 	}
 }
@@ -62,7 +77,7 @@ func ValidKind(kind string) bool {
 }
 
 func ValidPriceSource(source string) bool {
-	return source == PriceListing || source == PriceOperator || source == PriceUnpriced
+	return source == PriceListing || source == PriceOperator || source == PriceUnpriced || source == PricePublished
 }
 
 // FormPresets is what the registration form offers: the registered hosts, then

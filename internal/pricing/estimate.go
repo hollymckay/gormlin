@@ -12,6 +12,7 @@ func (s *Store) Estimate(ctx context.Context, request seam.PricingEstimateReques
 	if err := validEstimateRequest(request); err != nil {
 		return seam.PricingEstimate{}, err
 	}
+	request = s.resolveVendor(request)
 	if request.PricingSnapshotID != "" {
 		snapshot, err := s.Snapshot(ctx, request.PricingSnapshotID)
 		if err != nil {

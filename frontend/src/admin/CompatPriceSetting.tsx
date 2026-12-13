@@ -27,7 +27,7 @@ export function CompatPriceSetting({ open, onOpenChange, ...props }: PriceSettin
       <button type="button" aria-expanded={false} onClick={() => { setSaved(null); onOpenChange(true); }}>Set price</button>
     </div>
     {saved && <p className="providerAccounts__meta" role="status"><StatusIndicator state={stateFor('completed')} showWord={false} />{saved}</p>}
-    {!props.compat.on_this_computer && !props.compat.reads_price_list && <ModelPriceTable {...props} />}
+    {!props.compat.on_this_computer && !props.compat.reads_price_list && props.compat.price_source !== 'published' && <ModelPriceTable {...props} />}
   </>;
 }
 

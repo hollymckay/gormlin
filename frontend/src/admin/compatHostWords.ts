@@ -2,7 +2,7 @@ import type { CompatDialectName, CompatDialectState, CompatDialectView } from '.
 
 /** Words for the OpenAI-compatible host UI. Pure data and small functions; no rendering. */
 export const PRICE_SOURCE_WORDS: Readonly<Record<string, string>> = {
-  listing: 'Host price list', operator: 'Typed price', unpriced: 'No price',
+  listing: 'Host price list', operator: 'Typed price', unpriced: 'No price', published: 'Published pricing page',
 };
 export const priceSourceWord = (source: string): string => PRICE_SOURCE_WORDS[source] ?? source;
 

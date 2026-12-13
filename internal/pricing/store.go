@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -30,6 +31,12 @@ type Store struct {
 	log       *slog.Logger
 	client    *http.Client
 	inventory seam.PricingModelInventory
+
+	// compatSources maps an OpenAI-compatible account's pricing identity
+	// (seam.PricingVendorForCompatAccount) to the published source that
+	// prices it (PublishCompatSource).
+	compatMu      sync.Mutex
+	compatSources map[string]string
 }
 
 func NewStore(log *slog.Logger, client *http.Client, inventory seam.PricingModelInventory) *Store {
@@ -39,7 +46,7 @@ func NewStore(log *slog.Logger, client *http.Client, inventory seam.PricingModel
 	if client == nil {
 		client = boundedClient()
 	}
-	return &Store{mem: newMemory(), log: log, client: client, inventory: inventory}
+	return &Store{mem: newMemory(), log: log, client: client, inventory: inventory, compatSources: map[string]string{}}
 }
 
 func (s *Store) source(vendor string) (string, bool) {

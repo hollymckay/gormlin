@@ -173,6 +173,7 @@ export interface CompatPreset {
   readonly base_url: string;
   readonly price_source: CompatPriceSource;
   readonly reads_price_list: boolean;
+  readonly published_prices: boolean;
 }
 
 export interface CompatPresetsReply {
@@ -183,7 +184,7 @@ export interface CompatPresetsReply {
 export interface CompatPresetsRequest {
 }
 
-export type CompatPriceSource = 'listing' | 'operator' | 'unpriced';
+export type CompatPriceSource = 'listing' | 'operator' | 'unpriced' | 'published';
 
 export interface CompatProbeAttempt {
   readonly attempt_id: string;
@@ -248,6 +249,7 @@ export interface CompatRouteView {
   readonly model_prices: readonly CompatModelPriceView[];
   readonly on_this_computer: boolean;
   readonly reads_price_list: boolean;
+  readonly published_prices: boolean;
   readonly dialect: readonly CompatDialectView[];
 }
 

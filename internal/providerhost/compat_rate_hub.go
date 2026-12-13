@@ -19,9 +19,20 @@ type CompatRateHub struct {
 	held   map[string]compatPublication
 }
 
+// compatPublication is one account's latest rates, or, when vendor is set,
+// the published source that prices it.
 type compatPublication struct {
 	source string
 	rates  []seam.CompatModelRate
+	vendor string
+}
+
+func (p compatPublication) to(target seam.CompatRatePublisher, accountID string) {
+	if p.vendor != "" {
+		target.PublishCompatSource(accountID, p.vendor)
+		return
+	}
+	target.PublishCompatRates(accountID, p.source, p.rates)
 }
 
 // Set attaches the pricing authority and hands it every account's latest
@@ -34,7 +45,7 @@ func (h *CompatRateHub) Set(p seam.CompatRatePublisher) {
 	defer h.mu.Unlock()
 	h.target = p
 	for account, publication := range h.held {
-		p.PublishCompatRates(account, publication.source, publication.rates)
+		publication.to(p, account)
 	}
 	h.held = nil
 }
@@ -42,16 +53,28 @@ func (h *CompatRateHub) Set(p seam.CompatRatePublisher) {
 // deliver sends one account's rates on, or keeps them until a publisher is
 // attached. Order is kept: a later publication replaces an earlier one.
 func (h *CompatRateHub) deliver(accountID, source string, rates []seam.CompatModelRate) {
+	h.hand(accountID, compatPublication{source: source, rates: rates})
+}
+
+func (h *CompatRateHub) hand(accountID string, publication compatPublication) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.target != nil {
-		h.target.PublishCompatRates(accountID, source, rates)
+		publication.to(h.target, accountID)
 		return
 	}
 	if h.held == nil {
 		h.held = map[string]compatPublication{}
 	}
-	h.held[accountID] = compatPublication{source: source, rates: rates}
+	h.held[accountID] = publication
+}
+
+// publishPublished names the published source that prices the account. Its
+// settings alone state it, so no listing is needed.
+func (h *CompatRateHub) publishPublished(accountID string, settings providerconfig.CompatSettings) string {
+	vendor := compatdialect.PublishedPriceVendor(settings.HostKind)
+	h.hand(accountID, compatPublication{source: seam.CompatRateSourcePublished, vendor: vendor})
+	return vendor
 }
 
 // publish turns one listing into rates according to the account price source:
@@ -76,6 +99,9 @@ func (h *CompatRateHub) publish(accountID string, settings providerconfig.Compat
 	case compatdialect.PriceOperator:
 		source, rates = seam.CompatRateSourceOperator, operatorRates(settings)
 		count = operatorPricedCount(settings, models)
+	case compatdialect.PricePublished:
+		h.publishPublished(accountID, settings)
+		return seam.CompatRateSourcePublished, len(models)
 	default:
 		source = "unpriced"
 	}
@@ -84,8 +110,9 @@ func (h *CompatRateHub) publish(accountID string, settings providerconfig.Compat
 }
 
 // publishSettled publishes what an account's settings alone state, with no
-// listing: a typed price for every model, or no price. A host price list is
-// stated only by its listing, so nothing is published for it here.
+// listing: a typed price for every model, no price, or the published source
+// that prices it (models is then that source). A host price list is stated
+// only by its listing, so nothing is published for it here.
 func (h *CompatRateHub) publishSettled(accountID string, settings providerconfig.CompatSettings) (source, models string, published bool) {
 	if h == nil {
 		return "", "", false
@@ -101,6 +128,8 @@ func (h *CompatRateHub) publishSettled(accountID string, settings providerconfig
 	case compatdialect.PriceUnpriced:
 		h.deliver(accountID, "unpriced", nil)
 		return "unpriced", "none", true
+	case compatdialect.PricePublished:
+		return seam.CompatRateSourcePublished, h.publishPublished(accountID, settings), true
 	}
 	return "", "", false
 }
