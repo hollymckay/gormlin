@@ -31,18 +31,28 @@ type DecisionSpec struct {
 //	tev1:0.8b-q8_0, CPU-only (same machine, CUDA and Vulkan hidden): all 180
 //	  states p50 1.4 s, p95 4.4 s, p99 4.6 s, max 4.8 s (1 KB states p99
 //	  4.8 s); cold 2.4 and 1.9 s.
+//
+// Cold decision re-measured 2026-12-13, Ollama 0.40.22 (16 parallel slots, the
+// embedding model already resident, RTX 5070 Ti): with the old 10 s allowance
+// (13 s in all) a cold decision failed all three requests at 12.99 s (the 4B's
+// llama-server took 9.53 s to start); with a longer allowance the next cold
+// decision answered in 26.8 s although llama-server started in 1.25 s - the
+// first inference on a fresh server took ~25 s. A warm decision right after
+// took 92 ms. Now that the router's keep_alive is an operator setting that
+// unloads it when idle (default 30m), the cold path is the first message after
+// every idle stretch, so the allowance is 40 s: about 1.5x that cold decision.
 var (
 	// DecisionGPU is the 4B, used when Ollama runs it entirely in GPU/Metal
-	// memory. 3 s is about 7x its GPU p99; load allowance about 2.4x the cold
-	// load.
+	// memory. 3 s is about 7x its GPU p99; load allowance about 1.5x the cold
+	// decision measured 2026-12-13.
 	DecisionGPU = DecisionSpec{Model: DecisionModel,
 		Digest: DecisionModelDigest, Bytes: DecisionModelBytes,
-		Timeout: 3 * time.Second, LoadAllowance: 10 * time.Second}
+		Timeout: 3 * time.Second, LoadAllowance: 40 * time.Second}
 	// DecisionCPU is the 0.8B, used when Ollama runs on the CPU only. 7 s is
 	// about 1.5x its CPU p99 at the 1 KB bound.
 	DecisionCPU = DecisionSpec{Model: "jeffrpierce/gormlin-router:0.8b-q8_0",
 		Digest: "sha256:00324534504ca553d26a27ca96a846554454cabd0ee63b43fc655d434b4163fe", Bytes: 833606848,
-		Timeout: 7 * time.Second, LoadAllowance: 10 * time.Second}
+		Timeout: 7 * time.Second, LoadAllowance: 40 * time.Second}
 )
 
 // DecisionProbeTimeout bounds the decision made while it is still unknown
