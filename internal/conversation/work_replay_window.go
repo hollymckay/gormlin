@@ -187,9 +187,9 @@ func resultOutcomeAfter(lines []transcriptFileLine, operation string) (workRepla
 			continue
 		}
 		var r struct {
-			SchemaVersion     string        `json:"schema_version"`
-			OperationID       seam.OpaqueID `json:"operation_id"`
-			Causal            struct {
+			SchemaVersion string        `json:"schema_version"`
+			OperationID   seam.OpaqueID `json:"operation_id"`
+			Causal        struct {
 				CommandID seam.OpaqueID `json:"command_id"`
 			} `json:"causal"`
 			ConversationID    seam.OpaqueID `json:"conversation_id"`
