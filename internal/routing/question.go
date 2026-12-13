@@ -97,12 +97,3 @@ var LevelLegend = [Levels]string{
 	"join: integrate several parts into one working whole, hard debugging across components, system design",
 	"plan: plan a large piece of work, or orchestrate deep research across many sources",
 }
-
-const (
-	// DecisionKeepAlive is the keep_alive sent on every decision request:
-	// -1 keeps the model loaded in Ollama until Ollama quits or the operator
-	// unloads it, so Auto never pays the cold start after the first decision
-	// (Ollama 0.40.4 honors it on /v1/systemone: /api/ps expires_at moved to
-	// the year 2319; "30m" and 5 min default were honored too).
-	DecisionKeepAlive = -1
-)

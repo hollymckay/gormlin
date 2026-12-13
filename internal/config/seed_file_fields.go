@@ -49,6 +49,7 @@ var fileConfigFields = []fileConfigField{
 	fileField("memoryEmbeddingAccountID", func(f *fileConfig) any { return &f.MemoryEmbeddingAccountID }, "memory_embedding_account_id", "MemoryEmbeddingAccountID"),
 	fileField("memoryEmbeddingContextTokens", func(f *fileConfig) any { return &f.MemoryEmbeddingContextTokens }, "memory_embedding_context_tokens", "MemoryEmbeddingContextTokens"),
 	fileField("memoryEmbeddingTimeout", func(f *fileConfig) any { return &f.MemoryEmbeddingTimeout }, "memory_embedding_timeout", "MemoryEmbeddingTimeout"),
+	fileField("routingDecisionKeepAlive", func(f *fileConfig) any { return &f.RoutingDecisionKeepAlive }, "routing_decision_keep_alive", "RoutingDecisionKeepAlive"),
 	fileField("tools", func(f *fileConfig) any { return &f.Tools }, "Tools"),
 	fileField("composer", func(f *fileConfig) any { return &f.Composer }, "Composer"),
 	fileField("storage", func(f *fileConfig) any { return &f.Storage }, "Storage"),

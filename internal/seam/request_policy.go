@@ -92,6 +92,10 @@ type GeneralSettings struct {
 	MemoryEmbeddingAccountID     string                  `json:"memory_embedding_account_id"`
 	MemoryEmbeddingContextTokens int                     `json:"memory_embedding_context_tokens"`
 	MemoryEmbeddingTimeout       int                     `json:"memory_embedding_timeout"`
+	// RoutingDecisionKeepAlive is the Ollama keep_alive Auto sends with each
+	// router decision ("30m": unload after 30 idle minutes, "-1m": keep
+	// loaded, "0": unload after every decision).
+	RoutingDecisionKeepAlive string `json:"routing_decision_keep_alive"`
 	// WebSearchBraveKeyConfigured reports that a Brave key is stored; the key itself is never in the view.
 	WebSearchBraveKeyConfigured bool                      `json:"web_search_brave_key_configured"`
 	ContextCompaction           ContextCompactionSettings `json:"context_compaction"`
@@ -149,6 +153,7 @@ type GeneralPatch struct {
 	MemoryEmbeddingAccountID     *string                  `json:"memory_embedding_account_id,omitempty"`
 	MemoryEmbeddingContextTokens *int                     `json:"memory_embedding_context_tokens,omitempty"`
 	MemoryEmbeddingTimeout       *int                     `json:"memory_embedding_timeout,omitempty"`
+	RoutingDecisionKeepAlive     *string                  `json:"routing_decision_keep_alive,omitempty"`
 	// WebSearchBraveKey is write-only; an empty string clears the stored key.
 	WebSearchBraveKey *string                    `json:"web_search_brave_key,omitempty"`
 	ContextCompaction *ContextCompactionSettings `json:"context_compaction,omitempty"`

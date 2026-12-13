@@ -127,6 +127,10 @@ type Config struct {
 	// model's own maximum. Otherwise 512 to the model's declared maximum.
 	MemoryEmbeddingContextTokens int `json:"MemoryEmbeddingContextTokens,omitempty"`
 	MemoryEmbeddingTimeout       int `json:"MemoryEmbeddingTimeout,omitempty"`
+	// RoutingDecisionKeepAlive is the Ollama keep_alive sent with every Auto
+	// router decision request: "30m" unloads the router after 30 idle minutes,
+	// "-1m" keeps it loaded, "0" unloads it after every decision.
+	RoutingDecisionKeepAlive string `json:"RoutingDecisionKeepAlive,omitempty"`
 	// WebSearchBraveKey is the Brave Search API key web_search uses. Plaintext in
 	// memory, protected on disk (web_search_key.go); never shown by the view.
 	WebSearchBraveKey string `json:"WebSearchBraveKey,omitempty"`

@@ -91,6 +91,24 @@ func contentTarget(path string) (string, error) {
 	return "", err
 }
 
+// flushParent flushes the directory holding path. Tests replace it to reach the
+// failure branch, which a healthy filesystem never shows.
+var flushParent = syncParent
+
+// recheckContentTarget re-resolves a target that contentTarget already resolved.
+// The resolved absolute path is what the rename publishes to, so a symlinked
+// ancestor retargeted after resolution would send the write somewhere else.
+// Comparing the fresh resolution with the resolved path refuses that redirect.
+// A create has no resolvable final name; there both calls return the path
+// unchanged, and the write lands in the directory that was resolved to.
+func recheckContentTarget(path string) error {
+	now, err := contentTarget(path)
+	if err == nil && now == path {
+		return nil
+	}
+	return newToolError(CodeHashMismatch, fmt.Sprintf("the write target %q moved after it was resolved; re-read before retrying; no replacement was published", path), err)
+}
+
 func removeStage(path string) {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		slog.Warn("fs staging cleanup failed", "module", fsModule, "path", path, "error", err, "receipt", true)
@@ -149,6 +167,13 @@ func stagedWrite(ctx context.Context, path string, data []byte, overwrite bool, 
 	defer unlock()
 	if before != nil {
 		if err = before.check(path); err != nil {
+			return err
+		}
+	}
+	// path is already resolved whenever an existing file is replaced, so a
+	// retargeted ancestor is detectable here, right before publication.
+	if overwrite {
+		if err = recheckContentTarget(path); err != nil {
 			return err
 		}
 	}

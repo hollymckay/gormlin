@@ -35,16 +35,18 @@ type FetchSession struct {
 
 // OpenFetchBrowser creates a windowless browser that starts loading url. The
 // native layer verifies its request context is neither profile's and is held
-// in memory; otherwise the browser is closed and the cause returned.
-func (h *Host) OpenFetchBrowser(ctx context.Context, url string) (*FetchSession, error) {
-	return h.openWindowless(ctx, url, false)
+// in memory; otherwise the browser is closed and the cause returned. language,
+// when not empty, is set as the Accept-Language of this browser's private
+// request context (an Accept-Language value such as "ja-JP,ja;q=0.9").
+func (h *Host) OpenFetchBrowser(ctx context.Context, url, language string) (*FetchSession, error) {
+	return h.openWindowless(ctx, url, language, false)
 }
 
 // openWindowless creates the shared windowless, in-memory-context browser. An
 // agent browser (headless browsing) additionally keeps its frame and takes
 // input; a web_fetch browser does neither.
-func (h *Host) openWindowless(ctx context.Context, url string, agent bool) (*FetchSession, error) {
-	t := h.createWindowless(ctx, url, agent)
+func (h *Host) openWindowless(ctx context.Context, url, language string, agent bool) (*FetchSession, error) {
+	t := h.createWindowless(ctx, url, language, agent)
 	o, err := t.Wait(ctx)
 	if err != nil {
 		// The ticket, not this interrupted waiter, owns any eventual browser.
@@ -56,6 +58,15 @@ func (h *Host) openWindowless(ctx context.Context, url string, agent bool) (*Fet
 
 // Events delivers this session's load, refusal, renderer and close events.
 func (s *FetchSession) Events() <-chan Event { return s.events }
+
+// fetchLanguageForLog caps the Accept-Language copy in logs; the request
+// keeps the full value.
+func fetchLanguageForLog(language string) string {
+	if len(language) > 64 {
+		return language[:64]
+	}
+	return language
+}
 
 // Eval runs expression in the page's main frame and returns its string result
 // with the renderer context that executed it. A non-nil expected pins the

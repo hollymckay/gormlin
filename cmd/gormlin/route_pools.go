@@ -34,7 +34,7 @@ func composeRoutingPools(d windowDeps, w *windowStartup) *routing.Pools {
 	}
 	decider := systemone.Config{BaseURL: systemone.DefaultURL, Lifetime: w.ctx, Log: w.log, Endpoint: func(ctx context.Context) (systemone.Endpoint, error) {
 		snapshot, err := d.configAuthority.Read(ctx)
-		return systemone.Endpoint{URL: snapshot.Config.MemoryEmbeddingOllamaURL, Revision: snapshot.Revision}, err
+		return systemone.Endpoint{URL: snapshot.Config.MemoryEmbeddingOllamaURL, Revision: snapshot.Revision, KeepAlive: snapshot.Config.RoutingDecisionKeepAlive}, err
 	}}
 	if d.flags.testDecisionDigest != "" {
 		decider.Digest, decider.DigestSource = d.flags.testDecisionDigest, "launch_flag_test_only"
@@ -66,7 +66,7 @@ func composeRoutingPools(d windowDeps, w *windowStartup) *routing.Pools {
 			w.log.Warn("routing: vendor preference unreadable", "receipt", true, "module", "routing", "effect", "routing operation refused", "cause_type", routingReadCause(err))
 			return nil, &routing.RefError{Cause: "auto_vendor_preference_unavailable", Message: "Auto is unavailable right now."}
 		}
-		bound, err := decision.Bind(systemone.Endpoint{URL: snapshot.Config.MemoryEmbeddingOllamaURL, Revision: snapshot.Revision})
+		bound, err := decision.Bind(systemone.Endpoint{URL: snapshot.Config.MemoryEmbeddingOllamaURL, Revision: snapshot.Revision, KeepAlive: snapshot.Config.RoutingDecisionKeepAlive})
 		var decider routing.Decider = bound
 		if err != nil {
 			decider = systemone.Unavailable(err)

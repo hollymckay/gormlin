@@ -49,7 +49,15 @@ var familyMounters = map[string]familyMounter{
 		if deps.Memory == nil {
 			return false
 		}
-		palacememory.Register(registry, deps.Memory)
+		// With recall and graph mutation present, the save route also checks
+		// whether a new memory is another occurrence of an existing one
+		// (occurrence_on_save.go). Without both, the family mounts its plain
+		// service exactly as before.
+		service := deps.Memory
+		if deps.Recall != nil && deps.GraphMutation != nil {
+			service = newOccurrenceOnSave(deps.Memory, deps.Recall, deps.GraphMutation, deps.GraphQuery)
+		}
+		palacememory.Register(registry, service)
 		return true
 	},
 	palacegraph.FamilyName: func(registry *tools.Registry, deps FamilyDeps) bool {

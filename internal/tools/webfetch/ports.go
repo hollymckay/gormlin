@@ -42,6 +42,9 @@ type Page struct {
 	ContentType        string // document.contentType, e.g. application/pdf
 	DocumentReadyState string
 	BodyBytes          int64 // decoded size of the main document; 0 = unknown
+	// NavigatorLanguage is the page's navigator.languages[0]: the language the
+	// browser actually presented, checked against a requested language.
+	NavigatorLanguage string
 }
 
 // Session is one open fetch browser. Close is always called exactly once.
@@ -55,7 +58,10 @@ type Session interface {
 	Close(ctx context.Context) error
 }
 
-// Opener starts a fetch browser loading url.
+// Opener starts a fetch browser loading url. language, when not empty, is
+// the Accept-Language of that browser's private request context (an
+// Accept-Language value such as "ja-JP,ja;q=0.9"); "" leaves the browser
+// default unchanged.
 type Opener interface {
-	Open(ctx context.Context, url string) (Session, error)
+	Open(ctx context.Context, url, language string) (Session, error)
 }

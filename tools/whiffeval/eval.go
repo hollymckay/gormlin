@@ -37,6 +37,20 @@ type previousTurn struct {
 	Source    string `json:"source,omitempty"`
 	User      string `json:"user"`
 	Assistant string `json:"assistant"`
+	// ReplyFull is the whole assistant reply when a case exercises the reply
+	// shape cue (seam.PalaceReplyShape); PriorChars is the reply length of
+	// the turn before it, for the length-drop signal.
+	ReplyFull  string `json:"reply_full,omitempty"`
+	PriorChars int    `json:"prior_chars,omitempty"`
+}
+
+// shape is the cue this case's previous turn contributes; empty when the
+// case gives no ReplyFull, so it behaves exactly as before.
+func (p previousTurn) shape() string {
+	if p.ReplyFull == "" {
+		return ""
+	}
+	return seam.PalaceReplyShape(p.ReplyFull, p.PriorChars)
 }
 
 // caseResult is one case's outcome, written with -out so two builds' runs
@@ -75,6 +89,9 @@ type injectedWhiff struct {
 	MemoryID int64
 	Subject  string
 	Snippet  string
+	// MatchedVia names the occurrences this ur-memory was shown for
+	// (whiff_occurrence.go); empty when it matched on its own.
+	MatchedVia string `json:"MatchedVia"`
 }
 
 // runCases sends every case through palacecontext's turn preparation as the
@@ -97,7 +114,7 @@ func runCases(ctx context.Context, out io.Writer, service *palacecontext.Service
 			if source == "" {
 				source = seam.PalacePreviousSourceTurn
 			}
-			req.Previous = seam.PalacePreviousTurn{Source: source, User: c.Previous.User, Assistant: c.Previous.Assistant}
+			req.Previous = seam.PalacePreviousTurn{Source: source, User: c.Previous.User, Assistant: c.Previous.Assistant, Shape: c.Previous.shape()}
 		}
 		res, err := service.PreparePalaceTurnContext(ctx, req)
 		ms := time.Since(started).Milliseconds()
@@ -117,7 +134,11 @@ func runCases(ctx context.Context, out io.Writer, service *palacecontext.Service
 		for i, w := range whiffs {
 			ref := w.Database + ":" + strconv.FormatInt(w.MemoryID, 10)
 			rank[ref] = i + 1
-			injected = append(injected, fmt.Sprintf("%d:%s", i+1, ref))
+			shown := ref
+			if w.MatchedVia != "" {
+				shown += "(via " + w.MatchedVia + ")"
+			}
+			injected = append(injected, fmt.Sprintf("%d:%s", i+1, shown))
 			result.Injected = append(result.Injected, ref)
 		}
 		var hits, misses []string

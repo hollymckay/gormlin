@@ -11,21 +11,38 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func preserveMetadata(source, stage string, info os.FileInfo) error {
-	stat := info.Sys().(*syscall.Stat_t)
-	current, err := os.Stat(stage)
+// preserveMetadata copies owner and extended attributes (including ACLs) from
+// the file being replaced to the private stage. Every value is read through one
+// descriptor of the source and written through one descriptor of the stage: the
+// earlier path-based Listxattr/Getxattr pair could list one file and read
+// another if the source was swapped in between. O_NOFOLLOW and O_NONBLOCK keep
+// a source swapped for a symlink or FIFO from redirecting or blocking the open;
+// the caller's pre-publication check then refuses that swap. If metadata cannot
+// be copied, retain the original file rather than silently weakening it.
+func preserveMetadata(source, stage string, _ os.FileInfo) error {
+	src, err := os.OpenFile(source, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		return err
 	}
-	created := current.Sys().(*syscall.Stat_t)
-	if stat.Uid != created.Uid || stat.Gid != created.Gid {
-		if err := os.Chown(stage, int(stat.Uid), int(stat.Gid)); err != nil {
+	defer src.Close()
+	dst, err := os.OpenFile(stage, os.O_WRONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	var from, to unix.Stat_t
+	if err := unix.Fstat(int(src.Fd()), &from); err != nil {
+		return err
+	}
+	if err := unix.Fstat(int(dst.Fd()), &to); err != nil {
+		return err
+	}
+	if from.Uid != to.Uid || from.Gid != to.Gid {
+		if err := unix.Fchown(int(dst.Fd()), int(from.Uid), int(from.Gid)); err != nil {
 			return err
 		}
 	}
-	// Include ACL/security xattrs, not only Unix mode bits. If metadata cannot
-	// be copied, retain the original file rather than silently weakening it.
-	n, err := unix.Listxattr(source, nil)
+	n, err := unix.Flistxattr(int(src.Fd()), nil)
 	if errors.Is(err, unix.ENOTSUP) {
 		return nil
 	}
@@ -33,7 +50,7 @@ func preserveMetadata(source, stage string, info os.FileInfo) error {
 		return err
 	}
 	names := make([]byte, n)
-	n, err = unix.Listxattr(source, names)
+	n, err = unix.Flistxattr(int(src.Fd()), names)
 	if err != nil {
 		return err
 	}
@@ -42,18 +59,18 @@ func preserveMetadata(source, stage string, info os.FileInfo) error {
 	for _, name := range sourceNames {
 		wanted[name] = true
 	}
-	stageSize, err := unix.Listxattr(stage, nil)
+	stageSize, err := unix.Flistxattr(int(dst.Fd()), nil)
 	if err != nil {
 		return err
 	}
 	stageNames := make([]byte, stageSize)
-	stageSize, err = unix.Listxattr(stage, stageNames)
+	stageSize, err = unix.Flistxattr(int(dst.Fd()), stageNames)
 	if err != nil {
 		return err
 	}
 	for _, name := range strings.Split(string(stageNames[:stageSize]), "\x00") {
 		if name != "" && !wanted[name] {
-			if err := unix.Removexattr(stage, name); err != nil {
+			if err := unix.Fremovexattr(int(dst.Fd()), name); err != nil {
 				return err
 			}
 		}
@@ -62,16 +79,16 @@ func preserveMetadata(source, stage string, info os.FileInfo) error {
 		if name == "" {
 			continue
 		}
-		size, err := unix.Getxattr(source, name, nil)
+		size, err := unix.Fgetxattr(int(src.Fd()), name, nil)
 		if err != nil {
 			return err
 		}
 		data := make([]byte, size)
-		size, err = unix.Getxattr(source, name, data)
+		size, err = unix.Fgetxattr(int(src.Fd()), name, data)
 		if err != nil {
 			return err
 		}
-		if err := unix.Setxattr(stage, name, data[:size], 0); err != nil {
+		if err := unix.Fsetxattr(int(dst.Fd()), name, data[:size], 0); err != nil {
 			return err
 		}
 	}

@@ -68,6 +68,7 @@ type fileConfig struct {
 	MemoryEmbeddingAccountID         *string                `json:"memory_embedding_account_id"`
 	MemoryEmbeddingContextTokens     *int                   `json:"memory_embedding_context_tokens"`
 	MemoryEmbeddingTimeout           *int                   `json:"memory_embedding_timeout"`
+	RoutingDecisionKeepAlive         *string                `json:"routing_decision_keep_alive"`
 	Tools                            *toolsFileConfig       `json:"tools"`
 	Composer                         *seam.ComposerSettings `json:"composer"`
 	Storage                          *seam.StorageSettings  `json:"storage"`
@@ -155,6 +156,7 @@ func SeedWithOptions(flags Flags, options InitialSeedOptions, log *slog.Logger) 
 		"MemoryEmbeddingAccountID":         "default",
 		"MemoryEmbeddingContextTokens":     "default",
 		"MemoryEmbeddingTimeout":           "default",
+		"RoutingDecisionKeepAlive":         "default",
 		"Bindings":                         "default",
 		"Composer":                         "default",
 		"Storage":                          "default",

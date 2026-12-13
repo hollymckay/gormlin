@@ -107,7 +107,7 @@ func Definition() tools.ToolDefinition {
 		Description: "Search Palace memories. Recall runs three searches (keyword BM25F, exact anchor, vector meaning), merges them by rank, and drops weak matches. " +
 			"single searches one database (omit database to use your personal database, then the global default); many searches only the databases you list in databases (up to 16) and merges them. query is required. " +
 			"limit 1-100 (0 = default 20); archive active (default), archived or all. authority_intent current (default) or historical, which adds superseded memories and their lineage. graph_expand and graph_context are off by default; graph_top_n applies to graph_context only. " +
-			"An empty result with a gate_reason_code means nothing matched well enough; it is an answer, not an error. rejected_all_arms_weak: every match was weak. rejected_ambiguous: keyword and vector searches disagreed completely. " +
+			"An empty result with a gate_reason_code means nothing matched well enough; it is an answer, not an error. rejected_all_arms_weak: every match was weak. " +
 			"A degradation block means one search could not run (for example no vectors yet), so the results came from the others. " +
 			"candidate_evidence says which search admitted each result and which fields matched. Scores rank results within this call only. Results are summaries; use memory get for the full text.",
 		InputSchema: []byte(schema),

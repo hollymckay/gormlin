@@ -110,6 +110,7 @@ func packWhiffPayloadLimit(candidates []WhiffCandidate, limit int) WhiffPayload 
 				// per-arm evidence, which is the one unknown the face may render.
 				Arm:           candidate.Arm,
 				MatchedFields: candidate.MatchedFields,
+				MatchedVia:    candidate.MatchedVia,
 			})
 			continue
 		}

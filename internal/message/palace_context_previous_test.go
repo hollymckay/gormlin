@@ -39,3 +39,25 @@ func TestPalacePreviousTurnFromHistory(t *testing.T) {
 		t.Fatalf("rollover handoff entry source = %q", got.Source)
 	}
 }
+
+// The shape cue comes from the agent's own last reply: four bullets fire it,
+// a plain reply leaves it empty, and it rides last on the query.
+func TestPalacePreviousTurnShape(t *testing.T) {
+	a := &Authority{}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	history := func(reply string) seam.Transcript {
+		prior, last := seam.TextContent("a first plain answer"), seam.TextContent(reply)
+		return seam.Transcript{Entries: []seam.TranscriptEntry{
+			{Input: seam.TextContent("first question"), Response: &prior},
+			{Input: seam.TextContent("second question"), Response: &last},
+		}}
+	}
+	got := a.palacePreviousTurn(context.Background(), log, slog.LevelInfo, history("- one\n- two\n- three\n- four"))
+	if !strings.Contains(got.Shape, "4 bullet or numbered list lines") || !strings.HasSuffix(got.QueryText(), "\n"+got.Shape) {
+		t.Fatalf("bullet reply shape = %q, query = %q", got.Shape, got.QueryText())
+	}
+	plain := a.palacePreviousTurn(context.Background(), log, slog.LevelInfo, history("Done, the projection is current."))
+	if plain.Shape != "" {
+		t.Fatalf("plain reply shape = %q, want empty", plain.Shape)
+	}
+}

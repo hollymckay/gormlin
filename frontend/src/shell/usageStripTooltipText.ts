@@ -87,7 +87,7 @@ export function contextStripTooltipText(options: ContextStripTooltipOptions): st
 
   // A failed refresh or a running request leaves the last reading shown; neither is narrated here.
   if (settingsAvailable && settings) {
-    parts.push(`With the current settings, Gormlin recommends compaction at or above ${percentage(settings.warn_at)} of usable context. Automatic summarizing starts only after usage goes above ${percentage(settings.hard_at)} of usable context.`);
+    parts.push(`With the current settings, the context meter's advisory mark is ${percentage(settings.warn_at)} of usable context. Automatic summarizing starts only after usage goes above ${percentage(settings.hard_at)} of usable context.`);
   }
   return parts.join(' ');
 }

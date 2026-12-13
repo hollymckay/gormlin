@@ -179,6 +179,10 @@ func applyFileConfig(cfg *Config, from map[string]string, file fileConfig) error
 		cfg.MemoryEmbeddingTimeout = *file.MemoryEmbeddingTimeout
 		from["MemoryEmbeddingTimeout"] = "file"
 	}
+	if file.RoutingDecisionKeepAlive != nil {
+		cfg.RoutingDecisionKeepAlive = *file.RoutingDecisionKeepAlive
+		from["RoutingDecisionKeepAlive"] = "file"
+	}
 	if file.Tools != nil {
 		if file.Tools.ExecRuntimes != nil {
 			cfg.Tools.ExecRuntimes = make(map[string]string, len(*file.Tools.ExecRuntimes))

@@ -163,7 +163,7 @@ This keeps the same conversation and replaces older history with a summary for f
 
 ### Automatic compaction
 
-Before each request Gormlin compares the conversation's size to the model's usable context. Usable context is the window minus a reserve for the handoff and a margin. At "warn" the context stamp recommends compaction. Once usage goes above "hard", Gormlin summarizes automatically before sending. The defaults are: handoff reserve 48,000 tokens, window margin 0.10, warn at 0.9, hard at 1.0. You can change them in Admin, General, under "Context compaction" (fields "Handoff reserve (tokens)", "Window margin (fraction)", "Warn at (fraction)", "Hard at (fraction)"). See [Admin](admin.md). The reserve is never more than half the window, so small windows still work.
+Before each request Gormlin compares the conversation's size to the model's usable context. Usable context is the window minus a reserve for the handoff and a margin. The "warn" mark is advisory: the meter shows it, and the agent keeps working. Once usage goes above "hard", Gormlin summarizes automatically before sending. The defaults are: handoff reserve 48,000 tokens, window margin 0.10, warn at 0.9, hard at 1.0. You can change them in Admin, General, under "Context compaction" (fields "Handoff reserve (tokens)", "Window margin (fraction)", "Warn at (fraction)", "Hard at (fraction)"). See [Admin](admin.md). The reserve is never more than half the window, so small windows still work.
 
 If the provider rejects a request as too large, Gormlin compacts and retries. If even a summary cannot make it fit, the turn fails with a message and the original transcript is kept.
 

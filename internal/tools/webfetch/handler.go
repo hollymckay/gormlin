@@ -81,8 +81,8 @@ func fetchFresh(ctx context.Context, call tools.ToolCall, opener Opener, g *gate
 	defer release()
 	slog.InfoContext(ctx, "web_fetch started", "module", module, "fetch_id", fetchID, "host", t.Host,
 		"queued_ms", waited.Milliseconds(), "queue_depth_at_join", depth, "tool_call_id", call.ID,
-		"selector_present", req.Selector != "", "from_end", req.FromEnd, "limit", req.Limit)
-	session, err := opener.Open(ctx, t.URL)
+		"selector_present", req.Selector != "", "from_end", req.FromEnd, "limit", req.Limit, "language", languageForLog(req.Language))
+	session, err := opener.Open(ctx, t.URL, req.Language)
 	if err != nil {
 		return refuse(ctx, fetchID, t.Host, &failure{code: "ERR-WEB-FETCH-BROWSER", message: "the fetch browser was not ready; creation or cleanup may still be settling: " + err.Error()}, began)
 	}

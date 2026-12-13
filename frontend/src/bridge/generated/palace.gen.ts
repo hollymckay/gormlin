@@ -486,6 +486,7 @@ export interface PalaceMemoryReceipt {
   readonly embedding_cause?: string;
   readonly written_by?: WrittenBy;
   readonly citation_edges?: PalaceCitationEdgeOutcome;
+  readonly occurrence?: PalaceOccurrenceOutcome;
 }
 
 export interface PalaceMemorySummary {
@@ -496,6 +497,21 @@ export interface PalaceMemorySummary {
   readonly archived: boolean;
   readonly foundational: boolean;
   readonly written_by?: WrittenBy;
+}
+
+export interface PalaceOccurrenceCandidate {
+  readonly memory_id: number;
+  readonly subject?: string;
+  readonly memory_type?: string;
+  readonly lexical?: boolean;
+  readonly dense_cosine?: number;
+}
+
+export interface PalaceOccurrenceOutcome {
+  readonly outcome: string;
+  readonly linked_to?: PalaceOccurrenceCandidate;
+  readonly possible?: readonly PalaceOccurrenceCandidate[];
+  readonly cause?: string;
 }
 
 export type PalaceRecallAction = 'single' | 'many';

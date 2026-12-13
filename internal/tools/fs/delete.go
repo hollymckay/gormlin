@@ -97,6 +97,14 @@ func Delete(ctx context.Context, params map[string]any) (tools.ToolResult, error
 		}
 		return tools.ToolResult{}, failure
 	}
+	// The removal of the name is a directory change; until that directory
+	// reaches disk a power loss can restore it. A flush failure is reported
+	// like any other uncertain publication, never dropped.
+	if flushErr := flushParent(filepath.Join(plan.parent, plan.leaf)); flushErr != nil {
+		slog.WarnContext(ctx, "fs delete directory flush failed", "module", fsModule, "receipt", true, "cause", "delete_dir_flush_failed", "path", path, "error", flushErr)
+		failure := newToolError(CodePath, fmt.Sprintf("The path %q was deleted, but its directory could not be flushed to disk; the deletion may not survive a power loss.", rawPath), flushErr)
+		return tools.ToolResult{}, tools.WithUncertainEffect(failure)
+	}
 	if plan.entries[0].info.IsDir() {
 		slog.InfoContext(ctx, "fs delete directory completed", "module", fsModule, "path", path, "recursive", true)
 		return jsonResult(map[string]any{"path": rawPath, "deleted": true, "type": "directory", "recursive": true})

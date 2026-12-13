@@ -110,10 +110,11 @@ func (c *Client) Decide(ctx context.Context, state routing.DecisionState) (routi
 			len(routing.EffortLevels), routing.EffortQuestionID)}
 	}
 	if !loaded {
-		// The decision just loaded the model: say what Ollama now holds and that it stays.
+		// The decision just loaded the model: say what Ollama now holds and the
+		// keep_alive it was asked with.
 		res := c.residency(ctx, spec)
 		c.log.Info("routing: decision model loaded", "receipt", true, "decision_model", spec.Model, "model_digest", c.digestOf(spec),
-			"keep_alive", routing.DecisionKeepAlive, "resident_bytes", res.Bytes, "resident_vram_bytes", res.VRAMBytes,
+			"keep_alive", c.keepAliveValue(), "resident_bytes", res.Bytes, "resident_vram_bytes", res.VRAMBytes,
 			"expires_at", res.ExpiresAt, "loaded_now", res.Loaded, "load_and_decide_ms", verdict.LatencyMS)
 	}
 	verdict.Effort = routing.EffortOf(verdict.EffortP)

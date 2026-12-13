@@ -100,6 +100,7 @@ func generalSettings(c Config) seam.GeneralSettings {
 		MemoryEmbeddingOllamaURL: c.MemoryEmbeddingOllamaURL, MemoryEmbeddingModel: c.MemoryEmbeddingModel,
 		MemoryEmbeddingKeepAlive: c.MemoryEmbeddingKeepAlive, MemoryEmbeddingTimeout: c.MemoryEmbeddingTimeout,
 		MemoryEmbeddingAccountID: c.MemoryEmbeddingAccountID, MemoryEmbeddingContextTokens: c.MemoryEmbeddingContextTokens,
+		RoutingDecisionKeepAlive:    c.RoutingDecisionKeepAlive,
 		WebSearchBraveKeyConfigured: c.WebSearchBraveKey != "",
 		ContextCompaction:           *c.ContextCompaction,
 		FullInputWindowAccounts:     fullInputWindowAccounts(c), ImageGenerationAccounts: imageGenerationAccounts(c),
@@ -116,7 +117,7 @@ func noGeneralFields(p seam.GeneralPatch) bool {
 		p.PersonName == nil && p.PageAccessibilityPolicy == nil && p.MaxTokens == nil && p.SessionBudgetTokens == nil && p.ThinkingLevel == nil && p.Temperature == nil &&
 		p.EditorExecutable == nil && p.EditorArguments == nil && p.MemoryDatabaseDirectory == nil &&
 		p.MemoryDefaultDatabase == nil && p.MemoryEmbeddingOllamaURL == nil && p.MemoryEmbeddingModel == nil &&
-		p.MemoryEmbeddingKeepAlive == nil && p.MemoryEmbeddingTimeout == nil && p.MemoryEmbeddingAccountID == nil && p.MemoryEmbeddingContextTokens == nil && p.WebSearchBraveKey == nil && p.ContextCompaction == nil
+		p.MemoryEmbeddingKeepAlive == nil && p.MemoryEmbeddingTimeout == nil && p.MemoryEmbeddingAccountID == nil && p.MemoryEmbeddingContextTokens == nil && p.RoutingDecisionKeepAlive == nil && p.WebSearchBraveKey == nil && p.ContextCompaction == nil
 }
 
 // defaultDownloadDirectory names the system Downloads folder for Admin; empty

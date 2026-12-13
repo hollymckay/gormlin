@@ -34,6 +34,7 @@ func run() int {
 	logPath := flag.String("log", "", "write DEBUG JSON logs here")
 	only := flag.String("only", "", "run only this case id")
 	extra := flag.String("extra", "", "comma-separated databases appended to the prime profile's database list in the copy")
+	link := flag.String("link", "", "write occurrence_of edges into the copy before the cases run: db:from>to,db:from>to")
 	outPath := flag.String("out", "", "write per-case results as JSON here, to compare two builds hit by hit")
 	cpuProfile := flag.String("cpuprofile", "", "write a CPU profile of the case runs here")
 	flag.BoolVar(&bootstrapTurns, "bootstrap", false, "make every case a session's first turn (bootstrap read plus whiff)")
@@ -80,6 +81,10 @@ func run() int {
 	store.ConfigureEmbedding(palacestore.EmbeddingConfig{OllamaURL: *ollama, Model: *model, KeepAlive: "5m", TimeoutSeconds: 120})
 	if err := addProfileDatabases(ctx, store, "prime", *extra); err != nil {
 		fmt.Fprintln(os.Stderr, "whiffeval: profile:", err)
+		return 1
+	}
+	if err := applyLinks(ctx, store, *link, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "whiffeval:", err)
 		return 1
 	}
 	workspace, err := os.MkdirTemp("", "whiffeval-ws-*")
