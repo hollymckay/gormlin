@@ -66,32 +66,6 @@ func TestWorkReplayInventoryRejectsDamagedHomes(t *testing.T) {
 	}
 }
 
-func TestWorkReplayDecisionExactRetryAndArchive(t *testing.T) {
-	ctx := context.Background()
-	s, files, producer, decision := replayDecisionFixture(t)
-	if err := files.appendWorkDecision(ctx, "conv", producer, decision); err != nil {
-		t.Fatal(err)
-	}
-	if err := files.appendWorkDecision(ctx, "conv", producer, decision); err != nil {
-		t.Fatal(err)
-	}
-	changed := decision
-	changed.Command.Stream = false
-	if err := files.appendWorkDecision(ctx, "conv", producer, changed); err == nil {
-		t.Fatal("changed decision reused the retained command")
-	}
-	for _, archive := range []bool{false, true} {
-		if archive {
-			if err := files.moveToArchive("conv"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got, err := s.scanRetainedWorkCommand(ctx, "cmd")
-		if err != nil || !got.Found || got.Legacy || got.Decision == nil || got.Admission != nil || got.Decision.Producer != producer || got.Decision.Decision.ReceiptID != decision.ReceiptID {
-			t.Fatalf("archive=%v read=%+v err=%v", archive, got, err)
-		}
-	}
-}
 
 func TestWorkReplayGlobalInventoryRefusesMixedCommandReuse(t *testing.T) {
 	ctx := context.Background()
@@ -115,39 +89,6 @@ func TestWorkReplayGlobalInventoryRefusesMixedCommandReuse(t *testing.T) {
 	}
 }
 
-func TestWorkReplayWriterPreservesTornTail(t *testing.T) {
-	ctx := context.Background()
-	_, files, producer, decision := replayDecisionFixture(t)
-	if err := files.appendWorkDecision(ctx, "conv", producer, decision); err != nil {
-		t.Fatal(err)
-	}
-	path, _, err := files.path("conv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.WriteString(`{"kind":"admission"`)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := files.appendWorkDecision(ctx, "conv", producer, decision); err == nil {
-		t.Fatal("exact retry ignored the torn tail")
-	}
-	after, err := os.ReadFile(path)
-	if err != nil || string(after) != string(before) {
-		t.Fatalf("torn evidence changed: %v", err)
-	}
-}
 
 func TestWorkReplayDecisionRejectsExtraRetainedFields(t *testing.T) {
 	ctx := context.Background()

@@ -241,10 +241,6 @@ func archiveDigest(path string) ([]byte, error) {
 }
 
 func (s *Store) flatArchiveActivity(root, id, name, summaryName string, info os.FileInfo) time.Time {
-	sum, _, err := readSummaryFile(filepath.Join(root, summaryFolder, summaryName))
-	if err == nil && sum.describes(info) && sum.Facts != nil {
-		return sum.Facts.archiveActivity()
-	}
 	return info.ModTime()
 }
 

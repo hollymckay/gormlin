@@ -331,6 +331,11 @@ func TestRefreshWaitsForAConversationMidAppend(t *testing.T) {
 	}
 	lockTestConversation(t, files, "busy")
 	lockTestConversation(t, files, "idle")
+	for _, id := range []string{"busy", "idle"} {
+		unlock := files.lockConv(id, "test")
+		_, _, _, _ = files.state(id)
+		unlock()
+	}
 	if files.openState("busy") == nil || files.openState("idle") == nil {
 		t.Fatal("fixture conversations are not open")
 	}

@@ -45,10 +45,6 @@ func TestAdmissionSettlementCopyComparison(t *testing.T) {
 			continue
 		}
 		id, sourcePath, size, open = entry.id, path, info.Size(), append([]string(nil), entry.sum.OpenAdmissions...)
-		summaryPath, err = base.summaryPath(entry.id)
-		if err != nil {
-			t.Fatal(err)
-		}
 	}
 	if id == "" {
 		t.Skip("copy has no active open admission to settle")

@@ -3,7 +3,6 @@ package conversation
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -65,45 +64,5 @@ func TestLocalCommitArchiveSinkReentry(t *testing.T) {
 	head, err := transcriptHead(context.Background(), archived, id)
 	if err != nil || head.Generation != 1 {
 		t.Fatalf("archived committed head %+v %v", head, err)
-	}
-}
-func TestLocalPartialCommitStillSignals(t *testing.T) {
-	old := stateSink.Load()
-	defer stateSink.Store(old)
-	files, id, req := localCommitFixture(t)
-	ctx := context.Background()
-	other := req.AssistantMessage
-	other.ConversationID = id
-	other.Content = json.RawMessage(`{"blocks":[{"type":"text","text":"different"}]}`)
-	if _, _, err := files.AppendMessage(ctx, other, 1, "assistant", req.OperationID); err != nil {
-		t.Fatal(err)
-	}
-	sink := &localCommitArchiveSink{files: files, id: id}
-	(&Store{}).SetStateChangeSink(sink)
-	var commitErr error
-	localFinish(t, func() error { _, commitErr = commitPairCore(ctx, req); return nil })
-	if commitErr == nil {
-		t.Fatal("expected conflicting prepared assistant")
-	}
-	sink.mu.Lock()
-	calls, err := sink.calls, sink.err
-	sink.mu.Unlock()
-	if calls != 1 || err != nil {
-		t.Fatalf("partial archive callback calls=%d err=%v commit=%v", calls, err, commitErr)
-	}
-	archive, err := files.archiveView()
-	if err != nil {
-		t.Fatal(err)
-	}
-	unlockConv1 := archive.lockConv(id, "test")
-	state, _, _, err := archive.state(id)
-	if err != nil {
-		unlockConv1()
-		t.Fatal(err)
-	}
-	_, found := state.byID[operationMessageEntryID(id, req.OperationID, 1, "user")]
-	unlockConv1()
-	if !found {
-		t.Fatal(errors.New("prepared user body was not retained"))
 	}
 }

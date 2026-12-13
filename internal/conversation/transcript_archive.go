@@ -110,7 +110,7 @@ func (f *TranscriptFiles) moveToArchiveWith(conversationID string, pre *precompr
 		if err := os.Remove(existing + gzSuffix); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return archiveSizes{}, fmt.Errorf("remove older archive copy of conversation %s: %w", conversationID, err)
 		}
-		dropTranscriptSummary(f.archiveRoot(), conversationID)
+		forgetSummary(f.archiveRoot(), conversationID)
 	}
 	noteArchivedMonth(f.archiveRoot(), conversationID, month) // the compressed copy is in its month folder now
 	if err := archiveStepFails("compressed_copy_in_place"); err != nil {
@@ -119,10 +119,8 @@ func (f *TranscriptFiles) moveToArchiveWith(conversationID string, pre *precompr
 	if err := os.Remove(from); err != nil {
 		return archiveSizes{}, fmt.Errorf("archive transcript of conversation %s: compressed copy is in place but the active file could not be removed (a repeat finishes it): %w", conversationID, err)
 	}
-	f.moveSummary(conversationID, f.root, f.archiveRoot())
-	if gz, statErr := os.Stat(gzTo); statErr == nil {
-		retargetSummary(f.archiveRoot(), conversationID, hot, gz)
-	}
+	forgetSummary(f.root, conversationID)
+	forgetSummary(f.archiveRoot(), conversationID)
 	f.notePlacementChange()
 	f.dropOpen(conversationID)
 	return archiveSizes{original: read, compressed: written}, nil
@@ -154,14 +152,12 @@ func (f *TranscriptFiles) moveFromArchive(conversationID string) error {
 	if err != nil {
 		return fmt.Errorf("unarchive transcript of conversation %s: %w", conversationID, err)
 	}
-	var gzInfo os.FileInfo
 	switch {
 	case plain:
 		if err := os.Rename(from, to); err != nil {
 			return fmt.Errorf("unarchive transcript of conversation %s: %w", conversationID, err)
 		}
 	case gz:
-		gzInfo, _ = os.Stat(from + gzSuffix)
 		removeStaleTemps(to, 0)
 		if _, _, err := copyThroughTemp(from+gzSuffix, to, gunzipTransform); err != nil {
 			return fmt.Errorf("expand transcript of conversation %s: %w", conversationID, err)
@@ -176,13 +172,9 @@ func (f *TranscriptFiles) moveFromArchive(conversationID string) error {
 		return fmt.Errorf("unarchive transcript of conversation %s: no archived transcript file: %w", conversationID, os.ErrNotExist)
 	}
 	f.dropExpanded(conversationID)
-	f.moveSummary(conversationID, f.archiveRoot(), f.root)
+	forgetSummary(f.root, conversationID)
+	forgetSummary(f.archiveRoot(), conversationID)
 	forgetArchivedMonth(f.archiveRoot(), conversationID)
-	if gzInfo != nil {
-		if restored, statErr := os.Stat(to); statErr == nil {
-			retargetSummary(f.root, conversationID, gzInfo, restored)
-		}
-	}
 	f.notePlacementChange()
 	f.dropOpen(conversationID)
 	return nil
@@ -211,7 +203,7 @@ func (f *TranscriptFiles) dropArchivedDuplicate(conversationID string) (bool, er
 		}
 		return false, err
 	}
-	dropTranscriptSummary(f.archiveRoot(), conversationID)
+	forgetSummary(f.archiveRoot(), conversationID)
 	f.dropExpanded(conversationID)
 	forgetArchivedMonth(f.archiveRoot(), conversationID)
 	f.notePlacementChange()
@@ -263,11 +255,11 @@ func (f *TranscriptFiles) removeTranscriptFiles(conversationID string, archivedO
 		}
 		if candidate.archived {
 			removedArchive = true
-			dropTranscriptSummary(f.archiveRoot(), conversationID)
+			forgetSummary(f.archiveRoot(), conversationID)
 			f.dropExpanded(conversationID)
 		} else {
 			removedActive = true
-			dropTranscriptSummary(f.root, conversationID)
+			forgetSummary(f.root, conversationID)
 		}
 	}
 	if !removedActive && !removedArchive {

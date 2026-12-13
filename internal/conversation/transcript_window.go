@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,7 +56,13 @@ func (f *TranscriptFiles) readTranscriptWindow(ctx context.Context, path, conver
 	}
 	var newest []transcriptFileLine
 	var floor int64
+	forward := false // a compressed (archived) file streams oldest first, whole
 	stats, err := f.scanTranscriptNewest(ctx, conversationID, transcriptID, "window", time.Time{}, func(line transcriptFileLine, newestFirst bool) bool {
+		if !newestFirst {
+			forward = true
+			newest = append(newest, line)
+			return true
+		}
 		if floor > 0 && line.Kind == "message" && line.ConversationGeneration < floor {
 			return false
 		}
@@ -75,8 +82,11 @@ func (f *TranscriptFiles) readTranscriptWindow(ctx context.Context, path, conver
 		state.byID[line.EntryID] = line
 		state.ordered = append(state.ordered, line)
 	}
-	for i := len(newest) - 1; i >= 0; i-- {
-		line := newest[i]
+	for n := range newest {
+		line := newest[len(newest)-1-n]
+		if forward {
+			line = newest[n]
+		}
 		if _, seen := state.byID[line.EntryID]; seen {
 			continue
 		}
@@ -137,6 +147,91 @@ func readTranscriptHead(path, conversationID, transcriptID string) ([]transcript
 		}
 	}
 	return lines, read, nil
+}
+
+// liteTailBytes is how much of a file's end readTranscriptLite reads first;
+// it reads more only when no whole line fits, up to liteTailMaxBytes.
+const (
+	liteTailBytes    = 256 << 10
+	liteTailMaxBytes = 32 << 20
+)
+
+// readTranscriptLite is the file's head lines and its newest lines, the way
+// Claude Code's readHeadAndTail reads a session for its list. A compressed
+// (archived) file gives its head only.
+func readTranscriptLite(path, conversationID, transcriptID string) (*transcriptFileState, error) {
+	head, _, err := readTranscriptHead(path, conversationID, transcriptID)
+	if err != nil {
+		return nil, err
+	}
+	tail, torn, err := readTranscriptTail(path, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	state := &transcriptFileState{byID: make(map[string]transcriptFileLine), tailUncertain: torn}
+	for _, lines := range [][]transcriptFileLine{head, tail} {
+		for _, line := range lines {
+			if _, seen := state.byID[line.EntryID]; seen {
+				continue
+			}
+			state.byID[line.EntryID] = line
+			state.ordered = append(state.ordered, line)
+		}
+	}
+	return state, nil
+}
+
+// readTranscriptTail is the whole lines in the last liteTailBytes of a plain
+// transcript file (more when no whole line fits). torn says the file ends in
+// an incomplete line, which is left out.
+func readTranscriptTail(path, conversationID string) ([]transcriptFileLine, bool, error) {
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	size := info.Size()
+	for want := int64(liteTailBytes); want <= liteTailMaxBytes; want *= 4 {
+		start := size - want
+		if start < 0 {
+			start = 0
+		}
+		buf := make([]byte, size-start)
+		if _, err := file.ReadAt(buf, start); err != nil && !errors.Is(err, io.EOF) {
+			return nil, false, err
+		}
+		torn := len(buf) > 0 && buf[len(buf)-1] != '\n'
+		if torn {
+			buf = buf[:bytes.LastIndexByte(buf, '\n')+1]
+		}
+		if start > 0 {
+			first := bytes.IndexByte(buf, '\n')
+			if first < 0 || first == len(buf)-1 {
+				continue // no whole line yet
+			}
+			buf = buf[first+1:]
+		}
+		var lines []transcriptFileLine
+		for len(buf) > 0 {
+			end := bytes.IndexByte(buf, '\n')
+			line, err := decodeTranscriptLine(buf[:end+1], -1, conversationID, "")
+			if err != nil {
+				logUnreadableLine(conversationID, "tail", err)
+			} else {
+				lines = append(lines, line)
+			}
+			buf = buf[end+1:]
+		}
+		return lines, torn, nil
+	}
+	return nil, false, nil
 }
 
 // logUnreadableLine reports a line that is not JSON the host can read. The

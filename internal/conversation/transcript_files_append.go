@@ -30,7 +30,6 @@ func (f *TranscriptFiles) appendLineContext(ctx context.Context, conversationID 
 // background (writeTranscriptBytes) and is not an error here.
 func (f *TranscriptFiles) appendLineDurable(conversationID string, line transcriptFileLine) (TranscriptFileRef, error) {
 	ref, err := f.appendLineLocked(conversationID, line)
-	f.saveSummary(conversationID)
 	return ref, err
 }
 

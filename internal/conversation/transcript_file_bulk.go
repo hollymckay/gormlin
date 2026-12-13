@@ -19,7 +19,6 @@ func (f *TranscriptFiles) AppendCopiedMessages(ctx context.Context, conversation
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	defer f.saveSummary(conversationID) // runs after the transcript lock is released
 	defer f.lockConv(conversationID, "append_copied")()
 	state, path, transcriptID, err := f.state(conversationID)
 	if err != nil {

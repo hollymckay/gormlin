@@ -54,6 +54,9 @@ func TestAppendSyncFailureKeepsLineAndNeverReparses(t *testing.T) {
 	if err := files.AppendFact(ctx, "conv", factRoot, ConversationRoot{StandingAgentID: "agent"}); err != nil {
 		t.Fatal(err)
 	}
+	unlock := files.lockConv("conv", "test")
+	_, _, _, _ = files.state("conv")
+	unlock()
 	before := files.openState("conv")
 	loads := files.loads.Load()
 	failing := failTranscriptSync(t)

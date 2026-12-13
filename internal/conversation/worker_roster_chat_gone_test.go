@@ -58,7 +58,6 @@ func TestWorkerRosterKeepsARunChildWhoseChatWasDeleted(t *testing.T) {
 			ranInThisProcess(t, b)
 			for _, path := range []func(string) (string, error){
 				func(id string) (string, error) { path, _, err := p.s.transcriptFiles.path(id); return path, err },
-				p.s.transcriptFiles.summaryPath,
 			} {
 				file, err := path(string(b.admission.Child.ConversationID))
 				if err != nil {

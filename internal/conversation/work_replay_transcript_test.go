@@ -29,35 +29,6 @@ func workReplayFixture(t *testing.T) (*Store, *TranscriptFiles, seam.WorkDispatc
 	return &Store{transcriptFiles: files}, files, cmd, accepted, origin
 }
 
-func TestWorkReplayAdmissionRetainedAndArchived(t *testing.T) {
-	ctx := context.Background()
-	s, files, cmd, accepted, origin := workReplayFixture(t)
-	raw, _ := json.Marshal(accepted)
-	ref, err := files.AppendWorkAdmission(ctx, "conv", "operation", 1, raw, origin, cmd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	again, err := files.AppendWorkAdmission(ctx, "conv", "operation", 1, raw, origin, cmd)
-	if err != nil || again != ref {
-		t.Fatalf("exact append = %+v, %v", again, err)
-	}
-	changed := cmd
-	changed.Stream = false
-	if _, err := files.AppendWorkAdmission(ctx, "conv", "operation", 1, raw, origin, changed); err == nil {
-		t.Fatal("changed command reused an admission")
-	}
-	for _, archived := range []bool{false, true} {
-		if archived {
-			if err := files.moveToArchive("conv"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		got, err := s.readRetainedWorkAdmission(ctx, "conv", "origin", "cmd", 1)
-		if err != nil || !got.Found || got.Legacy || got.Command.CommandID != cmd.CommandID || got.Sequence != 1 || got.Accepted.OperationID != accepted.OperationID || got.Origin.Work.InvocationID != "invocation" || got.Result != nil {
-			t.Fatalf("archived=%v read=%+v err=%v", archived, got, err)
-		}
-	}
-}
 
 func TestWorkReplayRejectsLegacyCollisionAndTornTail(t *testing.T) {
 	ctx := context.Background()

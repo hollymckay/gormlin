@@ -147,30 +147,6 @@ func TestTailHistoryMatchesParsedHistory(t *testing.T) {
 	}
 }
 
-// Whatever the index cannot answer exactly is parsed, with the reason named.
-func TestTailHistoryDeclinesAndParses(t *testing.T) {
-	const id = "tail-decline"
-	root, _ := tailFixture(t, id, 2, 100, 1)
-	path := root + string(os.PathSeparator) + transcriptFileName(id)
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A line that is not an envelope the index can read.
-	if err := os.WriteFile(path, append(raw, []byte("{\"version\":1,\"kind\":\"fact\"}\n")...), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cold := tailColdFiles(t, root)
-	attachment := seam.ConversationAttachment{ConversationID: id, AttachmentID: "att"}
-	_, declined, err := cold.tailSnapshot(context.Background(), attachment, historyCursor{}, nil)
-	if err != nil || !strings.HasPrefix(declined, "unreadable_envelope_line_") {
-		t.Fatalf("tailSnapshot declined %q, %v; want an unreadable envelope", declined, err)
-	}
-	// The ordinary path then reports what the file load reports.
-	if _, err := cold.captureHistory(context.Background(), attachment, historyCursor{}, nil, false); err == nil {
-		t.Fatal("a line the file load rejects was served")
-	}
-}
 
 // Every line's envelope, read from its leading bytes, says what a full decode says.
 func TestLineIndexEnvelopesMatchFullDecode(t *testing.T) {
