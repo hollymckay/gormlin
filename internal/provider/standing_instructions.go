@@ -9,7 +9,7 @@ const StandingAgentInstructionWrapperFormat = "replacement-v2"
 
 // hostContextMeasurementNote keeps the context reading a measurement rather
 // than a cue to stop, hold or close out before automatic compaction.
-const hostContextMeasurementNote = "Host context note: the ctx figure in the host keyframe is a measurement, not a reason to stop, hold or wrap up. Keep working on the authorized task across automatic compaction. At natural task boundaries, save completed work, the next action and the ids of work in flight (goal progress, Palace, commits, job ids), then keep going."
+const hostContextMeasurementNote = "Host context note: the ctx reading in the host's [hs ...] line is a measurement, not a reason to stop, hold or wrap up. Keep working on the authorized task across automatic compaction. At natural task boundaries, save completed work, the next action and the ids of work in flight (goal progress, Palace, commits, job ids), then keep going."
 
 // ComposeStandingAgentInstructions makes the current definition authoritative
 // without changing its source bytes. An empty, present definition is an
