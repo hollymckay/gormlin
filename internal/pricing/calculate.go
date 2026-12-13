@@ -111,7 +111,7 @@ func (c *calculated) addCounters(request seam.PricingEstimateRequest, snapshot *
 			if request.Counters.CacheWriteTokens == nil && (write5 == nil || write1 == nil) {
 				result.missing = append(result.missing, "cache_write_duration_unobserved")
 			}
-		} else if request.VendorID != "ollama" && request.Counters.CacheWriteTokens == nil {
+		} else if !cacheWritesUnbilled(request.VendorID) && request.Counters.CacheWriteTokens == nil {
 			result.missing = append(result.missing, "cache_write_tokens_unobserved")
 		}
 	}
@@ -131,12 +131,12 @@ func (c *calculated) addCounters(request seam.PricingEstimateRequest, snapshot *
 				writesKnown = ok
 			}
 			if request.VendorID != "anthropic" && request.Counters.CacheWriteTokens != nil {
-				if request.VendorID != "ollama" {
+				if !cacheWritesUnbilled(request.VendorID) {
 					writesKnown = true
 					writeCount = *request.Counters.CacheWriteTokens
 				}
 			}
-			if request.VendorID == "ollama" {
+			if cacheWritesUnbilled(request.VendorID) {
 				writesKnown = true
 			}
 			if writesKnown {
@@ -164,7 +164,7 @@ func (c *calculated) addCounters(request seam.PricingEstimateRequest, snapshot *
 			if request.CacheWrite1hTokens != nil {
 				result.add(request, snapshot, "cache_write_1h", request.CacheWrite1hTokens)
 			}
-		} else if request.VendorID != "ollama" && request.Counters.CacheWriteTokens != nil {
+		} else if !cacheWritesUnbilled(request.VendorID) && request.Counters.CacheWriteTokens != nil {
 			result.add(request, snapshot, "cache_write", request.Counters.CacheWriteTokens)
 		}
 	}
@@ -271,4 +271,16 @@ func checkedTokenSum(a, b int64) (int64, bool) {
 		return 0, false
 	}
 	return a + b, true
+}
+
+// cacheWritesUnbilled reports a published source whose prices have no
+// cache-write category, so a request's input splits into regular and
+// cache-read tokens without a cache-write count: Ollama, and Fireworks (each
+// tier cell on its page is input / cached input / output). An OpenAI-format
+// host reports no cache-write count, so requiring one left every Fireworks
+// request's input unpriced. Cost: if Fireworks starts billing cache writes,
+// its page gains a column, the parser fails loudly
+// (TestFireworksPageChangesFailLoudly), and this entry must be revisited.
+func cacheWritesUnbilled(vendorID string) bool {
+	return vendorID == "ollama" || vendorID == "fireworks"
 }

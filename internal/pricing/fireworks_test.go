@@ -185,3 +185,24 @@ func TestCompatAccountPricedByPublishedFireworksSource(t *testing.T) {
 		t.Fatal("an unknown source left the account priced")
 	}
 }
+
+// A Fireworks request as an OpenAI-format host reports it: input, cache read
+// and output, and no cache-write count. Fireworks has no cache-write price, so
+// the input is priced in full. Counters are those of the 2026-12-12 21:10 PST
+// compatibility probe (deepseek-v4p1-flash: 275 in, 0 cached, 3 out), which
+// was recorded as $0.0000036, output only, before this rule.
+func TestFireworksPricesInputWithoutACacheWriteCount(t *testing.T) {
+	store := fireworksStore(t)
+	store.PublishCompatSource("acct-fw", "fireworks")
+	n := func(v int64) *int64 { return &v }
+	request := compatRequest("acct-fw", fireworksModelPrefix+"deepseek-v4p1-flash")
+	request.Counters = seam.UsageCounters{InputTokens: n(275), CacheReadTokens: n(0), OutputTokens: n(3)}
+	got, err := store.Estimate(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 275 × $0.30/M + 3 × $1.20/M = $0.0000825 + $0.0000036
+	if got.Coverage != "complete" || got.Amount == nil || *got.Amount != "0.0000861" {
+		t.Fatalf("coverage %q amount %v missing %v, want complete 0.0000861", got.Coverage, got.Amount, got.MissingCategories)
+	}
+}
