@@ -11,7 +11,7 @@ Call shape: `{"area": "<area>", "request": {"action": "...", ...}}`. One action 
 
 ## Find
 `area: recall`, `action: single` (one database; an omitted database means your personal one) or `many` (only databases you name, at most 16), with `query`. Results are summaries, not bodies; fetch the body with memory `get`.
-- Empty results with a `gate_reason_code` is a successful no-answer: `rejected_all_arms_weak` or `rejected_ambiguous`. Rephrase or narrow the query.
+- Empty results with a `gate_reason_code` is a successful no-answer: `rejected_all_arms_weak` means every match was weak. Rephrase or narrow the query. When the keyword and meaning searches disagree, recall returns both sets; `candidate_evidence` says which search admitted each one.
 - A `degradation` block means an arm could not run; absence is not proven.
 - Scores are per-call rank artifacts, not calibrated.
 - `archive` is `active` (default), `archived` or `all`.

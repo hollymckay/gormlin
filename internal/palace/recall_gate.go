@@ -7,8 +7,14 @@ package palace
 // passed_exact_anchor; otherwise a present dense cosine at or above 0.60
 // accepts as passed_dense_floor; otherwise a present BM25F score at or above
 // 1.0 accepts as passed_bm25f_floor; otherwise the candidate is rejected as
-// rejected_all_arms_weak. NaN and infinity never clear a floor. Then the
-// ambiguity rule applies.
+// rejected_all_arms_weak. NaN and infinity never clear a floor.
+//
+// There is no ambiguity rule any more (Jeff, 2026-12-13: make memory useful).
+// It threw away every accepted candidate whenever the dense and lexical
+// floors picked disjoint memories, so an exact keyword hit on a short query
+// ('UC', "Thor's Hammer", a person's name) came back empty because the
+// vector arm liked something else. Both arms' accepted candidates are kept,
+// in fused order, and the caller sees which arm admitted each one.
 //
 // Adaptation at the type seam: none beyond candidate identity — the gate
 // reads only FusedCandidate.Trace's raw per-arm evidence, which already
@@ -108,49 +114,15 @@ func DecideRelevance(candidate FusedCandidate) RelevanceGateDecision {
 
 // GateFusedCandidates filters a fused list using carried raw evidence. The
 // input order is preserved among accepted candidates, and the input is not
-// modified. If dense and lexical floors identify disjoint candidates, the
-// evidence is ambiguous and the gate returns an honest empty set.
+// modified. Candidates admitted by different arms are all kept.
 func GateFusedCandidates(candidates []FusedCandidate) RelevanceGateResult {
 	if len(candidates) == 0 {
 		return RelevanceGateResult{ReasonCode: string(RelevanceReasonRejectedEmpty)}
 	}
 
 	decisions := make([]RelevanceGateDecision, len(candidates))
-	denseIDs := make(map[int64]struct{})
-	lexicalIDs := make(map[int64]struct{})
-	hasExactAnchor := false
 	for i, candidate := range candidates {
 		decisions[i] = DecideRelevance(candidate)
-		if decisions[i].ReasonCode == RelevanceReasonPassedExactAnchor {
-			hasExactAnchor = true
-		}
-		trace := candidate.Trace
-		if trace == nil {
-			continue
-		}
-		id := decisions[i].ID
-		if dense, present := relevanceDenseRawCosine(trace); present &&
-			relevanceAtLeast(dense, RelevanceDenseFloor) {
-			denseIDs[id] = struct{}{}
-		}
-		if lexical, present := relevanceBM25FScore(trace); present &&
-			relevanceAtLeast(lexical, RelevanceBM25FFloor) {
-			lexicalIDs[id] = struct{}{}
-		}
-	}
-
-	if !hasExactAnchor && len(denseIDs) > 0 && len(lexicalIDs) > 0 &&
-		!relevanceIDSetsOverlap(denseIDs, lexicalIDs) {
-		for i := range decisions {
-			if decisions[i].Accepted {
-				decisions[i].Accepted = false
-				decisions[i].ReasonCode = string(RelevanceReasonRejectedAmbiguous)
-			}
-		}
-		return RelevanceGateResult{
-			Decisions:  decisions,
-			ReasonCode: string(RelevanceReasonRejectedAmbiguous),
-		}
 	}
 
 	accepted := make([]FusedCandidate, 0, len(candidates))
@@ -211,16 +183,4 @@ func relevanceBM25FScore(trace *FusionTrace) (float64, bool) {
 
 func relevanceAtLeast(value, floor float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= floor
-}
-
-func relevanceIDSetsOverlap(left, right map[int64]struct{}) bool {
-	if len(left) > len(right) {
-		left, right = right, left
-	}
-	for id := range left {
-		if _, ok := right[id]; ok {
-			return true
-		}
-	}
-	return false
 }
