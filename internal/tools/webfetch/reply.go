@@ -44,7 +44,7 @@ func succeed(ctx context.Context, store *readsnap.Store, fetchID, host, agent st
 	slog.InfoContext(ctx, "web_fetch finished", "module", module, "fetch_id", fetchID, "host", host,
 		"outcome", "ok", "source", "fetch", "fetch_slot", "taken", "snapshot_id", p.SnapshotID,
 		"position", p.Position, "end", p.End, "page_chars", p.Count, "total_chars", p.Total,
-		"page_bytes", p.ContentBytes, "snapshot_bytes", len(ex.Text), "from_end", req.FromEnd, "limit", p.Limit,
+		"page_bytes", p.ContentBytes, "snapshot_bytes", len(ex.Text), "from_end", req.FromEnd, "limit", p.Limit, "language", languageForLog(req.Language),
 		"selector_present", req.Selector != "", "match_count", ex.MatchCount, "has_next", p.NextCursor != "", "has_prev", p.PrevCursor != "",
 		"walk_ms", ex.Stats.WalkMS, "visited_nodes", ex.Stats.VisitedNodes, "deep_text_nodes_skipped", ex.Stats.DeepTextNodesSkipped,
 		"chunks", ex.Stats.Chunks, "transfer_ms", ex.Stats.TransferMS, "extract_ms", out.extractMS,
@@ -53,6 +53,9 @@ func succeed(ctx context.Context, store *readsnap.Store, fetchID, host, agent st
 		"load_ms", out.loadMS, "settle_ms", out.settleMS, "render_wait_ms", out.renderWaitMS, "read_ms", out.readMS,
 		"duration_ms", time.Since(began).Milliseconds())
 	head := fmt.Sprintf("source=fetch http_status=%d popups_refused=%d", out.httpStatus, out.popupsRefused)
+	if req.Language != "" {
+		head += " language=" + languageForLog(req.Language)
+	}
 	note := ""
 	if p.Total == 0 {
 		note = emptyNote(out.page)

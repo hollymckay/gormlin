@@ -13,7 +13,7 @@ import (
 	"runtime"
 )
 
-func (h *Host) createWindowless(ctx context.Context, url string, agent bool) *WindowlessCreationTicket {
+func (h *Host) createWindowless(ctx context.Context, url, language string, agent bool) *WindowlessCreationTicket {
 	if h != nil {
 		h.initLifecycle()
 	}
@@ -37,14 +37,19 @@ func (h *Host) createWindowless(ctx context.Context, url string, agent bool) *Wi
 	}
 	t.dispatch = h.Dispatch(ctx, DispatchContent, guard, func() error {
 		u := utf16Units(url)
+		var lang []uint16
+		if !agent {
+			lang = utf16Units(language)
+		}
 		C.shim_lifecycle_capture_creation_begin()
 		var handle C.int
 		if agent {
 			handle = C.shim_create_agent_browser(u16ptr(u), C.int(len(u)))
 		} else {
-			handle = C.shim_create_fetch_browser(u16ptr(u), C.int(len(u)))
+			handle = C.shim_create_fetch_browser(u16ptr(u), C.int(len(u)), u16ptr(lang), C.int(len(lang)))
 		}
 		runtime.KeepAlive(u)
+		runtime.KeepAlive(lang)
 		var reserved C.int
 		token := uint64(C.shim_lifecycle_capture_creation_end(&reserved))
 		key := BrowserKey{}
@@ -69,7 +74,7 @@ func (h *Host) createWindowless(ctx context.Context, url string, agent bool) *Wi
 		fetchRegistry.sessions[s.handle] = s
 		fetchRegistry.mu.Unlock()
 		t.state.update(func(o *WindowlessCreationObservation) { o.Session = s })
-		h.log.Info("cef.fetch.created", "module", moduleBrowser, "handle", s.handle, "browser_key", key.String(), "agent", agent)
+		h.log.Info("cef.fetch.created", "module", moduleBrowser, "handle", s.handle, "browser_key", key.String(), "agent", agent, "language", fetchLanguageForLog(language))
 		return nil
 	})
 	go t.retainWindowless()

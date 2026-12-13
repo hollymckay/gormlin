@@ -17,34 +17,38 @@ type target struct {
 	Host string
 }
 
-// request is one validated call: a fresh fetch (url, optional selector and
-// from_end) or a page of an existing snapshot (cursor). Limit 0 = default.
+// request is one validated call: a fresh fetch (url, optional selector,
+// from_end and language) or a page of an existing snapshot (cursor).
+// Limit 0 = default; Language "" = the browser's default Accept-Language.
 type request struct {
 	target
 	Cursor   string
 	Selector string
+	Language string
 	FromEnd  bool
 	Limit    int
 }
 
 // parseRequest validates the arguments. A cursor call takes only cursor and
-// limit: url, selector and from_end chose the snapshot and are refused there,
-// so a call can never look like a fresh fetch while being served stale text.
+// limit: url, selector, from_end and language chose the snapshot and are
+// refused there, so a call can never look like a fresh fetch while being
+// served stale text.
 func parseRequest(raw json.RawMessage) (request, *failure) {
 	var p struct {
 		URL      *string `json:"url"`
 		Cursor   *string `json:"cursor"`
 		Selector *string `json:"selector"`
+		Language *string `json:"language"`
 		FromEnd  *bool   `json:"from_end"`
 		Limit    *int    `json:"limit"`
 	}
-	if len(raw) > maxURLBytes+maxCursorBytes+maxSelectorLen+512 {
+	if len(raw) > maxURLBytes+maxCursorBytes+maxSelectorLen+maxLanguageLen+512 {
 		return request{}, argFail(actionName + " arguments are too large")
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil {
-		return request{}, argFail(actionName + ` takes {"url": "<http or https URL>"} with optional selector, from_end and limit, or {"cursor": "<next_cursor or prev_cursor>"} with optional limit`)
+		return request{}, argFail(actionName + ` takes {"url": "<http or https URL>"} with optional selector, from_end, language and limit, or {"cursor": "<next_cursor or prev_cursor>"} with optional limit`)
 	}
 	if dec.Decode(new(any)) != io.EOF {
 		return request{}, argFail(actionName + " arguments contain trailing data")
@@ -56,9 +60,16 @@ func parseRequest(raw json.RawMessage) (request, *failure) {
 		}
 		r.Limit = *p.Limit
 	}
+	if p.Language != nil {
+		lang := strings.TrimSpace(*p.Language)
+		if lang == "" || len(lang) > maxLanguageLen || !validLanguage(lang) {
+			return request{}, argFail("language must be 1 to %d characters of letters, digits, '-', ',', ';', '=', '.' and spaces (an Accept-Language value such as ja-JP,ja;q=0.9)", maxLanguageLen)
+		}
+		r.Language = lang
+	}
 	if p.Cursor != nil {
-		if p.URL != nil || p.Selector != nil || p.FromEnd != nil {
-			return request{}, argFail("cursor pages come from the snapshot the cursor names: pass cursor (and optionally limit) without url, selector or from_end, or drop cursor to fetch the page again")
+		if p.URL != nil || p.Selector != nil || p.FromEnd != nil || p.Language != nil {
+			return request{}, argFail("cursor pages come from the snapshot the cursor names: pass cursor (and optionally limit) without url, selector, from_end or language, or drop cursor to fetch the page again")
 		}
 		r.Cursor = strings.TrimSpace(*p.Cursor)
 		if r.Cursor == "" || len(r.Cursor) > maxCursorBytes {
@@ -93,6 +104,31 @@ const (
 
 func argFail(format string, a ...any) *failure {
 	return &failure{code: codeArgs, message: fmt.Sprintf(format, a...)}
+}
+
+// validLanguage accepts an Accept-Language value: letters, digits and the
+// separators a language range uses ('-', ',', ';', '=', '.'), plus spaces
+// between ranges. Anything else (a header break, a wildcard, a quote) is
+// refused rather than pasted into the request header.
+func validLanguage(value string) bool {
+	for _, r := range value {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case r == '-', r == ',', r == ';', r == '=', r == '.', r == ' ':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// languageForLog caps the value copied into logs and the result receipt; the
+// request keeps the full value.
+func languageForLog(value string) string {
+	if len(value) > maxLoggedLang {
+		return value[:maxLoggedLang]
+	}
+	return value
 }
 
 func parseURL(raw string) (target, error) {

@@ -55,7 +55,10 @@ type Session interface {
 	Close(ctx context.Context) error
 }
 
-// Opener starts a fetch browser loading url.
+// Opener starts a fetch browser loading url. language, when not empty, is
+// the Accept-Language of that browser's private request context (an
+// Accept-Language value such as "ja-JP,ja;q=0.9"); "" leaves the browser
+// default unchanged.
 type Opener interface {
-	Open(ctx context.Context, url string) (Session, error)
+	Open(ctx context.Context, url, language string) (Session, error)
 }

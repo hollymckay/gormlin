@@ -16,7 +16,7 @@ type countingOpener struct {
 	opens   int
 }
 
-func (o *countingOpener) Open(context.Context, string) (Session, error) {
+func (o *countingOpener) Open(context.Context, string, string) (Session, error) {
 	o.opens++
 	o.session.events <- Event{Kind: EventLoadEnd, Aux: 200}
 	return o.session, nil

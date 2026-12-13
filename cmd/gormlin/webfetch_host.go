@@ -22,8 +22,8 @@ type cefFetchOpener struct {
 	wiring *browserWiring
 }
 
-func (o cefFetchOpener) Open(ctx context.Context, url string) (webfetch.Session, error) {
-	session, err := o.host.OpenFetchBrowser(ctx, url)
+func (o cefFetchOpener) Open(ctx context.Context, url, language string) (webfetch.Session, error) {
+	session, err := o.host.OpenFetchBrowser(ctx, url, language)
 	if err != nil {
 		return nil, err
 	}

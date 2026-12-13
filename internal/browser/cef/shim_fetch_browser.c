@@ -21,6 +21,79 @@ static cef_load_handler_t* g_fload = NULL;
 static cef_download_handler_t* g_fdownload = NULL;
 static cef_request_handler_t* g_frequest = NULL;
 
+/* Accept-Language for one fetch's private browser. The value rides on the
+ * fetch's request context handler, so the IO-thread request callbacks read
+ * immutable storage and never touch the UI-thread slot table. */
+#define FETCH_LANGUAGE_MAX_UNITS 256
+
+typedef struct {
+  cef_request_context_handler_t handler;
+  unsigned short language[FETCH_LANGUAGE_MAX_UNITS];
+  int language_len;
+} fetch_language_context_t;
+
+typedef struct {
+  cef_resource_request_handler_t handler;
+  unsigned short value[FETCH_LANGUAGE_MAX_UNITS];
+  int value_len;
+} fetch_language_resource_t;
+
+static void fetch_release_resource_args(cef_browser_t* browser,
+                                        cef_frame_t* frame,
+                                        cef_request_t* request,
+                                        cef_callback_t* callback) {
+  if (callback != NULL) callback->base.release(&callback->base);
+  if (request != NULL) request->base.release(&request->base);
+  if (frame != NULL) frame->base.release(&frame->base);
+  if (browser != NULL) browser->base.release(&browser->base);
+}
+
+/* IO thread, before this context's request is sent: replace the request's
+ * Accept-Language with the fetch's value. CEF documents modifying |request|
+ * in on_before_resource_load as the way to change the resource load. */
+static cef_return_value_t CEF_CALLBACK f_before_resource_load(
+    cef_resource_request_handler_t* self, cef_browser_t* browser,
+    cef_frame_t* frame, cef_request_t* request, cef_callback_t* callback) {
+  static const unsigned short kName[] = {
+      'A', 'c', 'c', 'e', 'p', 't', '-', 'L', 'a', 'n', 'g', 'u', 'a', 'g', 'e'};
+  fetch_language_resource_t* h = (fetch_language_resource_t*)self;
+  if (request != NULL && request->set_header_by_name != NULL &&
+      h->value_len > 0) {
+    cef_string_t name, value;
+    shim_set_str(&name, kName, (int)(sizeof(kName) / sizeof(kName[0])));
+    shim_set_str(&value, h->value, h->value_len);
+    request->set_header_by_name(request, &name, &value, 1);
+  }
+  fetch_release_resource_args(browser, frame, request, callback);
+  return RV_CONTINUE;
+}
+
+/* The context handler is consulted only when the client's request handler
+ * returns no resource handler for the request (it returns none, as before). */
+static cef_resource_request_handler_t* CEF_CALLBACK
+f_context_resource_request_handler(
+    cef_request_context_handler_t* self, cef_browser_t* browser,
+    cef_frame_t* frame, cef_request_t* request, int is_navigation,
+    int is_download, const cef_string_t* request_initiator,
+    int* disable_default_handling) {
+  fetch_language_context_t* context = (fetch_language_context_t*)self;
+  fetch_language_resource_t* handler;
+  (void)is_navigation;
+  (void)is_download;
+  (void)request_initiator;
+  if (disable_default_handling != NULL) *disable_default_handling = 0;
+  fetch_release_resource_args(browser, frame, request, NULL);
+  if (context->language_len <= 0) return NULL;
+  handler = (fetch_language_resource_t*)shim_nav_rc_new(
+      sizeof(cef_resource_request_handler_t), sizeof(*handler));
+  if (handler == NULL) return NULL;
+  memcpy(handler->value, context->language,
+         (size_t)context->language_len * sizeof(unsigned short));
+  handler->value_len = context->language_len;
+  handler->handler.on_before_resource_load = f_before_resource_load;
+  return &handler->handler;
+}
+
 static int fetch_handle(cef_browser_t* browser) {
   if (browser == NULL || browser->get_identifier == NULL) return 0;
   return shim_table_find_by_browser_id(browser->get_identifier(browser));
@@ -203,14 +276,18 @@ static void fetch_client_init(void) {
   g_fclient->on_process_message_received = shim_read_client_process_message;
 }
 
-static int create_windowless(const unsigned short* url, int url_len, int kind) {
+static int create_windowless(const unsigned short* url, int url_len,
+                             const unsigned short* language, int language_len,
+                             int kind) {
   cef_request_context_settings_t rs;
   cef_request_context_t* context;
+  fetch_language_context_t* language_context = NULL;
   cef_window_info_t wi;
   cef_browser_settings_t bs;
   cef_string_t u;
   cef_browser_t* browser;
   int handle, previous;
+  int language_units = 0;
   shim_creation_begin();
   if (!p_cef_browser_host_create_browser_sync ||
       !p_cef_request_context_create_context)
@@ -218,7 +295,26 @@ static int create_windowless(const unsigned short* url, int url_len, int kind) {
   fetch_client_init();
   memset(&rs, 0, sizeof(rs));
   rs.size = sizeof(rs); /* cache_path left empty: in memory, nothing persisted */
-  context = p_cef_request_context_create_context(&rs, NULL);
+  if (language != NULL && language_len > 0) {
+    language_units = language_len > FETCH_LANGUAGE_MAX_UNITS
+                         ? FETCH_LANGUAGE_MAX_UNITS
+                         : language_len;
+    language_context = (fetch_language_context_t*)shim_nav_rc_new(
+        sizeof(cef_request_context_handler_t), sizeof(*language_context));
+    if (language_context == NULL)
+      return shim_creation_fail("fetch_language_handler_allocation_failed");
+    memcpy(language_context->language, language,
+           (size_t)language_units * sizeof(unsigned short));
+    language_context->language_len = language_units;
+    language_context->handler.get_resource_request_handler =
+        f_context_resource_request_handler;
+    /* The create call adopts one reference; ours is released below. */
+    language_context->handler.base.add_ref(&language_context->handler.base);
+  }
+  context = p_cef_request_context_create_context(
+      &rs, language_context != NULL ? &language_context->handler : NULL);
+  if (language_context != NULL)
+    language_context->handler.base.release(&language_context->handler.base);
   if (context == NULL) return shim_creation_fail("fetch_context_create_failed");
   handle = shim_table_alloc();
   if (handle == 0) {
@@ -268,12 +364,15 @@ static int create_windowless(const unsigned short* url, int url_len, int kind) {
   return handle;
 }
 
-int shim_create_fetch_browser(const unsigned short* url, int url_len) {
-  return create_windowless(url, url_len, SHIM_CONTEXT_FETCH);
+int shim_create_fetch_browser(const unsigned short* url, int url_len,
+                              const unsigned short* language,
+                              int language_len) {
+  return create_windowless(url, url_len, language, language_len,
+                           SHIM_CONTEXT_FETCH);
 }
 
 int shim_create_agent_browser(const unsigned short* url, int url_len) {
-  return create_windowless(url, url_len, SHIM_CONTEXT_AGENT);
+  return create_windowless(url, url_len, NULL, 0, SHIM_CONTEXT_AGENT);
 }
 
 void shim_close_fetch_browser(int handle) {

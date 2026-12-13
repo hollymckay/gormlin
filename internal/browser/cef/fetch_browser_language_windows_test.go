@@ -1,0 +1,111 @@
+//go:build ceftrustedinput && windows
+
+package cef
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A site picks the language of its page from the request's Accept-Language.
+// The probe page writes back the header it received; reading that text out of
+// the rendered document proves the fetch browser actually sent the language.
+// Windowless only: this test never creates a shell window or content browser.
+func TestFetchBrowserAcceptLanguage(t *testing.T) {
+	root := os.Getenv(trustedInputProbeRootEnv)
+	if root == "" {
+		t.Fatal("fetch language witness requires the Windows probe supervisor")
+	}
+	const language = "ja-JP,ja;q=0.9"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, "<html><body>AL=%s</body></html>", r.Header.Get("Accept-Language"))
+	}))
+	defer server.Close()
+
+	for _, dir := range []string{"artifacts", "objects"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ConfigureShellResources("gormlin-artifacts", filepath.Join(root, "artifacts"), filepath.Join(root, "objects")); err != nil {
+		t.Fatalf("configure shell resources: %v", err)
+	}
+	ctx := context.Background()
+	host, err := Start(ctx, Options{
+		Title:     "Gormlin fetch-language probe",
+		CachePath: filepath.Join(root, "cef-content"),
+		LogPath:   filepath.Join(root, "cef.log"),
+		Log:       nil,
+	})
+	if err != nil {
+		t.Fatalf("start CEF host: %v", err)
+	}
+	defer func() {
+		shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := host.Shutdown(shutdown); err != nil {
+			t.Errorf("shutdown CEF host: %v", err)
+		}
+	}()
+
+	withLanguage, err := host.OpenFetchBrowser(ctx, server.URL, language)
+	if err != nil {
+		t.Fatalf("open fetch browser with language: %v", err)
+	}
+	text := fetchBodyText(t, ctx, withLanguage)
+	closeFetch(t, withLanguage)
+	if !strings.Contains(text, "AL="+language) {
+		t.Fatalf("page saw Accept-Language in %q, want AL=%s", text, language)
+	}
+	t.Logf("with language: %q", text)
+
+	plain, err := host.OpenFetchBrowser(ctx, server.URL, "")
+	if err != nil {
+		t.Fatalf("open fetch browser without language: %v", err)
+	}
+	plainText := fetchBodyText(t, ctx, plain)
+	closeFetch(t, plain)
+	if !strings.HasPrefix(plainText, "AL=") {
+		t.Fatalf("no-language page text %q does not report Accept-Language", plainText)
+	}
+	if strings.Contains(plainText, "ja-JP") {
+		t.Fatalf("no-language fetch sent %q", plainText)
+	}
+	t.Logf("without language: %q", plainText)
+}
+
+// fetchBodyText polls document.body.innerText until the page has rendered its
+// header line; the fetch browser has no other read path.
+func fetchBodyText(t *testing.T, ctx context.Context, session *FetchSession) string {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	var last string
+	var lastErr error
+	for {
+		last, _, lastErr = session.Eval(ctx, nil, `document.body ? document.body.innerText : ""`)
+		if lastErr == nil && strings.HasPrefix(last, "AL=") {
+			return last
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fetch page never rendered its Accept-Language (last text %q, err %v)", last, lastErr)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func closeFetch(t *testing.T, session *FetchSession) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := session.Close(ctx); err != nil {
+		t.Errorf("close fetch browser: %v", err)
+	}
+}
