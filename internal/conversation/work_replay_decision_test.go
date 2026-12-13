@@ -66,7 +66,6 @@ func TestWorkReplayInventoryRejectsDamagedHomes(t *testing.T) {
 	}
 }
 
-
 func TestWorkReplayGlobalInventoryRefusesMixedCommandReuse(t *testing.T) {
 	ctx := context.Background()
 	s, files, producer, decision := replayDecisionFixture(t)
@@ -88,7 +87,6 @@ func TestWorkReplayGlobalInventoryRefusesMixedCommandReuse(t *testing.T) {
 		t.Fatal("mixed decision and admission command reuse was accepted")
 	}
 }
-
 
 func TestWorkReplayDecisionRejectsExtraRetainedFields(t *testing.T) {
 	ctx := context.Background()

@@ -147,7 +147,6 @@ func TestTailHistoryMatchesParsedHistory(t *testing.T) {
 	}
 }
 
-
 // Every line's envelope, read from its leading bytes, says what a full decode says.
 func TestLineIndexEnvelopesMatchFullDecode(t *testing.T) {
 	const id = "tail-envelope"

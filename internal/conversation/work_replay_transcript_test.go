@@ -29,7 +29,6 @@ func workReplayFixture(t *testing.T) (*Store, *TranscriptFiles, seam.WorkDispatc
 	return &Store{transcriptFiles: files}, files, cmd, accepted, origin
 }
 
-
 func TestWorkReplayRejectsLegacyCollisionAndTornTail(t *testing.T) {
 	ctx := context.Background()
 	s, files, cmd, accepted, origin := workReplayFixture(t)
