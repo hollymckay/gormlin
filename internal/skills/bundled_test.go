@@ -10,7 +10,7 @@ import (
 	"testing"
 )
 
-var wantBundled = []string{"browser", "computer-use", "deep-research", "exec-fs", "jobs-dag", "palace", "web-search-fetch"}
+var wantBundled = []string{"browser", "computer-use", "deep-research", "exec-fs", "how-gormlin-works", "jobs-dag", "palace", "web-search-fetch"}
 
 func TestScanListsBundledSkillsWithoutDiagnostics(t *testing.T) {
 	catalog, err := Scan(context.Background(), nil)
