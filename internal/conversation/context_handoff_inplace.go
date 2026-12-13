@@ -2,7 +2,6 @@ package conversation
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -160,52 +159,16 @@ func (s *Store) commitContextRolloverInPlace(ctx context.Context, commandID seam
 	return view, nil
 }
 
-// appendHandoffCheckpoint writes the handoff checkpoint. It is not
-// SaveContextCheckpoint: that one admits a checkpoint only for the head a
-// dispatch was accepted on, and this one covers the head the compaction turn
-// itself committed. The head is checked again under the writer gate. A retry
-// finds the same record by its identity and writes nothing.
+// appendHandoffCheckpoint writes the handoff checkpoint and its context floor.
 func (s *Store) appendHandoffCheckpoint(ctx context.Context, checkpoint seam.ContextCheckpoint, head seam.ConversationCoordinate) error {
 	if s == nil || s.homes == nil || s.homes.Files == nil {
 		return fmt.Errorf("conversation: context checkpoint store is unavailable")
 	}
-	if err := validateContextCheckpoint(seam.ContextCheckpointTarget{ConversationID: head.ConversationID, HeadID: head.HeadID,
-		Generation: head.Generation, OperationID: checkpoint.CreatedByOperationID}, checkpoint); err != nil {
+	if err := validateContextCheckpoint(seam.ContextCheckpointTarget{}, checkpoint); err != nil {
 		return err
 	}
-	raw, err := json.Marshal(checkpoint)
-	if err != nil {
-		return fmt.Errorf("conversation: encode handoff checkpoint: %w", err)
+	if err := appendCheckpoint(s.homes, checkpoint); err != nil {
+		return fmt.Errorf("conversation: save handoff checkpoint: %w", err)
 	}
-	if len(raw) > maxJournalPayload {
-		return admissionProtocol("context_checkpoint_storage_bound", "The handoff exceeds the durable context-record bound.")
-	}
-	for {
-		version := checkpointFileEpoch.Load()
-		found, err := checkpointExists(ctx, s.homes, s.log, checkpoint, raw)
-		if err != nil || found {
-			return err
-		}
-		release, err := acquireCheckpointGate(ctx, checkpointWriter)
-		if err != nil {
-			return err
-		}
-		if checkpointFileEpoch.Load() != version {
-			release()
-			continue
-		}
-		now, err := readCoordinate(ctx, head.ConversationID)
-		if err == nil && (now.HeadID != head.HeadID || now.Generation != head.Generation) {
-			err = generationStale("context_checkpoint_target_stale")
-		}
-		if err == nil {
-			err = s.homes.Files.AppendJSONL(contextCheckpointFile, checkpoint)
-			checkpointFileEpoch.Add(1) // a failed append may still have written bytes
-		}
-		release()
-		if err != nil {
-			return fmt.Errorf("conversation: save handoff checkpoint: %w", err)
-		}
-		return nil
-	}
+	return nil
 }

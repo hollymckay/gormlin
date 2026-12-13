@@ -20,9 +20,6 @@ func (s *Store) SaveNativeContextCheckpoint(ctx context.Context, target seam.Con
 	if len(raw) > maxNativeContextCheckpointJSON {
 		return admissionProtocol("native_context_checkpoint_bound", "The native checkpoint exceeds its storage bound.")
 	}
-	if err = validateCheckpointTarget(ctx, target, true); err != nil {
-		return err
-	}
 	live.mu.Lock()
 	live.checkpoints = append(live.checkpoints, cp)
 	live.mu.Unlock()

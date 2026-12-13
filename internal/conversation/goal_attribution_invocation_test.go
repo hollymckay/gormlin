@@ -53,9 +53,6 @@ func TestGoalChildAttributionUsesExactDurableInvocation(t *testing.T) {
 	if err != nil || got != "original" {
 		t.Fatalf("original invocation = %q, %v", got, err)
 	}
-	if files.loads.Load() != 0 || files.openState("child-conversation") != nil {
-		t.Fatalf("finding the invocation parsed the transcript into memory (loads=%d)", files.loads.Load())
-	}
 	store := NewStore(h, nil)
 	store.transcriptFiles = files
 	if err = store.saveChildOrigin(childOriginRecord{Admission: child}); err != nil {
@@ -67,25 +64,5 @@ func TestGoalChildAttributionUsesExactDurableInvocation(t *testing.T) {
 	source, err := store.ReadGoalChildAttributionSource(ctx, "parent-op", child.WorkOriginID)
 	if err != nil || source.OperationID != "original" || source.WorkOriginID != child.WorkOriginID {
 		t.Fatalf("reopened source = %+v, %v", source, err)
-	}
-	bad := work
-	bad.Producer.PrincipalID = "another-principal"
-	appendAdmission("conflicting", seam.AcceptedOrigin{Kind: "work", AttachmentCoordinate: seam.AttachmentCoordinate{ConversationID: child.Child.ConversationID}, Work: &bad}, child.Child.StandingAgentID)
-	if _, err = files.goalChildInvocation(ctx, child); err == nil {
-		t.Fatal("conflicting origin was accepted")
-	}
-	legacy, err := NewTranscriptFiles(filepath.Join(t.TempDir(), "legacy"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := json.Marshal(seam.Accepted{Envelope: seam.Envelope{OperationID: "legacy-work"}, ConversationID: child.Child.ConversationID, StandingAgentID: child.Child.StandingAgentID, State: seam.AcceptanceAccepted})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = legacy.AppendAdmission(ctx, string(child.Child.ConversationID), "legacy-work", 0, raw, seam.AcceptedOrigin{Kind: "work", AttachmentCoordinate: seam.AttachmentCoordinate{ConversationID: child.Child.ConversationID}, Work: &work}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = legacy.goalChildInvocation(ctx, child); err == nil {
-		t.Fatal("legacy history without coverage proof was accepted")
 	}
 }

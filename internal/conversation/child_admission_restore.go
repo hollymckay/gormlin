@@ -41,7 +41,6 @@ func (s *Store) restoreChildAssignment(ctx context.Context, expected childOrigin
 			"child_job_lock_wait_ms", jobLockWait.Milliseconds(), "initial_read_ms", initialRead.Milliseconds(),
 			"create_ms", create.Milliseconds(), "retry_read_ms", retryRead.Milliseconds(), "child_state_lock_wait_ms", stateLockWait.Milliseconds())
 	}()
-	qualifyFreshWorkOriginRestore(ctx, expected.Admission.WorkOriginID)
 	root, err := s.childCapturePendingRoot()
 	if err != nil {
 		return wrote, err

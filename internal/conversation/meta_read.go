@@ -109,9 +109,6 @@ func (f *TranscriptFiles) tailMeta(ctx context.Context, conversationID, unused s
 		f.noteAppendedLocked(conversationID, path, state)
 	}
 	unlock()
-	if parsed && err == nil && found {
-		f.saveSummary(conversationID)
-	}
 	served := "open"
 	if parsed {
 		served = "parsed"

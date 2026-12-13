@@ -30,50 +30,29 @@ func (f *TranscriptFiles) appendLineContext(ctx context.Context, conversationID 
 // background (writeTranscriptBytes) and is not an error here.
 func (f *TranscriptFiles) appendLineDurable(conversationID string, line transcriptFileLine) (TranscriptFileRef, error) {
 	ref, err := f.appendLineLocked(conversationID, line)
-	f.saveSummary(conversationID)
 	return ref, err
 }
 
+// appendLineLocked writes one line at the end of the conversation's file, the
+// way Claude Code appends to a session: the file is not read first and the
+// line is not checked against the lines before it. A read window the cache
+// holds gets the line too.
 func (f *TranscriptFiles) appendLineLocked(conversationID string, line transcriptFileLine) (TranscriptFileRef, error) {
 	defer f.lockConv(conversationID, "append")()
-	state, path, transcriptID, err := f.state(conversationID)
+	return f.appendLineHeld(conversationID, line, nil)
+}
+
+// appendLineHeld is appendLineLocked for a caller that holds the
+// conversation's lock. The line also goes into state, or into the cached read
+// window when state is nil.
+func (f *TranscriptFiles) appendLineHeld(conversationID string, line transcriptFileLine, state *transcriptFileState) (TranscriptFileRef, error) {
+	path, transcriptID, err := f.path(conversationID)
 	if err != nil {
 		return TranscriptFileRef{}, err
 	}
 	line.Version, line.TranscriptID, line.ConversationID = transcriptFileVersion, transcriptID, conversationID
-	if line.Kind == "message" && line.OperationID != "" {
-		legacy := messageEntryID(conversationID, line.ConversationGeneration, line.Role)
-		if prior, ok := state.byID[legacy]; ok && prior.OperationID == line.OperationID {
-			line.EntryID = legacy // preserve references written by earlier versions
-		}
-	}
 	if err := validateTranscriptLine(line, conversationID, transcriptID); err != nil {
 		return TranscriptFileRef{}, err
-	}
-	if line.WorkReplay != nil || (line.Kind == factKinds && line.Fact == workDecisionFact) {
-		if err := requireWorkReplayAppendTail(path); err != nil {
-			return TranscriptFileRef{}, err
-		}
-	}
-	if prior, exists := state.byID[line.EntryID]; exists {
-		if !sameTranscriptLine(prior, line) {
-			return TranscriptFileRef{}, fmt.Errorf("conversation transcript entry %s conflicts with retained payload", line.EntryID)
-		}
-		return transcriptRef(prior), nil
-	}
-	if line.Kind == "result" || (line.Kind == factKinds && line.Fact == factHead) {
-		if line.Kind == "result" {
-			for _, retained := range state.ordered {
-				if retained.Kind == "result" && retained.OperationID == line.OperationID {
-					return TranscriptFileRef{}, fmt.Errorf("operation %s already has terminal result %s", line.OperationID, retained.EntryID)
-				}
-			}
-		}
-		// The state's fold already holds every retained line; only this new
-		// one is tried against it (committedFold.admits).
-		if err := state.committedOf(conversationID).admits(line); err != nil {
-			return TranscriptFileRef{}, err
-		}
 	}
 	if err := repairTornTranscriptTail(path); err != nil {
 		return TranscriptFileRef{}, err
@@ -90,8 +69,14 @@ func (f *TranscriptFiles) appendLineLocked(conversationID string, line transcrip
 	// The command index learns the line before its bytes exist, so no line on
 	// disk is missing from it (work_command_index.go).
 	indexed := noteWorkCommandLine(f, conversationID, line)
-	if err := f.writeTranscriptBytes(conversationID, path, line.EntryID, append(data, '\n')); err != nil {
-		state.tailUncertain = true
+	if state == nil {
+		state = f.openState(conversationID)
+	}
+	at, err := f.writeTranscriptBytes(conversationID, path, line.EntryID, append(data, '\n'))
+	if err != nil {
+		if state != nil {
+			state.tailUncertain = true
+		}
 		if indexed != "" {
 			slog.Default().Warn("work command index keeps a command whose line was not written", "module", string(seam.ModuleConversation),
 				"conversation_id", conversationID, "entry_id", line.EntryID, "command_id", indexed, "cause", err.Error(),
@@ -99,9 +84,12 @@ func (f *TranscriptFiles) appendLineLocked(conversationID string, line transcrip
 		}
 		return TranscriptFileRef{}, &TranscriptAppendError{conversationID, line.EntryID, false, err}
 	}
-	state.byID[line.EntryID] = retained
-	state.ordered = append(state.ordered, retained)
-	f.noteAppendedLocked(conversationID, path, state)
+	retained.offset = at
+	if state != nil {
+		state.byID[line.EntryID] = retained
+		state.ordered = append(state.ordered, retained)
+		f.noteAppendedLocked(conversationID, path, state)
+	}
 	return transcriptRef(line), nil
 }
 

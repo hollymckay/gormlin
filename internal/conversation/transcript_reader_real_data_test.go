@@ -72,7 +72,8 @@ func TestHistoricalWakeCopiesMatchWholeFile(t *testing.T) {
 			for name := range factNames {
 				var oldValue any
 				oldFound, oldErr := readStateFact(id, state, name, &oldValue)
-				newRaw, newFound, newErr := files.latestFact(context.Background(), id, name)
+				var newRaw json.RawMessage
+				newFound, newErr := files.ReadFact(context.Background(), id, name, &newRaw)
 				var newValue any
 				if newFound {
 					newErr = json.Unmarshal(newRaw, &newValue)

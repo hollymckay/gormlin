@@ -80,8 +80,6 @@ func ForgetOperation(operation seam.OpaqueID) {
 func forgetWorkOrigin(originID seam.OpaqueID) {
 	work.mu.Lock()
 	delete(work.origins, originID)
-	delete(work.freshOrigins, originID)
-	delete(work.freshCandidates, originID)
 	work.mu.Unlock()
 	factsMu.Lock()
 	delete(workOriginsKnown, originID)

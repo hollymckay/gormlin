@@ -3,7 +3,8 @@ package conversation
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
+	"os"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -76,8 +77,8 @@ func (w *WorkDispatch) reconcilePendingDecision(ctx context.Context) (*seam.Acce
 	return &d.Observation, nil
 }
 
-// persistWorkDecision holds only this conversation's lifecycle lease over the
-// strict deterministic append. It never reopens an archived conversation.
+// persistWorkDecision appends the decision to its active conversation under
+// that conversation's lifecycle lease. It never reopens an archived one.
 func (w *WorkDispatch) persistWorkDecision(ctx context.Context, decision seam.WorkAdmissionDecision) error {
 	ctx, flush := stateNotificationScope(ctx)
 	defer flush()
@@ -90,18 +91,12 @@ func (w *WorkDispatch) persistWorkDecision(ctx context.Context, decision seam.Wo
 		return err
 	}
 	defer lease.Release()
-	unlock := files.lockConv(string(w.command.Target.ConversationID), "work_decision_placement")
-	path, _, placementErr := workReplayPlacement(files, string(w.command.Target.ConversationID))
-	active, _, pathErr := files.path(string(w.command.Target.ConversationID))
-	unlock()
-	if placementErr != nil {
-		return placementErr
+	active, _, err := files.path(string(w.command.Target.ConversationID))
+	if err != nil {
+		return err
 	}
-	if pathErr != nil {
-		return pathErr
-	}
-	if path != active {
-		return errors.New("the original work conversation is not active")
+	if _, err := os.Stat(active); err != nil {
+		return fmt.Errorf("the work conversation is not active: %w", err)
 	}
 	return files.appendWorkDecision(ctx, string(w.command.Target.ConversationID), w.producer.identity, decision)
 }

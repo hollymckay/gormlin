@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -87,89 +86,5 @@ func readWholeRoster(t *testing.T, s *Store) map[seam.OpaqueID]seam.WorkerRoster
 			return rows
 		}
 		cursor = page.NextCursor
-	}
-}
-
-// The Board's Child agents roster reads every child's title and revision on
-// every page. With the children's summaries saved, reading every page of a
-// cold roster parses no transcript (gormlin_bugs:288: each row parsed its
-// child's whole transcript, and 594 children thrashed the parse cache).
-func TestRosterOverChildrenWithSavedSummariesParsesNoTranscript(t *testing.T) {
-	const n = 40
-	s, _ := rosterMetaFixture(t, n)
-	coldStore(s)
-	logs := captureLog(t)
-	before := s.transcriptFiles.loads.Load()
-	rows := readWholeRoster(t, s)
-	if parsed := s.transcriptFiles.loads.Load() - before; parsed != 0 {
-		t.Fatalf("a roster read over %d children with saved summaries parsed %d transcripts", n, parsed)
-	}
-	if len(rows) != n {
-		t.Fatalf("roster has %d rows, want %d", len(rows), n)
-	}
-	for child, row := range rows {
-		if row.Title != "child "+string(child[:len(child)-len("-child")]) || row.MetadataRevision != 1 {
-			t.Fatalf("%s: title %q revision %d", child, row.Title, row.MetadataRevision)
-		}
-	}
-	if got := len(logs.records("conversation meta read")); got < n {
-		t.Fatalf("%d 'conversation meta read' lines for %d rows", got, n)
-	}
-	for _, rec := range logs.records("conversation meta read") {
-		if rec["path"] != "summary" {
-			t.Fatalf("a roster row's meta was not read from its summary: %v", rec)
-		}
-	}
-	meta, err := readConversationMeta(context.Background(), "roster-meta-0003-child")
-	if err != nil || meta.ParentID != "parent-conv" || meta.RootID != "parent-conv" || meta.TitleSource != "operator" {
-		t.Fatalf("meta from the summary: %+v %v", meta, err)
-	}
-}
-
-// A summary that is missing (or saved before the transcript changed) is
-// answered by one parse, which saves the summary, so the next cold process
-// does not parse again; a renamed title is in the summary the rename saved,
-// so the next cold read neither parses nor shows the old title.
-func TestConversationMetaParsesOnceWithoutASummaryAndFollowsARename(t *testing.T) {
-	s, _ := rosterMetaFixture(t, 2)
-	ctx := context.Background()
-	child := seam.OpaqueID("roster-meta-0001-child")
-	path, err := s.transcriptFiles.summaryPath(string(child))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	coldStore(s)
-	before := s.transcriptFiles.loads.Load()
-	if meta, err := readConversationMeta(ctx, child); err != nil || meta.ParentID != "parent-conv" {
-		t.Fatalf("meta without a summary: %+v %v", meta, err)
-	}
-	if parsed := s.transcriptFiles.loads.Load() - before; parsed != 1 {
-		t.Fatalf("meta without a summary parsed %d times, want 1", parsed)
-	}
-	// Review finding A on t3 b774d441a: the summary from that parse must be
-	// saved, or every cold process (each restart, each cache eviction) parses
-	// the whole transcript again.
-	coldStore(s)
-	before = s.transcriptFiles.loads.Load()
-	if meta, err := readConversationMeta(ctx, child); err != nil || meta.ParentID != "parent-conv" {
-		t.Fatalf("meta on the next cold read: %+v %v", meta, err)
-	}
-	if parsed := s.transcriptFiles.loads.Load() - before; parsed != 0 {
-		t.Fatalf("meta on the next cold read parsed %d times; the first parse's summary should answer", parsed)
-	}
-	if err = setManualTitle(ctx, child, "renamed"); err != nil {
-		t.Fatal(err)
-	}
-	coldStore(s)
-	before = s.transcriptFiles.loads.Load()
-	meta, err := readConversationMeta(ctx, child)
-	if err != nil || meta.Title != "renamed" || meta.TitleSource != "manual" || meta.Revision != 2 || meta.ParentID != "parent-conv" {
-		t.Fatalf("meta after a rename: %+v %v", meta, err)
-	}
-	if parsed := s.transcriptFiles.loads.Load() - before; parsed != 0 {
-		t.Fatalf("meta after a rename parsed %d times; the rename's summary should answer", parsed)
 	}
 }

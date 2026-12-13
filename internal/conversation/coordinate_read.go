@@ -62,16 +62,11 @@ func (f *TranscriptFiles) parsedCoordinate(conversationID string) (Head, string,
 		return Head{}, "", err
 	}
 	head, owner, err := coordinateFromState(conversationID, state)
-	if err != nil || !parsed {
-		unlock()
-		return head, owner, err
+	if err == nil && parsed {
+		f.noteAppendedLocked(conversationID, path, state)
 	}
-	f.noteAppendedLocked(conversationID, path, state)
 	unlock()
-	slog.Default().Info("conversation transcript summary refreshed", "module", string(seam.ModuleConversation),
-		"conversation_id", conversationID, "reason", "coordinate_parsed")
-	f.saveSummary(conversationID)
-	return head, owner, nil
+	return head, owner, err
 }
 
 func coordinateFromState(conversationID string, state *transcriptFileState) (Head, string, error) {
@@ -113,29 +108,14 @@ func (f *TranscriptFiles) summaryCoordinate(conversationID string) (head Head, o
 	return *sum.Head, *sum.Owner, true
 }
 
-// savedSummary is the summary held in memory or saved on disk for id when it
-// describes the transcript as info does, else nil. Unlike summaryOf it never
-// makes one from the transcript.
+// savedSummary is the summary held in memory for id when it describes the
+// transcript as info does, else nil. It never reads the transcript.
 func (f *TranscriptFiles) savedSummary(id string, info os.FileInfo) *transcriptSummary {
 	b := f.book()
 	b.mu.Lock()
-	held, gen := b.entries[id], b.gen[id]
-	b.mu.Unlock()
-	if held.describes(info) {
+	defer b.mu.Unlock()
+	if held := b.entries[id]; held.describes(info) {
 		return held
 	}
-	file, err := f.summaryPath(id)
-	if err != nil {
-		return nil
-	}
-	saved, missing, err := readSummaryFile(file)
-	if missing || err != nil || !saved.describes(info) {
-		return nil
-	}
-	b.mu.Lock()
-	if b.gen[id] == gen && b.entries[id] == held {
-		b.entries[id] = saved // keep it so the next read does not open the file
-	}
-	b.mu.Unlock()
-	return saved
+	return nil
 }

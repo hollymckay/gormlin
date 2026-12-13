@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -105,9 +104,6 @@ func TestLegacyPlainArchiveStaysReadable(t *testing.T) {
 	if ids, _ := view.ConversationIDs(context.Background()); len(ids) != 1 {
 		t.Fatalf("plain archive not listed: %v", ids)
 	}
-	if !transcriptMentions(archived, "word-7-end") {
-		t.Fatal("plain archive not scanned")
-	}
 	if err = files.moveFromArchive("c1"); err != nil {
 		t.Fatal(err)
 	}
@@ -193,36 +189,11 @@ func TestUnarchiveCrashLeavesActiveTranscriptAndRepeatRemovesTheLeftover(t *test
 	if ids, _ := view.ConversationIDs(context.Background()); len(ids) != 0 {
 		t.Fatalf("leftover compressed copy listed as archived: %v", ids)
 	}
-	if _, _, err := workReplayPlacement(files, "c1"); err != nil {
-		t.Fatalf("placement of the duplicate: %v", err)
-	}
 	if removed, err := files.dropArchivedDuplicate("c1"); err != nil || !removed {
 		t.Fatalf("dropArchivedDuplicate = %v, %v", removed, err)
 	}
 	if _, err := os.Stat(mustArchivePath(t, files, "c1") + gzSuffix); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("leftover still there: %v", err)
-	}
-}
-
-// A work lookup finds a command in a compressed archived transcript and names that it read it compressed.
-func TestTranscriptMentionsReadsCompressedArchive(t *testing.T) {
-	files, _, _ := gzipTestFiles(t, "c1")
-	if err := files.moveToArchive("c1"); err != nil {
-		t.Fatal(err)
-	}
-	plain := mustArchivePath(t, files, "c1")
-	if mentions, compressed := transcriptMentionsIn(plain, "word-199-end"); !mentions || !compressed {
-		t.Fatalf("mentions=%v compressed=%v, want both true", mentions, compressed)
-	}
-	if mentions, compressed := transcriptMentionsIn(plain, "no-such-command"); mentions || !compressed {
-		t.Fatalf("mentions=%v compressed=%v for an absent id", mentions, compressed)
-	}
-	expanded, err := expandedTranscript(plain + gzSuffix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(expanded); !strings.Contains(string(got), "word-199-end") {
-		t.Fatal("expanded copy lacks the transcript")
 	}
 }
 
@@ -265,4 +236,13 @@ func TestStoreArchivedConversationReadsCompressedAndPlain(t *testing.T) {
 	if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
 		t.Fatal("unarchived transcript differs from the original")
 	}
+}
+
+func mustArchivePath(t *testing.T, files *TranscriptFiles, id string) string {
+	t.Helper()
+	path, err := files.archivePath(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path
 }

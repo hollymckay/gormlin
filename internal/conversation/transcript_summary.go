@@ -3,10 +3,7 @@ package conversation
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -127,50 +124,4 @@ func (s *transcriptSummary) listFacts() (conversationFacts, error) {
 func (s *transcriptSummary) describes(info os.FileInfo) bool {
 	return s != nil && info != nil && s.Version == transcriptSummaryVersion && s.Size == info.Size() &&
 		s.ModTime == info.ModTime().UnixNano()
-}
-
-func (f *TranscriptFiles) summaryPath(conversationID string) (string, error) {
-	path, _, err := f.path(conversationID)
-	if err != nil {
-		return "", err
-	}
-	name := strings.TrimSuffix(filepath.Base(path), ".jsonl") + ".json"
-	return filepath.Join(filepath.Dir(path), summaryFolder, name), nil // beside the transcript, in its month folder when archived
-}
-
-// readSummaryFile returns the saved summary; missing is true when there is
-// none, and an error names why one that exists cannot be used.
-func readSummaryFile(path string) (sum *transcriptSummary, missing bool, err error) {
-	raw, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, true, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	sum = &transcriptSummary{}
-	if err = json.Unmarshal(raw, sum); err != nil {
-		return nil, false, fmt.Errorf("decode transcript summary: %w", err)
-	}
-	if sum.Version != transcriptSummaryVersion {
-		return nil, false, fmt.Errorf("transcript summary version %d, this host writes %d", sum.Version, transcriptSummaryVersion)
-	}
-	return sum, false, nil
-}
-
-// writeSummaryFile saves a summary whole: a reader sees the old file or the
-// new one. It is not synced; a summary lost to a crash is made again.
-func writeSummaryFile(path string, sum *transcriptSummary) error {
-	raw, err := json.Marshal(sum)
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	temp := path + ".tmp"
-	if err = os.WriteFile(temp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(temp, path)
 }

@@ -26,33 +26,11 @@ func childOperationMessages(ctx context.Context, view *TranscriptFiles, conversa
 		return Message{}, Message{}, errors.New("conversation transcript files are not open")
 	}
 	read := func(f *TranscriptFiles) ([2]Message, error) {
-		pair, err := f.indexedOperationMessages(ctx, string(conversation), string(operation), "child_run_read", false)
-		if !committedIndexUnwired(err) {
-			if err == nil && pair[1].MessageID == "" {
-				err = fmt.Errorf("%w: no committed answer for operation %s in conversation %s", errChildRunNotKept, operation, conversation)
-			}
-			return pair, err
+		pair, err := f.operationMessages(ctx, string(conversation), string(operation))
+		if err == nil && pair[1].MessageID == "" {
+			err = fmt.Errorf("%w: no answer for operation %s in conversation %s", errChildRunNotKept, operation, conversation)
 		}
-		_, messages, readErr := f.committedViewFor(ctx, string(conversation), "child_run_read")
-		if readErr != nil {
-			return [2]Message{}, readErr
-		}
-		answered := false
-		for _, m := range messages {
-			if m.OperationID != string(operation) {
-				continue
-			}
-			switch m.Role {
-			case "user":
-				pair[0] = m
-			case "assistant":
-				pair[1], answered = m, true
-			}
-		}
-		if !answered {
-			return pair, fmt.Errorf("%w: no committed answer for operation %s in conversation %s", errChildRunNotKept, operation, conversation)
-		}
-		return pair, nil
+		return pair, err
 	}
 	pair, err := read(view)
 	pair, err = fromArchive(pair, err, func() (*TranscriptFiles, error) { return view, nil }, read)

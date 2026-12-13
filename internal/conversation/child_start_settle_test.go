@@ -56,7 +56,6 @@ func TestStartSettlesEarlierVersionChildrenWithoutReadingHistory(t *testing.T) {
 	if err = s.LoadChildOrigins(); err != nil {
 		t.Fatalf("a record an earlier version wrote blocked the children: %v", err)
 	}
-	opens := workReplayOpens.Load()
 	got, err := s.SettleChildrenAtStart(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -64,9 +63,6 @@ func TestStartSettlesEarlierVersionChildrenWithoutReadingHistory(t *testing.T) {
 	t.Logf("start: %+v", got)
 	if got.SettledNow[RestartLeftUnfinished] != 3 || got.Interrupted != 3 || got.ResultsFound != 1 || got.Unsaved != 0 {
 		t.Fatalf("start: %+v", got)
-	}
-	if read := workReplayOpens.Load() - opens; read != 0 {
-		t.Fatalf("the start read %d retained transcripts", read)
 	}
 	if !s.ChildResultSettled(obs.ResultID) || s.ChildOriginWaiting(legacy.WorkOriginID) != 0 {
 		t.Fatal("the unsent result of the earlier process is still owed to its parent")

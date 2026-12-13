@@ -89,15 +89,6 @@ func (s *Store) MoveArchiveIntoMonths(ctx context.Context) (report ArchiveMonthM
 		return report, nil
 	}
 
-	// This one boot scan reads by the path it listed. Let it finish before
-	// moving anything so command and operation evidence cannot slip past it.
-	index := workCommandIndexFor(files)
-	index.start()
-	select {
-	case <-ctx.Done():
-		return report, ctx.Err()
-	case <-index.ready:
-	}
 	for _, id := range flatIDs {
 		if err := ctx.Err(); err != nil {
 			return report, err
@@ -193,14 +184,12 @@ func (s *Store) fileArchivedChat(files *TranscriptFiles, id string) (string, err
 	} else {
 		moved = true
 	}
-	retireTranscriptSidecar(flatPlain)
 	noteArchivedMonth(root, id, month)
 	from, to := filepath.Join(root, summaryFolder, summaryName), filepath.Join(monthDir, summaryFolder, summaryName)
 	if err := moveFlatArchiveSummary(from, to); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.log.Debug("conversation archive month move: summary not moved with its chat", "module", "conversation", "conversation_id", id,
 			"cause", err.Error(), "effect", "it is made again from the transcript the next time it is needed; the leftover is removed by the storage sweep")
 	}
-	files.notePlacementChange()
 	if !moved {
 		return "", nil // the receipt's initial census already counted the monthly transcript
 	}
@@ -242,24 +231,7 @@ func archiveDigest(path string) ([]byte, error) {
 }
 
 func (s *Store) flatArchiveActivity(root, id, name, summaryName string, info os.FileInfo) time.Time {
-	sum, _, err := readSummaryFile(filepath.Join(root, summaryFolder, summaryName))
-	if err == nil && sum.describes(info) && sum.Facts != nil {
-		return sum.Facts.archiveActivity()
-	}
-	transcriptID, err := TranscriptID(id)
-	if err != nil {
-		return time.Time{}
-	}
-	state, err := readTranscriptFile(filepath.Join(root, name), id, transcriptID, true)
-	if err == nil {
-		var facts conversationFacts
-		facts, err = factsOfState(seam.OpaqueID(id), state)
-		if err == nil {
-			return facts.archiveActivity()
-		}
-	}
-	s.log.Debug("conversation archive month move: activity unavailable, using file time", "module", "conversation", "conversation_id", id, "cause", err.Error())
-	return time.Time{}
+	return info.ModTime()
 }
 
 func moveFlatArchiveSummary(from, to string) error {

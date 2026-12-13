@@ -39,41 +39,9 @@ func (f *TranscriptFiles) wakeBySourceRef(ctx context.Context, conversationID, s
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	unlock := f.lockConv(conversationID, "wake_by_source")
-	defer unlock()
-	if f.openState(conversationID) == nil {
-		if !notBefore.IsZero() {
-			active, _, pathErr := f.path(conversationID)
-			if pathErr != nil {
-				return nil, pathErr
-			}
-			if _, statErr := os.Stat(active); errors.Is(statErr, os.ErrNotExist) {
-				archive, archiveErr := f.archivePath(conversationID)
-				if archiveErr != nil {
-					return nil, archiveErr
-				}
-				skipped, skipErr := skipGzipArchiveBeforeBound(archive, sourceRef, notBefore)
-				if skipErr != nil {
-					return nil, skipErr
-				}
-				if skipped {
-					return nil, nil
-				}
-			} else if statErr != nil {
-				return nil, statErr
-			}
-		}
-		absent, err := f.sourceRefAbsent(conversationID, sourceRef)
-		if err != nil {
-			return nil, err
-		}
-		if absent {
-			return nil, nil
-		}
-	}
-	unlock()
 	// A source ref identifies one committed user message. The reverse reader
-	// finds its exact result/body pair without materializing unrelated history.
+	// finds its result/body pair from the newest line back, no further than
+	// the context floor (transcript_reverse.go).
 	wake, err := f.historicalWake(ctx, conversationID, sourceRef, notBefore)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil

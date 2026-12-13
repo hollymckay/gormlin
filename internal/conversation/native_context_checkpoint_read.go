@@ -11,9 +11,6 @@ func (s *Store) LoadNativeContextCheckpoint(ctx context.Context, target seam.Con
 	if s == nil {
 		return nil, errors.New("conversation: native context checkpoint store is unavailable")
 	}
-	if err := validateCheckpointTarget(ctx, target, false); err != nil {
-		return nil, err
-	}
 	live.mu.Lock()
 	// live.checkpoints is append order: the last match is the newest (order, not record times).
 	var found *seam.NativeContextCheckpoint

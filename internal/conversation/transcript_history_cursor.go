@@ -7,34 +7,20 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// Its anchor is a complete line in the observed transcript prefix. Appends
-// after it do not stale the cursor. The attachment belongs to this process.
+// historyCursor is where the next older history page starts: the byte offset
+// of a line in the conversation's transcript. The file is only appended to,
+// so the offset stays good.
 type historyCursor struct {
-	AttachmentID  seam.OpaqueID `json:"a"`
-	TranscriptID  string        `json:"t"`
-	SnapshotLine  int           `json:"s"`
-	SnapshotEntry string        `json:"e"`
-	BeforeLine    int           `json:"b"`
+	TranscriptID string `json:"t"`
+	BeforeByte   int64  `json:"o"`
 }
 
-func newHistoryCursor(attachment seam.OpaqueID, transcriptID string, lines []transcriptFileLine) historyCursor {
-	out := historyCursor{AttachmentID: attachment, TranscriptID: transcriptID, SnapshotLine: len(lines), BeforeLine: len(lines) + 1}
-	if len(lines) != 0 {
-		out.SnapshotEntry = lines[len(lines)-1].EntryID
-	}
-	return out
-}
-
-func (c historyCursor) matches(attachment seam.OpaqueID, transcriptID string, lines []transcriptFileLine) bool {
-	return c.AttachmentID == attachment && c.TranscriptID == transcriptID &&
-		c.SnapshotLine > 0 && c.SnapshotLine <= len(lines) && lines[c.SnapshotLine-1].EntryID == c.SnapshotEntry
-}
-
-func (c historyCursor) encode() (string, error) {
-	if c.BeforeLine == 0 {
+// encodeHistoryCursor is the older cursor of a page; empty when nothing is older.
+func encodeHistoryCursor(transcriptID string, before int64) (string, error) {
+	if before <= 0 {
 		return "", nil
 	}
-	payload, err := json.Marshal(c)
+	payload, err := json.Marshal(historyCursor{TranscriptID: transcriptID, BeforeByte: before})
 	if err != nil {
 		return "", err
 	}
@@ -45,7 +31,7 @@ func decodeHistoryCursor(raw string) (historyCursor, error) {
 	invalid := func() (historyCursor, error) {
 		return historyCursor{}, journalError(seam.CodeProtocolUnqualified, "history_cursor_invalid", "The saved history position could not be read. Refresh this conversation to try again.")
 	}
-	if len(raw) == 0 || len(raw) > 2048 {
+	if raw == "" || len(raw) > 2048 {
 		return invalid()
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(raw)
@@ -53,13 +39,12 @@ func decodeHistoryCursor(raw string) (historyCursor, error) {
 		return invalid()
 	}
 	var c historyCursor
-	if err := json.Unmarshal(payload, &c); err != nil || c.AttachmentID == "" || c.TranscriptID == "" ||
-		c.SnapshotEntry == "" || c.BeforeLine < 1 || c.BeforeLine > c.SnapshotLine {
+	if err := json.Unmarshal(payload, &c); err != nil || c.TranscriptID == "" || c.BeforeByte < 1 {
 		return invalid()
 	}
 	return c, nil
 }
 
 func historyCursorStale() error {
-	return journalError(seam.CodeAttachmentStale, "history_cursor_stale", "The saved history position has expired. Refresh this conversation to try again.")
+	return journalError(seam.CodeAttachmentStale, "history_cursor_stale", "The saved history position is for another conversation. Refresh this conversation to try again.")
 }

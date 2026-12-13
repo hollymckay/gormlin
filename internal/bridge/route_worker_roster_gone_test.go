@@ -199,9 +199,10 @@ func TestWorkerRosterRouteReportsMissingConversationAsMissing(t *testing.T) {
 	}
 }
 
-// A chat that is there but cannot be read is a fault, not a deleted chat: the page holding it fails with the
-// read's own cause, and the page before it still serves.
-func TestWorkerRosterRouteFailsUnreadableChatWithItsCause(t *testing.T) {
+// A chat whose lines cannot be read is read the way a session is: each bad line is skipped and logged with
+// its cause, and every page still serves. A chat with no readable line has nothing to show, so its row is
+// the worker's own.
+func TestWorkerRosterRouteServesAChatWithUnreadableLines(t *testing.T) {
 	g := newGoneRosterHome(t, 4)
 	for _, path := range g.chatFiles(t, 0) {
 		if err := os.Remove(path); err != nil {
@@ -216,15 +217,8 @@ func TestWorkerRosterRouteFailsUnreadableChatWithItsCause(t *testing.T) {
 	if failed != nil || len(first.Rows) != 2 || first.NextCursor == "" {
 		t.Fatalf("the page before the unreadable chat: %+v %+v", first, failed)
 	}
-	_, failed = g.read(t, first.NextCursor, 2)
-	if failed == nil {
-		t.Fatal("a page holding an unreadable chat was served")
+	second, failed := g.read(t, first.NextCursor, 2)
+	if failed != nil || len(second.Rows) != 2 {
+		t.Fatalf("the page holding the chat with an unreadable line: %+v %+v", second, failed)
 	}
-	if failed.Error.Code == seam.CodeConversationMissing || !strings.Contains(failed.Error.Message, "decode conversation transcript") {
-		t.Fatalf("unreadable chat reported as %s: %q", failed.Error.Code, failed.Error.Message)
-	}
-	if got := g.logs.count("conversation: worker roster child chat is gone"); got != 0 {
-		t.Fatalf("an unreadable chat was logged as gone (%d)", got)
-	}
-	t.Logf("reply code=%s message=%q", failed.Error.Code, failed.Error.Message)
 }

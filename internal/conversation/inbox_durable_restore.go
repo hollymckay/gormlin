@@ -75,7 +75,7 @@ func (f *TranscriptFiles) readInboxRestore(ctx context.Context, conversationID s
 		return nil, err
 	}
 	defer f.lockConv(conversationID, "inbox_unclaimed")()
-	state, path, transcriptID, err := f.state(conversationID)
+	state, _, _, err := f.state(conversationID)
 	if err != nil {
 		return nil, err
 	}
@@ -160,14 +160,7 @@ func (f *TranscriptFiles) readInboxRestore(ctx context.Context, conversationID s
 			}
 		}
 	}
-	// Verify the actual file has no torn tail before treating absence of a
-	// claim as evidence. Normal transcript reads can ignore a torn final line.
-	for _, q := range queued {
-		if q.Replay != nil && !gone[q.ItemID] && !archived && claimErr == nil {
-			_, claimErr = readTranscriptFile(path, conversationID, transcriptID, true)
-			break
-		}
-	}
+
 	sort.SliceStable(order, func(i, j int) bool {
 		left, right := arrivals[order[i]], arrivals[order[j]]
 		if left.epoch != right.epoch {

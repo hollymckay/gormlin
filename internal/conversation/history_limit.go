@@ -24,14 +24,11 @@ const (
 // historyReadStats says how a page's groups were read, for the one log line a
 // page writes.
 type historyReadStats struct {
-	source       string // "tail" (a line index, no parse of the whole file) or "parse"
-	cause        string // why the page was parsed
+	source       string // "chunk" (read back from the file's end) or "window" (the read window, for an older phone)
 	ms           int64
-	indexMS      int64
 	fileBytes    int64
-	fileLines    int
 	decodedLines int
-	decodedBytes int64
+	decodedBytes int64 // bytes read from the file
 }
 
 // WithHistoryLimit asks the next paged history read on ctx for at most n

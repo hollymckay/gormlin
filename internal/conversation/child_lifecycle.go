@@ -73,7 +73,6 @@ func (s *Store) JobDroppedDeferred(id string, _ bool) (func(), error) {
 
 // JobRestored lists an unarchived child assignment in the roster again.
 func (s *Store) JobRestored(job jobfiles.Job) error {
-	forgetFreshWorkOrigin(seam.OpaqueID(job.ID))
 	root, err := s.childCapturePendingRoot()
 	if err != nil {
 		return err

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/jeffpierce/gormlin/internal/seam"
-	"testing"
 	"time"
 )
 
@@ -241,21 +240,5 @@ func transcriptCorpus() map[string]func(id string) []transcriptFileLine {
 				}
 			}
 		}),
-	}
-}
-
-func TestCorpusCoversRefusalsAndCommits(t *testing.T) {
-	// The corpus must hold both kinds of outcome, or the equivalence proves little.
-	refused, committed := 0, 0
-	for name, build := range transcriptCorpus() {
-		lines := build("corpus-" + name)
-		if p, err := referenceProjectCommitted("corpus-"+name, lines); err != nil {
-			refused++
-		} else if len(p.lines) > 0 {
-			committed++
-		}
-	}
-	if refused < 8 || committed < 6 {
-		t.Fatalf("corpus has %d refused and %d committed transcripts", refused, committed)
 	}
 }

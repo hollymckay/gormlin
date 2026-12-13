@@ -54,6 +54,9 @@ func TestAppendSyncFailureKeepsLineAndNeverReparses(t *testing.T) {
 	if err := files.AppendFact(ctx, "conv", factRoot, ConversationRoot{StandingAgentID: "agent"}); err != nil {
 		t.Fatal(err)
 	}
+	unlock := files.lockConv("conv", "test")
+	_, _, _, _ = files.state("conv")
+	unlock()
 	before := files.openState("conv")
 	loads := files.loads.Load()
 	failing := failTranscriptSync(t)
@@ -207,8 +210,8 @@ func TestArchiveWhileSyncRetryHandleOpen(t *testing.T) {
 	}
 }
 
-// Building work history after a failed Sync reads what is there: the pin, the
-// admission read and the command scan all succeed.
+// Building work history after a failed Sync reads what is there: the admission read
+// and the command scan both succeed.
 func TestWorkReplayBuildsHistoryAfterSyncFailure(t *testing.T) {
 	ctx := context.Background()
 	s, files, cmd, accepted, origin := workReplayFixture(t)
@@ -218,54 +221,16 @@ func TestWorkReplayBuildsHistoryAfterSyncFailure(t *testing.T) {
 	if _, err := files.AppendWorkAdmission(ctx, "conv", "operation", 1, raw, origin, cmd); err != nil {
 		t.Fatalf("admission append whose Sync failed = %v", err)
 	}
-	if _, err := pinWorkReplayHome(files); err != nil {
-		t.Fatalf("pin after a failed Sync = %v", err)
-	}
 	got, err := s.readRetainedWorkAdmission(ctx, "conv", "origin", "cmd", 1)
 	if err != nil || !got.Found {
 		t.Fatalf("admission read = %+v, %v", got, err)
 	}
-	pinned, _ := withWorkReplayPin(ctx, files)
-	found, err := s.scanRetainedWorkCommand(pinned, "cmd")
+	found, err := s.scanRetainedWorkCommand(ctx, "cmd")
 	if err != nil || !found.Found {
 		t.Fatalf("command scan = %+v, %v", found, err)
 	}
 	failing.Store(false)
 	waitSyncRetryDone(t, files, "conv")
-}
-
-// The scan skips a transcript whose bytes do not contain the command id, and
-// never skips one that could hold it escaped.
-func TestTranscriptMentions(t *testing.T) {
-	path := t.TempDir() + "/t.jsonl"
-	pad := make([]byte, 3<<20)
-	for i := range pad {
-		pad[i] = 'x'
-	}
-	body := append(append(append([]byte{}, pad...), []byte(`"command_id":"cmd-42"`)...), pad...)
-	if err := os.WriteFile(path, body, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !transcriptMentions(path, "cmd-42") {
-		t.Fatal("a command id deep inside the file was not found")
-	}
-	if transcriptMentions(path, "cmd-43") {
-		t.Fatal("an absent command id was reported present")
-	}
-	if !transcriptMentions(path, "cmd<43") {
-		t.Fatal("an id that JSON would escape must never be skipped")
-	}
-	if !transcriptMentions(path+".missing", "cmd-43") {
-		t.Fatal("an unreadable file must be left to the full read")
-	}
-	split := t.TempDir() + "/s.jsonl"
-	edge := append(make([]byte, 1<<20-3), []byte("cmd-42")...) // straddles the first read boundary
-	if err := os.WriteFile(split, edge, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !transcriptMentions(split, "cmd-42") {
-		t.Fatal("a command id across a read boundary was not found")
-	}
 }
 
 func countLines(raw []byte) int {

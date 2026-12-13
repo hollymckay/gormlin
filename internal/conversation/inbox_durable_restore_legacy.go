@@ -30,9 +30,7 @@ func (f *TranscriptFiles) saveLegacyQueueMetadata(id, path string, sum *transcri
 	updated.InboxQueuePositions = copyIntMap(positions)
 	updated.InboxReplayEpochPositions = copyIntMap(epochs)
 	b.entries[id] = &updated
-	b.dirty[id] = true
 	b.mu.Unlock()
-	f.saveSummary(id)
 }
 
 func copyIntMap(values map[string]int) map[string]int {

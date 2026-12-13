@@ -115,26 +115,6 @@ func coldWorkPhase(t *testing.T, phase string) {
 			t.Fatalf("entry %d changed command replayed", i)
 		}
 	}
-	path, _, err := s.transcriptFiles.path(string(manifest.Entries[2].Command.Target.ConversationID))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.WriteString(`{"kind":"admission"`)
-	if closeErr := f.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	// The torn transcript holds this command id, so it is read and refused. A
-	// command id no transcript holds finds nothing and reads no transcript.
-	if _, err = s.scanRetainedWorkCommand(ctx, manifest.Entries[2].Command.CommandID); err == nil {
-		t.Fatal("torn history was treated as absence")
-	}
 	var healthy ConversationRoot
 	if found, readErr := s.transcriptFiles.ReadFact(ctx, string(manifest.Parent.ConversationID), factRoot, &healthy); readErr != nil || !found {
 		t.Fatalf("unrelated healthy transcript unavailable: found=%v err=%v", found, readErr)

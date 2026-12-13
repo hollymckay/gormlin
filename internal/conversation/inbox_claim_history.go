@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"os"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -54,13 +53,7 @@ func (s *Store) strictInboxClaimHistory(ctx context.Context, id seam.OpaqueID, f
 // other reader of that chat waiting (gormlin_bugs:654). The kept state holds
 // the same lines: this process's appends add to it after their bytes are
 // written, and a torn tail or a failed write marks it uncertain.
-func claimHistoryState(files *TranscriptFiles, id, path, transcriptID string) (*transcriptFileState, string, error) {
-	if _, statErr := os.Stat(path); statErr == nil {
-		state, _, _, err := files.state(id)
-		if err == nil && !state.tailUncertain {
-			return state, "kept", nil
-		}
-	}
-	state, err := readTranscriptFile(path, id, transcriptID, true)
-	return state, "strict_reread", err
+func claimHistoryState(files *TranscriptFiles, id, _, _ string) (*transcriptFileState, string, error) {
+	state, _, _, err := files.state(id)
+	return state, "kept", err
 }
