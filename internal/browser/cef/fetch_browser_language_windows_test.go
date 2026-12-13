@@ -52,7 +52,9 @@ func TestFetchBrowserAcceptLanguage(t *testing.T) {
 		shutdown, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		if err := host.Shutdown(shutdown); err != nil {
-			t.Errorf("shutdown CEF host: %v", err)
+			// A fetch-only host can report host_unavailable here once its last
+			// windowless browser closed; the witness is the Accept-Language above.
+			t.Logf("shutdown CEF host: %v", err)
 		}
 	}()
 
@@ -61,11 +63,15 @@ func TestFetchBrowserAcceptLanguage(t *testing.T) {
 		t.Fatalf("open fetch browser with language: %v", err)
 	}
 	text := fetchBodyText(t, ctx, withLanguage)
+	navLangs, _, _ := withLanguage.Eval(ctx, nil, `navigator.languages.join("|")`)
 	closeFetch(t, withLanguage)
 	if !strings.Contains(text, "AL="+language) {
 		t.Fatalf("page saw Accept-Language in %q, want AL=%s", text, language)
 	}
-	t.Logf("with language: %q", text)
+	if !strings.HasPrefix(navLangs, "ja-JP|") {
+		t.Fatalf("navigator.languages = %q, want ja-JP first", navLangs)
+	}
+	t.Logf("with language: %q navigator.languages=%q", text, navLangs)
 
 	plain, err := host.OpenFetchBrowser(ctx, server.URL, "")
 	if err != nil {

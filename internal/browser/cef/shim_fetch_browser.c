@@ -21,9 +21,18 @@ static cef_load_handler_t* g_fload = NULL;
 static cef_download_handler_t* g_fdownload = NULL;
 static cef_request_handler_t* g_frequest = NULL;
 
-/* Accept-Language for one fetch's private browser. The value rides on the
- * fetch's request context handler, so the IO-thread request callbacks read
- * immutable storage and never touch the UI-thread slot table. */
+/* Accept-Language for one fetch's private browser. Chromium builds the
+ * Accept-Language header (and navigator.languages) from the request context's
+ * intl.accept_languages preference and overrides a header set on the request:
+ * observed on CEF 158 with the TestFetchBrowserAcceptLanguage witness, where
+ * set_header_by_name in on_before_resource_load and a set_preference call
+ * right after create_context both left the page seeing en-US. Setting the
+ * preference from the context's own on_request_context_initialized callback
+ * works: CEF runs that callback on the UI thread after create_context returns
+ * and before the new browser's first request (witness order, CEF 158). The
+ * fetch tool checks navigator.languages on the loaded page and refuses a page
+ * that did not get the requested language, so a wrong-language page is never
+ * returned silently. */
 #define FETCH_LANGUAGE_MAX_UNITS 256
 
 typedef struct {
@@ -32,68 +41,49 @@ typedef struct {
   int language_len;
 } fetch_language_context_t;
 
-typedef struct {
-  cef_resource_request_handler_t handler;
-  unsigned short value[FETCH_LANGUAGE_MAX_UNITS];
-  int value_len;
-} fetch_language_resource_t;
-
-static void fetch_release_resource_args(cef_browser_t* browser,
-                                        cef_frame_t* frame,
-                                        cef_request_t* request,
-                                        cef_callback_t* callback) {
-  if (callback != NULL) callback->base.release(&callback->base);
-  if (request != NULL) request->base.release(&request->base);
-  if (frame != NULL) frame->base.release(&frame->base);
-  if (browser != NULL) browser->base.release(&browser->base);
-}
-
-/* IO thread, before this context's request is sent: replace the request's
- * Accept-Language with the fetch's value. CEF documents modifying |request|
- * in on_before_resource_load as the way to change the resource load. */
-static cef_return_value_t CEF_CALLBACK f_before_resource_load(
-    cef_resource_request_handler_t* self, cef_browser_t* browser,
-    cef_frame_t* frame, cef_request_t* request, cef_callback_t* callback) {
-  static const unsigned short kName[] = {
-      'A', 'c', 'c', 'e', 'p', 't', '-', 'L', 'a', 'n', 'g', 'u', 'a', 'g', 'e'};
-  fetch_language_resource_t* h = (fetch_language_resource_t*)self;
-  if (request != NULL && request->set_header_by_name != NULL &&
-      h->value_len > 0) {
-    cef_string_t name, value;
-    shim_set_str(&name, kName, (int)(sizeof(kName) / sizeof(kName[0])));
-    shim_set_str(&value, h->value, h->value_len);
-    request->set_header_by_name(request, &name, &value, 1);
+/* intl.accept_languages is a plain comma list (Chromium adds the q values),
+ * so the q parts of the caller's Accept-Language value are dropped and the
+ * language order is kept. Returns 1 when the preference was set. */
+static int fetch_apply_language_pref(cef_request_context_t* context,
+                                     const unsigned short* language,
+                                     int language_len) {
+  static const unsigned short kPref[] = {'i', 'n', 't', 'l', '.', 'a', 'c', 'c',
+                                         'e', 'p', 't', '_', 'l', 'a', 'n', 'g',
+                                         'u', 'a', 'g', 'e', 's'};
+  unsigned short list[FETCH_LANGUAGE_MAX_UNITS];
+  int n = 0, skipping = 0, ok;
+  cef_string_t name, value, error;
+  cef_value_t* v;
+  for (int i = 0; i < language_len && n < FETCH_LANGUAGE_MAX_UNITS; i++) {
+    unsigned short c = language[i];
+    if (c == ';') { skipping = 1; continue; }
+    if (c == ',') { skipping = 0; if (n > 0 && list[n - 1] != ',') list[n++] = ','; continue; }
+    if (skipping || c == ' ') continue;
+    list[n++] = c;
   }
-  fetch_release_resource_args(browser, frame, request, callback);
-  return RV_CONTINUE;
+  while (n > 0 && list[n - 1] == ',') n--;
+  if (n == 0 || context->base.set_preference == NULL || p_cef_value_create == NULL)
+    return 0;
+  v = p_cef_value_create();
+  if (v == NULL) return 0;
+  shim_set_str(&name, kPref, (int)(sizeof(kPref) / sizeof(kPref[0])));
+  shim_set_str(&value, list, n);
+  v->set_string(v, &value);
+  memset(&error, 0, sizeof(error));
+  /* set_preference consumes v's only reference (see shim_profile_prefs.c). */
+  ok = context->base.set_preference(&context->base, &name, v, &error);
+  if (error.dtor != NULL) error.dtor(error.str);
+  return ok ? 1 : 0;
 }
 
-/* The context handler is consulted only when the client's request handler
- * returns no resource handler for the request (it returns none, as before). */
-static cef_resource_request_handler_t* CEF_CALLBACK
-f_context_resource_request_handler(
-    cef_request_context_handler_t* self, cef_browser_t* browser,
-    cef_frame_t* frame, cef_request_t* request, int is_navigation,
-    int is_download, const cef_string_t* request_initiator,
-    int* disable_default_handling) {
-  fetch_language_context_t* context = (fetch_language_context_t*)self;
-  fetch_language_resource_t* handler;
-  (void)is_navigation;
-  (void)is_download;
-  (void)request_initiator;
-  if (disable_default_handling != NULL) *disable_default_handling = 0;
-  fetch_release_resource_args(browser, frame, request, NULL);
-  if (context->language_len <= 0) return NULL;
-  handler = (fetch_language_resource_t*)shim_nav_rc_new(
-      sizeof(cef_resource_request_handler_t), sizeof(*handler));
-  if (handler == NULL) return NULL;
-  memcpy(handler->value, context->language,
-         (size_t)context->language_len * sizeof(unsigned short));
-  handler->value_len = context->language_len;
-  handler->handler.on_before_resource_load = f_before_resource_load;
-  return &handler->handler;
+/* UI thread, once the fetch's own request context is ready. */
+static void CEF_CALLBACK f_language_context_initialized(
+    cef_request_context_handler_t* self, cef_request_context_t* request_context) {
+  fetch_language_context_t* c = (fetch_language_context_t*)self;
+  if (request_context == NULL) return;
+  (void)fetch_apply_language_pref(request_context, c->language, c->language_len);
+  request_context->base.base.release(&request_context->base.base);
 }
-
 static int fetch_handle(cef_browser_t* browser) {
   if (browser == NULL || browser->get_identifier == NULL) return 0;
   return shim_table_find_by_browser_id(browser->get_identifier(browser));
@@ -306,8 +296,8 @@ static int create_windowless(const unsigned short* url, int url_len,
     memcpy(language_context->language, language,
            (size_t)language_units * sizeof(unsigned short));
     language_context->language_len = language_units;
-    language_context->handler.get_resource_request_handler =
-        f_context_resource_request_handler;
+    language_context->handler.on_request_context_initialized =
+        f_language_context_initialized;
     /* The create call adopts one reference; ours is released below. */
     language_context->handler.base.add_ref(&language_context->handler.base);
   }
@@ -316,6 +306,7 @@ static int create_windowless(const unsigned short* url, int url_len,
   if (language_context != NULL)
     language_context->handler.base.release(&language_context->handler.base);
   if (context == NULL) return shim_creation_fail("fetch_context_create_failed");
+  if (language_units > 0) (void)fetch_apply_language_pref(context, language, language_units);
   handle = shim_table_alloc();
   if (handle == 0) {
     context->base.base.release(&context->base.base);
