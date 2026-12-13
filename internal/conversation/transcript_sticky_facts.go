@@ -89,16 +89,25 @@ func isStickyFact(name string) bool {
 	return false
 }
 
+// olderFloorFacts are the sticky facts the one-time step looks for: the
+// title and the model choice, the two a chat shows and sends with.
+var olderFloorFacts = []string{factMeta, modelChoiceFactName}
+
+// olderFloorReadBytes bounds the one-time read-back; a value written further
+// back than this before the floor is not carried.
+const olderFloorReadBytes = 64 << 20
+
 // carryOlderStickyFactsHeld is the one-time step for a conversation whose
 // context floor was written before floors carried the sticky facts: it reads
-// back from before (the oldest line of the read window) for the newest value
-// of each sticky fact the window does not hold, writes them after the floor,
-// and writes the marker so it never runs again for this floor. Only fact
-// lines are decoded. The caller holds the conversation's lock.
+// back from before (the oldest line of the read window), at most
+// olderFloorReadBytes, for the newest title and model choice the window does
+// not hold, writes them after the floor, and writes the marker so it never
+// runs again for this floor. Only fact lines are decoded. The caller holds
+// the conversation's lock.
 func (f *TranscriptFiles) carryOlderStickyFactsHeld(conversationID, path string, state *transcriptFileState, floor, before int64) error {
 	began := time.Now()
 	need := map[string]bool{}
-	for _, name := range stickyFacts {
+	for _, name := range olderFloorFacts {
 		need[name] = true
 	}
 	for _, line := range state.ordered {
@@ -107,29 +116,34 @@ func (f *TranscriptFiles) carryOlderStickyFactsHeld(conversationID, path string,
 		}
 	}
 	values := map[string]json.RawMessage{}
-	read, err := scanFactsBackward(path, before, func(name string, value json.RawMessage) bool {
-		if need[name] {
-			values[name] = value
-			delete(need, name)
+	var read int64
+	if len(need) > 0 {
+		var err error
+		read, err = scanFactsBackward(path, before, olderFloorReadBytes, func(name string, value json.RawMessage) bool {
+			if need[name] {
+				values[name] = value
+				delete(need, name)
+			}
+			return len(need) > 0
+		})
+		if err != nil {
+			return err
 		}
-		return len(need) > 0
-	})
-	if err != nil {
-		return err
 	}
 	slog.Default().Info("conversation sticky facts read back once past the context floor", "module", string(seam.ModuleConversation),
-		"conversation_id", conversationID, "covered_generation", floor, "found", len(values), "bytes_read", read,
-		"elapsed_ms", time.Since(began).Milliseconds(), "effect", "they are written after the floor with a marker, so this read is not repeated")
+		"conversation_id", conversationID, "covered_generation", floor, "found", len(values), "not_found", len(need), "bytes_read", read,
+		"read_limit", olderFloorReadBytes, "elapsed_ms", time.Since(began).Milliseconds(),
+		"effect", "what was found is written after the floor with a marker, so this read is not repeated")
 	return f.writeCarriedFactsHeld(conversationID, state, values, floor, "one_time_older_floor")
 }
 
 var factKindMarker = []byte(`"kind":"fact"`)
 
-// scanFactsBackward reads the plain file at path backward from before and
-// calls found with the name and value of each fact line, newest first, until
-// found returns false or the file starts. Lines that are not facts are
+// scanFactsBackward reads the plain file at path backward from before, at
+// most limit bytes, and calls found with the name and value of each fact line,
+// newest first, until found returns false. Lines that are not facts are
 // recognised from their first bytes and not decoded.
-func scanFactsBackward(path string, before int64, found func(name string, value json.RawMessage) bool) (int64, error) {
+func scanFactsBackward(path string, before, limit int64, found func(name string, value json.RawMessage) bool) (int64, error) {
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
@@ -140,7 +154,7 @@ func scanFactsBackward(path string, before int64, found func(name string, value 
 	defer file.Close()
 	var read int64
 	var carry []byte
-	for cursor := before; cursor > 0; {
+	for cursor := before; cursor > 0 && read < limit; {
 		start := max(cursor-historyChunkBytes, 0)
 		buf := make([]byte, cursor-start)
 		n, readErr := file.ReadAt(buf, start)

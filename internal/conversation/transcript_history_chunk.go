@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -188,16 +189,16 @@ func historyGroupsOf(ctx context.Context, conversationID string, state *transcri
 
 // readHistoryPage reads the groups of one page: up to limit groups published
 // before the byte offset before (the newest when before is 0). It reads back
-// until it has one group more than the page, historySelectBytes with at least
-// two groups, or the file start, so the oldest group it keeps has all its
-// lines. older is the next page's cursor, 0 when nothing is older.
+// until it has one group more than the page, or historySelectBytes and a whole
+// group, or the file start. older is the next page's cursor, 0 when nothing
+// is older.
 func (f *TranscriptFiles) readHistoryPage(ctx context.Context, conversationID string, before int64, limit int) ([]historyGroup, int64, historyReadStats, error) {
 	began := time.Now()
 	var groups []historyGroup
 	var selectErr error
 	chunk, err := f.readHistoryChunk(ctx, conversationID, before, func(chunk historyChunk) bool {
 		groups, selectErr = historyGroupsOf(ctx, conversationID, chunk.state, len(chunk.state.ordered)+1, limit+1)
-		return selectErr != nil || len(groups) > limit || chunk.read >= historySelectBytes && len(groups) >= 2
+		return selectErr != nil || len(groups) > limit || chunk.read >= historySelectBytes && len(wholeGroups(groups, chunk.atStart)) > 0
 	})
 	stats := historyReadStats{source: "chunk", fileBytes: chunk.size, decodedLines: chunk.lines, decodedBytes: chunk.read}
 	if err == nil {
@@ -206,16 +207,17 @@ func (f *TranscriptFiles) readHistoryPage(ctx context.Context, conversationID st
 	if err != nil {
 		return nil, 0, stats, err
 	}
-	// The oldest group read goes to the next page unless the read reached the
-	// file start with room on this page: its lines may begin before the chunk,
-	// or it is the one past the page that says an older page exists.
+	// The group past the page only says an older page exists; a group whose
+	// messages begin before the chunk is read whole by the next page.
 	var older int64
-	switch {
-	case len(groups) > limit, !chunk.atStart && len(groups) > 1:
+	if len(groups) > limit {
 		groups = groups[1:]
 		older = groups[0].line.offset
-	case !chunk.atStart && len(groups) == 1:
-		older = groups[0].line.offset
+	} else if !chunk.atStart {
+		groups = wholeGroups(groups, false)
+		if len(groups) > 0 {
+			older = groups[0].line.offset
+		}
 	}
 	stats.ms = time.Since(began).Milliseconds()
 	logHistoryChunk(conversationID, before, chunk, len(groups), older, stats.ms)
@@ -263,6 +265,24 @@ func (f *TranscriptFiles) readHistoryEntryGroup(ctx context.Context, conversatio
 		return group, stats, historyEntryMissing()
 	}
 	return group, stats, nil
+}
+
+// wholeGroups is groups (oldest first) without the oldest when the read did
+// not reach the file start and that group is a result line that committed a
+// message pair the chunk does not hold: its messages are older than the chunk.
+func wholeGroups(groups []historyGroup, atStart bool) []historyGroup {
+	if atStart || len(groups) == 0 {
+		return groups
+	}
+	oldest := groups[0]
+	if oldest.pair[0].Message != nil || oldest.line.Kind != "result" {
+		return groups
+	}
+	var r commitCoordinates
+	if json.Unmarshal(oldest.line.Result, &r) == nil && r.HeadID != "" {
+		return groups[1:]
+	}
+	return groups
 }
 
 func logHistoryChunk(conversationID string, before int64, chunk historyChunk, groups int, older, ms int64) {

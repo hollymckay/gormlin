@@ -40,7 +40,8 @@ type historySnapshot struct {
 // live frames are not in the saved history yet; both come from the read
 // window every other reader uses. The page's groups are read from the end of
 // the file back (transcript_history_chunk.go), so no page reads the whole
-// file. Convert and encode the bodies after releasing this transcript's lock.
+// file. The file is only appended to, so the pages are read without the
+// conversation's lock; only the read window is read under it.
 func (f *TranscriptFiles) captureHistory(ctx context.Context, attachment seam.ConversationAttachment, cursor historyCursor, frames []seam.ConversationFrame, legacy bool) (historySnapshot, error) {
 	out := historySnapshot{legacy: legacy}
 	if err := ctx.Err(); err != nil {
@@ -48,7 +49,6 @@ func (f *TranscriptFiles) captureHistory(ctx context.Context, attachment seam.Co
 	}
 	conversationID := string(attachment.ConversationID)
 	began := time.Now()
-	defer f.lockConv(conversationID, "history_snapshot")()
 	_, transcriptID, err := f.path(conversationID)
 	if err != nil {
 		return out, err
@@ -58,34 +58,47 @@ func (f *TranscriptFiles) captureHistory(ctx context.Context, attachment seam.Co
 		return out, historyCursorStale()
 	}
 	if cursor.TranscriptID == "" {
-		state, _, _, err := f.state(conversationID)
-		if err != nil {
-			return out, err
-		}
-		fold := state.committedOf(conversationID)
-		if len(fold.p.heads) == 0 {
-			return out, &NotFoundError{ConversationID: conversationID}
-		}
-		summary := state.summaryOf()
-		var root ConversationRoot
-		if _, err := readFoldedFact(conversationID, state, factRoot, &root); err != nil {
-			return out, err
-		}
-		head := fold.p.heads[len(fold.p.heads)-1]
-		out.coordinate = seam.ConversationCoordinate{ConversationID: attachment.ConversationID, StandingAgentID: seam.OpaqueID(root.StandingAgentID),
-			HeadID: seam.OpaqueID(head.HeadID), Generation: int(head.Generation)}
-		if out.pending, err = historyPendingFrames(frames, fold, summary, legacy); err != nil {
-			return out, err
-		}
-		if legacy {
-			out.groups, err = selectHistoryGroups(ctx, state.ordered, fold, summary, len(state.ordered)+1, len(state.ordered)+1)
-			out.read = historyReadStats{source: "window", decodedLines: len(state.ordered), ms: time.Since(began).Milliseconds()}
+		if done, err := f.firstHistoryWindow(ctx, attachment, frames, &out, began); done || err != nil {
 			return out, err
 		}
 	}
 	out.groups, out.older, out.read, err = f.readHistoryPage(ctx, conversationID, cursor.BeforeByte, historyLimit(ctx))
 	out.read.ms = time.Since(began).Milliseconds()
 	return out, err
+}
+
+// firstHistoryWindow is what the first page says from the read window: the
+// conversation's head and the live frames not in its saved history yet. A
+// legacy read (an older phone) takes its groups from the window too; done
+// says the snapshot is complete.
+func (f *TranscriptFiles) firstHistoryWindow(ctx context.Context, attachment seam.ConversationAttachment, frames []seam.ConversationFrame, out *historySnapshot, began time.Time) (done bool, err error) {
+	conversationID := string(attachment.ConversationID)
+	defer f.lockConv(conversationID, "history_snapshot")()
+	state, _, _, err := f.state(conversationID)
+	if err != nil {
+		return true, err
+	}
+	fold := state.committedOf(conversationID)
+	if len(fold.p.heads) == 0 {
+		return true, &NotFoundError{ConversationID: conversationID}
+	}
+	summary := state.summaryOf()
+	var root ConversationRoot
+	if _, err := readFoldedFact(conversationID, state, factRoot, &root); err != nil {
+		return true, err
+	}
+	head := fold.p.heads[len(fold.p.heads)-1]
+	out.coordinate = seam.ConversationCoordinate{ConversationID: attachment.ConversationID, StandingAgentID: seam.OpaqueID(root.StandingAgentID),
+		HeadID: seam.OpaqueID(head.HeadID), Generation: int(head.Generation)}
+	if out.pending, err = historyPendingFrames(frames, fold, summary, out.legacy); err != nil {
+		return true, err
+	}
+	if !out.legacy {
+		return false, nil
+	}
+	out.groups, err = selectHistoryGroups(ctx, state.ordered, fold, summary, len(state.ordered)+1, len(state.ordered)+1)
+	out.read = historyReadStats{source: "window", decodedLines: len(state.ordered), ms: time.Since(began).Milliseconds()}
+	return true, err
 }
 
 // selectHistoryGroups takes up to limit groups published before line

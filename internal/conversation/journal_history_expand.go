@@ -39,9 +39,8 @@ func (f *TranscriptFiles) captureHistoryEntry(ctx context.Context, attachment se
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	conversationID := string(attachment.ConversationID)
-	defer f.lockConv(conversationID, "history_entry")()
-	group, read, err := f.readHistoryEntryGroup(ctx, conversationID, entryID)
+	// The file is only appended to; the read needs no lock.
+	group, read, err := f.readHistoryEntryGroup(ctx, string(attachment.ConversationID), entryID)
 	out.read = read
 	if err != nil {
 		return out, err
