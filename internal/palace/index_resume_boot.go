@@ -57,6 +57,10 @@ func (s *IndexService) reconcileOwnerLoss() {
 		return
 	}
 	for _, database := range s.catalogNames() {
+		// Read the files outside the Store lock first; the reconcile below
+		// then finds the engine published and holds the lock for
+		// milliseconds, not for the load.
+		s.store.preloadEngine(database)
 		s.reconcileOwnerLossDatabase(database)
 	}
 }

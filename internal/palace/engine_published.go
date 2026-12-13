@@ -184,48 +184,173 @@ func (s *Store) publishedLocked(database string) (*publishedEngine, string, erro
 }
 
 // loadPublishedLocked reads, decodes (once) and replays database, then
-// publishes the result with the record of the files it came from.
+// publishes the result with the record of the files it came from. Files that
+// need a write to be usable (readEngineFiles' repair) are repaired here, under
+// the lock, by replayJournalFromStoreLocked.
 func (s *Store) loadPublishedLocked(database string, files engineFiles, cause, changed string) (*publishedEngine, error) {
 	started := time.Now()
 	files = files.pin()
-	raw, err := os.ReadFile(filepath.Join(s.dir, database+".gob"))
+	r, repair, err := readEngineFiles(s.dir, database, files)
 	if err != nil {
 		return nil, err
+	}
+	if repair {
+		snap, journal, wrote, stateFrames, err := replayJournalFromStoreLocked(s, database, r.base, r.digests.snapshotDigest())
+		if err != nil {
+			return nil, err
+		}
+		ensureSnapshotMaps(snap)
+		if wrote {
+			if files, err = statEngineFiles(s.dir, database); err != nil {
+				return nil, err
+			}
+		}
+		if err := r.digests.setJournal(journal, files.journal != nil); err != nil {
+			return nil, err
+		}
+		r.snap, r.files, r.journalBytes, r.stateFrames, r.repaired = snap, files, len(journal), stateFrames, wrote
+	}
+	return s.publishReadLocked(database, r, cause, changed, started), nil
+}
+
+// engineRead is a database read from its files and replayed, not yet
+// published.
+type engineRead struct {
+	base          *snapshotData // the decoded snapshot, before replay
+	snap          *snapshotData // after replay
+	files         engineFiles
+	digests       engineDigests
+	snapshotBytes int
+	journalBytes  int
+	stateFrames   int
+	repaired      bool
+}
+
+// readEngineFiles reads, decodes and replays database's snapshot and
+// journal, and writes nothing, so it needs no lock. repair reports files
+// that need a write before they are usable (no journal behind a journaled
+// snapshot, a torn journal tail, or a journal reset a checkpoint left
+// undone); r.base is then set and r.snap is not, and the caller repairs
+// under the Store lock (replayJournalFromStoreLocked). The checks and their
+// order are replayJournalFromStoreLocked's.
+func readEngineFiles(dir, database string, files engineFiles) (r engineRead, repair bool, err error) {
+	raw, err := os.ReadFile(filepath.Join(dir, database+".gob"))
+	if err != nil {
+		return r, false, err
 	}
 	snap, err := decodeSnapshotBytes(raw)
 	if err != nil {
-		return nil, err
+		return r, false, err
 	}
 	if snap.Name != "" && snap.Name != database {
-		return nil, errors.New("Palace snapshot identity does not match its catalog name")
+		return r, false, errors.New("Palace snapshot identity does not match its catalog name")
 	}
-	digests := engineDigests{snapshotBytes: int64(len(raw)), snapshotSum: sha256.Sum256(raw)}
-	snap, journal, wrote, stateFrames, err := replayJournalFromStoreLocked(s, database, snap, digests.snapshotDigest())
-	if err != nil {
-		return nil, err
-	}
-	ensureSnapshotMaps(snap)
-	if wrote {
-		if files, err = statEngineFiles(s.dir, database); err != nil {
-			return nil, err
+	r.base, r.files, r.snapshotBytes = snap, files, len(raw)
+	r.digests = engineDigests{snapshotBytes: int64(len(raw)), snapshotSum: sha256.Sum256(raw)}
+	walRaw, err := os.ReadFile(journalPath(dir, database))
+	if errors.Is(err, os.ErrNotExist) {
+		if snap.PersistenceLineageID != "" {
+			return r, true, nil
 		}
+		ensureSnapshotMaps(snap)
+		r.snap = snap
+		return r, false, r.digests.setJournal(nil, files.journal != nil)
 	}
-	if err := digests.setJournal(journal, files.journal != nil); err != nil {
-		return nil, err
+	if err != nil {
+		return r, false, err
 	}
-	p := newPublishedEngine(snap, files, digests)
-	p.stateFrames = stateFrames
+	if snap.PersistenceLineageID == "" {
+		return r, false, errors.New("palace: legacy snapshot has an unexpected journal")
+	}
+	_, frames, highest, validEnd, err := parseJournal(walRaw)
+	if err != nil {
+		return r, false, err
+	}
+	if validEnd < len(walRaw) || highest < snap.AppliedWALSequence {
+		return r, true, nil
+	}
+	// replayJournalOnto applies the frames to snap in place. Every repair
+	// case returned above, before it, so a base handed to the locked repair
+	// path is the snapshot as decoded.
+	replayed, _, err := replayJournalOnto(snap, r.digests.snapshotDigest(), walRaw, database)
+	if err != nil {
+		return r, false, err
+	}
+	ensureSnapshotMaps(replayed)
+	r.snap, r.journalBytes, r.stateFrames = replayed, len(walRaw), countStateFrames(frames)
+	return r, false, r.digests.setJournal(walRaw, files.journal != nil)
+}
+
+// publishReadLocked publishes r as database's engine and logs the load.
+func (s *Store) publishReadLocked(database string, r engineRead, cause, changed string, started time.Time) *publishedEngine {
+	p := newPublishedEngine(r.snap, r.files, r.digests)
+	p.stateFrames = r.stateFrames
 	s.publishLocked(database, p)
 	if s.log != nil {
 		msg, args := "palace engine loaded from disk", []any{"module", "palace", "operation", "engine_load", "database", database,
-			"cause", cause, "memories", len(snap.Memories), "snapshot_bytes", len(raw), "journal_bytes", len(journal),
-			"journal_repaired", wrote, "journal_state_frames", stateFrames, "duration_ms", time.Since(started).Milliseconds()}
+			"cause", cause, "memories", len(r.snap.Memories), "snapshot_bytes", r.snapshotBytes, "journal_bytes", r.journalBytes,
+			"journal_repaired", r.repaired, "journal_state_frames", r.stateFrames, "duration_ms", time.Since(started).Milliseconds()}
 		if changed != "" {
 			msg, args = "palace database files changed outside the store; engine reloaded", append(args, "changed_file", filepath.Base(changedPath(s.dir, database, changed)))
 		}
 		s.log.Info(msg, args...)
 	}
-	return p, nil
+	return p
+}
+
+// enginePreloadRead, when set (tests only), runs after preloadEngine has read
+// the files and before it takes the Store lock to publish.
+var enginePreloadRead func(database string)
+
+// preloadEngine loads database from disk with the Store lock held only to
+// publish, so a load of a large database (vgc: 5.1 GB snapshot, 1.26 GB
+// journal, 52.5 s) does not stop every other Palace read and write. It does
+// nothing when database is already loaded, when its files need a repair
+// write (the locked load does that), or when another caller loaded it or its
+// files changed while it read; the next access then loads as before. A
+// write to database cannot land unseen: every write publishes database
+// first, and the files' size, modification time and identity are compared
+// before reading, after reading and under the lock.
+func (s *Store) preloadEngine(database string) {
+	if s == nil {
+		return
+	}
+	s.mu.RLock()
+	_, catalogued := s.catalog[database]
+	loaded := s.published[database] != nil || s.engines[database] != nil
+	s.mu.RUnlock()
+	if !catalogued || loaded {
+		return
+	}
+	started := time.Now()
+	files, err := statEngineFiles(s.dir, database)
+	if err != nil {
+		return
+	}
+	files = files.pin()
+	r, repair, err := readEngineFiles(s.dir, database, files)
+	if err != nil || repair {
+		return
+	}
+	if after, err := statEngineFiles(s.dir, database); err != nil || files.changed(after) != "" {
+		return
+	}
+	if enginePreloadRead != nil {
+		enginePreloadRead(database)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.published[database] != nil || s.engines[database] != nil {
+		return
+	}
+	if now, err := statEngineFiles(s.dir, database); err != nil || files.changed(now) != "" {
+		return
+	}
+	cause := s.reloadCause[database]
+	if cause == "" {
+		cause = "not_loaded"
+	}
+	s.publishReadLocked(database, r, cause+"_preloaded", "", started)
 }
 
 func changedPath(dir, database, changed string) string {
