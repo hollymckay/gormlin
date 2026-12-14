@@ -27,8 +27,15 @@ type ProcessSettings struct {
 
 // CodexInstallationForPath upgrades a legacy path without accessing the machine.
 // The desktop updater owns bin/<version>/codex.exe; the stable locator is bin.
+// A Store (MSIX) package installs under WindowsApps\OpenAI.Codex_<version>_...
+// and keeps its executable there, so that executable is the locator: the
+// resolver follows the CLI path the app records for itself, which an update
+// rewrites, instead of pinning a package directory that disappears.
 func CodexInstallationForPath(path string) NativeInstallation {
 	path = filepath.Clean(strings.TrimSpace(path))
+	if windowsAppsCodexExecutable(path) {
+		return NativeInstallation{Kind: InstallationCodexDesktop, Path: path}
+	}
 	if strings.EqualFold(filepath.Base(path), "bin") &&
 		strings.EqualFold(filepath.Base(filepath.Dir(path)), "Codex") &&
 		strings.EqualFold(filepath.Base(filepath.Dir(filepath.Dir(path))), "OpenAI") {
@@ -44,6 +51,28 @@ func CodexInstallationForPath(path string) NativeInstallation {
 		return NativeInstallation{Kind: InstallationCodexDesktop, Path: bin}
 	}
 	return NativeInstallation{Kind: InstallationEntrypoint, Path: path}
+}
+
+// windowsAppsCodexExecutable reports the Store (MSIX) package layout:
+// <root>\WindowsApps\OpenAI.Codex_<version>\app\resources\codex.exe. It is a
+// path-shape check only, so it reads no directory and needs no package access.
+func windowsAppsCodexExecutable(path string) bool {
+	parts := pathSegments(path)
+	if len(parts) < 6 {
+		return false
+	}
+	last := len(parts) - 1
+	return strings.EqualFold(parts[last], "codex.exe") &&
+		strings.EqualFold(parts[last-1], "resources") &&
+		strings.EqualFold(parts[last-2], "app") &&
+		strings.HasPrefix(strings.ToLower(parts[last-3]), "openai.codex_") &&
+		strings.EqualFold(parts[last-4], "WindowsApps")
+}
+
+// pathSegments splits on either separator, because this classification is a
+// shape check that must read the same value on every host.
+func pathSegments(path string) []string {
+	return strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' })
 }
 
 func (i NativeInstallation) Validate() error {

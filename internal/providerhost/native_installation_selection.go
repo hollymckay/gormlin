@@ -9,7 +9,9 @@ import (
 
 // configuredCodexInstallation reads the locator from the current configuration
 // authority. It never falls through to a machine-wide search: a configured
-// route is the selection for this host, even when its installed version moved.
+// route is the selection for this host, and its installation follows the CLI
+// path the Codex app records for itself, so an update that moves the executable
+// is picked up on the next resolution.
 func configuredCodexInstallation(ctx context.Context, authority *config.Authority) (providerconfig.NativeInstallation, string, bool, error) {
 	if authority == nil {
 		return providerconfig.NativeInstallation{}, "", false, nil
