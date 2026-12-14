@@ -23,6 +23,9 @@ func reviewStore(t *testing.T, dir string, logs *syncBuffer) *Store {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Close ends Open's background citation sweep before the temp dir is
+	// removed; left open, its catalog write raced the removal.
+	t.Cleanup(func() { _ = store.Close() })
 	return store
 }
 

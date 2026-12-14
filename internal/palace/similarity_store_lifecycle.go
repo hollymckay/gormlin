@@ -4,7 +4,10 @@ import "errors"
 
 // Close retires registered similarity data without holding the Store mutex,
 // stops the citation retry loop (its pending rows are in the catalog file
-// and resume on the next Open), closes the embedder's connection pool, and
+// and resume on the next Open), waits for Open's citation sweep to end (it
+// reads, and can repair, database files, so it must not outlive Close; a
+// database file read already under way finishes first), closes the
+// embedder's connection pool, and
 // folds every journal holding state frames into its snapshot
 // (store_close_checkpoint.go), so an earlier build can open the Palace.
 func (s *Store) Close() error {
@@ -23,6 +26,9 @@ func (s *Store) Close() error {
 	projections := s.similarityProjections
 	s.similarityProjections, s.similarityPrimary = nil, nil
 	s.similarityMu.Unlock()
+	if s.citeOpenSwept != nil { // nil only on a Store not built by Open
+		<-s.citeOpenSwept
+	}
 	s.embeddingPool.close(s.log)
 	err := s.closeCheckpoints()
 	for p := range projections {

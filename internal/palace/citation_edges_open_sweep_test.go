@@ -92,3 +92,57 @@ func waitOpenSweep(t testing.TB, s *Store) {
 		t.Fatal("Open's citation sweep did not end within 30s")
 	}
 }
+
+// Close waits for Open's citation sweep: a sweep still reading a database's
+// files when Close returned could repair or write them after the caller had
+// moved on (TestReviewExternalChangesAndTornTail's temp dir was not empty at
+// cleanup, 4 to 7 runs in 40).
+func TestCloseWaitsForTheOpenCitationSweep(t *testing.T) {
+	_, dir := preloadFixture(t, 3)
+	later := time.Now().Add(time.Minute)
+	for _, path := range []string{filepath.Join(dir, "big.gob"), journalPath(dir, "big")} {
+		if err := os.Chtimes(path, later, later); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reading, release := make(chan struct{}), make(chan struct{})
+	setPreloadHook(t, func(database string) {
+		if database != "big" {
+			return
+		}
+		close(reading)
+		<-release
+	})
+	store, err := Open(context.Background(), dir, "main", slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-reading:
+	case <-time.After(10 * time.Second):
+		close(release)
+		t.Fatal("the open sweep never read big")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- store.Close() }()
+	select {
+	case <-closed:
+		close(release)
+		t.Fatal("Close returned while Open's citation sweep was still reading big")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not return after the sweep's read ended")
+	}
+	select {
+	case <-store.citeOpenSwept:
+	default:
+		t.Fatal("Close returned before Open's citation sweep ended")
+	}
+}
