@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import type { Editor } from '@tiptap/core';
 import { Slice } from '@tiptap/pm/model';
+import { Selection } from '@tiptap/pm/state';
+import type { EditorView } from '@tiptap/pm/view';
 import './composerEditor.css';
 import { composerExtensions } from './composerExtensions';
 import { applyDraft, clipboardTextParser, composerWarn, keepTypedTextLiteral, serializeDraft } from './composerMarkdown';
@@ -12,6 +14,15 @@ import { reportActiveUIEvent } from '../../diagnostic/uiEvent';
 
 const DYNAMIC_ATTRIBUTES = ['role', 'aria-label', 'aria-multiline', 'aria-describedby', 'aria-disabled', 'aria-placeholder', 'tabindex',
   'aria-expanded', 'aria-haspopup', 'aria-autocomplete', 'aria-controls', 'aria-activedescendant', 'enterkeyhint'] as const;
+
+/** Whether the caret is on the visual first (up) or last (down) line of the whole document. */
+function editorAtEdge(view: EditorView, direction: 'up' | 'down'): boolean {
+  const { selection, doc } = view.state;
+  if (!selection.empty) return false;
+  const edge = direction === 'up' ? Selection.atStart(doc) : Selection.atEnd(doc);
+  if (edge.$from.start() !== selection.$from.start()) return false;
+  try { return view.endOfTextblock(direction); } catch { return true; }
+}
 
 function structureOf(editor: Editor): FieldStructure {
   if (editor.isActive('codeBlock')) return 'code';
@@ -70,11 +81,11 @@ export function ComposerEditor(props: ComposerFieldProps) {
         const ed = editorRef.current;
         return ed === null ? Slice.empty : clipboardTextParser(ed, text, view);
       },
-      handleKeyDown: (_view, event) => {
+      handleKeyDown: (view, event) => {
         try {
           const ed = editorRef.current;
           const where = ed === null ? null : structureOf(ed);
-          const handled = latest.current.onKeyDown(event, where);
+          const handled = latest.current.onKeyDown(event, where, (direction) => editorAtEdge(view, direction));
           if (!handled && ed !== null && where === 'list' && event.key === 'Enter' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.isComposing && event.keyCode !== 229) {
             if (continueList(ed)) { event.preventDefault(); return true; }
           }

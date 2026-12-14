@@ -5,6 +5,8 @@
  * - A sent message is appended unless it is blank or equal to the newest entry. Only the newest `limit` are kept.
  * - Up starts browsing only when the box is empty. While browsing, Up and Down work only while the box still shows
  *   the recalled entry unedited, so a draft or an edited recall is never replaced by a key press.
+ * - Up and Down are history's only with the caret on the first or last line; elsewhere they move the caret, so a
+ *   multi-line recall can be walked before stepping on.
  * - Down past the newest entry leaves browsing and empties the box.
  * The list is stored in localStorage under one key, shared by every chat. If the store refuses a write (quota), the
  * oldest half is dropped until it fits.
@@ -93,4 +95,10 @@ export function recordComposerHistory(text: string, limit: number): void {
   const storage = browserStorage();
   if (storage === null) return;
   saveHistory(storage, appendHistory(loadComposerHistory(), text, limit));
+}
+
+/** Whether a textarea's caret is on its first (up) or last (down) line, counting newlines only: a soft-wrapped line counts as one. */
+export function textareaAtEdge(el: { readonly value: string; readonly selectionStart: number; readonly selectionEnd: number }, direction: 'up' | 'down'): boolean {
+  if (el.selectionStart !== el.selectionEnd) return false;
+  return direction === 'up' ? el.value.lastIndexOf('\n', el.selectionStart - 1) === -1 : el.value.indexOf('\n', el.selectionEnd) === -1;
 }

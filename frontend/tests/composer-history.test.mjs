@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appendHistory, parseHistory, saveHistory, stepHistory, COMPOSER_HISTORY_KEY } from '../src/shell/composer/composerHistory.ts';
+import { appendHistory, parseHistory, saveHistory, stepHistory, textareaAtEdge, COMPOSER_HISTORY_KEY } from '../src/shell/composer/composerHistory.ts';
 
 test('append skips blanks and an immediate repeat, and keeps only the newest limit', () => {
   assert.deepEqual(appendHistory([], '   ', 3), []);
@@ -46,4 +46,15 @@ test('up and down walk the history and never replace a draft or an edited recall
   assert.equal(step.show, 'three');
   step = stepHistory(step.browse, step.show, 1, load);
   assert.deepEqual(step, { browse: null, show: '' }, 'down past the newest empties the box');
+});
+
+test('a textarea caret is at the up edge on the first line and the down edge on the last', () => {
+  const at = (value, start, end = start) => ({ value, selectionStart: start, selectionEnd: end });
+  assert.equal(textareaAtEdge(at('', 0), 'up'), true);
+  assert.equal(textareaAtEdge(at('', 0), 'down'), true);
+  assert.equal(textareaAtEdge(at('ab\ncd', 2), 'up'), true, 'end of line one');
+  assert.equal(textareaAtEdge(at('ab\ncd', 2), 'down'), false);
+  assert.equal(textareaAtEdge(at('ab\ncd', 3), 'up'), false, 'start of line two');
+  assert.equal(textareaAtEdge(at('ab\ncd', 5), 'down'), true);
+  assert.equal(textareaAtEdge(at('ab\ncd', 0, 5), 'up'), false, 'a selection is never an edge');
 });

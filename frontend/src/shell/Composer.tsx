@@ -167,7 +167,7 @@ export const Composer = memo(function Composer({
   } });
 
   /** True when the key was the composer's. In a list or code block plain Enter is the editor's (new item, new line). */
-  function handleKeyDown(event: KeyboardEvent, inStructure: FieldStructure): boolean {
+  function handleKeyDown(event: KeyboardEvent, inStructure: FieldStructure, atEdge: (direction: 'up' | 'down') => boolean): boolean {
     if (!inputProbe.current.keySeen) {
       inputProbe.current.keySeen = true;
       recordDiagnosticMetadata('composer.key.received', { focused: document.activeElement === fieldRef.current,
@@ -177,7 +177,7 @@ export const Composer = memo(function Composer({
     if (inputMethodOwnsKey(event, 'composer', 'chat')) return false;
     if (slash.onKeyDown(event)) return true;
     if (event.key === 'Escape' && inbox?.escape()) { event.preventDefault(); event.stopPropagation(); return true; }
-    if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+    if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey && atEdge(event.key === 'ArrowUp' ? 'up' : 'down')) {
       const step = stepHistory(historyBrowse.current, draft, event.key === 'ArrowUp' ? -1 : 1, loadComposerHistory);
       if (step === null) { historyBrowse.current = null; return false; }
       historyBrowse.current = step.browse;

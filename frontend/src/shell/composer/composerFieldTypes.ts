@@ -4,8 +4,8 @@ import type { MutableRefObject } from 'react';
 export type FieldStructure = 'list' | 'code' | 'quote' | 'heading' | null;
 
 export interface ComposerFieldEvents {
-  /** True when the key was the composer's (send, stop, slash menu); the field then does nothing with it. */
-  readonly onKeyDown: (event: KeyboardEvent, structure: FieldStructure) => boolean;
+  /** True when the key was the composer's (send, stop, slash menu, history); the field then does nothing with it. `atEdge` says whether the caret is on the field's first (up) or last (down) line. */
+  readonly onKeyDown: (event: KeyboardEvent, structure: FieldStructure, atEdge: (direction: 'up' | 'down') => boolean) => boolean;
   /** True when the paste was images and was handled. */
   readonly onPaste: (event: ClipboardEvent) => boolean;
   readonly onStructure: (structure: FieldStructure) => void;

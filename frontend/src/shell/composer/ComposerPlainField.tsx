@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { MAX_TEXTAREA_HEIGHT_PX } from '../composerInterface';
 import type { ComposerFieldProps } from './composerFieldTypes';
+import { textareaAtEdge } from './composerHistory';
 
 /** The plain textarea the composer was before the editor: used only when the editor cannot start, so typing and sending always work. */
 export function ComposerPlainField({ value, onChange, disabled, placeholder, describedBy, combobox, fieldRef, enterKeyHint, onKeyDown, onPaste, onFocus, onBlur, onPointer, onEdit }: ComposerFieldProps) {
@@ -32,7 +33,7 @@ export function ComposerPlainField({ value, onChange, disabled, placeholder, des
     onPointerDown={(event) => onPointer('down', event.pointerType, event.isTrusted)}
     onPointerUp={(event) => onPointer('up', event.pointerType, event.isTrusted)}
     onChange={(event) => { onEdit(); onChange(event.target.value); }}
-    onKeyDown={(event) => { onKeyDown(event.nativeEvent, null); }}
+    onKeyDown={(event) => { onKeyDown(event.nativeEvent, null, (direction) => textareaAtEdge(event.currentTarget, direction)); }}
     onPaste={(event) => { onPaste(event.nativeEvent); }}
   />;
 }
