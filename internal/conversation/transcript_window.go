@@ -126,8 +126,14 @@ func floorOfFact(line transcriptFileLine) int64 {
 
 // readTranscriptHead reads the file forward until its first message line or
 // windowHeadMaxBytes: the facts a conversation states when it is made.
+// In a plain file the head stops at its first turn line (opensTurnState):
+// the lines that close a turn follow it and the head never reads them, so an
+// admission whose result, or a queued item whose settling line, lies between
+// the head and the newest lines would read as still open. A compressed file
+// has no tail read (readTranscriptLite), so its head keeps the turn lines
+// before the first message; its readers stream the whole file and settle them.
 func readTranscriptHead(path, conversationID, transcriptID string) ([]transcriptFileLine, int64, error) {
-	file, _, err := openTranscriptStream(path)
+	file, compressed, err := openTranscriptStream(path)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -140,12 +146,14 @@ func readTranscriptHead(path, conversationID, transcriptID string) ([]transcript
 		start := read
 		read += int64(len(raw))
 		if len(raw) > 0 && raw[len(raw)-1] == '\n' {
-			if lineKind(raw) == "message" {
+			if kind := lineKind(raw); kind == "message" || !compressed && kind != factKinds {
 				break
 			}
 			line, decodeErr := decodeTranscriptLine(raw, -int(start)-1, conversationID, transcriptID)
 			if decodeErr != nil {
 				logUnreadableLine(conversationID, "head", decodeErr)
+			} else if !compressed && opensTurnState(line) {
+				break
 			} else {
 				line.offset = start
 				lines = append(lines, line)
@@ -159,6 +167,13 @@ func readTranscriptHead(path, conversationID, transcriptID string) ([]transcript
 		}
 	}
 	return lines, read, nil
+}
+
+// opensTurnState reports a fact line that summaryFold folds as open state
+// only a later line can settle: a queued inbox item or a policy hold.
+// Admissions, results and messages stop the head before decoding.
+func opensTurnState(line transcriptFileLine) bool {
+	return line.Fact == factInboxQueue || line.Fact == factPolicyHold
 }
 
 // liteTailBytes is how much of a file's end readTranscriptLite reads first;

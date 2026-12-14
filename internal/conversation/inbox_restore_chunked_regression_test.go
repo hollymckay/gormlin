@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -214,5 +215,77 @@ func TestChunkedInboxRestoreKeepsReplayClaimAcrossEdit(t *testing.T) {
 	rows := s.compare(t)
 	if len(rows) != 1 || rows[0].item.State != seam.InboxStateFailed || rows[0].item.OperationID != "opA" {
 		t.Fatalf("claimed replay must not be reoffered: %+v", rows)
+	}
+}
+
+// TestLiteSummaryLeavesTheFirstTurnOutOfTheHead: a summary is made from a
+// file's head and its newest lines. The first turn's admission and queued
+// item precede the first message line, but their result and settlement follow
+// it; when the newest lines do not reach back to them, a head that kept the
+// opening lines summarized a closed turn as open, and boot recovery failed the
+// transcript looking for lines the summary promised.
+func TestLiteSummaryLeavesTheFirstTurnOutOfTheHead(t *testing.T) {
+	for _, queued := range []bool{false, true} { // most transcripts open with the admission; some with the queued item
+		t.Run(fmt.Sprintf("queued=%v", queued), func(t *testing.T) { liteSummaryFirstTurnCase(t, queued) })
+	}
+}
+
+func liteSummaryFirstTurnCase(t *testing.T, queued bool) {
+	ctx := context.Background()
+	s := newRestoreFixture(t)
+	var items []seam.InboxItem
+	if queued {
+		s.queue("a", 1, "", "a")
+		items = []seam.InboxItem{{ItemID: "a", Boundary: "turn_start", Sequence: 1}}
+	}
+	accepted, err := json.Marshal(seam.Accepted{Envelope: seam.Envelope{OperationID: "op1"}, ConversationID: seam.OpaqueID(s.id),
+		State: seam.AcceptanceAccepted, InboxItems: items})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission, err := s.f.AppendAdmission(ctx, s.id, "op1", 1, accepted, seam.AcceptedOrigin{Kind: "local-gui"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = s.f.AppendMessage(ctx, Message{MessageID: "m1", ConversationID: s.id, Content: json.RawMessage(`{"blocks":[]}`)}, 1, "user", "op1"); err != nil {
+		t.Fatal(err)
+	}
+	payload, err := interruptedResultPayload(s.id, AdmissionLine{OperationID: "op1", Generation: 1, Accepted: accepted, EntryID: admission.EntryID}, interruptedStop{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.f.AppendResult(ctx, s.id, "op1", 1, payload, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if queued {
+		if err = s.f.AppendFact(ctx, s.id, factInboxQueue, inboxQueueLine{Op: inboxLineSettle, ItemID: "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filler := strings.Repeat("x", 8<<10)
+	for i := 0; i < 2*liteTailBytes/len(filler); i++ { // push the closing lines out of the tail
+		if err = s.f.AppendFact(ctx, s.id, "test_filler", filler); err != nil {
+			t.Fatal(err)
+		}
+	}
+	forgetSummary(s.f.root, s.id) // a booting process holds no summary: it is made from the head and tail
+	files, err := NewTranscriptFiles(s.f.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := files.summaries(ctx)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("summary entries=%d err=%v", len(entries), err)
+	}
+	if sum := entries[0].sum; sum.Lines >= 67 {
+		t.Fatalf("summary read %d lines; the closing lines must lie outside the head and tail", sum.Lines)
+	} else if len(sum.OpenAdmissions) != 0 || len(sum.WaitingInbox) != 0 {
+		t.Fatalf("closed first turn summarized as open: admissions=%v waiting=%v", sum.OpenAdmissions, sum.WaitingInbox)
+	}
+	if _, _, failed, err := files.UnclaimedInboxItems(ctx); err != nil || failed != 0 {
+		t.Fatalf("inbox restore failed=%d err=%v", failed, err)
+	}
+	if settled, failed, err := files.SettleUnfinishedAdmissions(ctx, nil); err != nil || failed != 0 || settled != 0 {
+		t.Fatalf("admission sweep settled=%d failed=%d err=%v", settled, failed, err)
 	}
 }
