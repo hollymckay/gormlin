@@ -13,13 +13,27 @@ import (
 const (
 	codexInstallConfigProvenance = "config:CODEX_CLI_PATH"
 	codexInstallEnvProvenance    = "env:CODEX_CLI_PATH"
+	codexInstallPathProvenance   = "selection:path"
 	codexInstallObservedVersion  = "managed_install_modification"
 )
 
+// recordedInstallationCandidate is one recorded CLI location and the source
+// that named it, so the candidate log says which record won without a second
+// read.
+type recordedInstallationCandidate struct {
+	path   string
+	source string
+}
+
 // resolveCodexInstallation resolves a stable installation identity to the
 // executable that can be used now. Entrypoints keep their selected locator and
-// are followed on every call. Desktop installations are bounded to their saved
-// bin root, even when config, environment, or sibling versions name other paths.
+// are followed on every call. Desktop installations follow the CLI path the
+// Codex app records for itself, where the app writes that path itself
+// (~/.codex/config.toml first, then CODEX_CLI_PATH), wherever the value points:
+// a Store (MSIX) package keeps its executable under a versioned WindowsApps
+// directory whose name changes on every update. When nothing is recorded, the
+// saved path itself is used if it is an executable, and the newest version
+// directory under it is the fallback for the older content-addressed layout.
 func resolveCodexInstallation(selection providerconfig.NativeInstallation, log *slog.Logger, operationID string) codexSearch {
 	if log == nil {
 		log = slog.Default()
@@ -53,16 +67,28 @@ func resolveCodexInstallation(selection providerconfig.NativeInstallation, log *
 	}
 
 	root := filepath.Clean(selection.Path)
-	if candidate, source := managedRecordedCandidate(root); candidate != "" {
+	for _, recorded := range recordedInstallationCandidates() {
 		result.Candidates++
-		resolved, reason := resolveCodexCandidate(candidate)
+		resolved, reason := resolveCodexCandidate(recorded.path)
 		log.Debug("codex managed installation candidate", "module", "providerhost", "operation_id", operationID,
-			"installation_root", root, "candidate", candidate, "resolved", resolved,
-			"pinnable", resolved != "", "reason", string(reason), "provenance", source)
+			"installation_root", root, "candidate", recorded.path, "resolved", resolved,
+			"pinnable", resolved != "", "reason", string(reason), "provenance", recorded.source)
 		if resolved != "" {
 			result.Path = resolved
 			return logCodexSearch(log, operationID, result)
 		}
+	}
+
+	// The saved path is the executable itself when the route was enrolled from a
+	// Store (MSIX) package, and the version directory's parent otherwise.
+	result.Candidates++
+	resolved, reason := resolveCodexCandidate(root)
+	log.Debug("codex managed installation saved path", "module", "providerhost", "operation_id", operationID,
+		"installation_root", root, "candidate", root, "resolved", resolved,
+		"pinnable", resolved != "", "reason", string(reason), "provenance", codexInstallPathProvenance)
+	if resolved != "" {
+		result.Path = resolved
+		return logCodexSearch(log, operationID, result)
 	}
 
 	candidate, modified, ok := newestManagedCodexVersion(root)
@@ -80,40 +106,21 @@ func resolveCodexInstallation(selection providerconfig.NativeInstallation, log *
 	return logCodexSearch(log, operationID, result)
 }
 
-// managedRecordedCandidate checks the current config before the process
-// environment. A value only wins when it names a pinnable executable directly
-// beneath one version directory in this installation's bin root.
-func managedRecordedCandidate(root string) (string, string) {
+// recordedInstallationCandidates are the recorded CLI locations, in the order
+// the Codex app's own record outranks the process environment. Each value is
+// taken as written, whichever directory it names: the app rewrites this record
+// when an update moves its executable.
+func recordedInstallationCandidates() []recordedInstallationCandidate {
+	var out []recordedInstallationCandidate
 	if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
 		if configured, ok := codexCLIPathFromConfig(filepath.Join(home, codexConfigDir, codexConfigFile)); ok {
-			if candidate, ok := managedCandidateInRoot(root, configured); ok {
-				return candidate, codexInstallConfigProvenance
-			}
+			out = append(out, recordedInstallationCandidate{path: configured, source: codexInstallConfigProvenance})
 		}
 	}
 	if value := strings.TrimSpace(os.Getenv(codexCLIPathKey)); value != "" {
-		if candidate, ok := managedCandidateInRoot(root, strings.Trim(value, `"'`)); ok {
-			return candidate, codexInstallEnvProvenance
-		}
+		out = append(out, recordedInstallationCandidate{path: strings.Trim(value, `"'`), source: codexInstallEnvProvenance})
 	}
-	return "", ""
-}
-
-func managedCandidateInRoot(root, path string) (string, bool) {
-	if !filepath.IsAbs(path) {
-		return "", false
-	}
-	path = filepath.Clean(path)
-	rel, err := filepath.Rel(root, path)
-	if err != nil || filepath.IsAbs(rel) || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	parts := strings.Split(rel, string(filepath.Separator))
-	if len(parts) != 2 || parts[0] == "" || !strings.EqualFold(parts[1], "codex.exe") {
-		return "", false
-	}
-	resolved, reason := resolveCodexCandidate(path)
-	return resolved, resolved != "" && reason != codexUnresolvedFile
+	return out
 }
 
 // recordedManagedCodexInstallation lets current config identify the stable

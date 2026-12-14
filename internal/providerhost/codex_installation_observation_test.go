@@ -45,20 +45,40 @@ func TestManagedInstallationPrefersCurrentConfigWhenVersionsRemain(t *testing.T)
 	}
 }
 
-func TestManagedInstallationDoesNotEscapeSelectedRoot(t *testing.T) {
+func TestManagedInstallationFollowsRecordedConfigOutsideSavedRoot(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("desktop-managed Codex version directories are Windows-specific")
 	}
+	// A Store (MSIX) update moves the app-server executable into a versioned
+	// WindowsApps package directory, and the Codex app records that new path in
+	// config.toml. The recorded path wins even though the route's saved selection
+	// still names the older bin root.
 	base := t.TempDir()
-	selectedRoot := filepath.Join(base, "first", "OpenAI", "Codex", "bin")
-	otherRoot := filepath.Join(base, "second", "OpenAI", "Codex", "bin")
-	selected := writeManagedCodex(t, selectedRoot, "selected", "selected")
-	_ = writeManagedCodex(t, otherRoot, "other", "other")
-	writeCodexConfig(t, filepath.Join(otherRoot, "other", "codex.exe"))
-	t.Setenv("CODEX_CLI_PATH", filepath.Join(otherRoot, "other", "codex.exe"))
-	result := resolveCodexInstallation(providerconfig.NativeInstallation{Kind: providerconfig.InstallationCodexDesktop, Path: selectedRoot}, slog.Default(), "install-isolation")
-	if result.Path != selected {
-		t.Fatalf("resolved outside selected install: got %q, want %q", result.Path, selected)
+	savedRoot := filepath.Join(base, "first", "OpenAI", "Codex", "bin")
+	_ = writeManagedCodex(t, savedRoot, "saved", "saved")
+	recorded := writeManagedCodex(t, filepath.Join(base, "WindowsApps", "OpenAI.Codex_1.0_x64__publisher", "app"), "resources", "recorded")
+	writeCodexConfig(t, recorded)
+	t.Setenv("CODEX_CLI_PATH", "")
+	result := resolveCodexInstallation(providerconfig.NativeInstallation{Kind: providerconfig.InstallationCodexDesktop, Path: savedRoot}, slog.Default(), "recorded-outside-root")
+	if result.Path != recorded {
+		t.Fatalf("resolved %q; want the recorded path %q outside the saved root", result.Path, recorded)
+	}
+}
+
+func TestManagedInstallationFallsBackToNewestVersionDirectory(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("desktop-managed Codex version directories are Windows-specific")
+	}
+	root := filepath.Join(t.TempDir(), "OpenAI", "Codex", "bin")
+	older := writeManagedCodex(t, root, "version-old", "old")
+	newer := writeManagedCodex(t, root, "version-new", "new")
+	setDirectoryTime(t, filepath.Dir(older), time.Now().Add(-time.Hour))
+	setDirectoryTime(t, filepath.Dir(newer), time.Now())
+	t.Setenv("USERPROFILE", t.TempDir())
+	t.Setenv("CODEX_CLI_PATH", "")
+	result := resolveCodexInstallation(providerconfig.NativeInstallation{Kind: providerconfig.InstallationCodexDesktop, Path: root}, slog.Default(), "newest-version-fallback")
+	if result.Path != newer {
+		t.Fatalf("resolved %q; want newest version directory %q", result.Path, newer)
 	}
 }
 
