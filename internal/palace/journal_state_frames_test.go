@@ -110,6 +110,7 @@ func TestStateFramesSurviveACrashAndFoldAtClose(t *testing.T) {
 	if _, err := store.EmbedMemory(ctx, seam.PalaceEmbedRequest{CommandID: "embed-a", Database: "main", MemoryID: a}); err != nil {
 		t.Fatal(err)
 	}
+	holdOffRunFolds(store, "main") // the run's end would fold its frames (foldAfterIndexRunLocked)
 	if err := engineTestIndexRun(ctx, store); err != nil {
 		t.Fatal(err)
 	}

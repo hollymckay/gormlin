@@ -12,6 +12,7 @@ import (
 // (index_run_unit.go) after the attempt's last state is persisted.
 func (s *IndexService) runWorker(ctx context.Context, database, runID string, handle *indexWorkerHandle) {
 	defer s.wg.Done()
+	defer s.foldJournalAfterRun(database)
 	defer s.releaseHandle(database, handle)
 	defer handle.cancel(nil)
 	ctx, unit := s.startIndexRunUnit(ctx, database, runID, handle.attempt)
@@ -277,4 +278,17 @@ func (s *IndexService) settleWorker(ctx context.Context, unit *diag.Unit, commit
 	}
 	indexRunSettled(unit, settled)
 	return nil
+}
+
+// foldJournalAfterRun folds database's journal into its snapshot in the
+// background once this attempt has ended (Store.foldAfterIndexRunLocked),
+// unless the service is closing: an interrupted run's fold would only be cut
+// short by the shutdown, and Close folds what it can.
+func (s *IndexService) foldJournalAfterRun(database string) {
+	if s.ctx.Err() != nil {
+		return
+	}
+	hold := s.store.lockFor("index_run_fold", database)
+	s.store.foldAfterIndexRunLocked(database)
+	hold.unlock()
 }

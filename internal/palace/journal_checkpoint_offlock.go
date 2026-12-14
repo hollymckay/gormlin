@@ -4,7 +4,9 @@ package palace
 // holding the Store lock while the snapshot is encoded (gormlin_bugs:580 cost 3).
 //
 // Triggers: wal_size, in the background after an append leaves the journal
-// past checkpointWALLimit, and close (store_close_checkpoint.go). The
+// past checkpointWALLimit; index_run_end, in the background when an index
+// run's worker ends and the journal holds a state frame
+// (foldAfterIndexRunLocked); and close (store_close_checkpoint.go). The
 // whole-state commits keep their on-lock checkpoint (checkpointJournalLocked):
 // create, catalog, copy_forward, citation_repair, maintenance_repair, agents,
 // answer_import, and a state commit no frame can carry. Graph link and unlink
@@ -76,14 +78,47 @@ const checkpointRetryDelay = time.Minute
 // maybeCheckpointLocked starts a background checkpoint of database when its
 // journal is past its limit and none is running. Called after every append.
 func (s *Store) maybeCheckpointLocked(database string) {
-	p := s.published[database]
-	if p == nil || !p.digests.journal || s.ckpt.closing || s.ckpt.inFlight[database] || time.Now().Before(s.ckpt.retryAfter[database]) {
+	p := s.checkpointablePublishedLocked(database)
+	if p == nil {
 		return
 	}
 	limit := checkpointWALLimit(p.digests.snapshotBytes, s.ckpt.floor)
 	if p.digests.journalBytes <= limit {
 		return
 	}
+	s.startCheckpointLocked(database, "wal_size", p, limit)
+}
+
+// foldAfterIndexRunLocked starts a background checkpoint of database when its
+// journal holds a state frame and none is running. An index run's worker
+// calls it once as it ends, whatever the end: an index run writes its
+// embeddings as state frames, and a run that ends under the wal_size limit
+// leaves them in the journal. Close folds that journal too, but a large
+// snapshot outlasts the host's shutdown budget, so without this a database
+// whose snapshot encode takes longer than that budget keeps its state frames
+// for good: every open replays them, and the wave 2 build refuses it
+// (store_close_checkpoint.go). The cost is one snapshot write per run that
+// ended under the limit.
+func (s *Store) foldAfterIndexRunLocked(database string) {
+	p := s.checkpointablePublishedLocked(database)
+	if p == nil || p.stateFrames == 0 {
+		return
+	}
+	s.startCheckpointLocked(database, "index_run_end", p, checkpointWALLimit(p.digests.snapshotBytes, s.ckpt.floor))
+}
+
+// checkpointablePublishedLocked is database's published record when a
+// background checkpoint may start now: it has a journal, Close has not begun,
+// none is running, and no failed one is waiting out its retry delay.
+func (s *Store) checkpointablePublishedLocked(database string) *publishedEngine {
+	p := s.published[database]
+	if p == nil || !p.digests.journal || s.ckpt.closing || s.ckpt.inFlight[database] || time.Now().Before(s.ckpt.retryAfter[database]) {
+		return nil
+	}
+	return p
+}
+
+func (s *Store) startCheckpointLocked(database, trigger string, p *publishedEngine, limit int64) {
 	if s.ckpt.inFlight == nil {
 		s.ckpt.inFlight = map[string]bool{}
 	}
@@ -91,11 +126,12 @@ func (s *Store) maybeCheckpointLocked(database string) {
 	s.ckpt.wg.Add(1)
 	if s.log != nil {
 		s.log.Debug("palace checkpoint scheduled", "module", "palace", "operation", "checkpoint", "database", database,
-			"trigger", "wal_size", "wal_bytes", p.digests.journalBytes, "wal_limit", limit, "snapshot_bytes", p.digests.snapshotBytes)
+			"trigger", trigger, "wal_bytes", p.digests.journalBytes, "wal_limit", limit, "snapshot_bytes", p.digests.snapshotBytes,
+			"journal_state_frames", p.stateFrames)
 	}
 	go func() {
 		defer s.ckpt.wg.Done()
-		err := s.checkpointOffLock(database, "wal_size") // logged where it ends
+		err := s.checkpointOffLock(database, trigger) // logged where it ends
 		s.mu.Lock()
 		delete(s.ckpt.inFlight, database)
 		if err != nil {

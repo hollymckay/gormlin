@@ -91,8 +91,11 @@ func (s *joinSession) graph(db string, action seam.PalaceGraphAction, source, ta
 	}
 }
 
-// indexRuns runs one index run per database and waits for the workers.
+// indexRuns runs one index run per database and waits for the workers. The
+// fold each run's end schedules (foldAfterIndexRunLocked) is held off by a
+// retry delay, so the run's frames stay in the journal for Close to fold.
 func (s *joinSession) indexRuns(dbs ...string) {
+	holdOffRunFolds(s.store, dbs...)
 	owner := NewIndexService(s.ctx, s.store)
 	defer owner.Close()
 	for _, db := range dbs {
