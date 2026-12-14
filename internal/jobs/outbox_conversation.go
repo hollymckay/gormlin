@@ -38,7 +38,7 @@ func (s *Store) PendingResultsForConversation(ctx context.Context, parent seam.O
 		}
 		// Enrollment queues a wake; only the transcript proves the parent
 		// consumed the result. It can race the archive's inbox snapshot.
-		done, err := committed(ctx, parent, JobResultSourceRef(b.Record.JobID))
+		done, err := committed(ctx, parent, JobResultSourceRef(b.Record.JobID), resultCommittedSince(b))
 		if err != nil {
 			return nil, fmt.Errorf("check delivery of job %s: %w", b.Record.JobID, err)
 		}

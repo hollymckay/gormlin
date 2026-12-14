@@ -76,7 +76,7 @@ func observerFinish(t *testing.T, fn func() error) {
 func TestObserverNonterminalSaveNotificationRead(t *testing.T) {
 	s, h := observerFixture(t)
 	var observations atomic.Int64
-	if _, err := s.RebuildOutbox(context.Background(), func(context.Context, seam.OpaqueID, string) (bool, error) {
+	if _, err := s.RebuildOutbox(context.Background(), func(context.Context, seam.OpaqueID, string, time.Time) (bool, error) {
 		observations.Add(1)
 		return false, nil
 	}); err != nil {
@@ -105,7 +105,7 @@ func TestObserverPendingResultCanReadJobs(t *testing.T) {
 		t.Fatal(err)
 	}
 	var calls atomic.Int64
-	observer := func(ctx context.Context, id seam.OpaqueID, source string) (bool, error) {
+	observer := func(ctx context.Context, id seam.OpaqueID, source string, _ time.Time) (bool, error) {
 		if id != "parent" || source != JobResultSourceRef("observer-job") {
 			return false, fmt.Errorf("unexpected parent/source: %s %s", id, source)
 		}
@@ -135,7 +135,7 @@ func TestObserverReplacementConcurrentReads(t *testing.T) {
 	if err := s.save(observerJob(true)); err != nil {
 		t.Fatal(err)
 	}
-	observer := func(context.Context, seam.OpaqueID, string) (bool, error) { return true, nil }
+	observer := func(context.Context, seam.OpaqueID, string, time.Time) (bool, error) { return true, nil }
 	if _, err := s.RebuildOutbox(context.Background(), observer); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestObserverReplacementConcurrentReads(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := 0; i < 50; i++ {
-				fn := func(context.Context, seam.OpaqueID, string) (bool, error) { return true, nil }
+				fn := func(context.Context, seam.OpaqueID, string, time.Time) (bool, error) { return true, nil }
 				if _, err := s.RebuildOutbox(context.Background(), fn); err != nil {
 					errs <- err
 					return
@@ -180,7 +180,7 @@ func TestObserverUnavailableAndErrorPreserved(t *testing.T) {
 		t.Fatal("nil observer was accepted")
 	}
 	want := errors.New("transcript unreadable")
-	if _, err := s.RebuildOutbox(context.Background(), func(context.Context, seam.OpaqueID, string) (bool, error) {
+	if _, err := s.RebuildOutbox(context.Background(), func(context.Context, seam.OpaqueID, string, time.Time) (bool, error) {
 		return false, want
 	}); err != nil {
 		t.Fatal(err)

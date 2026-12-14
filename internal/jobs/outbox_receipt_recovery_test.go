@@ -37,7 +37,7 @@ func TestHeldJobResultRetainsPublicationAcrossRestart(t *testing.T) {
 		t.Fatalf("held receipt lost: %+v %v", held, err)
 	}
 	restarted := NewStore(h, log)
-	if _, err = restarted.RebuildOutbox(ctx, func(context.Context, seam.OpaqueID, string) (bool, error) { return false, nil }); err != nil {
+	if _, err = restarted.RebuildOutbox(ctx, func(context.Context, seam.OpaqueID, string, time.Time) (bool, error) { return false, nil }); err != nil {
 		t.Fatal(err)
 	}
 	saved, _, _, err := restarted.ReadJobResultSource(ctx, id)

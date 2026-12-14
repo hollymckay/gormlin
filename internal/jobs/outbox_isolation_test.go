@@ -85,7 +85,7 @@ func TestOutboxStaleProjectionDoesNotBlockHealthyDeliveries(t *testing.T) {
 		t.Fatalf("original result was changed or lost: %v; %v", retained, err)
 	}
 	// The regular recovery path can publish the durable row, not its stale projection.
-	n, err := reopened.RebuildOutbox(ctx, func(_ context.Context, _ seam.OpaqueID, sourceRef string) (bool, error) {
+	n, err := reopened.RebuildOutbox(ctx, func(_ context.Context, _ seam.OpaqueID, sourceRef string, _ time.Time) (bool, error) {
 		return sourceRef != JobResultSourceRef(stale.JobID), nil
 	})
 	if err != nil || n != 1 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -29,7 +30,7 @@ func TestOutboxRefillNotificationCanReenterRefill(t *testing.T) {
 	sink := &refillReentrySink{store: s, err: make(chan error, 1)}
 	h.Jobs.SetStateChangeSink(sink)
 	observerFinish(t, func() error {
-		_, err := s.RebuildOutbox(context.Background(), func(context.Context, seam.OpaqueID, string) (bool, error) { return false, nil })
+		_, err := s.RebuildOutbox(context.Background(), func(context.Context, seam.OpaqueID, string, time.Time) (bool, error) { return false, nil })
 		return err
 	})
 	if !sink.entered.Load() {

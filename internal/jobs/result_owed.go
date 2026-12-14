@@ -85,7 +85,7 @@ func (s *Store) ResultOwed(ctx context.Context, job jobfiles.Job) (owed bool, wh
 		return true, "its wake was enrolled by an earlier run and the parent transcript cannot be checked yet", nil
 	}
 	parent := b.Waiter.Parent.Conversation.ConversationID
-	done, err := committed(ctx, parent, JobResultSourceRef(b.Record.JobID))
+	done, err := committed(ctx, parent, JobResultSourceRef(b.Record.JobID), resultCommittedSince(b))
 	switch {
 	case err != nil:
 		return false, "", fmt.Errorf("check the parent transcript of command job %s: %w", job.ID, err)

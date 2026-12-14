@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -22,10 +23,10 @@ func TestBootDeferredRecoveryTransientParentReadArmsTheRetry(t *testing.T) {
 	stop := r.store.ObserveQueuedResults(func() { r.e.owe(owed{jobs: true}, "job_result_queued", false) }) // executor_subscribe.go
 	defer stop()
 	var catchUp sync.Once
-	if err := r.store.InstallResultObserver(func(ctx context.Context, chat seam.OpaqueID, ref string) (bool, error) {
+	if err := r.store.InstallResultObserver(func(ctx context.Context, chat seam.OpaqueID, ref string, since time.Time) (bool, error) {
 		// The executor's catch-up runs while the deferred pass holds this job's claim.
 		catchUp.Do(func() { r.e.recoverJobResults(ctx, 1) })
-		return r.transcript(ctx, chat, ref)
+		return r.transcript(ctx, chat, ref, since)
 	}); err != nil {
 		t.Fatal(err)
 	}

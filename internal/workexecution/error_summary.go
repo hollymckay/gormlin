@@ -45,7 +45,13 @@ func boundedError(err error) string {
 				visit(child, depth+1)
 			}
 		case interface{ Unwrap() error }:
-			visit(e.Unwrap(), depth+1)
+			// A wrapper without a cause (jobs.Error made by jobErr) is the leaf: its
+			// own text is the cause, or the summary would be empty.
+			if inner := e.Unwrap(); inner != nil {
+				visit(inner, depth+1)
+			} else {
+				parts = append(parts, fmt.Sprintf("type=%T cause=%s", current, current.Error()))
+			}
 		case interface{ Code() int }:
 			parts = append(parts, fmt.Sprintf("type=%T code=%d", e, e.Code()))
 		default:

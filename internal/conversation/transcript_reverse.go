@@ -101,9 +101,12 @@ func (f *TranscriptFiles) scanTranscriptNewest(ctx context.Context, id, transcri
 		}
 		if backward {
 			line.offset = byteOffset
-			// Nothing is read past the context floor: the turns it covers are in
-			// the saved summary and are never read back (transcript_window.go).
-			if floor > 0 && line.Kind == "message" && line.ConversationGeneration < floor {
+			// Without a time bound nothing is read past the context floor: the turns
+			// it covers are in the saved summary (transcript_window.go). A caller with
+			// a time bound knows its item was written at or after it, possibly before
+			// the floor (a job result committed before a compaction), so that bound,
+			// checked by the visitor, is the stop rule instead.
+			if notBefore.IsZero() && floor > 0 && line.Kind == "message" && line.ConversationGeneration < floor {
 				stats.stop = "context_floor"
 				return false, nil
 			}

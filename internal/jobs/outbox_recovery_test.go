@@ -35,7 +35,7 @@ func TestDetachedResultRecoveryRefillsAndRetries(t *testing.T) {
 	}
 	done := map[seam.OpaqueID]bool{}
 	unreadable := true
-	observe := func(_ context.Context, id seam.OpaqueID, _ string) (bool, error) {
+	observe := func(_ context.Context, id seam.OpaqueID, _ string, _ time.Time) (bool, error) {
 		if id == "j0000" && unreadable {
 			return false, errors.New("transcript unavailable")
 		}
@@ -109,7 +109,7 @@ func TestRecoveryIgnoresArchivedDelivery(t *testing.T) {
 	if err := r.h.Jobs.Archive("job"); err != nil {
 		t.Fatal(err)
 	}
-	r.s.committed = func(context.Context, seam.OpaqueID, string) (bool, error) { return false, nil }
+	r.s.committed = func(context.Context, seam.OpaqueID, string, time.Time) (bool, error) { return false, nil }
 	rows, err := r.s.PendingJobResults(context.Background(), 10)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("recovered %d archived rows: %v", len(rows), err)

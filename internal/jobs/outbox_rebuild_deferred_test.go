@@ -54,7 +54,7 @@ func TestObserverInstallsSynchronouslyAndQueuesNothing(t *testing.T) {
 	if _, err := s.PendingResultsForConversation(ctx, "parent"); err == nil {
 		t.Fatal("archive check ran without a transcript observer")
 	}
-	if err := s.InstallResultObserver(func(context.Context, seam.OpaqueID, string) (bool, error) { return false, nil }); err != nil {
+	if err := s.InstallResultObserver(func(context.Context, seam.OpaqueID, string, time.Time) (bool, error) { return false, nil }); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := s.PendingResultsForConversation(ctx, "parent")
@@ -71,7 +71,7 @@ func TestObserverInstallsSynchronouslyAndQueuesNothing(t *testing.T) {
 
 func TestDeferredRecoveryQueuesTheSameRowsAsRebuild(t *testing.T) {
 	ctx := context.Background()
-	observe := func(_ context.Context, id seam.OpaqueID, _ string) (bool, error) { return false, nil }
+	observe := func(_ context.Context, id seam.OpaqueID, _ string, _ time.Time) (bool, error) { return false, nil }
 	eager, _ := deferredStore(t, 5)
 	if _, err := eager.RebuildOutbox(ctx, observe); err != nil {
 		t.Fatal(err)
@@ -125,7 +125,7 @@ func TestResultArrivingDuringDeferredRecoveryIsQueuedOnce(t *testing.T) {
 	s, _ := deferredStore(t, 3)
 	ctx := context.Background()
 	raced := false
-	if err := s.InstallResultObserver(func(_ context.Context, id seam.OpaqueID, _ string) (bool, error) {
+	if err := s.InstallResultObserver(func(_ context.Context, id seam.OpaqueID, _ string, _ time.Time) (bool, error) {
 		if raced {
 			return false, nil
 		}

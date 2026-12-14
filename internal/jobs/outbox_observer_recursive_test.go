@@ -25,7 +25,7 @@ func TestOutboxObserverCanReenterPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := 0
-	observe := func(ctx context.Context, _ seam.OpaqueID, _ string) (bool, error) {
+	observe := func(ctx context.Context, _ seam.OpaqueID, _ string, _ time.Time) (bool, error) {
 		calls++
 		_, err := s.PendingJobResults(ctx, 1)
 		return false, err

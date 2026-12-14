@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
@@ -73,6 +74,8 @@ func TestAWakeEnrolledByAnEarlierRunIsOwedUntilTheParentShowsIt(t *testing.T) {
 	s := newStore(files, jobfiles.New(files, nil), nil)
 	b := owedFixture()
 	b.DeliveryEpoch = "an-earlier-run"
+	recorded := time.Date(2026, 12, 13, 23, 56, 20, 0, time.UTC)
+	b.Delivery.CreatedAt = recorded
 	raw, _ := json.Marshal(b)
 	job := jobfiles.Job{ID: "job", Kind: Kind, State: jobfiles.StateDone, Body: raw}
 	ask := func() (bool, error) { owed, _, err := s.ResultOwed(context.Background(), job); return owed, err }
@@ -92,7 +95,13 @@ func TestAWakeEnrolledByAnEarlierRunIsOwedUntilTheParentShowsIt(t *testing.T) {
 		{"the parent conversation is gone", false, seam.TypedError{Code: seam.CodeConversationMissing, Message: "gone"}, false, true},
 	} {
 		s.observerMu.Lock()
-		s.committed = func(context.Context, seam.OpaqueID, string) (bool, error) { return tc.done, tc.err }
+		s.committed = func(_ context.Context, _ seam.OpaqueID, _ string, notBefore time.Time) (bool, error) {
+			// The check reads back to when the result was recorded, past any context floor.
+			if !notBefore.Equal(recorded) {
+				t.Errorf("%s: transcript read bounded at %v, want the delivery record time %v", tc.name, notBefore, recorded)
+			}
+			return tc.done, tc.err
+		}
 		s.observerMu.Unlock()
 		owed, err := ask()
 		if owed != tc.owed || (err != nil) != tc.wantErr {

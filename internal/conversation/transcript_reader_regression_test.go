@@ -278,3 +278,46 @@ func TestColdSetOnceFactsShareOneParsedState(t *testing.T) {
 		t.Fatalf("root/meta reads loaded %d states, cache=%v owner=%+v meta=%+v", files.loads.Load(), files.openState(id), owner, meta)
 	}
 }
+
+// A job result committed before a compaction lies below the context floor. The
+// unbounded lookup stops at the floor and misses it; the lookup bounded by the
+// time the result was recorded reads past the floor and finds it, so recovery
+// does not deliver the result a second time (job 7d08b74c, 2026-12-14).
+func TestTimeBoundedWakeLookupReadsPastTheContextFloor(t *testing.T) {
+	files, err := NewTranscriptFiles(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const id = "floored-wake"
+	recorded := time.Now().UTC()
+	item := seam.InboxItem{ItemID: "wake-item", SourceRef: "job floored"}
+	messages := []Message{
+		{MessageID: "user", ConversationID: id, Generation: 1, Role: "user", CreatedAt: recorded,
+			Content: json.RawMessage(`{"text":"result"}`), InboxItems: []seam.InboxItem{item}},
+		{MessageID: "assistant", ConversationID: id, Generation: 1, Role: "assistant", CreatedAt: recorded.Add(time.Second),
+			Content: json.RawMessage(`{"text":"answer"}`)},
+	}
+	if _, err := files.AppendCopiedMessages(ctx, id, messages); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.AppendFact(ctx, id, factHead, Head{ConversationID: id, HeadID: "head", Generation: 1,
+		MessageID: "assistant", CommittedAt: recorded.Add(2 * time.Second)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.appendContextFloor(ctx, id, 4, "checkpoint-1"); err != nil {
+		t.Fatal(err)
+	}
+	store := &Store{transcriptFiles: files}
+	if wake, err := store.ReadTranscriptWake(ctx, seam.OpaqueID(id), item.SourceRef); err != nil || wake != nil {
+		t.Fatalf("unbounded lookup = %+v, %v; want nil: it stops at the context floor", wake, err)
+	}
+	wake, err := store.ReadTranscriptWakeSince(ctx, seam.OpaqueID(id), item.SourceRef, recorded)
+	if err != nil || wake == nil || wake.WorkOriginID == "" {
+		t.Fatalf("bounded lookup = %+v, %v; want the wake committed below the floor", wake, err)
+	}
+	after, err := store.ReadTranscriptWakeSince(ctx, seam.OpaqueID(id), item.SourceRef, time.Now().UTC().Add(time.Hour))
+	if err != nil || after != nil {
+		t.Fatalf("lookup bounded after the commit = %+v, %v; want nil", after, err)
+	}
+}

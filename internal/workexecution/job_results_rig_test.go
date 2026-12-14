@@ -62,7 +62,7 @@ func (r *recoveryRig) restart() {
 	r.e.wake.init()
 }
 
-func (r *recoveryRig) transcript(_ context.Context, chat seam.OpaqueID, ref string) (bool, error) {
+func (r *recoveryRig) transcript(_ context.Context, chat seam.OpaqueID, ref string, _ time.Time) (bool, error) {
 	id := strings.TrimPrefix(ref, "job ")
 	r.mu.Lock()
 	defer r.mu.Unlock()

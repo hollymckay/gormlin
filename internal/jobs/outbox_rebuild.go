@@ -3,6 +3,7 @@ package jobs
 import (
 	"context"
 	"reflect"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -13,8 +14,20 @@ const maxRebuildExamined = 64
 
 // ResultCommitted says whether the parent conversation's transcript holds a
 // committed inbox item with sourceRef. The transcript is the only record that
-// a job result reached its parent.
-type ResultCommitted func(ctx context.Context, conversation seam.OpaqueID, sourceRef string) (bool, error)
+// a job result reached its parent. The item cannot predate notBefore, so the
+// read stops there rather than at the context floor: a result committed before
+// a compaction is still found and is not delivered twice.
+type ResultCommitted func(ctx context.Context, conversation seam.OpaqueID, sourceRef string, notBefore time.Time) (bool, error)
+
+// resultCommittedSince is the earliest time the inbox item of b's result can
+// have been committed: when its delivery record was made. Without a record it
+// is zero and the read stops at the context floor.
+func resultCommittedSince(b body) time.Time {
+	if b.Delivery == nil {
+		return time.Time{}
+	}
+	return b.Delivery.CreatedAt
+}
 
 // JobResultSourceRef is the source reference the inbox item of a job's result
 // carries; the conversation publisher writes it and the rebuild looks for it.
@@ -112,7 +125,7 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 			defer releaseClaim()
 			parent := w.Parent.Conversation.ConversationID
 			st.transcripts++
-			done, err := committed(ctx, parent, JobResultSourceRef(r.JobTarget.JobID))
+			done, err := committed(ctx, parent, JobResultSourceRef(r.JobTarget.JobID), resultCommittedSince(b))
 			if err != nil {
 				cause := err.Error()
 				if parentDeleted(err) {

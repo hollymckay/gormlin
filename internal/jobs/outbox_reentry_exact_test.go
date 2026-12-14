@@ -132,7 +132,7 @@ func TestOutboxFailureLogReentryCanRetrySameJob(t *testing.T) {
 	s.log = slog.New(logger)
 	var attempts atomic.Int64
 	observerFinish(t, func() error {
-		_, err := s.RebuildOutbox(context.Background(), func(context.Context, seam.OpaqueID, string) (bool, error) {
+		_, err := s.RebuildOutbox(context.Background(), func(context.Context, seam.OpaqueID, string, time.Time) (bool, error) {
 			if attempts.Add(1) == 1 {
 				return false, errors.New("synthetic unreadable transcript")
 			}

@@ -117,8 +117,9 @@ func (f *TranscriptFiles) committedInboxMessageID(ctx context.Context, conversat
 // HoldsInboxSource reports whether an inbox item with sourceRef was committed
 // in the parent conversation or in a committed rollover successor of it; an
 // item for the parent lands in its newest successor, and one committed before
-// the rollover stays in the predecessor.
-func (s *Store) HoldsInboxSource(ctx context.Context, parent seam.OpaqueID, sourceRef string) (bool, error) {
+// the rollover stays in the predecessor. The item was committed at or after
+// notBefore; the read goes back that far, past the context floor if need be.
+func (s *Store) HoldsInboxSource(ctx context.Context, parent seam.OpaqueID, sourceRef string, notBefore time.Time) (bool, error) {
 	current, err := readCoordinate(ctx, parent)
 	if err != nil {
 		return false, parentMissingCause(ctx, parent, err) // archived and deleted parents differ (job_result_parent_state.go)
@@ -132,7 +133,7 @@ func (s *Store) HoldsInboxSource(ctx context.Context, parent seam.OpaqueID, sour
 		ids = append(ids, id)
 	}
 	for _, id := range ids {
-		wake, err := s.ReadTranscriptWake(ctx, id, sourceRef)
+		wake, err := s.ReadTranscriptWakeSince(ctx, id, sourceRef, notBefore)
 		if err != nil || wake != nil {
 			return wake != nil, err
 		}
