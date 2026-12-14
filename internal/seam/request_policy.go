@@ -72,6 +72,7 @@ type GeneralSettings struct {
 	DAGReplayTotalBytes             int64                `json:"dag_replay_total_bytes"`
 	DAGReplayMaxRecords             int                  `json:"dag_replay_max_records"`
 	DAGReplayPerRunBytes            int64                `json:"dag_replay_per_run_bytes"`
+	ComposerHistoryEntries          int                  `json:"composer_history_entries"`
 	SessionMode                     string               `json:"session_mode"`
 	Onboarding                      OnboardingPreference `json:"onboarding"`
 	// PersonName is what the person asked their agents to call them; empty is not set.
@@ -134,6 +135,7 @@ type GeneralPatch struct {
 	DAGReplayTotalBytes         *int64                `json:"dag_replay_total_bytes,omitempty"`
 	DAGReplayMaxRecords         *int                  `json:"dag_replay_max_records,omitempty"`
 	DAGReplayPerRunBytes        *int64                `json:"dag_replay_per_run_bytes,omitempty"`
+	ComposerHistoryEntries      *int                  `json:"composer_history_entries,omitempty"` // 1 to 65536 sent messages kept for Up/Down recall
 	SessionMode                 *string               `json:"session_mode,omitempty"`
 	Onboarding                  *OnboardingPreference `json:"onboarding,omitempty"`
 	// PersonName sets what the agents call the person; an empty string clears it.

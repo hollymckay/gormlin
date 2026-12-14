@@ -22,6 +22,7 @@ func Defaults() Config {
 	cfg.DAGReplayTotalBytes = DefaultDAGReplayTotalBytes
 	cfg.DAGReplayMaxRecords = DefaultDAGReplayMaxRecords
 	cfg.DAGReplayPerRunBytes = DefaultDAGReplayPerRunBytes
+	cfg.ComposerHistoryEntries = DefaultComposerHistoryEntries
 	cfg.SessionMode = defaultSessionMode
 	cfg.MaxTokens = defaultMaxTokens
 	cfg.ThinkingLevel = defaultThinkingLevel

@@ -24,6 +24,7 @@ export interface GeneralPatch {
   readonly dag_replay_total_bytes?: number;
   readonly dag_replay_max_records?: number;
   readonly dag_replay_per_run_bytes?: number;
+  readonly composer_history_entries?: number;
   readonly session_mode?: string;
   readonly onboarding?: OnboardingPreference;
   readonly person_name?: string;
@@ -69,6 +70,7 @@ export interface GeneralSettings {
   readonly dag_replay_total_bytes: number;
   readonly dag_replay_max_records: number;
   readonly dag_replay_per_run_bytes: number;
+  readonly composer_history_entries: number;
   readonly session_mode: string;
   readonly onboarding: OnboardingPreference;
   readonly person_name: string;

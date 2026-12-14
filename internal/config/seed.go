@@ -51,6 +51,7 @@ type fileConfig struct {
 	DAGReplayTotalBytes              *int64                 `json:"dag_replay_total_bytes"`
 	DAGReplayMaxRecords              *int                   `json:"dag_replay_max_records"`
 	DAGReplayPerRunBytes             *int64                 `json:"dag_replay_per_run_bytes"`
+	ComposerHistoryEntries           *int                   `json:"composer_history_entries"`
 	SessionMode                      *string                `json:"session_mode"`
 	Onboarding                       *string                `json:"onboarding"`
 	PersonName                       *string                `json:"person_name"`
@@ -140,6 +141,7 @@ func SeedWithOptions(flags Flags, options InitialSeedOptions, log *slog.Logger) 
 		"LoggingRetentionBudgetBytes": "default",
 		"LoggingRetentionDays":        "default",
 		"DAGReplayTotalBytes":         "default", "DAGReplayMaxRecords": "default", "DAGReplayPerRunBytes": "default",
+		"ComposerHistoryEntries":           "default",
 		"SessionMode":                      "default",
 		"Onboarding":                       "default",
 		"PersonName":                       "default",

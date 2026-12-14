@@ -93,7 +93,8 @@ func generalSettings(c Config) seam.GeneralSettings {
 		LoggingRetentionBudgetBytes: c.LoggingRetentionBudgetBytes,
 		LoggingRetentionDays:        c.LoggingRetentionDays,
 		DAGReplayTotalBytes:         c.DAGReplayTotalBytes, DAGReplayMaxRecords: c.DAGReplayMaxRecords, DAGReplayPerRunBytes: c.DAGReplayPerRunBytes,
-		SessionMode: c.SessionMode, Onboarding: seam.OnboardingPreference(c.Onboarding), PersonName: c.PersonName, PageAccessibilityPolicy: seam.PageAccessibilityPolicy(c.PageAccessibilityPolicy),
+		ComposerHistoryEntries: c.ComposerHistoryEntries,
+		SessionMode:            c.SessionMode, Onboarding: seam.OnboardingPreference(c.Onboarding), PersonName: c.PersonName, PageAccessibilityPolicy: seam.PageAccessibilityPolicy(c.PageAccessibilityPolicy),
 		MaxTokens: c.MaxTokens, SessionBudgetTokens: c.SessionBudgetTokens, ThinkingLevel: c.ThinkingLevel, Temperature: c.Temperature,
 		EditorExecutable: c.EditorExecutable, EditorArguments: cloneStrings(c.EditorArguments),
 		MemoryDatabaseDirectory: c.MemoryDatabaseDirectory, MemoryDefaultDatabase: c.MemoryDefaultDatabase,
@@ -108,7 +109,7 @@ func generalSettings(c Config) seam.GeneralSettings {
 }
 
 func noGeneralFields(p seam.GeneralPatch) bool {
-	if p.DAGReplayTotalBytes != nil || p.DAGReplayMaxRecords != nil || p.DAGReplayPerRunBytes != nil {
+	if p.DAGReplayTotalBytes != nil || p.DAGReplayMaxRecords != nil || p.DAGReplayPerRunBytes != nil || p.ComposerHistoryEntries != nil {
 		return false
 	}
 	return p.DefaultPermissionTier == nil && p.ShowThinkingByDefault == nil && p.BrowserSidebarCollapsedByDefault == nil &&

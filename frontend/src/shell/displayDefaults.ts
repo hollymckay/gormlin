@@ -18,11 +18,12 @@ export interface DisplayDefaults {
   readonly browserSidebarCollapsedByDefault: boolean | null;
   readonly browserSearchURLPrefix: string | null;
   readonly browserSidebarWidth: number | null;
+  readonly composerHistoryEntries: number | null;
   readonly revision: number | null;
   readonly error: string | null;
 }
 
-let current: DisplayDefaults = { showThinkingByDefault: null, browserSidebarCollapsedByDefault: null, browserSearchURLPrefix: null, browserSidebarWidth: null, revision: null, error: null };
+let current: DisplayDefaults = { showThinkingByDefault: null, browserSidebarCollapsedByDefault: null, browserSearchURLPrefix: null, browserSidebarWidth: null, composerHistoryEntries: null, revision: null, error: null };
 const listeners = new Set<() => void>();
 let generation = 0;
 
@@ -40,12 +41,13 @@ export function observeDisplayDefaults(config: ConfigView): void {
     browserSidebarCollapsedByDefault: config.general.browser_sidebar_collapsed_by_default,
     browserSearchURLPrefix: config.general.browser_search_url_prefix,
     browserSidebarWidth: config.general.browser_sidebar_width,
+    composerHistoryEntries: config.general.composer_history_entries,
     revision: config.revision, error: null,
   };
   if (next.showThinkingByDefault !== current.showThinkingByDefault ||
     next.browserSidebarCollapsedByDefault !== current.browserSidebarCollapsedByDefault ||
     next.browserSearchURLPrefix !== current.browserSearchURLPrefix || next.browserSidebarWidth !== current.browserSidebarWidth ||
-    next.revision !== current.revision || current.error !== null) publish(next);
+    next.composerHistoryEntries !== current.composerHistoryEntries || next.revision !== current.revision || current.error !== null) publish(next);
 }
 
 /** Re-read the durable settings. Safe to call from any surface; the newest call wins. */
@@ -61,12 +63,13 @@ export async function refreshDisplayDefaults(client: HostClient, reason: string)
       browserSidebarCollapsedByDefault: config.general.browser_sidebar_collapsed_by_default,
       browserSearchURLPrefix: config.general.browser_search_url_prefix,
       browserSidebarWidth: config.general.browser_sidebar_width,
+      composerHistoryEntries: config.general.composer_history_entries,
       revision: config.revision,
       error: null,
     };
     const changed = next.showThinkingByDefault !== current.showThinkingByDefault ||
       next.browserSidebarCollapsedByDefault !== current.browserSidebarCollapsedByDefault || next.browserSidebarWidth !== current.browserSidebarWidth ||
-      next.browserSearchURLPrefix !== current.browserSearchURLPrefix || next.revision !== current.revision;
+      next.composerHistoryEntries !== current.composerHistoryEntries || next.browserSearchURLPrefix !== current.browserSearchURLPrefix || next.revision !== current.revision;
     publish(next);
     if (changed) {
       reporter.report({ level: 'debug', event: 'shell.display_defaults.applied', surface: 'shell', fields: {

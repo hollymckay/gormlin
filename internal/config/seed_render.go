@@ -45,6 +45,7 @@ func renderedSources(cfg Config, from map[string]string) []Source {
 		{field: "DAGReplayTotalBytes", value: fmt.Sprintf("%d", cfg.DAGReplayTotalBytes)},
 		{field: "DAGReplayMaxRecords", value: fmt.Sprintf("%d", cfg.DAGReplayMaxRecords)},
 		{field: "DAGReplayPerRunBytes", value: fmt.Sprintf("%d", cfg.DAGReplayPerRunBytes)},
+		{field: "ComposerHistoryEntries", value: fmt.Sprintf("%d", cfg.ComposerHistoryEntries)},
 		{field: "SessionMode", value: cfg.SessionMode},
 		{field: "Composer", value: fmt.Sprintf("send_hold_ms=%d", composerSettings(cfg).SendHoldMS)},
 		{field: "Storage", value: fmt.Sprintf("%+v", storageSettings(cfg))},

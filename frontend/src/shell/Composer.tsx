@@ -30,6 +30,8 @@ import type { FieldStructure } from './composer/composerFieldTypes';
 import { interruptHintFor, structureHintFor } from './composer/composerHints';
 import { useTouchEnter } from './composer/useTouchEnter';
 import { dispatchComposerSend } from './composerSendAdmission';
+import { useDisplayDefaults } from './displayDefaults';
+import { DEFAULT_COMPOSER_HISTORY_ENTRIES, loadComposerHistory, recordComposerHistory, stepHistory, type HistoryBrowse } from './composer/composerHistory';
 
 const emptyDraftSnapshot = () => '';
 const emptyDraftSubscribe = () => () => undefined;
@@ -102,6 +104,8 @@ export const Composer = memo(function Composer({
   // Phone view on a touch screen: a soft keyboard has no Shift, so Enter is a newline and the buttons send.
   const touchEnter = useTouchEnter();
   const interruptHintText = interruptHintFor(touchEnter);
+  const historyEntries = useDisplayDefaults().composerHistoryEntries ?? DEFAULT_COMPOSER_HISTORY_ENTRIES;
+  const historyBrowse = useRef<HistoryBrowse | null>(null);
 
   const hasText = draft.trim().length > 0;
   const hasReadyImage = images.some((image) => image.state === 'ready' && image.canonical !== undefined);
@@ -148,12 +152,16 @@ export const Composer = memo(function Composer({
     const trimmed = draft.trim();
     if ((trimmed.length === 0 && !hasReadyImage) || noHost || sendDisabled) return;
     if (!dispatchComposerSend(onSend, draft, interrupt)) return;
+    recordComposerHistory(draft, historyEntries);
+    historyBrowse.current = null;
     if (controlledValue === undefined) updateValue('');
   }
 
   const slash = useSlashMenu({ draft, disabled: noHost, setDraft: updateValue, run: (text) => {
     if (sendDisabled) return false;
     if (!dispatchComposerSend(onSend, text, false)) return false;
+    recordComposerHistory(text, historyEntries);
+    historyBrowse.current = null;
     if (controlledValue === undefined) updateValue('');
     return true;
   } });
@@ -169,6 +177,14 @@ export const Composer = memo(function Composer({
     if (inputMethodOwnsKey(event, 'composer', 'chat')) return false;
     if (slash.onKeyDown(event)) return true;
     if (event.key === 'Escape' && inbox?.escape()) { event.preventDefault(); event.stopPropagation(); return true; }
+    if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      const step = stepHistory(historyBrowse.current, draft, event.key === 'ArrowUp' ? -1 : 1, loadComposerHistory);
+      if (step === null) { historyBrowse.current = null; return false; }
+      historyBrowse.current = step.browse;
+      event.preventDefault();
+      if (step.show !== draft) updateValue(step.show);
+      return true;
+    }
     if (event.key !== 'Enter' || event.shiftKey) return false;
     const withModifier = event.ctrlKey || event.metaKey;
     // Plain Enter is the editor's (a newline) on a touch phone and inside any structure (list, code, quote, heading).

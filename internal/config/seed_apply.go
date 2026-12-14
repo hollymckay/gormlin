@@ -111,6 +111,13 @@ func applyFileConfig(cfg *Config, from map[string]string, file fileConfig) error
 			return err
 		}
 	}
+	if file.ComposerHistoryEntries != nil {
+		cfg.ComposerHistoryEntries = *file.ComposerHistoryEntries
+		from["ComposerHistoryEntries"] = "file"
+		if err := validateComposerHistory(*cfg); err != nil {
+			return err
+		}
+	}
 	if file.Onboarding != nil {
 		cfg.Onboarding = *file.Onboarding
 		from["Onboarding"] = "file"

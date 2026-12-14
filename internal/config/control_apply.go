@@ -213,6 +213,10 @@ func applyPatch(c Config, cmd seam.ConfigApplyCommand) (Config, error) {
 	if err := validateDAGReplayLimits(c); err != nil {
 		return Config{}, invalidPolicy(err.Error())
 	}
+	c = applyComposerHistoryGeneral(c, cmd.Patch.General)
+	if err := validateComposerHistory(c); err != nil {
+		return Config{}, invalidPolicy(err.Error())
+	}
 	updated, err := applyModelAndMemoryGeneral(c, cmd.Patch.General)
 	if err != nil {
 		return Config{}, err

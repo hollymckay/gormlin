@@ -183,6 +183,9 @@ func (c Config) validateBase() error {
 	if err := validateDAGReplayLimits(c); err != nil {
 		return err
 	}
+	if err := validateComposerHistory(c); err != nil {
+		return err
+	}
 	return nil
 }
 

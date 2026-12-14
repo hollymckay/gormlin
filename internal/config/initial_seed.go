@@ -52,6 +52,7 @@ func PathDefaults() Config {
 		LoggingRetentionBudgetBytes: defaultLoggingRetentionBudgetBytes,
 		LoggingRetentionDays:        defaultLoggingRetentionDays,
 		DAGReplayTotalBytes:         DefaultDAGReplayTotalBytes, DAGReplayMaxRecords: DefaultDAGReplayMaxRecords, DAGReplayPerRunBytes: DefaultDAGReplayPerRunBytes,
+		ComposerHistoryEntries: DefaultComposerHistoryEntries,
 		BrowserSearchURLPrefix: defaultBrowserSearchURLPrefix, BrowserSidebarWidth: defaultBrowserSidebarWidth,
 		MaxTokens: defaultMaxTokens, ThinkingLevel: defaultThinkingLevel, Temperature: defaultTemperature,
 		DefaultPermissionTier: seam.PermissionTierFull, ContextCompaction: &contextCompaction}

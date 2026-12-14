@@ -88,6 +88,7 @@ type Config struct {
 	DAGReplayTotalBytes         int64  `json:"DAGReplayTotalBytes,omitempty"`
 	DAGReplayMaxRecords         int    `json:"DAGReplayMaxRecords,omitempty"`
 	DAGReplayPerRunBytes        int64  `json:"DAGReplayPerRunBytes,omitempty"`
+	ComposerHistoryEntries      int    `json:"ComposerHistoryEntries,omitempty"` // sent messages the chat box recalls with Up/Down
 	// SessionMode is consumed at shell startup by conversation_surface: auto
 	// resumes the exact standing-route target; manual opens a new root.
 	SessionMode string `json:"SessionMode,omitempty"`

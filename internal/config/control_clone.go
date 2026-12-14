@@ -193,6 +193,10 @@ func cloneControlCommand(cmd seam.ConfigApplyCommand) seam.ConfigApplyCommand {
 			value := *v.DAGReplayPerRunBytes
 			v.DAGReplayPerRunBytes = &value
 		}
+		if v.ComposerHistoryEntries != nil {
+			value := *v.ComposerHistoryEntries
+			v.ComposerHistoryEntries = &value
+		}
 		if v.Onboarding != nil {
 			value := *v.Onboarding
 			v.Onboarding = &value

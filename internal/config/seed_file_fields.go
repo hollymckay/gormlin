@@ -32,6 +32,7 @@ var fileConfigFields = []fileConfigField{
 	fileField("dagReplayTotalBytes", func(f *fileConfig) any { return &f.DAGReplayTotalBytes }, "dag_replay_total_bytes", "DAGReplayTotalBytes"),
 	fileField("dagReplayMaxRecords", func(f *fileConfig) any { return &f.DAGReplayMaxRecords }, "dag_replay_max_records", "DAGReplayMaxRecords"),
 	fileField("dagReplayPerRunBytes", func(f *fileConfig) any { return &f.DAGReplayPerRunBytes }, "dag_replay_per_run_bytes", "DAGReplayPerRunBytes"),
+	fileField("composerHistoryEntries", func(f *fileConfig) any { return &f.ComposerHistoryEntries }, "composer_history_entries", "ComposerHistoryEntries"),
 	fileField("sessionMode", func(f *fileConfig) any { return &f.SessionMode }, "session_mode", "SessionMode"),
 	fileField("onboarding", func(f *fileConfig) any { return &f.Onboarding }, "Onboarding"),
 	fileField("personName", func(f *fileConfig) any { return &f.PersonName }, "person_name", "PersonName"),

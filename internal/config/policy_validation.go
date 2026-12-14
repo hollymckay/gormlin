@@ -43,6 +43,9 @@ func validateSnapshot(c Config) (Config, error) {
 	if c.DAGReplayPerRunBytes == 0 {
 		c.DAGReplayPerRunBytes = DefaultDAGReplayPerRunBytes
 	}
+	if c.ComposerHistoryEntries == 0 {
+		c.ComposerHistoryEntries = DefaultComposerHistoryEntries
+	}
 	if err := validatePermissionTiers(c); err != nil {
 		return Config{}, err
 	}
