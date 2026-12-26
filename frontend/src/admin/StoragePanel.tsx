@@ -33,9 +33,11 @@ function Field({ spec, value, problem, saved, defaultValue, disabled, onChange }
 function SweepResult({ reply }: { readonly reply: StorageReply }) {
   const sweep = reply.sweep;
   if (!sweep) return reply.message ? <p role="status" className="storage__result">{reply.message}</p> : null;
+  // Sizes of the files a pass changed; items that failed are not in these totals.
+  const saved = sweep.bytes_before - sweep.bytes_after;
   return <div role="status" className="storage__result">
     <p>{sweep.message || `Archived ${sweep.archived}${sweep.deleted ? `, deleted ${sweep.deleted}` : ''}${sweep.failed ? `, ${sweep.failed} failed (they will be tried again next pass)` : ''}.`}</p>
-    <p className="storage__help">Took {(sweep.elapsed_ms / 1000).toFixed(1)} s. The items it touched took {formatBytes(sweep.bytes_before)} and now take {formatBytes(sweep.bytes_after)}.</p>
+    <p className="storage__help">Took {(sweep.elapsed_ms / 1000).toFixed(1)} s.{saved > 0 && ` Files now take about ${formatBytes(saved)} less.`}</p>
     {sweep.kinds.length > 0 && <ul>{sweep.kinds.map((kind) => <li key={kind.kind}>
       <strong>{kindWord(kind.kind)}</strong>: {[kind.archived || !kind.deleted ? `archived ${kind.archived}` : '', kind.deleted ? `deleted ${kind.deleted}` : ''].filter(Boolean).join(', ')}{kind.failed ? `, failed ${kind.failed}` : ''}
       {kind.skipped.length > 0 && <> — left alone: {kind.skipped.map((skip) => `${skip.count} ${skipWord(skip.reason)}`).join(', ')}</>}</li>)}</ul>}

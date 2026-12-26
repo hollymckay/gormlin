@@ -42,7 +42,7 @@ The page lists the size and file count of job records, command output logs, conv
 
 ## Clean up now
 
-**Run now** runs one pass with the saved settings: the same pass that runs by itself about three minutes after start-up and then every hour. Save changes first; unsaved changes are not used. The result lists each kind: how many were archived, deleted or failed (failed ones are tried again next pass), what was left alone and why, and how much room the touched items took before and after.
+**Run now** runs one pass with the saved settings: the same pass that runs by itself about three minutes after start-up and then every hour. Save changes first; unsaved changes are not used. The result lists each kind: how many were archived, deleted or failed (failed ones are tried again next pass), what was left alone and why, and about how much less the files take now, by their sizes. Moving a job to the archive saves nothing, so a pass that only did that names no amount.
 
 ## What the log says
 
