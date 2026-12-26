@@ -1,6 +1,7 @@
 package goalruntime
 
 import (
+	"fmt"
 	"math/big"
 	"sort"
 
@@ -22,6 +23,7 @@ func sumEstimateKind(kind string, attempts []seam.GoalAttemptAccounting, hasUnal
 	hasAmount, complete, relevant := false, !hasUnallocated, false
 	allNoEffect := true
 	currencyConflict := false
+	unpriced := 0
 	currency := ""
 	vendors := make(map[string]bool)
 	for _, attempt := range attempts {
@@ -40,26 +42,24 @@ func sumEstimateKind(kind string, attempts []seam.GoalAttemptAccounting, hasUnal
 			complete = false
 		}
 		allNoEffect = false
-		found := false
+		priced := false
 		for _, valuation := range attempt.Valuations {
 			if valuation.Kind != kind || valuation.Estimate == nil {
 				continue
 			}
-			found = true
 			estimate := valuation.Estimate
 			out.EstimateIDs = append(out.EstimateIDs, estimate.EstimateID)
-			if estimate.Currency != nil {
-				if currency == "" {
-					currency = *estimate.Currency
-				} else if currency != *estimate.Currency {
-					complete = false
-					currencyConflict = true
-					out.Reason = "estimate currencies differ"
-				}
-			} else {
+			// An estimate has no currency when nothing in it could be priced:
+			// it adds nothing to the sum and conflicts with no other currency.
+			if estimate.Currency == nil || *estimate.Currency == "" {
+				continue
+			}
+			priced = true
+			if currency == "" {
+				currency = *estimate.Currency
+			} else if currency != *estimate.Currency {
 				complete = false
 				currencyConflict = true
-				out.Reason = "estimate currency is unavailable"
 			}
 			amount := estimate.ValuedSubtotal
 			if amount == nil {
@@ -74,12 +74,13 @@ func sumEstimateKind(kind string, attempts []seam.GoalAttemptAccounting, hasUnal
 					complete = false
 				}
 			}
-			if estimate.Coverage != "complete" || estimate.Amount == nil || estimate.Currency == nil {
+			if estimate.Coverage != "complete" || estimate.Amount == nil {
 				complete = false
 			}
 		}
-		if !found {
+		if !priced {
 			complete = false
+			unpriced++
 		}
 	}
 	for vendor := range vendors {
@@ -116,8 +117,9 @@ func sumEstimateKind(kind string, attempts []seam.GoalAttemptAccounting, hasUnal
 		out.Reason = ""
 	} else {
 		out.Coverage = "partial"
-		if out.Reason == "" {
-			out.Reason = "one or more attributed attempts lack a complete immutable estimate"
+		out.Reason = "one or more attributed attempts lack a complete immutable estimate"
+		if unpriced > 0 {
+			out.Reason = fmt.Sprintf("requests without a price, not in this amount: %d", unpriced)
 		}
 	}
 	return out
