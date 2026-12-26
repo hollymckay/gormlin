@@ -43,6 +43,11 @@ func NewTransition(bound int) *Transition { return &Transition{bound: bound} }
 // the key has only one); it is not logged, so attrs carry it. Fail adds
 // "prior_cause" when the cause changed and "repeat" on a repeat.
 func (t *Transition) Fail(log *slog.Logger, level slog.Level, key, cause, msg string, attrs ...any) {
+	t.FailRepeat(log, level, slog.LevelDebug, key, cause, msg, attrs...)
+}
+
+// FailRepeat is Fail with the level that repeats of the same cause log at.
+func (t *Transition) FailRepeat(log *slog.Logger, level, repeatLevel slog.Level, key, cause, msg string, attrs ...any) {
 	repeat, prior, tracked, boundHit := t.record(key, cause)
 	ctx := context.Background()
 	if boundHit {
@@ -53,7 +58,7 @@ func (t *Transition) Fail(log *slog.Logger, level slog.Level, key, cause, msg st
 	case !tracked:
 		log.Log(ctx, level, msg, attrs...)
 	case repeat > 0:
-		log.Log(ctx, slog.LevelDebug, msg, append(attrs, "repeat", repeat)...)
+		log.Log(ctx, repeatLevel, msg, append(attrs, "repeat", repeat)...)
 	default:
 		if prior != "" {
 			attrs = append(attrs, "prior_cause", prior)

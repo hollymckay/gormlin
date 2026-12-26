@@ -1,7 +1,10 @@
 package pricing
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"log/slog"
+	"regexp"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -23,17 +26,24 @@ func sourceName(vendor string) string {
 	return vendor
 }
 
-// reportUnreadablePage warns once from the first price page that loaded but
-// could not be read until one is read (refresh recovers it); later tries log
-// at DEBUG. message and cause are what Admin > Diagnostics shows.
-func (s *Store) reportUnreadablePage(status seam.PricingStatus) {
+// pageMarkup is what is left out when two fetches of a page are compared:
+// Anthropic's and Gemini's scripts and tags differ on every fetch.
+var pageMarkup = regexp.MustCompile(`(?is)<script\b.*?</script>|<style\b.*?</style>|<[^>]*>`)
+
+// reportUnreadablePage warns when a price page loaded but could not be read.
+// The same failure on the same page text then logs at INFO, until the text
+// changes or a page is read (refresh recovers it). message and cause are what
+// Admin > Diagnostics shows.
+func (s *Store) reportUnreadablePage(status seam.PricingStatus, body []byte) {
 	name := sourceName(status.VendorID)
 	cause := "The page has changed and Gormlin cannot find the prices on it. " + name +
 		" models show no price until it can. Gormlin keeps trying by itself."
 	if status.SnapshotID != "" {
 		cause = "The page has changed and Gormlin cannot find the prices on it. The last prices it read stay in use. Gormlin keeps trying by itself."
 	}
-	s.unreadable.Fail(s.log, slog.LevelWarn, status.VendorID, "", name+"'s price page could not be read", "module", "pricing",
+	text := normalizeSpaces(pageMarkup.ReplaceAllString(string(body), " "))
+	episode := fmt.Sprintf("%s %x", status.FailureCause, sha256.Sum256([]byte(text)))
+	s.unreadable.FailRepeat(s.log, slog.LevelWarn, slog.LevelInfo, status.VendorID, episode, name+"'s price page could not be read", "module", "pricing",
 		"operation_id", string(status.ObservationID), "vendor_id", status.VendorID, "cause", cause,
 		"failure_code", status.FailureCode, "failure_cause", status.FailureCause, "source_url", status.SourceURL,
 		"content_sha256", status.ContentSHA256, "last_good_snapshot_id", string(status.SnapshotID))

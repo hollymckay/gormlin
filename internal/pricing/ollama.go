@@ -12,9 +12,16 @@ import (
 	"golang.org/x/net/html"
 )
 
-// The hours decide when a price applies, so they are matched closely; the words
-// around them have changed before ("12:00 and 18:00", then "12:00–18:00").
-var ollamaOffPeakText = regexp.MustCompile(`(?i)off-peak[^.]{0,80}?outside\s+([0-9]{1,2}):([0-9]{2})\s*(?:and|to|[-–—])\s*([0-9]{1,2}):([0-9]{2})\s+UTC on weekdays and all day on weekends`)
+// The hours decide when a price applies, so only the two sentences Ollama has
+// published are read: the one until December 2026, then the present one, whose
+// dash may be any hyphen, dash or minus sign.
+var ollamaOffPeakTexts = []*regexp.Regexp{
+	regexp.MustCompile(`\bOff-peak pricing apply outside ([0-9]{1,2}):([0-9]{2}) and ([0-9]{1,2}):([0-9]{2}) UTC on weekdays and all day on weekends\.`),
+	regexp.MustCompile(`\bOff-peak prices apply outside ([0-9]{1,2}):([0-9]{2}) ?[-\x{2010}-\x{2015}\x{2212}] ?([0-9]{1,2}):([0-9]{2}) UTC on weekdays and all day on weekends\.`),
+}
+
+// ollamaUnitText is how the page states the unit of its price table.
+const ollamaUnitText = "Prices are per million tokens."
 
 type ollamaParseReport struct {
 	Rows          int
@@ -24,9 +31,13 @@ type ollamaParseReport struct {
 }
 
 func parseOllamaPage(doc *html.Node) (parsedPage, error) {
+	text := normalizeSpaces(textContent(doc))
+	if !strings.Contains(text, ollamaUnitText) {
+		return parsedPage{}, fmt.Errorf("ollama_price_unit_unrecognized")
+	}
 	// Hours that cannot be read leave only the off-peak models unpriced
 	// (ollamaRatePeriod); every other price on the page stands on its own.
-	window, label, windowRead := ollamaWindow(textContent(doc))
+	window, label, windowRead := ollamaWindow(text)
 	page := parsedPage{currency: "USD", effectiveDate: time.Now().UTC().Format("2006-01-02")}
 	modelSet := map[string]bool{}
 	rowSet := map[string]bool{}
@@ -120,9 +131,14 @@ func ollamaModelCell(cell htmlCell) (string, bool, bool) {
 	return model, offPeak, true
 }
 
-func ollamaWindow(bodyText string) (seam.PricingOffPeakWindow, string, bool) {
-	match := ollamaOffPeakText.FindStringSubmatch(normalizeSpaces(bodyText))
-	if len(match) != 5 {
+func ollamaWindow(text string) (seam.PricingOffPeakWindow, string, bool) {
+	var match []string
+	for _, sentence := range ollamaOffPeakTexts {
+		if match = sentence.FindStringSubmatch(text); match != nil {
+			break
+		}
+	}
+	if match == nil {
 		return seam.PricingOffPeakWindow{}, "", false
 	}
 	start, okStart := clockMinute(match[1], match[2])
