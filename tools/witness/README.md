@@ -1,6 +1,6 @@
-# Linux witness harness (WSL)
+# Witness harness (Linux in WSL, and macOS)
 
-Drives the real Gormlin UI controls in the Linux build and prints the host log's timings for
+Drives the real Gormlin UI controls in the Linux build or the Mac app and prints the host log's timings for
 each press. Everything is scratch: its own data root under the WSL home, loopback only, a
 scripted local model, no credentials, nothing of the Windows install or its data is touched.
 
@@ -12,6 +12,11 @@ wsl -d Ubuntu -- node tools/witness/ui-controls.mjs --scenarios stop,dag-stop
 ```
 
 (Run from the repo or worktree root; under WSL a Windows path is `/mnt/c/...`.)
+
+On a Mac the same three commands run without `wsl` and with `tools/build-macos.sh`: the default `--pkg` is the
+checkout's `dist/Gormlin.app`, its window opens on the logged-in desktop, and it runs with `--browser-mock-keychain`
+so macOS does not ask for the Keychain password. CI runs `ci-scenarios.txt` on both systems (`ci.sh`).
+
 Flags: `--pkg <dir>` (default: the newest `~/.cache/gormlin-linux-build-*/package/Gormlin`),
 `--out <dir>` (default `~/gormlin-witness-out/<time>`), `--data-root <dir>` (default
 `~/.gormlin-witness`, wiped each run unless `--keep-data`; the name must contain "witness" or
@@ -131,7 +136,7 @@ no backwards pair; the `clock:` lines catch it).
   model behaviour, streaming quality, billing lanes and a stop during a real provider stream are
   not exercised. `WITNESS_SLOW` exists in the mock for a Stop-during-stream scenario; none is
   written yet.
-* The native window: the CEF shell runs on Xvfb but the harness drives the remote view, not the
+* The native window: the CEF shell runs on Xvfb (or a Mac's desktop) but the harness drives the remote view, not the
   shell's own page (no keyboard/focus/IME paths, no Windows-only code such as the job object).
 * Windows process semantics (process groups, `kill_ms` on a real Windows tree) and the packaged
   Windows app's behaviour.

@@ -1,19 +1,20 @@
 #!/usr/bin/env node
-// Witness harness: drives real UI controls of the Linux Gormlin build in WSL.
+// Witness harness: drives real UI controls of the Linux Gormlin build (in WSL) or the Mac app.
 //
 //   node tools/witness/ui-controls.mjs [--scenarios stop,background,send-now,dag-stop,...|all]
 //        [--pkg <dir with gormlin + cef>] [--out <dir>] [--port <free port, default OS-chosen>]
 //        [--data-root ~/.gormlin-witness] [--keep-data] [--app-args "--debug=bridge,dag"]
+//        [--limit-seconds <n>: a scenario still running then fails, and its logs are kept]
 //
-// What it starts (all scratch, all loopback): Xvfb on a free display, a scripted
-// OpenAI-compatible model (mock-model.mjs), the Linux build with its own
+// What it starts (all scratch, all loopback): Xvfb on a free display (Linux), a scripted
+// OpenAI-compatible model (mock-model.mjs), the app with its own
 // --data-root and --remote-listen, and a headless Chromium (Playwright) that
 // opens the remote view of the same React bundle. See tools/witness/README.md.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { startXvfb, startApp, HostLog, sleep, freePort, clockStepMs, backwardSteps } from './lib.mjs';
+import { startXvfb, startApp, HostLog, sleep, freePort, mac, clockStepMs, backwardSteps } from './lib.mjs';
 import { startMockModel } from './mock-model.mjs';
 import { scenarios } from './scenarios.mjs';
 import { phoneResume } from './phone-resume.mjs';
@@ -53,8 +54,13 @@ const arg = (name, dflt) => { const i = process.argv.indexOf(`--${name}`); retur
 const flag = (name) => process.argv.includes(`--${name}`);
 const home = os.homedir();
 
-if (process.platform !== 'linux') throw new Error('ui-controls.mjs runs inside WSL/Linux only');
+if (process.platform !== 'linux' && !mac) throw new Error('ui-controls.mjs runs on WSL/Linux and macOS only');
 const newestBuild = () => {
+  if (mac) { // build-macos.sh leaves the packaged app in the checkout
+    const p = path.resolve(import.meta.dirname, '../../dist/Gormlin.app/Contents/MacOS');
+    if (fs.existsSync(path.join(p, 'gormlin'))) return p;
+    throw new Error(`${p} has no gormlin; run tools/build-macos.sh first`);
+  }
   const cache = path.join(home, '.cache');
   const dirs = fs.readdirSync(cache).filter((d) => d.startsWith('gormlin-linux-build-')).sort();
   for (const d of dirs.reverse()) { const p = path.join(cache, d, 'package', 'Gormlin'); if (fs.existsSync(path.join(p, 'gormlin'))) return p; }
@@ -64,6 +70,7 @@ const pkg = arg('pkg', newestBuild());
 const dataRoot = arg('data-root', path.join(home, '.gormlin-witness'));
 const port = arg('port', null) ? Number(arg('port', 0)) : await freePort();
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+const limitSeconds = Number(arg('limit-seconds', 0));
 const outDir = arg('out', path.join(home, 'gormlin-witness-out', stamp));
 const asked = String(arg('scenarios', 'all'));
 const names = asked === 'all' ? Object.keys(scenarios) : asked.split(',').filter(Boolean);
@@ -121,7 +128,9 @@ try {
   for (const name of names) {
     console.log(`\n=== scenario ${name} ===`);
     const at = ctx.log.mark();
-    try { await scenarios[name](ctx); } catch (e) { failed = true; console.log(`scenario ${name} FAILED: ${e.message}`); await shot(`${name}-failed`).catch(() => {}); }
+    let limit;
+    const over = new Promise((_, reject) => { if (limitSeconds) limit = setTimeout(() => reject(new Error(`still running after ${limitSeconds} s`)), limitSeconds * 1000); });
+    try { await Promise.race([scenarios[name](ctx), over]); } catch (e) { failed = true; console.log(`scenario ${name} FAILED: ${e.message}`); await shot(`${name}-failed`).catch(() => {}); } finally { clearTimeout(limit); }
     // Log lines are picked by position, so a step cannot mix them up; durations taken from log times can be off by it.
     const step = clockStepMs(at);
     console.log(`clock: ${Math.abs(step) > 50 ? `the wall clock STEPPED ${step} ms during ${name} (Date.now against the monotonic clock)` : `steady during ${name}`}`);

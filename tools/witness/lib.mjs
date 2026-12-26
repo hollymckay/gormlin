@@ -1,4 +1,4 @@
-// Process and log helpers for tools/witness/ui-controls.mjs (Linux/WSL only).
+// Process and log helpers for tools/witness/ui-controls.mjs (Linux/WSL and macOS).
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import { performance } from 'node:perf_hooks';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export { sleep };
+export const mac = process.platform === 'darwin';
 
 // An OS-chosen free loopback port. WSL here runs mirrored networking, so 127.0.0.1 is shared
 // with Windows: a fixed port could collide with (or be seen by) the operator's own programs.
@@ -21,7 +22,9 @@ export function freePort() {
 // Xvfb on the first free display from :90. WSLg mounts /tmp/.X11-unix read-only,
 // so `-displayfd` probing fails there; an explicit display number still serves
 // clients over the abstract socket (Xvfb prints socket warnings and carries on).
+// macOS has no X display: the app opens its window on the logged-in desktop.
 export async function startXvfb() {
+  if (mac) return { display: 'desktop', stop: () => {} };
   for (let n = 90; n < 110; n++) {
     const child = spawn('Xvfb', [`:${n}`, '-screen', '0', '1440x900x24', '-nolisten', 'tcp'], { stdio: ['ignore', 'ignore', 'ignore'] });
     let died = false;
@@ -99,10 +102,11 @@ export class HostLog {
   }
 }
 
-// Start the Linux build on a display with its own data root and remote view.
+// Start the Linux or macOS build on a display with its own data root and remote view. An ad-hoc signed Mac build
+// would ask the person at the desktop for the Keychain password, so its browser profile uses the mock Keychain.
 export async function startApp({ pkg, dataRoot, port, display, outDir, extraArgs = [] }) {
   fs.mkdirSync(dataRoot, { recursive: true });
-  const args = ['--data-root', dataRoot, '--remote-listen', `127.0.0.1:${port}`, '--exit-after-seconds', '3600', ...extraArgs];
+  const args = ['--data-root', dataRoot, '--remote-listen', `127.0.0.1:${port}`, '--exit-after-seconds', '3600', ...(mac ? ['--browser-mock-keychain'] : []), ...extraArgs];
   const stderr = fs.openSync(path.join(outDir, 'gormlin-stderr.log'), 'a');
   const child = spawn(path.join(pkg, 'gormlin'), args, { cwd: pkg, env: { ...process.env, DISPLAY: display }, stdio: ['ignore', stderr, stderr] });
   let exited = null;

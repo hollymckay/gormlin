@@ -3,6 +3,7 @@
 #          pins and on the newest stable Go, then the packaged exe's sandbox.
 #   app:   the Linux product, then real buttons pressed in its UI (tools/witness)
 #          against a scripted local model, reading what the app did from its log.
+#   app-macos: the packaged Mac app (Apple Silicon), driven through the same scenarios.
 name: ci
 
 on:
@@ -167,4 +168,35 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: app-failures
+          path: ~/gormlin-witness-out/failed
+
+  app-macos:
+    name: app (macOS)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: go
+        uses: ./.github/actions/go
+        with:
+          go: pinned
+      - name: Browser that presses the buttons
+        run: sh tools/witness/setup.sh
+      - name: Build (tools/build-macos.sh)
+        run: sh tools/build-macos.sh
+      - name: Save the Go cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go.outputs.cache-path }}
+          key: ${{ steps.go.outputs.cache-prefix }}${{ github.sha }}
+      - name: Test the app
+        run: sh tools/witness/ci.sh
+      - name: Keep the logs and screenshots of what failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-macos-failures
           path: ~/gormlin-witness-out/failed

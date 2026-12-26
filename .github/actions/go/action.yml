@@ -34,7 +34,7 @@ runs:
         go version
         "prefix=go-app-$env:RUNNER_OS-$version-" >> $env:GITHUB_OUTPUT
         "path<<END`n$build`n$mod`nEND" >> $env:GITHUB_OUTPUT
-        $platform = $IsWindows ? 'windows-x64' : 'linux-x64'
+        $platform = $IsWindows ? 'windows-x64' : $IsMacOS ? 'macos-arm64' : 'linux-x64'
         $sdk = (node tools/cef/pin.mjs sdk-cache-path $platform).Trim()
         if ($LASTEXITCODE -ne 0) { throw "pin.mjs sdk-cache-path failed: $LASTEXITCODE" }
         "sdk=$sdk" >> $env:GITHUB_OUTPUT
