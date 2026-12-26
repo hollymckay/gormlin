@@ -14,10 +14,19 @@ var failing sync.Map
 // warnTransition logs msg at WARN when key first fails or changes cause, and
 // at DEBUG when the same cause repeats.
 func warnTransition(logger *slog.Logger, key, cause, msg string, args ...any) {
+	logTransition(logger, slog.LevelWarn, key, cause, msg, args...)
+}
+
+// infoTransition is warnTransition for a state Gormlin handles by itself: INFO
+// on the transition, DEBUG when the same cause repeats.
+func infoTransition(logger *slog.Logger, key, cause, msg string, args ...any) {
+	logTransition(logger, slog.LevelInfo, key, cause, msg, args...)
+}
+
+func logTransition(logger *slog.Logger, level slog.Level, key, cause, msg string, args ...any) {
 	if logger == nil {
 		return
 	}
-	level := slog.LevelWarn
 	if prior, ok := failing.Swap(key, cause); ok && prior == cause {
 		level = slog.LevelDebug
 		args = append(args, "repeat", true)

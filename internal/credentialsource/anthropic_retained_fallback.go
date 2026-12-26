@@ -41,7 +41,7 @@ func retainedClaudeSession(ctx context.Context, store signInStore, now time.Time
 		return "", AnthropicSignInNoRecord, ""
 	}
 	logger, sourceID := credentialReadLogTarget(ctx)
-	warnTransition(logger, "signin-sync:"+sourceID, "external_record_blank", "Claude Code's saved sign-in is blank; using the session Gormlin kept",
+	infoTransition(logger, "signin-sync:"+sourceID, "external_record_blank", "Claude Code's saved sign-in is blank; using the session Gormlin kept",
 		"module", "credential", "source_id", sourceID, "account_id", target.coordinate.AccountID,
 		"effect", "requests continue on the kept session while it can be refreshed; a new Claude Code sign-in is selected on the next use")
 	if time.UnixMilli(kept.OAuth.ExpiresAt).After(now.Add(skew)) {
