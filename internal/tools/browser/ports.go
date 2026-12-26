@@ -77,7 +77,6 @@ type HostEvent struct {
 const (
 	HostEventTitle       = "TITLE"
 	HostEventAddress     = "ADDRESS"
-	HostEventConsole     = "CONSOLE"
 	HostEventCreated     = "CREATED"
 	HostEventBeforeClose = "BEFORECLOSE"
 	HostEventLoadEnd     = "LOADEND"

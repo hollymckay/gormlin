@@ -40,6 +40,11 @@ func (h *Host) dispatchEvent(ev Event) {
 		}
 		h.log.Info("cef.event", attrs...)
 	}
+	if ev.Kind == EventConsole {
+		// Logged above and read by nobody else. A chatty page would fill the
+		// queue below and push out page loads, closes and permission requests.
+		return
+	}
 
 	select {
 	case h.events <- ev:

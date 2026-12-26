@@ -28,9 +28,6 @@ func (b *browserWiring) routeEvent(ev cef.Event) {
 	if b.adapter != nil && b.browserWindowRetiring() { // a quit asking the pages still routes them
 		return
 	}
-	if ev.Kind == cef.EventConsole {
-		return
-	}
 	if b.routeChromeEvent(ev) {
 		return
 	}

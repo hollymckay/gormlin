@@ -38,8 +38,6 @@ func hostEventKind(k cef.EventKind) string {
 		return browsertools.HostEventTitle
 	case cef.EventAddress:
 		return browsertools.HostEventAddress
-	case cef.EventConsole:
-		return browsertools.HostEventConsole
 	case cef.EventCreated:
 		return browsertools.HostEventCreated
 	case cef.EventBeforeClose:
