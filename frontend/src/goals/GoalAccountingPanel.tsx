@@ -19,12 +19,11 @@ const counterRows: readonly (readonly [keyof UsageCounters, string])[] = [
 
 function Counters({ value, coverage }: { readonly value: UsageCounters; readonly coverage: string }) {
   const rows = counterRows.filter(([key]) => value[key] !== null && value[key] !== undefined);
-  if (rows.length === 0) return null;
   return <>
-    <dl className="goals__counters">
+    {rows.length > 0 && <dl className="goals__counters">
       {rows.map(([key, name]) => <div key={key}><dt>{name}</dt><dd>{(value[key] as number).toLocaleString()}</dd></div>)}
-    </dl>
-    {coverage !== 'complete' && <p>Incomplete: not every request is counted.</p>}
+    </dl>}
+    {coverage === 'partial' && <p>Incomplete: not every request is counted.</p>}
   </>;
 }
 
