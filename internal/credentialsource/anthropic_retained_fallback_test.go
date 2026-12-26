@@ -54,3 +54,43 @@ func TestBlankSignInWarnsOnlyWhenTheKeptSessionIsUnusable(t *testing.T) {
 		t.Fatalf("unusable kept session: cause=%q log:\n%s", cause, log)
 	}
 }
+
+// A kept session whose renewal the provider refused for good still answers, so
+// the person is told once, before it ends, and again when it has ended. A
+// refresh that may work on the next try says nothing.
+func TestKeptSessionThatCannotBeRenewedWarnsOnceBeforeItEnds(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	data, err := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{
+		"accessToken": "kept", "refreshToken": "old", "expiresAt": now.Add(30 * time.Second).UnixMilli()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observe := func(name string, at time.Time, failure *oauthRefreshError) (string, string) {
+		var out bytes.Buffer
+		sourceID := t.Name() + name
+		ctx := withCredentialReadLogContext(context.Background(), slog.New(slog.NewTextHandler(&out, nil)), sourceID)
+		ctx = withOAuthRetention(ctx, keptSession{data}, sourceID, "acct", false)
+		store := newFileSignInStore(filepath.Join(t.TempDir(), ".credentials.json"))
+		token, _, _ := retainedClaudeSession(ctx, store, at, time.Minute,
+			func(context.Context, []byte, *anthropicSignInDocumentOAuth) ([]byte, string, int64, error) {
+				return nil, "", 0, failure
+			})
+		return token, out.String()
+	}
+	refused := &oauthRefreshError{status: 400, code: "invalid_grant"}
+	if token, log := observe("refused", now, refused); token != "kept" || strings.Count(log, "level=WARN") != 1 ||
+		!strings.Contains(log, "sign in to Claude Code again before ") {
+		t.Fatalf("a refused renewal must warn while the access works: token=%q log:\n%s", token, log)
+	}
+	if token, log := observe("refused", now, refused); token != "kept" || strings.Contains(log, "level=WARN") {
+		t.Fatalf("the same refusal must warn once: token=%q log:\n%s", token, log)
+	}
+	if token, log := observe("refused", now.Add(time.Minute), refused); token != "" || !strings.Contains(log, "level=WARN") {
+		t.Fatalf("the end of the session must still warn: token=%q log:\n%s", token, log)
+	}
+	for _, passing := range []*oauthRefreshError{{status: 503, code: "refresh_failed"}, {status: 429, code: "refresh_failed"}, {code: "refresh_outcome_unconfirmed"}} {
+		if token, log := observe(passing.diagnostic(), now, passing); token != "kept" || strings.Contains(log, "level=WARN") {
+			t.Fatalf("%s may pass and must stay quiet: token=%q log:\n%s", passing.diagnostic(), token, log)
+		}
+	}
+}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/credentialauthority"
@@ -49,6 +51,7 @@ func retainedClaudeSession(ctx context.Context, store signInStore, now time.Time
 	}
 	if kept.OAuth.RefreshToken == "" {
 		if token := validClaudeToken(retained, now); token != "" {
+			warnKeptSessionEnds(logger, sourceID, "refresh_token_unavailable", kept.OAuth.ExpiresAt)
 			return token, "", ""
 		}
 		return "", AnthropicSignInRefreshFailed, "refresh_token_unavailable"
@@ -58,13 +61,16 @@ func retainedClaudeSession(ctx context.Context, store signInStore, now time.Time
 		if ctx.Err() != nil {
 			return "", AnthropicSignInCancelled, ""
 		}
-		if token := validClaudeToken(retained, now); token != "" {
-			return token, "", ""
-		}
 		diagnostic := "refresh_failed"
 		var oauthErr *oauthRefreshError
 		if errors.As(refreshErr, &oauthErr) {
 			diagnostic = oauthErr.diagnostic()
+		}
+		if token := validClaudeToken(retained, now); token != "" {
+			if oauthErr.refusedForGood() {
+				warnKeptSessionEnds(logger, sourceID, diagnostic, kept.OAuth.ExpiresAt)
+			}
+			return token, "", ""
 		}
 		warnTransition(logger, "signin-refresh:"+sourceID, diagnostic, "Claude session refresh failed",
 			"module", "credential", "source_id", sourceID, "cause", diagnostic, "effect", "the kept session can no longer be refreshed; sign in to Claude Code again")
@@ -74,9 +80,27 @@ func retainedClaudeSession(ctx context.Context, store signInStore, now time.Time
 	// Kept under the same baseline before cancellation is considered, as a
 	// refresh from a present external record is.
 	_ = target.store.Retain(target.coordinate, baseline, updated)
+	noteRecovered(logger, "signin-refresh:"+sourceID, "Claude session refresh recovered", "module", "credential", "source_id", sourceID)
 	logger.Info("Claude refreshed session retained by Gormlin", "module", "credential", "source_id", sourceID, "account_id", target.coordinate.AccountID, "external_store_written", false)
 	if ctx.Err() != nil {
 		return "", AnthropicSignInCancelled, ""
 	}
 	return token, "", ""
+}
+
+// refusedForGood reports a refresh the provider answered by refusing this
+// session, which another try does not change. No answer, a rate limit or a
+// provider failure is not a refusal.
+func (e *oauthRefreshError) refusedForGood() bool {
+	return e != nil && (e.code == "invalid_grant" || e.status == http.StatusBadRequest || e.status == http.StatusUnauthorized)
+}
+
+// warnKeptSessionEnds says once that the kept session still works but cannot be
+// renewed, while there is time to sign in. Its cause differs from the one
+// reported when the access has ended, so that failure still warns.
+func warnKeptSessionEnds(logger *slog.Logger, sourceID, diagnostic string, expiresAt int64) {
+	ends := time.UnixMilli(expiresAt).Format("2006-01-02 15:04 MST")
+	warnTransition(logger, "signin-refresh:"+sourceID, "still_usable:"+diagnostic, "The Claude session Gormlin kept cannot be renewed; sign in to Claude Code again",
+		"module", "credential", "source_id", sourceID, "cause", "it cannot be renewed ("+diagnostic+"); sign in to Claude Code again before "+ends,
+		"effect", "requests continue on the kept session until it ends, then fail until Claude Code is signed in again")
 }
