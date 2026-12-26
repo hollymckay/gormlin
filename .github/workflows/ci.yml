@@ -8,10 +8,7 @@ name: ci
 
 on:
   push:
-    branches:
-      - main
-      # A CI change can be tried on a branch before it lands on main.
-      - 'ci/**'
+    branches: [main] # a branch is tested by its pull request, once
   pull_request:
   workflow_dispatch:
 
