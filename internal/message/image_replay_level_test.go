@@ -3,6 +3,7 @@ package message
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -35,5 +36,30 @@ func TestOmittedEarlierImagesAreInfo(t *testing.T) {
 	if got := out.String(); strings.Contains(got, "level=WARN") || !strings.Contains(got, "level=INFO msg=\"message: earlier images omitted from request\"") ||
 		!strings.Contains(got, "image_replay_omitted_objects=") {
 		t.Fatalf("omitted images must be one INFO line:\n%s", got)
+	}
+}
+
+type unsavedNoticeStore struct{ *fakeStore }
+
+func (unsavedNoticeStore) ListConversationNotices(context.Context, seam.AttachmentCoordinate) ([]seam.ConversationNotice, error) {
+	return nil, nil
+}
+func (unsavedNoticeStore) RecordConversationNotice(_ context.Context, _ seam.AttachmentCoordinate, notice seam.ConversationNotice, _ seam.OpaqueID) (seam.ConversationNotice, error) {
+	return notice, errors.New("disk full")
+}
+
+// The chat tells the person that older pictures are left out. When that notice
+// could not be saved nothing tells them, so that failure warns with its cause;
+// the trimming itself stays INFO.
+func TestUnsavedImageNoticeWarns(t *testing.T) {
+	var out bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&out, nil))
+	authority := New(Config{Store: unsavedNoticeStore{newFakeStore()}, Classifier: fakeClassifier{}, Logger: log})
+	t.Cleanup(authority.Close)
+	req := seam.DispatchRequest{Command: seam.SendCommand{ConversationID: "chat", Origin: &seam.AcceptedOrigin{}}}
+	authority.reportImageReplay(context.Background(), req, imageTally{omittedObjects: 1}, "context_assembly", log)
+	if got := out.String(); strings.Count(got, "level=WARN") != 1 || !strings.Contains(got, "cause=\"disk full\"") ||
+		!strings.Contains(got, "level=INFO msg=\"message: earlier images omitted from request\"") {
+		t.Fatalf("an unsaved notice must warn beside the INFO trimming line:\n%s", got)
 	}
 }
