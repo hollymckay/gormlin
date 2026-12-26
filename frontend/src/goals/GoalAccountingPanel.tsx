@@ -17,12 +17,14 @@ const counterRows: readonly (readonly [keyof UsageCounters, string])[] = [
   ['cache_read_tokens', 'Cache read'], ['cache_write_tokens', 'Cache write'], ['reasoning_tokens', 'Reasoning'],
 ];
 
-function Counters({ value }: { readonly value: UsageCounters }) {
+function Counters({ value, coverage }: { readonly value: UsageCounters; readonly coverage: string }) {
   const rows = counterRows.filter(([key]) => value[key] !== null && value[key] !== undefined);
-  if (rows.length === 0) return null;
-  return <dl className="goals__counters">
-    {rows.map(([key, name]) => <div key={key}><dt>{name}</dt><dd>{(value[key] as number).toLocaleString()}</dd></div>)}
-  </dl>;
+  return <>
+    {rows.length > 0 && <dl className="goals__counters">
+      {rows.map(([key, name]) => <div key={key}><dt>{name}</dt><dd>{(value[key] as number).toLocaleString()}</dd></div>)}
+    </dl>}
+    {coverage === 'partial' && <p>Incomplete: not every request is counted.</p>}
+  </>;
 }
 
 function Spend({ accounting }: { readonly accounting: GoalAccountingView }) {
@@ -30,6 +32,7 @@ function Spend({ accounting }: { readonly accounting: GoalAccountingView }) {
   if (!entries.length) return null;
   return <ul className="goals__accounting-list">{entries.map((entry, index) => <li key={`${entry.kind}:${entry.currency ?? ''}:${index}`}>
     <strong>{spendName[entry.kind] ?? entry.kind}</strong>: {entry.amount ?? entry.valued_subtotal} {entry.currency ?? ''}
+    {entry.amount == null && <span> · incomplete, some requests have no full price</span>}
     {entry.kind === 'estimated_api_cost' && hasOllamaVendor(entry.vendor_ids ?? []) && <span> · {OLLAMA_RATE_PROVENANCE}</span>}
   </li>)}</ul>;
 }
@@ -37,7 +40,7 @@ function Spend({ accounting }: { readonly accounting: GoalAccountingView }) {
 function Snapshot({ value }: { readonly value: GoalAccountingSnapshot }) {
   return <section className="goals__snapshot">
     <h4>At completion, {new Date(value.created_at).toLocaleString()}</h4>
-    <Counters value={value.accounting.counters} />
+    <Counters value={value.accounting.counters} coverage={value.accounting.coverage} />
     <Spend accounting={value.accounting} />
   </section>;
 }
@@ -49,9 +52,9 @@ export function GoalAccountingPanel({ live, snapshots }: { readonly live?: GoalA
     <summary>Usage and spend</summary>
     {live && <>
       {live.elapsed_seconds != null && <p>Elapsed time: {live.elapsed_seconds} seconds</p>}
-      <Counters value={live.counters} />
+      <Counters value={live.counters} coverage={live.coverage} />
       {roles.length > 1 && <ul className="goals__accounting-list">{roles.map((role) => <li key={role.work_role}>
-        <strong>{role.work_role}</strong><Counters value={role.counters} />
+        <strong>{role.work_role}</strong><Counters value={role.counters} coverage={role.coverage} />
       </li>)}</ul>}
       <Spend accounting={live} />
     </>}

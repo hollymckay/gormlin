@@ -53,6 +53,9 @@ func (r *Runtime) spendBudgetObservation(ctx context.Context, selected seam.Goal
 			return notMeasurable(selected, at, fmt.Sprintf("This spend budget is in %s but prices are in %s, so they cannot be compared. Edit the budget's currency to %s, then resume.",
 				selected.Unit, spend.Currency, spend.Currency))
 		}
+		if spend.Coverage == "unavailable" { // the prices are in more than one currency
+			return notMeasurable(selected, at, "This goal's requests are priced in more than one currency, so they cannot be added up. Remove the spend budget, then resume.")
+		}
 		out.Coverage, out.Reason = spend.Coverage, spend.Reason
 		out.VendorIDs = append([]string{}, spend.VendorIDs...)
 		if spend.Amount != nil {

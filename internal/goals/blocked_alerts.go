@@ -96,6 +96,9 @@ func blockedGoalCause(g *goal) string {
 		value, okValue := new(big.Rat).SetString(*o.ObservedValue)
 		if o.State == "exhausted" || okLimit && okValue && value.Cmp(limit) >= 0 {
 			name, unit := budgetWords(budget)
+			if o.Coverage != "complete" {
+				unit += ", not every request counted"
+			}
 			return fmt.Sprintf("The goal's %s budget is used up (%s of %s %s); it waits for you to resume or stop it.",
 				name, *o.ObservedValue, budget.Limit, unit)
 		}
