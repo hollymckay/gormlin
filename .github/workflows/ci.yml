@@ -3,14 +3,13 @@
 #          pins and on the newest stable Go, then the packaged exe's sandbox.
 #   app:   the Linux product, then real buttons pressed in its UI (tools/witness)
 #          against a scripted local model, reading what the app did from its log.
+#   app-macos: the packaged Mac app (Apple Silicon), driven through the same scenarios,
+#          then opened, looked at and quit in its own window.
 name: ci
 
 on:
   push:
-    branches:
-      - main
-      # A CI change can be tried on a branch before it lands on main.
-      - 'ci/**'
+    branches: [main] # a branch is tested by its pull request, once
   pull_request:
   workflow_dispatch:
 
@@ -161,10 +160,56 @@ jobs:
           path: ${{ steps.go.outputs.cache-path }}
           key: ${{ steps.go.outputs.cache-prefix }}${{ github.sha }}
       - name: Test the app
+        timeout-minutes: 30
         run: sh tools/witness/ci.sh
       - name: Keep the logs and screenshots of what failed
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: app-failures
-          path: ~/gormlin-witness-out/failed
+          path: |
+            ~/gormlin-witness-out/failed
+            ~/gormlin-witness-out/witness-ci-*/logs
+
+  app-macos:
+    name: app (macOS)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: go
+        uses: ./.github/actions/go
+        with:
+          go: pinned
+      - name: Browser that presses the buttons
+        run: sh tools/witness/setup.sh
+      - name: Build (tools/build-macos.sh)
+        run: sh tools/build-macos.sh
+      - name: Save the Go cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go.outputs.cache-path }}
+          key: ${{ steps.go.outputs.cache-prefix }}${{ github.sha }}
+      - name: Test the app
+        timeout-minutes: 30 # less than the job's, so that the logs below are still kept
+        # A pull request is checked out without a branch, and the Mac app sits inside
+        # the checkout: Jobs start no worker where there is no branch to land on.
+        run: git switch -c ci-app && sh tools/witness/ci.sh
+      - name: Keep the logs and screenshots of what failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-macos-failures
+          path: |
+            ~/gormlin-witness-out/failed
+            ~/gormlin-witness-out/witness-ci-*/logs
+      - name: Keep the window check's picture and logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-macos-window
+          path: |
+            ~/gormlin-witness-out/ci/mac-window
+            ~/gormlin-witness-out/witness-ci-mac-window/logs

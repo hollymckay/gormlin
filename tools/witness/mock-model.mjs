@@ -25,6 +25,8 @@
 import http from 'node:http';
 import fs from 'node:fs';
 
+export const DOWNLOAD_BODY = 'gormlin witness download\n';
+
 export function startMockModel({ port = 0, logPath }) {
   const log = (o) => fs.appendFileSync(logPath, JSON.stringify({ at: new Date().toISOString(), ...o }) + '\n');
   const server = http.createServer((req, res) => {
@@ -50,7 +52,7 @@ export function startMockModel({ port = 0, logPath }) {
         const name = decodeURIComponent(url.slice('/download/'.length)) || 'witness.txt';
         log({ kind: 'download', name });
         res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"` });
-        return res.end('gormlin witness download\n');
+        return res.end(DOWNLOAD_BODY);
       }
       log({ kind: 'unhandled', method: req.method, url });
       res.statusCode = 404;

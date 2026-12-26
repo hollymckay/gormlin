@@ -1,9 +1,11 @@
 #!/bin/sh
-# One-time WSL setup for tools/witness/ui-controls.mjs: a Playwright headless Chromium kept
+# One-time WSL or macOS setup for tools/witness/ui-controls.mjs: a Playwright headless Chromium kept
 # outside the repo, in ~/gormlin-witness-tools (override with WITNESS_TOOLS). Idempotent.
 set -eu
 tools=${WITNESS_TOOLS:-$HOME/gormlin-witness-tools}
-for t in node npm Xvfb pgrep pkill; do
+xvfb=Xvfb
+[ "$(uname -s)" != Darwin ] || xvfb= # a Mac's app draws on the logged-in desktop
+for t in node npm $xvfb pgrep pkill; do
     command -v "$t" >/dev/null 2>&1 || { printf 'missing %s (Ubuntu: sudo apt install nodejs npm xvfb procps)\n' "$t" >&2; exit 1; }
 done
 mkdir -p "$tools"

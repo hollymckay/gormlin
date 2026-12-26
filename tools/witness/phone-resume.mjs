@@ -52,7 +52,7 @@ export async function phoneResume(ctx) {
   console.log('\n--- phone-resume ---');
   for (const [k, v] of Object.entries(extra)) console.log(`phone-resume: ${k}=${v}`);
   await phone.close();
-  if (!reconnected || !resume || !watch || posted.length === 0) throw new Error('phone-resume: reconnect, resume, watch or streaming missing; see lines above');
+  if (!reconnected || !resume || !watch || posted.length === 0 || hydrates.length) throw new Error('phone-resume: reconnect, resume, watch or streaming missing, or the transcript was read again; see lines above');
 }
 
 // The first record written after the mark that matches, or null after ms (harness monotonic clock).
