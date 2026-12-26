@@ -110,18 +110,22 @@ static void CEF_CALLBACK window_created(cef_window_delegate_t* self,
     NSLog(@"[gormlin cef mac window] created native_window=missing");
     return;
   }
+  /* Gormlin has one theme, dark (color-scheme in frontend/src/tokens/colors.css).
+   * Set on the app, so the menus and dialogs of the window follow it too. */
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
   g_live_resize_window_identity = GORMLIN_WINDOW_IDENTITY(native);
   install_live_resize_observer();
   NSButton* close = [native standardWindowButton:NSWindowCloseButton];
   NSButton* minimize = [native standardWindowButton:NSWindowMiniaturizeButton];
   NSButton* zoom = [native standardWindowButton:NSWindowZoomButton];
-  NSLog(@"[gormlin cef mac window] created style_mask=%lu titlebar=%d controls(close=%d/%d minimize=%d/%d zoom=%d/%d) fullscreen_capable=%d",
+  NSLog(@"[gormlin cef mac window] created style_mask=%lu titlebar=%d controls(close=%d/%d minimize=%d/%d zoom=%d/%d) fullscreen_capable=%d appearance=%@",
         (unsigned long)[native styleMask],
         ([native styleMask] & NSWindowStyleMaskTitled) != 0,
         close != nil && ![close isHidden], close != nil && [close isEnabled],
         minimize != nil && ![minimize isHidden], minimize != nil && [minimize isEnabled],
         zoom != nil && ![zoom isHidden], zoom != nil && [zoom isEnabled],
-        ([native collectionBehavior] & NSWindowCollectionBehaviorFullScreenPrimary) != 0);
+        ([native collectionBehavior] & NSWindowCollectionBehaviorFullScreenPrimary) != 0,
+        [[native effectiveAppearance] name]);
 }
 
 static void CEF_CALLBACK fullscreen_transition(
