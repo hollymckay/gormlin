@@ -193,7 +193,9 @@ jobs:
           path: ${{ steps.go.outputs.cache-path }}
           key: ${{ steps.go.outputs.cache-prefix }}${{ github.sha }}
       - name: Test the app
-        run: sh tools/witness/ci.sh
+        # A pull request is checked out without a branch, and the Mac app sits inside
+        # the checkout: Jobs start no worker where there is no branch to land on.
+        run: git switch -c ci-app && sh tools/witness/ci.sh
       - name: Keep the logs and screenshots of what failed
         if: failure()
         uses: actions/upload-artifact@v4
