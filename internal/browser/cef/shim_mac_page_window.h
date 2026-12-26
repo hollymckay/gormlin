@@ -14,6 +14,7 @@ typedef struct shim_mac_page_window_t {
   uint64_t incarnation, window_token;
   long window_id;
   int init_w, init_h;
+  int fill_reported;        /* page_fill_unexpected is logged once per window */
   cef_window_t* window;     /* owned ref, released in on_window_destroyed */
   cef_browser_view_t* view; /* owned ref, released in on_window_destroyed */
   void* ns_window;          /* borrowed NSWindow */

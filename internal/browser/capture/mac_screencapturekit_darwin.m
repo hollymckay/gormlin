@@ -109,7 +109,11 @@
       !CFNumberGetValue(scaleFactorValue, kCFNumberDoubleType, &scaleFactor) ||
       !isfinite(contentScale) || !isfinite(scaleFactor) || contentScale <= 0 || scaleFactor <= 0 ||
       rect.origin.x < 0 || rect.origin.y < 0 || CGRectGetMaxX(rect) > width || CGRectGetMaxY(rect) > height) {
-    CGImageRelease(image); [self failFrame:[NSError errorWithDomain:@"gormlin.capture" code:6 userInfo:nil]]; return;
+    CGImageRelease(image);
+    [self failFrame:[NSError errorWithDomain:@"gormlin.capture" code:6 userInfo:@{NSLocalizedDescriptionKey:
+        [NSString stringWithFormat:@"frame_px=%zux%zu content_pt=%.1f,%.1f %.1fx%.1f scale_factor=%.3f content_scale=%.3f",
+            width, height, rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, scaleFactor, contentScale]}]];
+    return;
   }
   [lock lock];
   if (!frameFinished) { frameFinished = YES; frameImage = image; contentRect = rect;
@@ -169,26 +173,29 @@ static CGImageRef crop_view(GormlinSCKCapture *state, mac_snapshot_t snapshot, C
   CGImageRef frame = state->frameImage;
   long fw = frame ? (long)CGImageGetWidth(frame) : 0, fh = frame ? (long)CGImageGetHeight(frame) : 0;
   double scale = state->scaleFactor, k = scale * state->contentScale;
-  long x = lround(content.origin.x * scale + (snapshot.view_x - snapshot.frame_x) * k);
-  long y = lround(content.origin.y * scale + (snapshot.frame_y + snapshot.frame_h - snapshot.view_y - snapshot.view_h) * k);
+  long x = lround(content.origin.x * scale + (snapshot.view_x - snapshot.cover_x) * k);
+  long y = lround(content.origin.y * scale + (snapshot.cover_y + snapshot.cover_h - snapshot.view_y - snapshot.view_h) * k);
   long w = lround(snapshot.view_w * k), h = lround(snapshot.view_h * k);
   // A fractional point size can round the crop one or two pixels past the frame.
   if (x + w > fw && x + w - fw <= 2) w = fw - x;
   if (y + h > fh && y + h - fh <= 2) h = fh - y;
-  BOOL sized = fabs(content.size.width - snapshot.frame_w * state->contentScale) <= 2.0 &&
-               fabs(content.size.height - snapshot.frame_h * state->contentScale) <= 2.0;
+  BOOL sized = fabs(content.size.width - snapshot.cover_w * state->contentScale) <= 2.0 &&
+               fabs(content.size.height - snapshot.cover_h * state->contentScale) <= 2.0;
   if (frame == NULL || !sized || x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > fw || y + h > fh ||
       w > 8192 || h > 8192 || w * h > 16 * 1024 * 1024) {
     snprintf(detail, detailCap,
              "frame_px=%ldx%ld content_pt=%.1f,%.1f %.1fx%.1f scale_factor=%.3f content_scale=%.3f "
-             "window_pt=%.1fx%.1f view_pt=%.1f,%.1f %.1fx%.1f crop_px=%ld,%ld %ldx%ld",
+             "window_pt=%.1fx%.1f cover_pt=%.1fx%.1f view_pt=%.1f,%.1f %.1fx%.1f crop_px=%ld,%ld %ldx%ld",
              fw, fh, content.origin.x, content.origin.y, content.size.width, content.size.height,
              state->scaleFactor, state->contentScale, snapshot.frame_w, snapshot.frame_h,
+             snapshot.cover_w, snapshot.cover_h,
              snapshot.view_x - snapshot.frame_x, snapshot.frame_y + snapshot.frame_h - snapshot.view_y - snapshot.view_h,
              snapshot.view_w, snapshot.view_h, x, y, w, h);
     return NULL;
   }
-  *cropX = x; *cropY = y;
+  // The caller counts from the window, not from what the picture covers.
+  *cropX = lround((snapshot.view_x - snapshot.frame_x) * k);
+  *cropY = lround((snapshot.frame_y + snapshot.frame_h - snapshot.view_y - snapshot.view_h) * k);
   return CGImageCreateWithImageInRect(frame, CGRectMake(x, y, w, h));
 }
 
@@ -211,10 +218,14 @@ mac_image_t mac_capture_screenshotkit_window(mac_snapshot_t snapshot, uint32_t t
     SCContentFilter *filter = [[SCContentFilter alloc] initWithDesktopIndependentWindow:window];
     SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
     if (@available(macOS 13.0, *)) configuration.capturesAudio = NO;
+    // A page's window is a child of the main one; without this the frame is
+    // the main window's, with the page in it. A picture of the main window
+    // keeps its children: the page in the Browser pane is one of them.
+    if (@available(macOS 14.2, *)) configuration.includeChildWindows = !snapshot.is_child;
     configuration.showsCursor = NO;
     configuration.pixelFormat = kCVPixelFormatType_32BGRA; configuration.queueDepth = 2;
     double scale = snapshot.backing_scale > 0 ? snapshot.backing_scale : 1.0;
-    long width = lround(snapshot.frame_w * scale), height = lround(snapshot.frame_h * scale);
+    long width = lround(snapshot.cover_w * scale), height = lround(snapshot.cover_h * scale);
     if (width <= 0 || height <= 0 || width > 8192 || height > 8192 || width * height > 16 * 1024 * 1024) {
       out.error = "frame_size"; [configuration release]; [filter release]; [state release]; return out;
     }
@@ -243,6 +254,8 @@ mac_image_t mac_capture_screenshotkit_window(mac_snapshot_t snapshot, uint32_t t
       out.error = "complete_frame_timeout"; [state requestStop];
     } else if (state->frameError != nil) {
       out.error = "complete_frame_invalid"; [state requestStop];
+      snprintf(out.detail, sizeof(out.detail), "domain=%s code=%ld cause=%s", [[state->frameError domain] UTF8String],
+               (long)[state->frameError code], [[state->frameError localizedDescription] UTF8String]);
     } else {
       long cropX = 0, cropY = 0;
       CGImageRef crop = crop_view(state, snapshot, state->contentRect, &cropX, &cropY, out.detail, sizeof(out.detail));
@@ -261,7 +274,8 @@ mac_image_t mac_capture_screenshotkit_window(mac_snapshot_t snapshot, uint32_t t
             if (out.png == NULL) out.error = "png_allocate";
             else { memcpy(out.png, CFDataGetBytePtr(data), (size_t)length); out.png_len = (size_t)length;
               out.width = (int)CGImageGetWidth(crop); out.height = (int)CGImageGetHeight(crop);
-              out.frame_width = (int)CGImageGetWidth(state->frameImage); out.frame_height = (int)CGImageGetHeight(state->frameImage);
+              out.frame_width = (int)lround(snapshot.frame_w * state->scaleFactor * state->contentScale);
+              out.frame_height = (int)lround(snapshot.frame_h * state->scaleFactor * state->contentScale);
               out.crop_x = (int)cropX; out.crop_y = (int)cropY; }
           }
           CFRelease(data); [state requestStop];
