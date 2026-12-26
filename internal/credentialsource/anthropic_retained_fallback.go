@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"net/http"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/credentialauthority"
@@ -69,6 +68,9 @@ func retainedClaudeSession(ctx context.Context, store signInStore, now time.Time
 		if token := validClaudeToken(retained, now); token != "" {
 			if oauthErr.refusedForGood() {
 				warnKeptSessionEnds(logger, sourceID, diagnostic, kept.OAuth.ExpiresAt)
+			} else {
+				logger.Debug("Claude session refresh failed; the kept session still works", "module", "credential", "source_id", sourceID,
+					"cause", diagnostic, "effect", "the request uses the kept session and the next one tries the refresh again")
 			}
 			return token, "", ""
 		}
@@ -88,11 +90,19 @@ func retainedClaudeSession(ctx context.Context, store signInStore, now time.Time
 	return token, "", ""
 }
 
-// refusedForGood reports a refresh the provider answered by refusing this
-// session, which another try does not change. No answer, a rate limit or a
-// provider failure is not a refusal.
+// refusedForGood reports a refresh whose answer names the grant or session as
+// refused, which another try does not change. The status alone does not say so:
+// a 400 or 401 can also be about the request or the client. The names are the
+// ones the ChatGPT sign-in reads the same way (siwc/oauth.go).
 func (e *oauthRefreshError) refusedForGood() bool {
-	return e != nil && (e.code == "invalid_grant" || e.status == http.StatusBadRequest || e.status == http.StatusUnauthorized)
+	if e == nil {
+		return false
+	}
+	switch e.code {
+	case "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused":
+		return true
+	}
+	return false
 }
 
 // warnKeptSessionEnds says once that the kept session still works but cannot be

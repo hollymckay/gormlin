@@ -3,9 +3,12 @@ package message
 import (
 	"bytes"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/routing"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -40,6 +43,63 @@ func TestUnsentEffortWarnsOnceAndOnlyForAHandSetLevel(t *testing.T) {
 	if strings.Count(got, "level=WARN") != 1 || strings.Count(got, "message: configured effort not sent as configured") != 2 ||
 		!strings.Contains(got, "Effort chip of this chat") {
 		t.Fatalf("a hand-set level must warn once and say where to change it:\n%s", got)
+	}
+	if got := accept("xhigh", "agent"); !strings.Contains(got, "change it in Admin > Agents, the agent's Effort under Runtime overrides\" effect=") {
+		t.Fatalf("the agent's level must name the field on its page:\n%s", got)
+	}
+}
+
+// defaultLevelLogFile is the log file as Gormlin writes it with no Level set.
+// read closes it and returns its lines that hold msg.
+func defaultLevelLogFile(t *testing.T) (log *slog.Logger, read func(msg string) []string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "diag.jsonl")
+	sink, err := diag.NewFileSink(path, diag.DefaultLogFileMaxBytes, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	return slog.New(diag.New(sink)).With("module", "message"), func(msg string) (lines []string) {
+		if err := sink.Close(); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.Contains(line, msg) {
+				lines = append(lines, line)
+			}
+		}
+		return lines
+	}
+}
+
+// At the default level the log file keeps the first line about an effort left
+// to Gormlin, one per setting and level, and none of its repeats.
+func TestEffortLeftToGormlinReachesTheLogFileOnce(t *testing.T) {
+	yes := true
+	route := &seam.RouteModelCoordinate{Capabilities: &seam.ModelCapabilities{Effort: &seam.ModelEffortCapability{
+		Supported: &yes, Default: "high", Levels: map[string]seam.ModelCapabilitySupport{"high": {Supported: &yes}},
+	}}}
+	log, read := defaultLevelLogFile(t)
+	for range 3 {
+		for _, setting := range [][2]string{{"dynamic", "admin"}, {"xhigh", "auto"}, {"medium", "auto"}} {
+			settings := &seam.ModelRequestSettings{ConfiguredEffort: setting[0], ConfiguredEffortSource: setting[1]}
+			resolveConfiguredEffort(settings, route.Capabilities.Effort)
+			logAcceptedModelSettings(log, &opState{conversationID: "chat-" + seam.OpaqueID(t.Name()),
+				routeModel: route, requestSettings: settings, binding: seam.BindingCoordinate{VendorModelID: t.Name()}})
+		}
+	}
+	lines := read("message: configured effort not sent as configured")
+	if len(lines) != 3 {
+		t.Fatalf("want one line per setting and level, got %d:\n%s", len(lines), strings.Join(lines, "\n"))
+	}
+	for _, line := range lines {
+		if !strings.Contains(line, `"level":"INFO"`) || !strings.Contains(line, `"durable":true`) || !strings.Contains(line, reasonEffortLeftToGormlin) {
+			t.Fatalf("want a durable INFO line: %s", line)
+		}
 	}
 }
 
@@ -78,7 +138,7 @@ func TestUnsentPoolEffortWarnsPerPoolAndAgainAfterAChange(t *testing.T) {
 		if strings.Contains(got, "level=WARN") != step.warns {
 			t.Fatalf("step %d %+v:\n%s", i+1, step, got)
 		}
-		if step.warns && step.source == "pool" && !strings.Contains(got, "change it in Admin > Route pools > "+step.pool+", the Effort of member 1\" effect=") {
+		if step.warns && step.source == "pool" && !strings.Contains(got, "change it in Admin > Integrations > Route pools > "+step.pool+", the Effort of member 1\" effect=") {
 			t.Fatalf("step %d: the cause must name the place:\n%s", i+1, got)
 		}
 	}

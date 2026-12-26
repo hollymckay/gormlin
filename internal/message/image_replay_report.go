@@ -48,7 +48,9 @@ func (a *Authority) observeComputerUseScreenshotTrim(ctx context.Context, req se
 // observeRequestImages logs the image decision for one request. Omitting
 // images the provider would otherwise receive is handled here, with nothing for
 // the person to do: an Info receipt with the exact counts and a one-time
-// visible notice. A notice that could not be saved is its own Warn. When the
+// visible notice. The first receipt of a conversation is written whatever the
+// log floor; the same line on its later requests is plain Info, so a long chat
+// does not fill the log. A notice that could not be saved is its own Warn. When the
 // adapter does not replay history (a resumed native thread already holds it),
 // a history-only trim changes nothing the provider sees, so it is Debug now
 // and reported after dispatch only if the adapter imported history after all.
@@ -100,10 +102,18 @@ func (a *Authority) reportImageReplay(ctx context.Context, req seam.DispatchRequ
 		fields = append(fields, "notice_reason", noticeReason)
 	}
 	if noticeErr != nil {
-		fields = append(fields, "notice_cause", noticeErr)
+		// As text: Diagnostics shows only string values.
+		cause := diag.ErrorText(noticeErr)
+		fields = append(fields, "notice_cause", cause)
 		log.Warn("message: the chat could not be told that earlier images are no longer sent", "receipt", true,
-			"decision_point", decisionPoint, "cause", noticeErr, "notice_reason", noticeReason,
+			"decision_point", decisionPoint, "cause", cause, "notice_reason", noticeReason,
 			"effect", "the request went on without those images and the chat does not say so; the next such request tries the notice again")
 	}
-	log.Info("message: earlier images omitted from request", append(fields, "effect", "earlier images are left out of the provider request; the transcript is unchanged")...)
+	_, repeat := a.imageOmissionLogged.LoadOrStore(req.Command.ConversationID, true)
+	fields = append(fields, "repeat", repeat, "effect", "earlier images are left out of the provider request; the transcript is unchanged")
+	if repeat {
+		log.Info("message: earlier images omitted from request", fields...)
+		return
+	}
+	diag.LogDurable(log, "message: earlier images omitted from request", fields...)
 }

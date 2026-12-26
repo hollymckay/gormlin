@@ -38,7 +38,9 @@ func logAcceptedModelSettings(log *slog.Logger, op *opState) {
 		"thinking_disposition", settings.ThinkingDisposition, "thinking_reason", settings.ThinkingReason,
 		"context_window_hint_configured", settings.ContextWindowTokens != nil,
 		"full_input_window", settings.FullInputWindow, "image_generation", settings.ImageGeneration)
-	if warnUnsent {
+	// With the model's levels known, an effort left to Gormlin has its line too.
+	// Without them the request may still carry it (dispatch_effort_observation.go).
+	if warnUnsent || (unsentReason == reasonEffortLeftToGormlin && !effortFactsUnknown(op.routeModel)) {
 		warnUnsentConfiguredEffort(log, op, unsentReason)
 	}
 }

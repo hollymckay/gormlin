@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/credentialauthority"
+	"github.com/jeffpierce/gormlin/internal/diag"
 )
 
 type keptSession struct{ data []byte }
@@ -57,7 +59,8 @@ func TestBlankSignInWarnsOnlyWhenTheKeptSessionIsUnusable(t *testing.T) {
 
 // A kept session whose renewal the provider refused for good still answers, so
 // the person is told once, before it ends, and again when it has ended. A
-// refresh that may work on the next try says nothing.
+// refresh that may work on the next try, or a 400 or 401 that does not name the
+// grant or session, warns of nothing.
 func TestKeptSessionThatCannotBeRenewedWarnsOnceBeforeItEnds(t *testing.T) {
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	data, err := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{
@@ -88,9 +91,47 @@ func TestKeptSessionThatCannotBeRenewedWarnsOnceBeforeItEnds(t *testing.T) {
 	if token, log := observe("refused", now.Add(time.Minute), refused); token != "" || !strings.Contains(log, "level=WARN") {
 		t.Fatalf("the end of the session must still warn: token=%q log:\n%s", token, log)
 	}
-	for _, passing := range []*oauthRefreshError{{status: 503, code: "refresh_failed"}, {status: 429, code: "refresh_failed"}, {code: "refresh_outcome_unconfirmed"}} {
+	for _, passing := range []*oauthRefreshError{{status: 503, code: "refresh_failed"}, {status: 429, code: "refresh_failed"}, {code: "refresh_outcome_unconfirmed"},
+		{status: 400, code: "invalid_request"}, {status: 400, code: "refresh_failed"}, {status: 401, code: "invalid_client"}, {status: 401, code: "refresh_failed"}} {
 		if token, log := observe(passing.diagnostic(), now, passing); token != "kept" || strings.Contains(log, "level=WARN") {
 			t.Fatalf("%s may pass and must stay quiet: token=%q log:\n%s", passing.diagnostic(), token, log)
 		}
+	}
+}
+
+// At the default level the log file says once that the kept session is in use,
+// and warns early when that session has nothing to be renewed with.
+func TestKeptSessionInUseReachesTheLogFileOnce(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	data, err := json.Marshal(map[string]any{"claudeAiOauth": map[string]any{
+		"accessToken": "kept", "expiresAt": now.Add(30 * time.Second).UnixMilli()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "diag.jsonl")
+	sink, err := diag.NewFileSink(path, diag.DefaultLogFileMaxBytes, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sink.Close() })
+	ctx := withCredentialReadLogContext(context.Background(), slog.New(diag.New(sink)), t.Name())
+	ctx = withOAuthRetention(ctx, keptSession{data}, t.Name(), "acct", false)
+	store := newFileSignInStore(filepath.Join(t.TempDir(), ".credentials.json"))
+	for range 3 {
+		if _, cause, _ := retainedClaudeSession(ctx, store, now, time.Minute, nil); cause != "" {
+			t.Fatalf("the kept session must answer: cause=%q", cause)
+		}
+	}
+	if err := sink.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(file)
+	if strings.Count(got, "using the session Gormlin kept") != 1 || !strings.Contains(got, `"level":"INFO","msg":"Claude Code's saved sign-in is blank`) || !strings.Contains(got, `"durable":true`) ||
+		strings.Count(got, `"level":"WARN"`) != 1 || !strings.Contains(got, "it cannot be renewed (refresh_token_unavailable)") {
+		t.Fatalf("want one INFO line and one early warning:\n%s", got)
 	}
 }
