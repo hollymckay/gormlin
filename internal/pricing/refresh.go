@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -74,7 +73,10 @@ func (s *Store) refresh(ctx context.Context, vendor string) (seam.PricingRefresh
 			"rows_parsed", page.ollama.Rows, "models_parsed", page.ollama.Models,
 			"off_peak_rows", page.ollama.OffPeakRows, "off_peak_window", page.ollama.OffPeakWindow,
 			"snapshot_id", string(snapshot.SnapshotID))
+		s.reportOffPeakHours(string(observationID), page.ollama, hash)
 	}
+	s.unreadable.Recover(s.log, vendor, sourceName(vendor)+"'s price page can be read again", "module", "pricing",
+		"operation_id", string(observationID), "vendor_id", vendor, "snapshot_id", string(snapshot.SnapshotID))
 	s.logBandWarnings(string(observationID), vendor, page.bands)
 	s.logMappingDebug(string(observationID), vendor, page.identityMapping)
 	return seam.PricingRefreshReply{Status: status, Snapshot: &snapshot}, nil
@@ -95,14 +97,14 @@ func (s *Store) recordFailure(ctx context.Context, vendor, source string, at tim
 	}
 	// A page that could not be fetched (offline, vendor unreachable) leaves the last good snapshot in
 	// force and clears itself on the next refresh: INFO. A page that fetched but no longer parses
-	// means the vendor changed its layout and the parser needs fixing: WARN.
-	level := slog.LevelWarn
+	// means the vendor changed its layout and the parser needs fixing: WARN, once until it is read again.
 	if code == "fetch_failed" {
-		level = slog.LevelInfo
+		s.log.Info("published pricing source refresh failed", "module", "pricing", "operation_id", string(observationID),
+			"vendor_id", vendor, "failure_code", code, "failure_cause", cause, "effect", "prices stay at the last good snapshot until the source refreshes", "content_sha256", hash,
+			"last_good_snapshot_id", string(status.SnapshotID))
+	} else {
+		s.reportUnreadablePage(status)
 	}
-	s.log.Log(ctx, level, "published pricing source refresh failed", "module", "pricing", "operation_id", string(observationID),
-		"vendor_id", vendor, "failure_code", code, "failure_cause", cause, "effect", "prices stay at the last good snapshot until the source refreshes", "content_sha256", hash,
-		"last_good_snapshot_id", string(status.SnapshotID))
 	return seam.PricingRefreshReply{Status: status, Snapshot: old}, nil
 }
 

@@ -12,7 +12,9 @@ import (
 	"golang.org/x/net/html"
 )
 
-var ollamaOffPeakText = regexp.MustCompile(`(?i)off-peak pricing apply outside\s+([0-9]{1,2}):([0-9]{2})\s+and\s+([0-9]{1,2}):([0-9]{2})\s+UTC on weekdays and all day on weekends`)
+// The hours decide when a price applies, so they are matched closely; the words
+// around them have changed before ("12:00 and 18:00", then "12:00–18:00").
+var ollamaOffPeakText = regexp.MustCompile(`(?i)off-peak[^.]{0,80}?outside\s+([0-9]{1,2}):([0-9]{2})\s*(?:and|to|[-–—])\s*([0-9]{1,2}):([0-9]{2})\s+UTC on weekdays and all day on weekends`)
 
 type ollamaParseReport struct {
 	Rows          int
@@ -22,10 +24,9 @@ type ollamaParseReport struct {
 }
 
 func parseOllamaPage(doc *html.Node) (parsedPage, error) {
-	window, label, ok := ollamaWindow(textContent(doc))
-	if !ok {
-		return parsedPage{}, fmt.Errorf("ollama_off_peak_window_unrecognized")
-	}
+	// Hours that cannot be read leave only the off-peak models unpriced
+	// (ollamaRatePeriod); every other price on the page stands on its own.
+	window, label, windowRead := ollamaWindow(textContent(doc))
 	page := parsedPage{currency: "USD", effectiveDate: time.Now().UTC().Format("2006-01-02")}
 	modelSet := map[string]bool{}
 	rowSet := map[string]bool{}
@@ -70,7 +71,7 @@ func parseOllamaPage(doc *html.Node) (parsedPage, error) {
 				rate := seam.PricingRate{VendorID: "ollama", ModelDisplayName: model, ServiceTier: "standard", RatePeriod: period,
 					Category: category, Currency: "USD", PricePerMillion: price.price, Available: price.available,
 					SourceLocator: fmt.Sprintf("table:%d/row:%d/column:%s", table.index, rowIndex+header+2, category)}
-				if offPeak {
+				if offPeak && windowRead {
 					copyWindow := window
 					rate.OffPeakWindow = &copyWindow
 				}

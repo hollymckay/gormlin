@@ -1,0 +1,55 @@
+package pricing
+
+import (
+	"log/slog"
+
+	"github.com/jeffpierce/gormlin/internal/seam"
+)
+
+// sourceName is the vendor's name as a person writes it.
+func sourceName(vendor string) string {
+	switch vendor {
+	case "openai":
+		return "OpenAI"
+	case "anthropic":
+		return "Anthropic"
+	case "gemini":
+		return "Gemini"
+	case "ollama":
+		return "Ollama"
+	case "fireworks":
+		return "Fireworks"
+	}
+	return vendor
+}
+
+// reportUnreadablePage warns once from the first price page that loaded but
+// could not be read until one is read (refresh recovers it); later tries log
+// at DEBUG. message and cause are what Admin > Diagnostics shows.
+func (s *Store) reportUnreadablePage(status seam.PricingStatus) {
+	name := sourceName(status.VendorID)
+	cause := "The page has changed and Gormlin cannot find the prices on it. " + name +
+		" models show no price until it can. Gormlin keeps trying by itself."
+	if status.SnapshotID != "" {
+		cause = "The page has changed and Gormlin cannot find the prices on it. The last prices it read stay in use. Gormlin keeps trying by itself."
+	}
+	s.unreadable.Fail(s.log, slog.LevelWarn, status.VendorID, "", name+"'s price page could not be read", "module", "pricing",
+		"operation_id", string(status.ObservationID), "vendor_id", status.VendorID, "cause", cause,
+		"failure_code", status.FailureCode, "failure_cause", status.FailureCause, "source_url", status.SourceURL,
+		"content_sha256", status.ContentSHA256, "last_good_snapshot_id", string(status.SnapshotID))
+}
+
+// reportOffPeakHours warns once while Ollama's page lists off-peak prices but
+// the hours they apply in could not be read.
+func (s *Store) reportOffPeakHours(operationID string, report ollamaParseReport, hash string) {
+	if report.OffPeakRows == 0 || report.OffPeakWindow != "" {
+		s.offPeakUnread.Recover(s.log, "ollama", "Ollama's off-peak hours can be read again", "module", "pricing",
+			"operation_id", operationID, "vendor_id", "ollama", "off_peak_window", report.OffPeakWindow)
+		return
+	}
+	s.offPeakUnread.Fail(s.log, slog.LevelWarn, "ollama", "", "Ollama's off-peak hours could not be read", "module", "pricing",
+		"operation_id", operationID, "vendor_id", "ollama",
+		"cause", "Models with an off-peak price show no price until Gormlin can read when it applies. All other Ollama prices were read.",
+		"failure_cause", "ollama_off_peak_window_unrecognized", "off_peak_rows", report.OffPeakRows, "source_url", ollamaSourceURL,
+		"content_sha256", hash)
+}
