@@ -15,10 +15,29 @@ static struct {
   BOOL ignores_mouse;
 } lent;
 
+/* The displays decide where outside is, and a Mac that sleeps may wake with
+ * others: the page goes back at once. CoreGraphics calls before and after a
+ * change, both on the main thread. */
+static void displays_change(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags, void* context) {
+  (void)display; (void)flags; (void)context;
+  shim_hidden_capture_end(0);
+}
+
+static void watch_displays(void) {
+  static BOOL watching;
+  if (watching) return;
+  watching = YES;
+  CGDisplayRegisterReconfigurationCallback(displays_change, NULL);
+  [[[NSWorkspace sharedWorkspace] notificationCenter]
+      addObserverForName:NSWorkspaceWillSleepNotification object:nil queue:nil
+              usingBlock:^(NSNotification* note) { (void)note; shim_hidden_capture_end(0); }];
+}
+
 int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out) {
   memset(out, 0, sizeof(*out));
   if (shim_secure_capture_handle(handle)) return SHIM_HIDDEN_CAPTURE_SECURE;
-  if (lent.handle != 0) return SHIM_HIDDEN_CAPTURE_BUSY;
+  if (lent.handle != 0 && (probe == SHIM_HIDDEN_CAPTURE_PROBE ||
+      shim_hidden_capture_end(0) == SHIM_HIDDEN_CAPTURE_RETURN_FAILED)) return SHIM_HIDDEN_CAPTURE_BUSY;
   shim_mac_content_t* r = shim_mac_content_get(handle);
   shim_slot_t* slot = shim_slot_get(handle);
   out->step = "page_window";
@@ -31,6 +50,7 @@ int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out)
    * in again before that, Chromium keeps the page hidden and draws nothing. */
   if (probe != SHIM_HIDDEN_CAPTURE_LEND_LEAVING && ([window occlusionState] & NSWindowOcclusionStateVisible))
     return SHIM_HIDDEN_CAPTURE_LEAVING;
+  watch_displays();
   NSRect displays = NSZeroRect;
   for (NSScreen* screen in [NSScreen screens]) displays = NSUnionRect(displays, [screen frame]);
   lent.handle = handle;
@@ -63,17 +83,21 @@ int shim_hidden_capture_active(int handle) {
 }
 
 int shim_hidden_capture_end(int handle) {
-  if (!shim_hidden_capture_active(handle)) return 0;
+  if (!shim_hidden_capture_active(handle)) return SHIM_HIDDEN_CAPTURE_ALREADY_BACK;
   handle = lent.handle;
   shim_mac_content_t* r = shim_mac_content_get(handle);
   NSWindow* window = r && r->incarnation == lent.incarnation ? (NSWindow*)r->window : nil;
   if (window) {
     [window orderOut:nil];
+    if ([window isVisible]) { /* it stays outside every display */
+      goCefHiddenCaptureStuck(handle, "orderOut", 0);
+      return SHIM_HIDDEN_CAPTURE_RETURN_FAILED;
+    }
     [window setFrame:lent.frame display:NO];
     [window setIgnoresMouseEvents:lent.ignores_mouse];
-    if ([window isVisible]) goCefHiddenCaptureStuck(handle, "orderOut", 0);
   }
   memset(&lent, 0, sizeof(lent));
-  if (window) shim_mac_content_refresh(r); /* what the shell asked for meanwhile */
-  return 1;
+  if (!window) return SHIM_HIDDEN_CAPTURE_ALREADY_BACK; /* closed */
+  shim_mac_content_refresh(r); /* what the shell asked for meanwhile */
+  return SHIM_HIDDEN_CAPTURE_RETURNED;
 }

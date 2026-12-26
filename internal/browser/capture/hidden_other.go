@@ -8,6 +8,6 @@ import "context"
 // hidden page's window without help, and the capture itself takes a new frame.
 type HiddenHold struct{}
 
-func HoldHidden(uintptr) (*HiddenHold, error)        { return &HiddenHold{}, nil }
-func (*HiddenHold) Settle(ctx context.Context) error { return nil }
-func (*HiddenHold) Close()                           {}
+func HoldHidden(context.Context, uintptr) (*HiddenHold, error) { return &HiddenHold{}, nil }
+func (*HiddenHold) Settle(context.Context) error               { return nil }
+func (*HiddenHold) Close()                                     {}

@@ -89,7 +89,8 @@ int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out)
   HWND page, shell;
   memset(out, 0, sizeof(*out));
   if (shim_secure_capture_handle(handle)) return SHIM_HIDDEN_CAPTURE_SECURE;
-  if (lent.handle != 0) return SHIM_HIDDEN_CAPTURE_BUSY;
+  if (lent.handle != 0 && (probe == SHIM_HIDDEN_CAPTURE_PROBE ||
+      shim_hidden_capture_end(0) == SHIM_HIDDEN_CAPTURE_RETURN_FAILED)) return SHIM_HIDDEN_CAPTURE_BUSY;
   page = page_window(handle);
   shell = (HWND)(ULONG_PTR)shim_views_window_handle();
   out->step = "page_window";
@@ -139,34 +140,36 @@ int shim_hidden_capture_active(int handle) {
 }
 
 int shim_hidden_capture_end(int handle) {
-  UINT flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
   const char* step = NULL;
   DWORD error = 0;
-  int was = lent.handle;
-  if (!shim_hidden_capture_active(handle)) return 0;
+  int was = lent.handle, result = SHIM_HIDDEN_CAPTURE_ALREADY_BACK;
+  if (!shim_hidden_capture_active(handle)) return result;
   if (IsWindow(lent.page) && IsWindow(lent.shell)) {
     ShowWindow(lent.page, SW_HIDE); /* never shown under the shell on the way back */
     SetLastError(0);
     if (SetParent(lent.page, lent.shell) == NULL || GetParent(lent.page) != lent.shell) {
       goCefHiddenCaptureStuck(was, "SetParent(shell)", GetLastError());
-      return 1; /* the stage lives on: destroying it would destroy the page */
+      return SHIM_HIDDEN_CAPTURE_RETURN_FAILED; /* the stage lives on: destroying it would destroy the page */
     }
     if (lent.previous == NULL || !IsWindow(lent.previous) || GetParent(lent.previous) != lent.shell)
       lent.previous = HWND_TOP;
-    if (!SetWindowPos(lent.page, lent.previous, lent.at.x, lent.at.y, 0, 0,
-                      flags | (lent.visible ? SWP_SHOWWINDOW : 0))) {
-      step = "SetWindowPos(shell)";
-      error = GetLastError();
-    }
     if (lent.region != NULL && SetWindowRgn(lent.page, lent.region, FALSE)) lent.region = NULL; /* Windows owns it now */
     else if (lent.region != NULL) {
       step = "SetWindowRgn(shell)";
       error = GetLastError();
     }
+    if (!SetWindowPos(lent.page, lent.previous, lent.at.x, lent.at.y, 0, 0,
+                      SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER)) {
+      step = "SetWindowPos(shell)";
+      error = GetLastError();
+    }
+    /* Shown again only in its own place and shape. */
+    if (step == NULL && lent.visible) ShowWindow(lent.page, SW_SHOWNA);
+    result = step == NULL ? SHIM_HIDDEN_CAPTURE_RETURNED : SHIM_HIDDEN_CAPTURE_RETURN_FAILED;
   }
   if (lent.region != NULL) DeleteObject(lent.region);
   if (IsWindow(lent.stage)) DestroyWindow(lent.stage);
   memset(&lent, 0, sizeof(lent));
   if (step != NULL) goCefHiddenCaptureStuck(was, (char*)step, error);
-  return 1;
+  return result;
 }

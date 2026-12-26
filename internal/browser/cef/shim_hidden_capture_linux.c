@@ -25,7 +25,8 @@ int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out)
   XWindowAttributes attributes;
   memset(out, 0, sizeof(*out));
   if (shim_secure_capture_handle(handle)) return SHIM_HIDDEN_CAPTURE_SECURE;
-  if (lent != 0) return SHIM_HIDDEN_CAPTURE_BUSY;
+  if (lent != 0 && (probe == SHIM_HIDDEN_CAPTURE_PROBE ||
+      shim_hidden_capture_end(0) == SHIM_HIDDEN_CAPTURE_RETURN_FAILED)) return SHIM_HIDDEN_CAPTURE_BUSY;
   state = shim_linux_native(handle);
   out->step = "page_window";
   if (dpy == NULL || state == NULL || !state->browser || state->width <= 0 || state->height <= 0 ||
@@ -55,15 +56,19 @@ int shim_hidden_capture_end(int handle) {
   shim_linux_native_t* state;
   Display* dpy = display();
   XWindowAttributes attributes;
-  if (!shim_hidden_capture_active(handle)) return 0;
+  if (!shim_hidden_capture_active(handle)) return SHIM_HIDDEN_CAPTURE_ALREADY_BACK;
   handle = lent;
   lent = 0;
   state = shim_linux_native(handle);
-  if (state == NULL || dpy == NULL || !state->browser) return 1; /* closed: its window is gone */
+  if (state == NULL || dpy == NULL || !state->browser) return SHIM_HIDDEN_CAPTURE_ALREADY_BACK; /* closed */
   XUnmapWindow(dpy, state->browser);
   XSync(dpy, False);
-  if (state->occlusion_count) (void)shim_linux_apply_region(state);
-  if (!XGetWindowAttributes(dpy, state->browser, &attributes) || attributes.map_state != IsUnmapped)
+  if (!XGetWindowAttributes(dpy, state->browser, &attributes)) return SHIM_HIDDEN_CAPTURE_ALREADY_BACK; /* closed */
+  if (attributes.map_state != IsUnmapped) {
+    lent = handle;
     goCefHiddenCaptureStuck(handle, "XUnmapWindow", 0);
-  return 1;
+    return SHIM_HIDDEN_CAPTURE_RETURN_FAILED;
+  }
+  if (state->occlusion_count) (void)shim_linux_apply_region(state);
+  return SHIM_HIDDEN_CAPTURE_RETURNED;
 }

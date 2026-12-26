@@ -35,10 +35,14 @@ const pageFramesTimeout = time.Second
 // just taken off the screen as unseen (macOS). Its own frames decide after that.
 const hiddenLeavingTimeout = 250 * time.Millisecond
 
+// hiddenReturnTimeout bounds the wait for a lent page to be back, not the way back.
+const hiddenReturnTimeout = 2 * time.Second
+
 // captureHidden takes the screenshot when handle's page is not on screen;
-// hidden is false when it is, and nothing was touched. returned says the shell
-// took the page back meanwhile, to show, move or close it.
-func (h *Host) captureHidden(ctx context.Context, handle Handle, page uint64) (result capture.Result, hidden, returned bool, err error) {
+// hidden is false when it is, and nothing was touched. A picture counts only
+// when this capture itself put the page back: one that was taken back meanwhile,
+// to show, move or close it, is thrown away. again says it is worth another try.
+func (h *Host) captureHidden(ctx context.Context, handle Handle, page uint64, allowed func() error) (result capture.Result, hidden, again bool, err error) {
 	if hidden, err = h.pageHidden(ctx, handle); err != nil || !hidden {
 		return result, hidden, false, err
 	}
@@ -48,7 +52,7 @@ func (h *Host) captureHidden(ctx context.Context, handle Handle, page uint64) (r
 	case <-ctx.Done():
 		return result, true, false, &capture.Error{Code: "timeout", Stage: "hidden_capture_admission"}
 	}
-	hold, err := capture.HoldHidden(uintptr(page))
+	hold, err := capture.HoldHidden(ctx, uintptr(page))
 	if err != nil {
 		return result, true, false, err
 	}
@@ -59,6 +63,9 @@ func (h *Host) captureHidden(ctx context.Context, handle Handle, page uint64) (r
 	mode := C.int(C.SHIM_HIDDEN_CAPTURE_LEND)
 	for {
 		if err = h.DoContext(ctx, func() error {
+			if err := allowed(); err != nil {
+				return err
+			}
 			code = C.shim_hidden_capture_begin(C.int(handle), mode, &lent)
 			return nil
 		}); err != nil {
@@ -81,10 +88,18 @@ func (h *Host) captureHidden(ctx context.Context, handle Handle, page uint64) (r
 		return result, true, false, err
 	}
 	defer func() {
-		returned = !h.returnHidden(handle)
+		back := h.returnHidden(handle)
+		if back == C.SHIM_HIDDEN_CAPTURE_RETURN_FAILED {
+			again, err = false, &capture.Error{Code: "page_not_returned", Stage: "hidden_capture_return"}
+		} else if back == C.SHIM_HIDDEN_CAPTURE_ALREADY_BACK {
+			again = true
+			if err == nil {
+				err = &capture.Error{Code: "target_changed", Stage: "hidden_capture_taken_back"}
+			}
+		}
 		h.log.Info("cef.capture.hidden", "module", moduleBrowser, "receipt", true, "handle", handle,
 			"page", page, "stage", uint64(lent.stage), "width", int(lent.width), "height", int(lent.height),
-			"lent_ms", time.Since(started).Milliseconds(), "taken_back_by_shell", returned, "error", err)
+			"lent_ms", time.Since(started).Milliseconds(), "taken_back", back == C.SHIM_HIDDEN_CAPTURE_ALREADY_BACK, "error", err)
 	}()
 	framesErr := h.awaitPageFrames(ctx, handle)
 	h.log.Debug("cef.capture.hidden_page_frames", "module", moduleBrowser, "handle", handle,
@@ -95,16 +110,13 @@ func (h *Host) captureHidden(ctx context.Context, handle Handle, page uint64) (r
 	if err = hold.Settle(ctx); err != nil {
 		return result, true, false, err
 	}
-	result, err = capture.CaptureHidden(ctx, uintptr(page), uintptr(lent.stage), uint32(os.Getpid()), h.DoContext)
-	var died *capture.Error
-	if errors.As(err, &died) && died.Stage == "decode_response" {
-		// The Windows capture process now and then crashes in the system's capture
-		// code before it answers. The page is still lent; ask a new process once.
-		h.log.Warn("cef.capture.worker_died", "module", moduleBrowser, "receipt", true, "handle", handle,
-			"effect", "asked_again_once", "cause", died.ProcessError)
-		result, err = capture.CaptureHidden(ctx, uintptr(page), uintptr(lent.stage), uint32(os.Getpid()), h.DoContext)
+	if err = allowed(); err != nil {
+		return result, true, false, err
 	}
-	return result, true, false, err
+	result, err = capture.CaptureHidden(ctx, uintptr(page), uintptr(lent.stage), uint32(os.Getpid()), h.DoContext)
+	// The Windows capture process now and then crashes in the system's capture code before it answers.
+	var died *capture.Error
+	return result, true, errors.As(err, &died) && died.Stage == "decode_response", err
 }
 
 // pageHidden refuses a hidden Secure page. A page this cannot place is left to
@@ -131,18 +143,30 @@ func (h *Host) nowHidden(ctx context.Context, handle Handle) bool {
 	return hidden && err == nil
 }
 
-// returnHidden puts the page back, whatever became of the caller's context.
-// False: the page was already back.
-func (h *Host) returnHidden(handle Handle) bool {
-	wasLent := false
-	if err := h.Do(func() error {
-		wasLent = C.shim_hidden_capture_end(C.int(handle)) != 0
-		return nil
-	}); err != nil {
+// returnHidden puts the page back, whatever became of the caller's context, and
+// answers what shim_hidden_capture_end did. A full command queue is asked again
+// and quitting does not refuse it; after hiddenReturnTimeout the caller goes on
+// with a failure while the page still goes back as soon as it can.
+func (h *Host) returnHidden(handle Handle) C.int {
+	done := make(chan C.int, 1)
+	go func() {
+		back := C.int(C.SHIM_HIDDEN_CAPTURE_ALREADY_BACK) // also when the app has closed its pages
+		for errors.Is(h.doDuringShutdown(context.Background(), func() error {
+			back = C.shim_hidden_capture_end(C.int(handle))
+			return nil
+		}), ErrHostBusy) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		done <- back
+	}()
+	select {
+	case back := <-done:
+		return back
+	case <-time.After(hiddenReturnTimeout):
 		h.log.Error("cef.capture.hidden_return_failed", "module", moduleBrowser, "receipt", true,
-			"handle", handle, "effect", "page_stays_hidden_until_the_browser_panel_places_it", "cause", err)
+			"handle", handle, "effect", "page_goes_back_when_the_ui_thread_answers", "cause", "timeout")
+		return C.SHIM_HIDDEN_CAPTURE_RETURN_FAILED
 	}
-	return wasLent
 }
 
 //export goCefHiddenCaptureStuck

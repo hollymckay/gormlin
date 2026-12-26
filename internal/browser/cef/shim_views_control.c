@@ -9,6 +9,7 @@
 #if defined(_WIN32)
 #include "shim_content_close_windows.h"
 #include "shim_secure_capture.h"
+#include "shim_hidden_capture.h"
 #endif
 #if defined(__APPLE__)
 #include "shim_presentation_mac.h"
@@ -147,6 +148,9 @@ void CEF_CALLBACK shim_views_window_activation_changed(
   /* The operator brought the window back (taskbar, Alt+Tab, restore): check
    * the exclusion again before Secure content stays on screen. */
   shim_secure_capture_recheck();
+  /* A page lent to a screenshot while the window was minimized is back before the
+   * keyboard and the shell look for it. */
+  shim_hidden_capture_end(0);
 #endif
   if (!active || g_shell_handle <= 0 ||
       !shim_views_is_handle(g_shell_handle)) goto done;

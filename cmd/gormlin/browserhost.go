@@ -124,7 +124,7 @@ func (a *cefBrowserHost) Capture(ctx context.Context) (capture.Result, error) {
 	if err != nil {
 		return capture.Result{}, err
 	}
-	result, err := a.host.CaptureRenderer(ctx, handle)
+	result, err := a.host.CaptureRenderer(ctx, handle, check)
 	if check != nil {
 		if accessErr := check(); accessErr != nil {
 			return capture.Result{}, accessErr

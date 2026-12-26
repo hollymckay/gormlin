@@ -33,12 +33,20 @@ enum { SHIM_HIDDEN_CAPTURE_LEND = 0, SHIM_HIDDEN_CAPTURE_PROBE = 1, SHIM_HIDDEN_
 int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out);
 /* Puts handle's page back when it is lent. Every native call that places, shows,
  * hides or closes a page makes this call first, so what the shell asks for is
- * applied to the page where it belongs. 1: the page was lent until now.
- * Handle 0 means whichever page is lent. */
+ * applied to the page where it belongs; so do quitting and coming back to the
+ * window. Handle 0 means whichever page is lent.
+ * A picture counts only when its own capture gets RETURNED here: then the page
+ * was lent from its first to its last pixel. */
+enum {
+  SHIM_HIDDEN_CAPTURE_ALREADY_BACK = 0,
+  SHIM_HIDDEN_CAPTURE_RETURNED = 1,
+  SHIM_HIDDEN_CAPTURE_RETURN_FAILED = 2 /* reported by goCefHiddenCaptureStuck */
+};
 int shim_hidden_capture_end(int handle);
 int shim_hidden_capture_active(int handle);
 
-/* A page could not be put back. It stays hidden and lent; the next end retries. */
+/* A page could not be put back. It stays hidden; while it is lent, the next end or
+ * the next capture tries again. */
 extern void goCefHiddenCaptureStuck(int handle, char* step, unsigned int native_error);
 
 #endif

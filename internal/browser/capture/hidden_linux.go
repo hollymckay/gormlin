@@ -26,7 +26,32 @@ type HiddenHold struct {
 	frames chan struct{}
 }
 
-func HoldHidden(window uintptr) (*HiddenHold, error) {
+// HoldHidden gives up with ctx when the X server does not answer; the connection
+// is then closed when it does.
+func HoldHidden(ctx context.Context, window uintptr) (*HiddenHold, error) {
+	type answer struct {
+		hold *HiddenHold
+		err  error
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		hold, err := holdHidden(window)
+		answered <- answer{hold, err}
+	}()
+	select {
+	case got := <-answered:
+		return got.hold, got.err
+	case <-ctx.Done():
+		go func() {
+			if got := <-answered; got.hold != nil {
+				got.hold.Close()
+			}
+		}()
+		return nil, linuxContextError(ctx, "x11_connection")
+	}
+}
+
+func holdHidden(window uintptr) (*HiddenHold, error) {
 	conn, err := xgb.NewConn()
 	if err != nil {
 		return nil, x11Error("capture_unavailable", "x11_connection")
