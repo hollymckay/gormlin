@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 
 	"github.com/google/uuid"
 	"github.com/jeffpierce/gormlin/internal/diag"
@@ -169,7 +168,8 @@ func (m *Manager) settleCall(callCtx context.Context, s *runtimeSession, tracked
 			if authRequired {
 				return seam.MCPCallResult{}, end, errors.New(authRequiredMessage)
 			}
-			return seam.MCPCallResult{}, end, fmt.Errorf("MCP call failed: %s", end.word())
+			text := end.failureText(name) // before end is returned: it notes its decision there
+			return seam.MCPCallResult{}, end, errors.New(text)
 		}
 		end := callEnd{outcome: seam.UnitOutcomeFailed, effect: seam.EffectUnknown, actionable: true,
 			cause: seam.Cause{Source: "mcp_client", Type: "uncorrelated_response", Phase: seam.PhaseReconciliation, Retryability: seam.RetryNever}}
