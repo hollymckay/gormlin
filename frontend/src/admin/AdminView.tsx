@@ -112,6 +112,8 @@ export function AdminView({ displayControls, client, memoryBank, memorySemantic,
   const visibleSections = sections.filter((item) => sectionMatches(item.label, item.id, query));
   const bodyRef = useRef<HTMLDivElement>(null);
   const [searchRequest, setSearchRequest] = useState<{ query: string; id: number } | null>(null);
+  // The sections share one scrolling panel. A search result or a focused agent scrolls after this.
+  useLayoutEffect(() => { bodyRef.current?.scrollTo(0, 0); }, [activeSection]);
   const searchAnnouncement = useAdminSearchFocus(bodyRef, activeSection, searchRequest);
   // A panel reports whether it holds edits it has not saved; the rail badges that section.
   // While it does, the panel stays mounted (hidden) after you open another section, so the draft and the badge survive.
