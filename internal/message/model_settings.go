@@ -23,6 +23,7 @@ func logAcceptedModelSettings(log *slog.Logger, op *opState) {
 		capabilities = op.routeModel.Capabilities != nil
 	}
 	basis, basisModel := effortBasisOf(op.routeModel)
+	forgetChangedEfforts(op)
 	unsentReason, warnUnsent := unsentEffortDecision(op)
 	log.Info("message: model request settings captured", "receipt", true,
 		"decision_point", "acceptance", "config_revision", op.configRevision,

@@ -2,7 +2,9 @@ package message
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"github.com/jeffpierce/gormlin/internal/routing"
@@ -15,13 +17,20 @@ const dynamicEffort = "dynamic"
 
 const reasonEffortLeftToGormlin = "effort_left_to_gormlin"
 
-// warnedEfforts holds each setting and model already warned about, so one
-// setting a person has to change is one warning, not one per request.
-var warnedEfforts sync.Map
+// warnedEfforts remembers, per setting, the level last warned about and what it
+// was warned for, so one setting a person has to change is one warning, not one
+// per request, and a changed setting is a new one.
+var (
+	warnedEffortsMu sync.Mutex
+	warnedEfforts   = map[effortSetting]warnedEffort{}
+)
+
+// effortSetting is one place that holds an effort: a source and whose it is.
+type effortSetting struct{ source, owner string }
 
 type warnedEffort struct {
-	source, configured, model, reason string
-	owner                             seam.OpaqueID // the chat or agent that holds the setting
+	configured string
+	seen       map[[2]string]bool // model, reason
 }
 
 // effortLeftToGormlin reports a setting where nobody picked a level by hand:
@@ -31,18 +40,65 @@ func effortLeftToGormlin(settings *seam.ModelRequestSettings) bool {
 	return settings.ConfiguredEffort == dynamicEffort || settings.ConfiguredEffortSource == routing.EffortAuto
 }
 
-// effortSettingPlace names where the person changes the configured effort, and
-// whose setting it is.
-func effortSettingPlace(op *opState) (place string, owner seam.OpaqueID) {
-	switch op.requestSettings.ConfiguredEffortSource {
+// effortSettingPlace names where the person changes the effort source holds for
+// this request, and whose setting it is.
+func effortSettingPlace(op *opState, source string) (place string, setting effortSetting) {
+	setting.source = source
+	switch source {
 	case "chat":
-		return "the Effort chip of this chat, or the effort of the task that started it", op.conversationID
+		setting.owner = string(op.conversationID)
+		return "the Effort chip of this chat, or the effort of the task that started it", setting
 	case "agent":
-		return "Admin > Agents, the agent's Effort", op.standingAgentID
+		setting.owner = string(op.standingAgentID)
+		return "Admin > Agents, the agent's Effort", setting
 	case "pool":
-		return "Admin > Route pools, the member's Effort", ""
+		if op.pooled == nil { // a restored turn does not know its member
+			return "Admin > Route pools, the member's Effort", setting
+		}
+		setting.owner = fmt.Sprintf("%s:%d", op.pooled.pool.ID, op.pooled.member)
+		return fmt.Sprintf("Admin > Route pools > %s, the Effort of member %d", op.pooled.pool.Name, op.pooled.member+1), setting
 	}
-	return "Admin > General, Default thinking level", ""
+	return "Admin > General, Default thinking level", setting
+}
+
+// forgetChangedEfforts drops what was warned about a setting this request shows
+// to be changed: the one in force holds another level, or one that would come
+// before it (chat, pool, agent, Admin) holds none. Its next warning is new.
+func forgetChangedEfforts(op *opState) {
+	inForce, configured := op.requestSettings.ConfiguredEffortSource, op.requestSettings.ConfiguredEffort
+	switch inForce {
+	case "":
+		return // the effort rule did not run (Ollama)
+	case routing.EffortAuto:
+		inForce, configured = "pool", routing.EffortAuto // a member set to auto
+	}
+	warnedEffortsMu.Lock()
+	defer warnedEffortsMu.Unlock()
+	for _, source := range []string{"chat", "pool", "agent", "admin"} {
+		_, setting := effortSettingPlace(op, source)
+		if source != inForce || warnedEfforts[setting].configured != configured {
+			delete(warnedEfforts, setting)
+		}
+		if source == inForce {
+			return
+		}
+	}
+}
+
+// firstEffortWarning reports whether this setting, level, model and reason have
+// not been warned about since the setting was last changed.
+func firstEffortWarning(setting effortSetting, configured, model, reason string) bool {
+	warnedEffortsMu.Lock()
+	defer warnedEffortsMu.Unlock()
+	warned := warnedEfforts[setting]
+	if warned.configured != configured {
+		warned = warnedEffort{configured: configured, seen: map[[2]string]bool{}}
+		warnedEfforts[setting] = warned
+	}
+	key := [2]string{model, reason}
+	first := !warned.seen[key]
+	warned.seen[key] = true
+	return first
 }
 
 // effortBasisOf names where the route model's effort facts came from when
@@ -106,8 +162,8 @@ func knownWithoutEffort(route *seam.RouteModelCoordinate) bool {
 // warnUnsentConfiguredEffort records, at WARN, a configured effort the
 // accepted request does not carry as configured: another of the model's
 // levels is sent, or nothing is sent where the setting could matter. The WARN
-// is once per setting and model and says where to change it; repeats, and a
-// level left to Gormlin, are the same line at INFO.
+// is once per setting and model until the setting changes, and says where to
+// change it; repeats, and a level left to Gormlin, are the same line at INFO.
 func warnUnsentConfiguredEffort(log *slog.Logger, op *opState, reason string) {
 	warnUnsentConfiguredEffortAt(log, op, reason, "acceptance")
 }
@@ -119,15 +175,18 @@ func warnUnsentConfiguredEffortAt(log *slog.Logger, op *opState, reason, decisio
 		levels = seam.AdvertisedEffortLevels(op.routeModel.Capabilities.Effort).Levels
 	}
 	kind, model := effortBasisOf(op.routeModel)
-	place, owner := effortSettingPlace(op)
+	place, setting := effortSettingPlace(op, settings.ConfiguredEffortSource)
 	effect, warn, repeat := "the provider receives a different effort than the one configured; change it in "+place, true, false
+	// Diagnostics shows the cause, not the effect, so the place is in both.
+	cause := fmt.Sprintf("effort %q was not sent to %s as set (%s); change it in %s",
+		settings.ConfiguredEffort, op.binding.VendorModelID, strings.ReplaceAll(reason, "_", " "), place)
 	if effortLeftToGormlin(settings) {
 		reason, effect, warn = reasonEffortLeftToGormlin, "none: the setting leaves the level to Gormlin", false
+		cause = reason
 	} else {
-		_, repeat = warnedEfforts.LoadOrStore(warnedEffort{source: settings.ConfiguredEffortSource, owner: owner,
-			configured: settings.ConfiguredEffort, model: op.binding.VendorModelID, reason: reason}, true)
+		repeat = !firstEffortWarning(setting, settings.ConfiguredEffort, op.binding.VendorModelID, reason)
 	}
-	log.Log(context.Background(), warnWhen(warn && !repeat), "message: configured effort not sent as configured", "effect", effect, "decision_point", decisionPoint,
+	log.Log(context.Background(), warnWhen(warn && !repeat), "message: configured effort not sent as configured", "cause", cause, "effect", effect, "decision_point", decisionPoint,
 		"repeat", repeat, "reason", reason, "configured_effort", settings.ConfiguredEffort,
 		"configured_effort_source", settings.ConfiguredEffortSource, "native_effort", settings.Effort,
 		"effort_source", settings.EffortSource, "offered_levels", levels,

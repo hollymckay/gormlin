@@ -35,6 +35,7 @@ type opState struct {
 	routeModel               *seam.RouteModelCoordinate
 	generalSettings          seam.GeneralSettings
 	requestSettings          *seam.ModelRequestSettings
+	pooled                   *poolPick                 // the pool member this turn runs on; nil outside a pool and on a restored turn
 	usageMetadata            seam.UsageBindingMetadata // Immutable attribution selected at acceptance.
 	cancelFunc               context.CancelFunc
 	cancelCauseFunc          context.CancelCauseFunc

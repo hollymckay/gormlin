@@ -225,7 +225,7 @@ func (a *Authority) send(ctx context.Context, cmd seam.SendCommand, sink Sink, a
 	cmd.SchemaVersion = seam.SchemaSendCommand
 	receiptID := seam.NewOpaqueID()
 	op := &opState{turn: turn, configRevision: revision, permissionTier: permissionTier, operatorGrant: operatorGrant, workspaceRoot: settings.WorkspaceRoot, workspaceSource: workspaceSelection.Source, workspaceRevision: workspaceSelection.Revision, standingAgentID: cmd.StandingAgentID, conversationID: cmd.ConversationID, operationID: operationID, traceID: traceID, commandID: cmd.CommandID, binding: binding, routeModel: routeModel, generalSettings: settings, acceptedAt: now}
-	op.usageMetadata = provider.metadata
+	op.usageMetadata, op.pooled = provider.metadata, pooled
 	sink = &firstEventLogSink{down: sink, log: log, op: op}
 	op.requestSettings = seam.CloneModelRequestSettings(requestSettings)
 	op.hostGate = make(chan struct{})
