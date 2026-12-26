@@ -32,6 +32,7 @@
     background: var(--color-surface-base);
     color: var(--color-text-primary);
     font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased; /* macOS only: its default draws light text on dark heavier than elsewhere */
   }
 
   /* Native select popups are painted by Chromium/CEF outside the element's
