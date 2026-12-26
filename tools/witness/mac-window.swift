@@ -70,18 +70,11 @@ func magenta(_ image: CGImage) -> (box: CGRect, middle: Double)? {
   return (CGRect(x: Double(left) / Double(w), y: Double(top) / Double(h), width: Double(bw) / Double(w), height: Double(bh) / Double(h)), Double(hits) / Double(all))
 }
 
-// The words in the picture, and the middle of each one as fractions of it from the top left.
-func words(_ image: CGImage) -> [(text: String, x: Double, y: Double)] {
+// The words in the picture.
+func words(_ image: CGImage) -> [String] {
   let request = VNRecognizeTextRequest()
   try? VNImageRequestHandler(cgImage: image).perform([request])
-  return (request.results ?? []).map { ($0.topCandidates(1).first?.string ?? "", $0.boundingBox.midX, 1 - $0.boundingBox.midY) }
-}
-
-func click(_ point: CGPoint) {
-  for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)!.post(tap: .cghidEventTap)
-    usleep(100_000)
-  }
+  return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
 }
 
 guard let session = CGSessionCopyCurrentDictionary() as? [String: Any], session[kCGSessionOnConsoleKey as String] as? Bool == true,
@@ -101,10 +94,8 @@ run("/usr/bin/open", "-a", app, page.path)
 var seen = "nothing"
 _ = until(90, "the interface and the local page in the app's window; last seen: \(seen)") { () -> Bool? in
   guard let window = appWindow(), let image = picture(window.frame, "window.png") else { seen = "no window or no picture of it"; return nil }
-  let found = words(image), text = found.map(\.text).joined(separator: " | ")
-  if let button = found.first(where: { $0.text == "Not now" }) { // the app asks about macOS permissions, in front of the page
-    click(CGPoint(x: window.frame.minX + button.x * window.frame.width, y: window.frame.minY + button.y * window.frame.height))
-  }
+  let text = words(image).joined(separator: " | ")
+  if text.contains("macOS permissions") { fail("the app asks about macOS permissions before computer use is needed") }
   guard let (box, middle) = magenta(image) else { seen = "no pixel of the page; words: \(text)"; return nil }
   seen = "page at \(box), its middle \(Int(middle * 100))% painted; words: \(text)"
   return box.width * box.height > 0.25 && middle > 0.99 && ["Board", "Jobs", "Admin"].allSatisfy(text.contains) ? true : nil

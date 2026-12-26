@@ -35,6 +35,7 @@ type Service struct {
 	workerUncertain bool
 	holders         func() []string
 	prompts         PromptProbe
+	needed          func()      // called once, when the first session starts
 	secure          func() bool // true while any secure browser tab exists
 	sink            atomic.Pointer[stateSinkBox]
 	// indicatorShown is whether this session's indicator came up. A session
@@ -200,10 +201,15 @@ func (s *Service) begin(owner Owner, done <-chan struct{}) error {
 	s.windows = map[string]Window{}
 	state := s.state
 	sessionCtx := s.ctx
+	needed := s.needed
+	s.needed = nil
 	s.mu.Unlock()
 	if err := s.record("session_started", state, Response{}, 0); err != nil {
 		s.failStart("receipt_unavailable")
 		return err
+	}
+	if needed != nil {
+		go needed()
 	}
 	showErr := s.indicator.Show(state, func(reason string) { go s.stopFromIndicator(reason) })
 	s.mu.Lock()
