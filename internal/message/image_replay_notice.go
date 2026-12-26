@@ -9,7 +9,7 @@ import (
 )
 
 // The notice is presentation evidence, never model input. It is fixed text so
-// the page and the log name the same condition; the counts are in the Warn line.
+// the page and the log name the same condition; the counts are in the log line.
 const (
 	imageReplayNoticeCode    = "NOTICE-IMAGE-REPLAY-LIMIT"
 	imageReplayNoticeMessage = "Earlier images in this conversation are no longer sent to the model. " +
@@ -25,7 +25,7 @@ func (a *Authority) noticeImageReplayLimit(ctx context.Context, req seam.Dispatc
 
 // noticeImageOnce records one image notice per conversation and exact
 // message, anchored to the operation that first met the condition. It returns
-// the notice state for the caller's Warn receipt; failure to record never
+// the notice state for the caller's receipt; failure to record never
 // blocks the request.
 func (a *Authority) noticeImageOnce(ctx context.Context, req seam.DispatchRequest, log *slog.Logger, code, message string) (state, reason string, cause error) {
 	store, ok := a.store.(seam.ConversationNoticeStore)

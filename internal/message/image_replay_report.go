@@ -46,8 +46,9 @@ func (a *Authority) observeComputerUseScreenshotTrim(ctx context.Context, req se
 }
 
 // observeRequestImages logs the image decision for one request. Omitting
-// images the provider would otherwise receive is a degraded replay: a Warn
-// receipt with the exact counts and a one-time visible notice. When the
+// images the provider would otherwise receive is handled here, with nothing for
+// the person to do: an Info receipt with the exact counts and a one-time
+// visible notice. When the
 // adapter does not replay history (a resumed native thread already holds it),
 // a history-only trim changes nothing the provider sees, so it is Debug now
 // and reported after dispatch only if the adapter imported history after all.
@@ -65,7 +66,7 @@ func (a *Authority) observeRequestImages(ctx context.Context, req seam.DispatchR
 			"omitted_bytes", t.omittedBytes, "history_replayed", false)...)
 		return imageReplayReport{tally: t, deferred: true}
 	}
-	a.warnImageReplay(ctx, req, t, "context_assembly", log)
+	a.reportImageReplay(ctx, req, t, "context_assembly", log)
 	return imageReplayReport{}
 }
 
@@ -86,10 +87,10 @@ func (a *Authority) observeImageReplayAfterDispatch(ctx context.Context, req sea
 			"image_replay_omitted_objects", report.tally.omittedObjects)
 		return
 	}
-	a.warnImageReplay(ctx, req, report.tally, "continuation_import", log)
+	a.reportImageReplay(ctx, req, report.tally, "continuation_import", log)
 }
 
-func (a *Authority) warnImageReplay(ctx context.Context, req seam.DispatchRequest, t imageTally, decisionPoint string, log *slog.Logger) {
+func (a *Authority) reportImageReplay(ctx context.Context, req seam.DispatchRequest, t imageTally, decisionPoint string, log *slog.Logger) {
 	notice, noticeReason, noticeErr := a.noticeImageReplayLimit(ctx, req, log)
 	fields := append(imageFields(t, decisionPoint), "receipt", true, "reason", "request_image_limit",
 		"image_replay_omitted_objects", t.omittedObjects, "omitted_bytes", t.omittedBytes,
@@ -101,5 +102,5 @@ func (a *Authority) warnImageReplay(ctx context.Context, req seam.DispatchReques
 	if noticeErr != nil {
 		fields = append(fields, "notice_cause", noticeErr)
 	}
-	log.Warn("message: earlier images omitted from request", append(fields, "effect", "earlier images are left out of the provider request; the transcript is unchanged")...)
+	log.Info("message: earlier images omitted from request", append(fields, "effect", "earlier images are left out of the provider request; the transcript is unchanged")...)
 }
