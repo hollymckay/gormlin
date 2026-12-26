@@ -4,7 +4,7 @@ import type { HostClient } from '../bridge/client';
 import type { InboxItem } from '../bridge/conversationInboxClient';
 import type { ContentBlock } from '../bridge/generated/conversationInbox.gen';
 import type { RouteModelChoice } from '../bridge/routeModelChoiceClient';
-import { scopeOf, type ConversationController } from './conversationControllerState';
+import { runningOperation, scopeOf, type ConversationController } from './conversationControllerState';
 import { hasComposerBusy } from './composerBusy';
 import type { ConversationJournal } from './useConversationJournal';
 import type { ComposerImage } from './composerTypes';
@@ -37,6 +37,7 @@ function observeSendAgainItem(intents: Map<string, SendAgainIntent>, item: Inbox
     intent.onFailure();
   }
 }
+
 function failSendAgain(intents: Map<string, SendAgainIntent>, itemID: string): void {
   const intent = intents.get(itemID);
   if (!intent) return;
@@ -200,10 +201,10 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     changed(); return itemID;
   }, [activeID, announce, client, current, holdMS, mutate, submit]);
   const sendStop = useCallback(async (id: string, intent: 'stop' | 'interrupt', cause: string) => {
-    logStopRequest(client, id, intent, cause); // Stop is addressed by conversation alone: no attachment scope, no hydrated controller, nothing to wait for.
-    const { outcome } = await client.conversationStop(id, intent, (miss) => reportControlMiss(client, id, 'conversation.stop.v1', miss)); void poll(id); void refresh(id); return outcome;
-  }, [client, poll, refresh]);
-  const { stop, notes: stopNotes } = useStopNotes(current, activeID, composerBusy, sendStop, announce);
+    logStopRequest(client, id, intent, cause); // Stop needs no attachment scope and no hydrated controller: nothing to wait for.
+    const reply = await client.conversationStop(id, intent, runningOperation(current.current[id])?.operationId ?? undefined, (miss) => reportControlMiss(client, id, 'conversation.stop.v1', miss)); void poll(id); void refresh(id); return reply;
+  }, [client, current, poll, refresh]);
+  const { stop, notes: stopNotes } = useStopNotes(current, activeID, composerBusy, sendStop);
   const interrupt = useCallback(async (target?: string) => {
     const id = target ?? activeID.current; if (!id) return;
     // The interrupt is on the wire first; held messages are submitted beside it, never before it, and a failed

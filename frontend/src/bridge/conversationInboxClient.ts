@@ -25,6 +25,8 @@ type Request = (kind: string, schema: string, payload: Record<string, unknown>, 
 const attachment = (scope: ConversationScope) =>
   ({ attachment_id: scope.attachment_id, attachment_revision: scope.attachment_revision, conversation_id: scope.conversation_id });
 
+export const STOP_UNCONFIRMED = 'Gormlin has not confirmed the stop yet. You can press Stop again.';
+
 // Replies come from Gormlin's own host and are typed by the generated wire layer.
 export function conversationInboxRequests(request: Request) {
   const invoke = <R>(kind: 'query' | 'command', schema: string, payload: Record<string, unknown>, deadlineMs?: number) =>
@@ -43,9 +45,10 @@ export function conversationInboxRequests(request: Request) {
       (await invoke<InboxItemReply>('command', SchemaInboxEdit, { ...attachment(scope), item_id: target.item_id, expected_revision: target.revision, content })).item,
     conversationInboxRemove: async (target: InboxItem): Promise<InboxItem> =>
       (await invoke<InboxItemReply>('command', SchemaInboxRemove, { conversation_id: target.conversation_id, item_id: target.item_id } satisfies InboxRemoveRequest)).item,
-    // Stop is addressed by conversation alone: no attachment, no revision. Bounded wait, one retry, then plain text.
-    conversationStop: (conversationID: string, intent: InboxStopIntent = 'stop', onMiss?: (miss: ControlMiss) => void) =>
-      runControl((deadlineMs) => invoke<ConversationStopReply>('command', SchemaConversationStop, { conversation_id: conversationID, intent }, deadlineMs),
-        'Stop did not reach Gormlin. Press Stop again.', onMiss),
+    // Stop needs no attachment and no revision. It names the turn it was pressed for, so the host stops no other and a
+    // missing reply may be asked for again; a press that cannot name its turn is sent once.
+    conversationStop: (conversationID: string, intent: InboxStopIntent, operationID?: string, onMiss?: (miss: ControlMiss) => void) =>
+      runControl((deadlineMs) => invoke<ConversationStopReply>('command', SchemaConversationStop, { conversation_id: conversationID, intent, operation_id: operationID }, deadlineMs),
+        STOP_UNCONFIRMED, onMiss, operationID ? 2 : 1),
   };
 }

@@ -13,11 +13,13 @@ export const SchemaConversationStop = "gormlin.conversation.stop.v1";
 
 export interface ConversationStopReply {
   readonly outcome: CancelOutcome;
+  readonly operation_id?: string;
 }
 
 export interface ConversationStopRequest {
   readonly conversation_id: string;
   readonly intent?: InboxStopIntent;
+  readonly operation_id?: string;
 }
 
 export interface InboxItemReply {

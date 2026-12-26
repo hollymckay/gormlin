@@ -130,16 +130,22 @@ export function withLiveOperations(item: ConversationController, observations: r
   return before === after ? item : mergeControllerFrames({ ...item, liveOperations }, [], true);
 }
 
-/** A held operation stays busy only while fresh host activity proves its
- * exact operation is still waiting on this host. Historical held projections
- * never keep Stop enabled. */
-export function hasActiveConversationWork(item: ConversationController | null | undefined): boolean {
-  if (!item) return false;
-  const operatorWaits = new Set(item.liveOperations.filter((operation) => operation.state === 'operator_wait')
-    .map((operation) => operation.operation_id));
-  return item.operations.some((operation) => ['requested', 'pending', 'cancelling'].includes(operation.state)
-    || (operation.state === 'held' && operation.operationId !== null && operatorWaits.has(operation.operationId)));
+/** The turn a Stop press is for: the one the host reports at work, else the newest unfinished one. A held operation
+ * stays busy only while fresh host activity proves its exact operation is still waiting on this host. Historical held
+ * projections never keep Stop enabled. */
+export function runningOperation(item: ConversationController | null | undefined): LocalOperation | undefined {
+  const live = new Map(item?.liveOperations.map((operation) => [operation.operation_id, operation.state]));
+  const liveState = (operation: LocalOperation) => live.get(operation.operationId ?? '');
+  const active = item?.operations.filter((operation) => ['requested', 'pending', 'cancelling'].includes(operation.state)
+    || (operation.state === 'held' && liveState(operation) === 'operator_wait')) ?? [];
+  return active.find((operation) => ![undefined, 'queued'].includes(liveState(operation))) ?? active[active.length - 1];
 }
+
+export const hasActiveConversationWork = (item: ConversationController | null | undefined): boolean => runningOperation(item) !== undefined;
+
+/** How far one operation is, from its live row or, once it is saved history, from there. */
+export const operationState = (item: ConversationController | undefined, operationID: string | undefined) =>
+  [...item?.operations ?? [], ...item?.history?.groups.flatMap((group) => group.terminals) ?? []].find((operation) => operation.operationId === operationID)?.state;
 
 export function frameFromEnvelope(operationId: string, raw: unknown): ConversationFrame | null {
   const value = raw as Record<string, unknown>;

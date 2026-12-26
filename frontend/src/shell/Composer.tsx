@@ -112,6 +112,7 @@ export const Composer = memo(function Composer({
   const hasReadyImage = images.some((image) => image.state === 'ready' && image.canonical !== undefined);
   const hasBlockedImage = images.some((image) => image.state !== 'ready' || image.canonical === undefined);
   const hasFailedImage = images.some((image) => image.state === 'failed' || image.state === 'aborted');
+  const stopping = inbox?.stopNote?.state === 'stopping';
   const stopAction = inbox?.busy === true && !hasText && images.length === 0 && onStop !== undefined;
   const needsModel = !selectedRouteModel && !modelChoicePending && !inbox?.busy && !(images.length === 0 && runsInShell(draft));
   const sendDisabled = stopAction ? noHost : noHost || needsModel || (!hasText && !hasReadyImage) || hasBlockedImage;
@@ -240,14 +241,14 @@ export const Composer = memo(function Composer({
               chooserCapture.current = null; event.target.value = '';
             }} />
             {besideSend}
-            <ComposerQueueJump visible={interruptHint} canSendNow={!sendDisabled} onSendNow={() => commitSend(true)} onStop={onStop} />
+            <ComposerQueueJump visible={interruptHint} canSendNow={!sendDisabled} stopping={stopping} onSendNow={() => commitSend(true)} onStop={onStop} />
             <button
               type="button"
               className="gormlinComposer__iconButton gormlinComposer__send target-size"
               aria-label={stopAction ? 'Stop current chat' : inbox?.busy ? 'Send message to the running agent' : 'Send message'}
               title={stopAction ? 'Stop' : sendDisabled && sendReason !== undefined ? sendReason : interruptHint ? `Send: ${interruptHintText}` : 'Send'}
               aria-describedby={sendDescribedBy}
-              data-stopping={stopAction && inbox?.stopNote?.state === 'stopping' ? '' : undefined}
+              data-stopping={stopAction && stopping ? '' : undefined}
               disabled={sendDisabled}
               onClick={() => stopAction ? onStop?.() : commitSend()}
             >
@@ -260,7 +261,8 @@ export const Composer = memo(function Composer({
         </div>
 
         {hintText !== '' ? <p className="gormlinComposer__hint" id={hintId}>{hintText}</p> : null}
-        {inbox?.stopNote ? <p key={inbox.stopNote.pressedAt} className="gormlinComposer__imageNote gormlinComposer__stopNote">{inbox.stopNote.text}</p> : null}
+        {/* Always here, so a screen reader hears each line, and only from a chat that is on screen. */}
+        <div role="status">{inbox?.stopNote ? <p key={inbox.stopNote.pressedAt} className="gormlinComposer__imageNote gormlinComposer__stopNote">{inbox.stopNote.text}</p> : null}</div>
         {fieldNote}
         <ComposerImageChips images={images} onRemove={onRemoveImage ?? (() => undefined)} />
         {hasBlockedImage && hasFailedImage && !stopAction ? <p className="gormlinComposer__imageNote" id={sendReasonId} role="status">{sendReason}</p> : null}

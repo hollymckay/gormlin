@@ -26,7 +26,7 @@ func (a *Authority) steerSubmittedInbox(ctx context.Context, item seam.InboxItem
 		return false
 	}
 	store, ok := a.store.(inboxSteerStore)
-	operation := a.conversationOperation(item.ConversationID)
+	operation := a.conversationOperation(item.ConversationID, "")
 	if !ok || operation == "" || a.live == nil {
 		return false
 	}

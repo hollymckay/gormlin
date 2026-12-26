@@ -48,7 +48,7 @@ func (a *Authority) SubmitInbox(ctx context.Context, cmd seam.InboxSubmit) (seam
 	// non-exact route, when interruptCancelGrace runs out first (interruptCancel).
 	var interrupt *interruptCancel
 	if cmd.Mode == "interrupt" {
-		cmd.InterruptOperationID = a.conversationOperation(cmd.ConversationID)
+		cmd.InterruptOperationID = a.conversationOperation(cmd.ConversationID, "")
 		a.log.Info("message: send now arrived", "module", "message", "conversation_id", cmd.ConversationID, "item_id", cmd.ItemID,
 			"target_operation_id", cmd.InterruptOperationID, "resolve_ms", time.Since(arrivedAt).Milliseconds())
 		if cmd.InterruptOperationID != "" {
@@ -103,7 +103,7 @@ func (a *Authority) SubmitInbox(ctx context.Context, cmd seam.InboxSubmit) (seam
 	if cmd.HostAuthored {
 		return item, err
 	}
-	operation := a.conversationOperation(cmd.ConversationID)
+	operation := a.conversationOperation(cmd.ConversationID, "")
 	delivered := a.steerSubmittedInbox(ctx, item)
 	if cmd.Mode != "interrupt" && operation != "" && (delivered || a.InputWaits(operation)) {
 		// The person's message is read now, not when the running command ends.
@@ -128,21 +128,18 @@ func (a *Authority) rememberInboxOwner(coord seam.AttachmentCoordinate) {
 }
 
 // StopConversation keeps plain Stop distinct from Send-now. Both cancel the
-// running operation unconditionally; only intent=interrupt also stamps the
-// pending batch with that operation as its target (so a goal sees a replace,
-// not a stop), and that capture never decides whether the cancel happens.
-func (a *Authority) StopConversation(ctx context.Context, coord seam.AttachmentCoordinate, intent seam.InboxStopIntent) (seam.CancelOutcome, error) {
-	outcome, _, _, err := a.StopConversationDecided(ctx, coord, intent)
-	return outcome, err
-}
-
-// StopConversationDecided is StopConversation that also reports what it
-// decided about: the operation it found running in the conversation (empty
-// when nothing ran, which is the not_found answer) and the intent it applied.
-// The bridge logs that with its lane and queue wait on every stop press.
-func (a *Authority) StopConversationDecided(ctx context.Context, coord seam.AttachmentCoordinate, intent seam.InboxStopIntent) (seam.CancelOutcome, seam.OpaqueID, seam.InboxStopIntent, error) {
+// running operation (when asked names one, only that one); only
+// intent=interrupt also stamps the pending batch with that operation as its
+// target (so a goal sees a replace, not a stop), and that capture never decides
+// whether the cancel happens.
+//
+// It also reports what it decided about: the operation it found running in the
+// conversation (empty when nothing ran or the asked one no longer does, which
+// is the not_found answer) and the intent it applied. The bridge logs that with
+// its lane and queue wait on every stop press.
+func (a *Authority) StopConversation(ctx context.Context, coord seam.AttachmentCoordinate, intent seam.InboxStopIntent, asked seam.OpaqueID) (seam.CancelOutcome, seam.OpaqueID, seam.InboxStopIntent, error) {
 	id := coord.ConversationID
-	target := a.conversationOperation(id)
+	target := a.conversationOperation(id, asked)
 	if intent == "" {
 		intent = seam.InboxStopIntentStop
 	}
@@ -196,11 +193,12 @@ func inboxIDs(items []seam.InboxItem) []seam.OpaqueID {
 
 // Capture before inbox admission: a terminal callback may start the replacement
 // as soon as its item commits. Interruption must never cancel that successor.
-func (a *Authority) conversationOperation(id seam.OpaqueID) seam.OpaqueID {
+// With asked set, only that operation counts.
+func (a *Authority) conversationOperation(id, asked seam.OpaqueID) seam.OpaqueID {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, op := range a.inFlight {
-		if op.conversationID == id {
+		if op.conversationID == id && (asked == "" || op.operationID == asked) {
 			return op.operationID
 		}
 	}

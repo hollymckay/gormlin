@@ -84,3 +84,25 @@ func TestCancelNamesItsActorInTheTurnResult(t *testing.T) {
 		})
 	}
 }
+
+// A Stop sent again after its reply was lost names the turn it was pressed
+// for: the queued message that started since then keeps running.
+func TestStopNamedForAnEndedTurnLeavesTheNextOneRunning(t *testing.T) {
+	next := &opState{operationID: "second", conversationID: "conversation", dispatchStarted: true}
+	a := newTestAuthority(t, newFakeStore(), &fakeAdapter{bindingID: testBindingID}, &fakeResolver{}, nil)
+	a.inFlight[next.operationID] = next
+	coord := seam.AttachmentCoordinate{ConversationID: "conversation"}
+	for _, c := range []struct {
+		asked, target seam.OpaqueID
+		outcome       seam.CancelOutcome
+		cancelled     bool
+	}{
+		{"first", "", seam.CancelNotFound, false},
+		{"second", "second", seam.CancelEffectUnobserved, true},
+	} {
+		outcome, target, _, err := a.StopConversation(context.Background(), coord, seam.InboxStopIntentStop, c.asked)
+		if err != nil || outcome != c.outcome || target != c.target || next.cancelRequested != c.cancelled {
+			t.Fatalf("stop %s = %s target %q cancelled %v err %v", c.asked, outcome, target, next.cancelRequested, err)
+		}
+	}
+}
