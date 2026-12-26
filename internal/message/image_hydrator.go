@@ -24,9 +24,10 @@ type imageHydrator struct {
 	basis           string // why images are not sent to the model (outcome.ImageBasis*)
 	limit           imageLimit
 	planning        bool
-	native          bool // one native tool reply, not a whole request
-	keepFrom        int  // first replayed (not newest-message) image ordinal that is sent
-	current         bool // walking the current turn
+	native          bool         // one native tool reply, not a whole request
+	keepFrom        int          // first replayed (not newest-message) image ordinal that is sent
+	omitLarge       map[int]bool // replayed ordinals left out for their pixel size (image_size.go)
+	current         bool         // walking the current turn
 	newest          newestMessage
 	inNewest        bool // walking the newest user message's content
 	pinFrom         int  // first top-level image of that content that belongs to it

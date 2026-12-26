@@ -77,9 +77,10 @@ func (a *Authority) hydrateRequestImages(ctx context.Context, adapter seam.Provi
 	if err != nil {
 		return req, imageReplayReport{}, err
 	}
+	omitLarge := a.largeImagesToOmit(ctx, &plan.tally, keepFrom)
 	req.HostTools = a.attachImageResultHydration(adapter, req, req.HostTools)
 	h := &imageHydrator{ctx: ctx, reader: a.imageObjects, delivery: delivery, model: model, basis: basis,
-		limit: requestImageLimit, keepFrom: keepFrom, newest: newest,
+		limit: requestImageLimit, keepFrom: keepFrom, omitLarge: omitLarge, newest: newest,
 		toolNames: make(map[seam.OpaqueID]string), computerUsePlan: computerUsePlan}
 	hydrated, err := h.request(req)
 	h.logChildImages(ctx, a.imageLog(req), req.Command.OperationID)
@@ -88,6 +89,7 @@ func (a *Authority) hydrateRequestImages(ctx context.Context, adapter seam.Provi
 	}
 	a.logGeneratedUnread(ctx, a.imageLog(req), req, h.generatedUnread)
 	a.observeImagesNotAccepted(ctx, req, h.tally, basis)
+	a.observeLargeImagesOmitted(ctx, req, h.tally)
 	report := a.observeRequestImages(ctx, req, h.tally, adapterReplaysHistory(adapter, req))
 	report.computerUse = h.computerUseTrim
 	return hydrated, report, nil

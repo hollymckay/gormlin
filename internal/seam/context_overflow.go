@@ -48,6 +48,9 @@ const (
 	// OverflowKindMediaCount: the request carries more images or document
 	// pages than the provider accepts in one request.
 	OverflowKindMediaCount = "media_count"
+	// OverflowKindImageSize: an image is over the pixel size the provider
+	// accepts in a request with many images. Shorter text does not help.
+	OverflowKindImageSize = "image_size"
 )
 
 // Limit sources for ContextOverflow.LimitSource.

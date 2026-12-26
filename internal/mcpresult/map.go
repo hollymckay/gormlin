@@ -133,6 +133,7 @@ func (m Mapper) Map(ctx context.Context, call seam.MCPCallResult) (tools.ToolRes
 			metadata["content_blocks_retained_from"] = index
 			break
 		}
+		source, scaled := fitImage(ctx, call, source)
 		block, mapErr := m.block(ctx, source, index, original, &remaining)
 		if mapErr != nil {
 			return tools.ToolResult{}, fmt.Errorf("MCP block %d could not be retained; complete result remains at %s: %w", index, original.URI, mapErr)
@@ -153,6 +154,10 @@ func (m Mapper) Map(ctx context.Context, call seam.MCPCallResult) (tools.ToolRes
 		}
 		remaining -= len(encoded)
 		canonical.Content.Blocks = append(canonical.Content.Blocks, block)
+		if scaled != "" {
+			remaining -= len(scaled)
+			textSidecars = append(textSidecars, seam.ContentBlock{Type: seam.ContentBlockText, Text: scaled})
+		}
 	}
 	canonical.Content.Blocks = append(canonical.Content.Blocks, textSidecars...)
 	if len(canonical.Content.Blocks) == 0 {

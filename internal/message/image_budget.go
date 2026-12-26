@@ -39,6 +39,10 @@ type imageTally struct {
 	notAccepted    int // user/assistant images the model cannot take, sent as placeholders
 	notAcceptedB   int64
 	notAcceptedNew int // of those, the newest message's own images (delivered mid-turn, never admitted)
+
+	pinnedBlocks   []seam.ContentBlock // planning: the pinned images
+	replayedBlocks []seam.ContentBlock // planning: the objects replayed counts
+	omittedLarge   int                 // omitted by omitLarge (image_size.go)
 }
 
 func (t *imageTally) omit(size int64, current bool) {

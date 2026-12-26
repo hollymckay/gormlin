@@ -12,6 +12,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	"image/png"
+	"io"
 
 	_ "golang.org/x/image/bmp"
 	xdraw "golang.org/x/image/draw"
@@ -19,15 +20,16 @@ import (
 	_ "golang.org/x/image/webp"
 )
 
-// Providers take PNG, JPEG, GIF and WebP up to about 5 MB and 8000 px a side,
-// and models read best at about 1568-2048 px. Anything else an image viewer
+// Providers take PNG, JPEG, GIF and WebP up to about 5 MB. Anything else an image viewer
 // opens (BMP, TIFF, ICO, AVIF, HEIC, a 48-megapixel phone photo) is decoded
 // here and re-encoded so the model can still look at it.
 const (
 	// MaxBytes is the largest single image providers accept as input.
-	MaxBytes        = 5 << 20
-	PassThroughSide = 8000
-	ConvertedSide   = 2048
+	MaxBytes = 5 << 20
+	// MaxSide is the longest side of any image put into a chat. Anthropic takes
+	// up to 8000 px, but refuses a request of more than 20 images when one of
+	// them is over 2000 px, and any chat can grow to that.
+	MaxSide = 2000
 	// MaxPixels refuses only what cannot be opened safely. A 200 MP phone photo
 	// (Samsung Ultra, 16320x12240) decodes to ~300 MB; 512 MP leaves room for
 	// stitched panoramas while keeping a decode under ~2 GB in the worst format.
@@ -64,7 +66,7 @@ func Prepare(data []byte) (Prepared, error) {
 		return Prepared{}, fmt.Errorf("the image is %d x %d, over the %d megapixels that can be opened safely", cfg.Width, cfg.Height, MaxPixels>>20)
 	}
 	out := Prepared{SourceFormat: format, SourceW: cfg.Width, SourceH: cfg.Height, Width: cfg.Width, Height: cfg.Height, Orientation: 1}
-	if mediaType, ok := passThroughTypes[format]; ok && len(data) <= MaxBytes && cfg.Width <= PassThroughSide && cfg.Height <= PassThroughSide {
+	if mediaType, ok := passThroughTypes[format]; ok && len(data) <= MaxBytes && cfg.Width <= MaxSide && cfg.Height <= MaxSide {
 		out.Data, out.MediaType = data, mediaType
 		return out, nil
 	}
@@ -90,7 +92,7 @@ func Prepare(data []byte) (Prepared, error) {
 	if out.SourceFormat == "jpeg" {
 		out.Orientation = jpegOrientation(data)
 	}
-	for side := ConvertedSide; side >= 256; side /= 2 {
+	for side := MaxSide; side >= 250; side /= 2 {
 		scaled := applyOrientation(ScaleToFit(img, side), out.Orientation)
 		encoded, mediaType, err := encodeFor(scaled, out.SourceFormat == "jpeg" || out.SourceFormat == "heic" || out.SourceFormat == "avif")
 		if err != nil {
@@ -102,7 +104,13 @@ func Prepare(data []byte) (Prepared, error) {
 			return out, nil
 		}
 	}
-	return Prepared{}, errors.New("the image is still over 5 MB at 256 px")
+	return Prepared{}, errors.New("the image is still over 5 MB at 250 px")
+}
+
+// HeaderSize reads an image's pixel size from its header alone.
+func HeaderSize(r io.Reader) (width, height int, err error) {
+	cfg, _, err := image.DecodeConfig(r)
+	return cfg.Width, cfg.Height, err
 }
 
 // ScaleToFit shrinks img so neither side exceeds side.
