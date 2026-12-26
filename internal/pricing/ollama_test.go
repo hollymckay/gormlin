@@ -92,7 +92,7 @@ func TestOllamaOffPeakSentence(t *testing.T) {
 		accepted = append(accepted, "Off-peak prices apply outside 12:00"+dash+"18:00"+tail)
 	}
 	for _, sentence := range accepted {
-		window, _, ok := ollamaWindow("Prices are per million tokens. " + sentence)
+		window, _, ok := ollamaWindow(sentence)
 		if !ok || window.WeekdayPeakStartMinuteUTC != 12*60 || window.WeekdayPeakEndMinuteUTC != 18*60 {
 			t.Errorf("not read: %q %+v", sentence, window)
 		}
@@ -103,6 +103,8 @@ func TestOllamaOffPeakSentence(t *testing.T) {
 		"Off-peak prices do not apply outside 12:00\u201318:00" + tail,
 		"We no longer say that off-peak prices apply outside 12:00\u201318:00" + tail,
 		"Off-peak prices apply outside 12:00\u201318:00 UTC on weekdays and all day on weekends until January.",
+		"Through December 31 only: Off-peak prices apply outside 12:00\u201318:00" + tail,
+		"Off-peak prices apply outside 12:00\u201318:00" + tail + " This ends on December 31.",
 		"Off-peak prices apply outside 12:00\u201318:00 PST on weekdays and all day on weekends.",
 	} {
 		if _, label, ok := ollamaWindow(sentence); ok {
@@ -126,6 +128,67 @@ func TestOllamaPriceUnitIsRequired(t *testing.T) {
 		reply, err := store.Refresh(context.Background(), "ollama")
 		if err != nil || reply.Snapshot != nil || reply.Status.FailureCause != "ollama_price_unit_unrecognized" {
 			t.Errorf("unit %q: state %q cause %q err %v", other, reply.Status.State, reply.Status.FailureCause, err)
+		}
+	}
+}
+
+// Only the paragraph that introduces the price table says how to read it, and
+// every row of the table is read or the page is not.
+func TestOllamaReadsTheTableAndItsIntroduction(t *testing.T) {
+	data, err := os.ReadFile("testdata/ollama_pricing.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := string(data)
+	const unit = "Prices are per million tokens."
+	const hours = "Off-peak prices apply outside 12:00\u201318:00 UTC on weekdays and all day on weekends."
+	const oldHours = "Off-peak pricing apply outside 12:00 and 18:00 UTC on weekdays and all day on weekends."
+	const elsewhere = "<p>" + unit + " " + oldHours + "</p>"
+	const link = `<a href="/library/beam" class="underline-offset-4 hover:underline">beam</a>`
+	headerStart, headerEnd := strings.Index(fixture, "<tr"), strings.Index(fixture, "</tr>")+len("</tr>")
+	header := fixture[headerStart:headerEnd]
+	for _, test := range []struct {
+		name, old, new, cause string
+		hoursRead             bool
+	}{
+		{"present page", "", "", "", true},
+		{"old sentence in the introduction", hours, oldHours, "", true},
+		{"dated hours", hours, "Through December 31 only: " + hours, "", false},
+		{"no hours", hours, "", "", false},
+		{"no unit", unit, "", "ollama_price_unit_unrecognized", false},
+		{"dated unit", unit, "Through December 31 only: " + unit, "ollama_price_unit_unrecognized", false},
+		{"another paragraph before the table", `<div class="mb-6 overflow-x-auto">`, `<p>Prices are per thousand tokens.</p><div>`, "ollama_price_unit_unrecognized", false},
+		{"repeated header row", "<tbody>", "<tbody>" + header, "", true},
+		{"row without a link", link, "beam", "ollama_model_row_unrecognized_table_0_row_0", false},
+		{"row without a name", link, "", "ollama_model_row_unrecognized_table_0_row_0", false},
+	} {
+		if test.old != "" && strings.Count(fixture, test.old) != 1 {
+			t.Fatalf("%s: the fixture does not have %q once", test.name, test.old)
+		}
+		changed := strings.Replace(fixture, test.old, test.new, 1)
+		for _, body := range []string{changed, elsewhere + changed + elsewhere} {
+			page := &pageTransport{body: fixture}
+			store := NewStore(slog.New(slog.DiscardHandler), &http.Client{Transport: page}, nil)
+			good, err := store.Refresh(context.Background(), "ollama")
+			if err != nil || good.Snapshot == nil {
+				t.Fatalf("fixture not read: %q %v", good.Status.FailureCause, err)
+			}
+			page.body = body
+			reply, err := store.Refresh(context.Background(), "ollama")
+			if err != nil || reply.Snapshot == nil || reply.Status.FailureCause != test.cause {
+				t.Errorf("%s: cause %q err %v, want %q", test.name, reply.Status.FailureCause, err, test.cause)
+				continue
+			}
+			if kept := reply.Snapshot.SnapshotID == good.Snapshot.SnapshotID; kept != (test.cause != "") {
+				t.Errorf("%s: last good prices kept: %v", test.name, kept)
+			}
+			if len(reply.Snapshot.Rates) != len(good.Snapshot.Rates) {
+				t.Errorf("%s: %d rates, want %d", test.name, len(reply.Snapshot.Rates), len(good.Snapshot.Rates))
+			}
+			read := ollamaRate(t, reply, "deepseek-v4.1-flash", "off_peak").OffPeakWindow != nil
+			if test.cause == "" && read != test.hoursRead {
+				t.Errorf("%s: off-peak hours read: %v, want %v", test.name, read, test.hoursRead)
+			}
 		}
 	}
 }
