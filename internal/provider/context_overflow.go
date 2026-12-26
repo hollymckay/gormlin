@@ -37,7 +37,7 @@ func StatedTokens(message string, patterns ...*regexp.Regexp) *int64 {
 func ContextOverflowError(source, label, model string, overflow seam.ContextOverflow) seam.TypedError {
 	next := ". Compact the conversation (/compact summarize) or start a new one."
 	if overflow.LimitKind == seam.OverflowKindImageSize {
-		next = ". Send the pictures smaller or in several messages, or start a new conversation."
+		next = ". Make the pictures smaller than 2000 pixels a side, or start a new conversation with fewer of them."
 	}
 	message := label + " rejected this request because " + OverflowCause(label, model, overflow) + next
 	return seam.NewContextOverflowError(source, overflow, message)

@@ -2,6 +2,7 @@ package message
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -11,16 +12,15 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// manyImages is the number of images and documents above which Anthropic
-// refuses a request that carries one image over imageprep.MaxSide. Images are
-// scaled when they enter a chat; chats from before that still hold larger ones.
-// https://platform.claude.com/docs/en/build-with-claude/vision
-const manyImages = 20
+// A provider may refuse a request that carries one image over
+// imageprep.MaxSide among more than a number of images and documents, which
+// its adapter declares (ManyImagesLimit). Images are scaled when they enter a
+// chat; chats from before that still hold larger ones.
 
 const (
 	imageSizeNoticeCode    = "NOTICE-IMAGE-SIZE-LIMIT"
 	imageSizeNoticeMessage = "Some earlier pictures in this conversation are no longer sent to the model. " +
-		"A request with more than 20 pictures may not carry one over 2000 pixels a side, so Gormlin " +
+		"A request with more than %d pictures may not carry one over %d pixels a side, so Gormlin " +
 		"replaces the oldest of those with a placeholder. Every picture stays in the saved conversation."
 )
 
@@ -38,31 +38,46 @@ func largeImagesRefused(ctx context.Context) bool {
 }
 
 // largeImagesToOmit names the replayed ordinals left out so that the provider
-// takes the request: the oldest large images, until at most manyImages remain.
+// takes the request: the oldest large images, until at most limit remain.
 // After a refusal every large replayed image goes, whatever the count. When a
 // large image has to stay (the newest message's own), or the provider refused a
-// size not seen here, older images of any size go to get down to manyImages.
-func (a *Authority) largeImagesToOmit(ctx context.Context, t *imageTally, keepFrom int) map[int]bool {
+// size not seen here, older images of any size go to get down to
+// limit. Only what is sent as an image or a document counts; a provider that
+// declares no limit (0) keeps every image.
+func (a *Authority) largeImagesToOmit(ctx context.Context, t *imageTally, keepFrom, limit int) map[int]bool {
 	refused := largeImagesRefused(ctx)
-	count := t.pinnedImages + len(t.replayedBlocks) - keepFrom
-	if count <= manyImages && !refused {
+	count := t.pinnedImages + t.documents
+	for i := keepFrom; i < len(t.replayedBlocks); i++ {
+		if !t.replayedText[i] {
+			count++
+		}
+	}
+	if limit <= 0 || count <= limit && !refused {
 		return nil
 	}
 	omit := map[int]bool{}
-	for i := keepFrom; i < len(t.replayedBlocks) && (refused || count > manyImages); i++ {
-		if a.largeImage(t.replayedBlocks[i]) {
+	for i := keepFrom; i < len(t.replayedBlocks) && (refused || count > limit); i++ {
+		if !t.replayedText[i] && a.largeImage(t.replayedBlocks[i]) {
 			omit[i] = true
 			count--
 		}
 	}
 	largeStays := refused || slices.ContainsFunc(t.pinnedBlocks, a.largeImage)
-	for i := keepFrom; i < len(t.replayedBlocks) && largeStays && count > manyImages; i++ {
-		if !omit[i] {
+	for i := keepFrom; i < len(t.replayedBlocks) && largeStays && count > limit; i++ {
+		if !t.replayedText[i] && !omit[i] {
 			omit[i] = true
 			count--
 		}
 	}
 	return omit
+}
+
+// markText records that the provider gets a replayed object as text.
+func (t *imageTally) markText(ordinal int) {
+	if t.replayedText == nil {
+		t.replayedText = map[int]bool{}
+	}
+	t.replayedText[ordinal] = true
 }
 
 // largeImage reads only the stored image's header. One that cannot be read is
@@ -101,7 +116,7 @@ func (h *imageHydrator) omits(ordinal int, size int64) bool {
 	return true
 }
 
-func (a *Authority) observeLargeImagesOmitted(ctx context.Context, req seam.DispatchRequest, t imageTally) {
+func (a *Authority) observeLargeImagesOmitted(ctx context.Context, req seam.DispatchRequest, t imageTally, limit int) {
 	if t.omittedLarge == 0 {
 		return
 	}
@@ -110,9 +125,10 @@ func (a *Authority) observeLargeImagesOmitted(ctx context.Context, req seam.Disp
 	if largeImagesRefused(ctx) {
 		reason = "provider_refused_image_size"
 	}
-	notice, noticeReason, noticeErr := a.noticeImageOnce(ctx, req, log, imageSizeNoticeCode, imageSizeNoticeMessage)
+	notice, noticeReason, noticeErr := a.noticeImageOnce(ctx, req, log, imageSizeNoticeCode,
+		fmt.Sprintf(imageSizeNoticeMessage, limit, imageprep.MaxSide))
 	fields := append(imageFields(t, "context_assembly"), "receipt", true, "reason", reason, "omitted_large_images", t.omittedLarge,
-		"limit_side_px", imageprep.MaxSide, "many_images", manyImages, "notice", notice)
+		"limit_side_px", imageprep.MaxSide, "many_images", limit, "notice", notice)
 	if noticeReason != "" {
 		fields = append(fields, "notice_reason", noticeReason)
 	}

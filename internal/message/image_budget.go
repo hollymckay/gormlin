@@ -42,6 +42,8 @@ type imageTally struct {
 
 	pinnedBlocks   []seam.ContentBlock // planning: the pinned images
 	replayedBlocks []seam.ContentBlock // planning: the objects replayed counts
+	replayedText   map[int]bool        // planning: replayed ordinals the provider gets as text
+	documents      int                 // planning: attached PDFs sent as documents
 	omittedLarge   int                 // omitted by omitLarge (image_size.go)
 }
 

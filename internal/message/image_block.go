@@ -16,6 +16,9 @@ func (h *imageHydrator) block(b *seam.ContentBlock, assistant, inResult bool, to
 	// reference stays for the adapter's explicit text fallback.
 	attachment := inResult && !image && b.Size > 0 && mediaBlockType(b.Type)
 	if !image && !attachment {
+		if h.planning && !inResult && b.Type == seam.ContentBlockDocument {
+			h.tally.documents++
+		}
 		return nil
 	}
 	if b.GeneratedWithoutObject() {
@@ -69,6 +72,9 @@ func (h *imageHydrator) block(b *seam.ContentBlock, assistant, inResult bool, to
 	}
 	if h.planning {
 		if !pinned || childImage {
+			if inResult && h.delivery.resultMedia != nil && !h.delivery.resultMedia(*b, h.errorResult) {
+				h.tally.markText(len(h.tally.replayed))
+			}
 			h.tally.replayed = append(h.tally.replayed, size)
 			h.tally.replayedBlocks = append(h.tally.replayedBlocks, *b)
 		}

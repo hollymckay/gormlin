@@ -20,7 +20,7 @@ func (a *Authority) recoverImageSizeRejection(ctx context.Context, job *dispatch
 	log := a.logWith(job.op.operationID, job.op.traceID).With("decision_point", "image_size_rejection_recovery",
 		"conversation_id", job.cmd.ConversationID, "model", req.Binding.VendorModelID, "provider_code", overflow.ProviderCode,
 		"rejected_usage_attempt_id", job.currentUsageAttemptID)
-	if reason := imageSizeRetryRefusal(ctx, job, req, guard); reason != "" {
+	if reason := imageSizeRetryRefusal(ctx, job, req, guard, imageDeliveryFor(adapter, req).manyImages); reason != "" {
 		log.Warn("message: provider refused the size of images", "recovery", "not_attempted", "not_attempted_reason", reason,
 			"effect", "the turn ends with the provider's refusal")
 		return first, guard, firstErr
@@ -44,7 +44,7 @@ func (a *Authority) recoverImageSizeRejection(ctx context.Context, job *dispatch
 }
 
 // imageSizeRetryRefusal names why the request is not sent again; "" means it is.
-func imageSizeRetryRefusal(ctx context.Context, job *dispatchJob, req seam.DispatchRequest, guard *overflowGuardSink) string {
+func imageSizeRetryRefusal(ctx context.Context, job *dispatchJob, req seam.DispatchRequest, guard *overflowGuardSink, limit int) string {
 	switch {
 	case job.largeImagesRefused:
 		return "already_retried"
@@ -57,7 +57,7 @@ func imageSizeRetryRefusal(ctx context.Context, job *dispatchJob, req seam.Dispa
 	case guard.output:
 		return "output_already_streamed"
 	}
-	if images, err := newestAdmittedImages(ctx, req); err == nil && images > manyImages {
+	if images, err := newestAdmittedImages(ctx, req); err == nil && limit > 0 && images > limit {
 		return "newest_message_has_the_images"
 	}
 	return ""

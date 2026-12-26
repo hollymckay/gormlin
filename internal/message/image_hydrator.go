@@ -29,6 +29,7 @@ type imageHydrator struct {
 	omitLarge       map[int]bool // replayed ordinals left out for their pixel size (image_size.go)
 	current         bool         // walking the current turn
 	newest          newestMessage
+	errorResult     bool // walking the content of a tool result that is an error
 	inNewest        bool // walking the newest user message's content
 	pinFrom         int  // first top-level image of that content that belongs to it
 	seen            int  // top-level images walked in that content
@@ -144,7 +145,11 @@ func (h *imageHydrator) visit(content seam.Content, depth int, assistant, inResu
 		}
 		result := *b.ToolResult
 		var err error
-		if result.Content, err = h.visit(result.Content, depth+1, assistant, true, h.toolNames[result.ToolCallID]); err != nil {
+		outer := h.errorResult
+		h.errorResult = outer || result.IsError
+		result.Content, err = h.visit(result.Content, depth+1, assistant, true, h.toolNames[result.ToolCallID])
+		h.errorResult = outer
+		if err != nil {
 			return content, err
 		}
 		if !h.planning {
