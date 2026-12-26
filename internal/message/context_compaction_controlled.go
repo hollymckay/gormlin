@@ -29,8 +29,7 @@ func (a *Authority) openControlledCompactionCard(ctx context.Context, job *dispa
 	op.compaction = card
 	a.mu.Unlock()
 	if card != nil {
-		// Stop must close the card before the adapter's terminal event ends
-		// the live row, so the stopped outcome is visible like the summarize path's.
+		// Stop takes the card away at once, whether or not the handoff was recorded.
 		go func() {
 			select {
 			case <-ctx.Done():
@@ -67,14 +66,13 @@ func (a *Authority) closeControlledCompactionCard(op *opState, stopped bool) {
 	if card == nil || !card.isOpen() {
 		return
 	}
-	if recorded {
-		card.finish("handoff recorded; this chat continues from it")
-	} else if stopped {
-		card.finish("stopped; the conversation is unchanged")
-		a.noteCompactionStopped(op, card)
+	if stopped {
+		card.finish("")
 		a.log.Info("message: controlled compaction stopped", "module", "message", "receipt", true,
 			"operation_id", op.operationID, seam.LogKeyTraceID, op.traceID, "conversation_id", op.conversationID,
-			"waited_ms", waitedMS(card))
+			"handoff_recorded", recorded, "waited_ms", waitedMS(card))
+	} else if recorded {
+		card.finish("handoff recorded; this chat continues from it")
 	} else {
 		card.finish("the agent ended its turn without requesting the handoff; nothing was compacted")
 		a.log.Info("message: controlled compaction ended without a handoff", "module", "message", "receipt", true,

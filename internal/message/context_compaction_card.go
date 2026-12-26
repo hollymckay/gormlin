@@ -100,7 +100,8 @@ func (c *compactionCard) tick(every time.Duration, received func() int64) {
 	}()
 }
 
-// finish closes the card with the outcome. Only the first call acts.
+// finish closes the card with the outcome. Only the first call acts. With no
+// outcome (a stopped turn) the card closes without text and the page drops it.
 func (c *compactionCard) finish(outcome string) {
 	if c == nil {
 		return
@@ -114,7 +115,10 @@ func (c *compactionCard) finish(outcome string) {
 	if c.stop != nil {
 		close(c.stop)
 	}
-	_ = c.card.close(fmt.Sprintf("%s: %s · took %s", c.title, outcome, compactionElapsed(time.Since(c.started))))
+	if outcome != "" {
+		outcome = fmt.Sprintf("%s: %s · took %s", c.title, outcome, compactionElapsed(time.Since(c.started)))
+	}
+	_ = c.card.close(outcome)
 }
 
 func (c *compactionCard) isOpen() bool {
@@ -191,15 +195,4 @@ func (c *compactionCard) stopped() <-chan struct{} {
 		c.stop = make(chan struct{})
 	}
 	return c.stop
-}
-
-// noteCompactionStopped keeps the stopped card's text for the turn's retained row.
-func (a *Authority) noteCompactionStopped(op *opState, card *compactionCard) {
-	if card == nil {
-		return
-	}
-	a.mu.Lock()
-	op.compactionStoppedNote = fmt.Sprintf("Compacting context: stopped; the conversation is unchanged · took %s",
-		compactionElapsed(time.Since(card.started)))
-	a.mu.Unlock()
 }

@@ -152,13 +152,13 @@ What is kept: whatever the agent put in the summary and handoff, plus whatever t
 
 An agent's worker conversation (a job's task, not a chat you have open) still continues in a new worker conversation, because the job follows it there.
 
-If the agent ends its turn without asking for the handoff, the card says "the agent ended its turn without requesting the handoff; nothing was compacted". If you press Stop, it says "stopped; the conversation is unchanged". The handoff needs a palace scope that has both sessions and handoff databases; without one, the request is refused and the agent is told why. If the host stops partway, it finishes the handoff on restart.
+If the agent ends its turn without asking for the handoff, the card says "the agent ended its turn without requesting the handoff; nothing was compacted". If you press Stop, the card goes away and the turn shows Stopped; a handoff that was already recorded still takes effect. The handoff needs a palace scope that has both sessions and handoff databases; without one, the request is refused and the agent is told why. If the host stops partway, it finishes the handoff on restart.
 
 ### Summarize context (`/compact summarize`)
 
 This keeps the same conversation and replaces older history with a summary for future requests.
 
-- A live card shows progress ("preparing, N of history to summarize") and finishes with "done, the history is replaced by a N summary", or "stopped; the conversation is unchanged", or "failed, the conversation is unchanged: ..." with the cause.
+- A live card shows progress ("preparing, N of history to summarize") and finishes with "done, the history is replaced by a N summary", or "failed, the conversation is unchanged: ..." with the cause. If you press Stop, the card goes away and the turn shows Stopped.
 - The summary is written by the same model on the same account, as separate requests that are billed like any others. It reads the old messages (each with the time it was sent) and any earlier brief and returns the [continuation brief](#the-continuation-brief), updating the earlier one heading by heading. Any non-empty summary up to 256 KiB is accepted. An empty one fails.
 - Everything up to the point it covers is replaced, in what the model sees, by that summary. Messages sent after that point are kept as they are. A manual `/compact summarize` summarizes the whole history so far; the automatic kind keeps a recent tail where there is room.
 - The summarizer is told the brief's headings and rules: quote your requests and rulings word for word, keep exact values exactly, never invent an observation, treat earlier briefs as fallible, and when space is short cut narrative first and never drop requests, rulings, the current step, the ids of work in flight or open questions. That is the summarizer's job; Gormlin adds nothing around it.

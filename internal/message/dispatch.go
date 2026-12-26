@@ -215,14 +215,6 @@ func (a *Authority) finishProviderDispatch(dispatchCtx context.Context, job *dis
 		job.partialContent = append([]seam.ContentBlock(nil), responseParts...)
 		job.partialToolCalls = append([]seam.ToolCall(nil), outcome.ToolCalls...)
 	}
-	if terminalOutcome == seam.OutcomeCancelled && providerEffect {
-		a.mu.Lock()
-		note := op.compactionStoppedNote
-		a.mu.Unlock()
-		if note != "" {
-			job.partialContent = append(job.partialContent, seam.ContentBlock{Type: seam.ContentBlockText, Text: note})
-		}
-	}
 
 	stamp(&timing)
 	lastSeq := wrapped.lastSequence()

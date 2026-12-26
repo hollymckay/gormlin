@@ -204,7 +204,7 @@ func (a *Authority) prepareHostContext(ctx context.Context, job *dispatchJob, ad
 		outcome, cause := "done", ""
 		switch {
 		case resultErr == nil:
-		case errors.Is(resultErr, context.Canceled):
+		case preparationCancelled(ctx, resultErr):
 			outcome, cause = "cancelled", resultErr.Error()
 		default:
 			outcome, cause = "failed", resultErr.Error()
@@ -217,8 +217,7 @@ func (a *Authority) prepareHostContext(ctx context.Context, job *dispatchJob, ad
 		case "done":
 			card.finish(fmt.Sprintf("done, the history is replaced by a %s summary", approxBytes(summaryBytes)))
 		case "cancelled":
-			card.finish("stopped; the conversation is unchanged")
-			a.noteCompactionStopped(job.op, card)
+			card.finish("")
 			job.possibleProviderEffect = true // the summary requests were paid: the stopped turn commits like any turn that reached the provider
 		default:
 			card.finish("failed, the conversation is unchanged: " + truncateCause(cause, 300))

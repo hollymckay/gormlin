@@ -89,6 +89,7 @@ function operationRows(frames: readonly ConversationFrame[], activeHostOperation
   let assistant: number | null = null;
   const tools = new Map<string, number>();
   const hiddenToolIDs = new Set<string>();
+  const withdrawn = new Set<number>(); // status cards closed without text: a stopped turn's compaction
   const assistantIndex = (): number => {
     if (assistant === null) { assistant = partial.length; partial.push(pendingAssistantRow()); }
     return assistant;
@@ -146,6 +147,7 @@ function operationRows(frames: readonly ConversationFrame[], activeHostOperation
         partial.push(liveToolCallRow(toolID, 'unknown tool (missing start)', undefined));
         assistant = null;
       }
+      if (delta.status === true && delta.result == null && delta.error == null) withdrawn.add(index);
       const error = typedErrorOf(delta.error);
       const observedContent = delta.result ?? object(delta.error).content;
       const duration = typeof delta.duration_ms === 'number' ? delta.duration_ms : undefined;
@@ -174,7 +176,7 @@ function operationRows(frames: readonly ConversationFrame[], activeHostOperation
     }
   }
   noteBorn();
-  rows.push(...withRowTimes(stableRows(partial, `frame-${id}-partial`, chronology), born));
+  rows.push(...withRowTimes(stableRows(partial, `frame-${id}-partial`, chronology), born).filter((_, index) => !withdrawn.has(index)));
   const error = typedErrorOf(result?.error == null ? (errorFrame === undefined ? undefined : payload(errorFrame)) : result);
   if (nativeAbandonedFrame !== undefined || orphanReleasedFrame !== undefined) {
     rows.push(...stableRows([outcomeRow('interrupted', 'Local turn stopped.')], `frame-${id}-local-stop`, chronology));
