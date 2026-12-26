@@ -21,8 +21,11 @@ func (h *Host) ApplyBrowserPresentation(ctx context.Context, key BrowserKey, pan
 	ownedHoles := append([]OcclusionRect(nil), holes...)
 	admission, guard := h.presentationDispatch(ctx, key, guards...)
 	return h.Dispatch(ctx, admission, guard, func() error {
-		h.noteBrowserPane(key.handle, pane, rect, visible)
-		primary, secondary := h.applyPresentationNative(key.handle, rect, ownedHoles, zoom, visible)
+		nativeRect, err := h.prepareBrowserPane(key.handle, pane, rect, visible)
+		if err != nil {
+			return &PresentationError{Cause: err}
+		}
+		primary, secondary := h.applyPresentationNative(key.handle, nativeRect, ownedHoles, zoom, visible)
 		if primary != nil {
 			return &PresentationError{Cause: primary}
 		}

@@ -2,5 +2,7 @@
 
 package cef
 
-func (h *Host) noteBrowserPane(Handle, Rect, Rect, bool) {}
-func (h *Host) noteBrowserPaneHidden(Handle)             {}
+func (h *Host) prepareBrowserPane(_ Handle, _ Rect, rect Rect, _ bool) (Rect, error) {
+	return rect, nil
+}
+func (h *Host) noteBrowserPaneHidden(Handle) {}
