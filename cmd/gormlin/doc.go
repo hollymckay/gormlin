@@ -17,8 +17,8 @@
 // (toolwiring.go): clock plus the consolidated exec and fs tools on the
 // rich-result seam behind the frozen permission-tier policy, the local-gui origin and
 // the resolved workspace root (tools.workspace override, else the launch
-// directory's enclosing git toplevel, else the launch directory; one boot
-// receipt) stamped around every call, the exec runtime table resolving
+// directory's enclosing git toplevel, else the launch directory, or ~/Gormlin
+// when that is "/"; one boot receipt) stamped around every call, the exec runtime table resolving
 // pwsh/cmd/bash/wsl from tools.exec.runtimes.<id> overrides then PATH probes
 // with one boot receipt per runtime resolved or unresolved, and tool
 // artifacts under <data-root>/artifacts mapped into the page as the

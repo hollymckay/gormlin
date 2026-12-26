@@ -65,7 +65,7 @@ function topologyStateIndicator(value: ProviderTopology['runtime_state']) {
   return stateFor('pending');
 }
 
-const WORKSPACE_SOURCE_WORDS: Readonly<Record<string, string>> = { 'git-toplevel': 'Top of the Git repository', 'launch-dir': 'Folder Gormlin was started from', override: 'Set explicitly' };
+const WORKSPACE_SOURCE_WORDS: Readonly<Record<string, string>> = { 'git-toplevel': 'Top of the Git repository', 'launch-dir': 'Folder Gormlin was started from', 'default-folder': 'Folder Gormlin made in your home, because it was started without a folder', override: 'Set explicitly' };
 const workspaceSourceWords = (source: string | undefined): string => source ? WORKSPACE_SOURCE_WORDS[source] ?? 'Unavailable' : 'Unavailable';
 
 export function ToolsAdminPanel({ client, ready }: RuntimePanelProps) {
