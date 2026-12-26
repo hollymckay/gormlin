@@ -30,6 +30,7 @@ function Spend({ accounting }: { readonly accounting: GoalAccountingView }) {
   if (!entries.length) return null;
   return <ul className="goals__accounting-list">{entries.map((entry, index) => <li key={`${entry.kind}:${entry.currency ?? ''}:${index}`}>
     <strong>{spendName[entry.kind] ?? entry.kind}</strong>: {entry.amount ?? entry.valued_subtotal} {entry.currency ?? ''}
+    {entry.amount == null && <span> · incomplete, some requests have no full price</span>}
     {entry.kind === 'estimated_api_cost' && hasOllamaVendor(entry.vendor_ids ?? []) && <span> · {OLLAMA_RATE_PROVENANCE}</span>}
   </li>)}</ul>;
 }

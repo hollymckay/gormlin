@@ -51,10 +51,11 @@ export function budgetSummary(goal: GoalView): string {
     if (amount === null) parts.push(`Limit ${limit} · not measured`);
     else parts.push(tokens ? `${groupDigits(amount)} of ${limit} used` : `${groupDigits(amount)} ${observation.unit} of ${groupDigits(budget.limit)}`);
     const left = amount !== null && observation.state === 'within_limit' && observation.unit === budget.unit ? subtractDecimal(budget.limit, amount) : null;
-    if (left !== null) parts.push(`${groupDigits(left)}${tokens ? '' : ` ${budget.unit}`} left`);
+    if (left !== null) parts.push(`${observation.coverage === 'complete' ? '' : 'at most '}${groupDigits(left)}${tokens ? '' : ` ${budget.unit}`} left`);
     if (tokens && observation.cache_read_excluded && observation.cache_read_excluded !== '0') parts.push(`${groupDigits(observation.cache_read_excluded)} read from cache, not counted`);
     const waiting = observation.requests_without_counters ?? 0;
-    if (waiting > 0) parts.push(`${plural(waiting, 'request', 'requests')} not counted yet`);
+    // A request without counters has no price either, so a spend budget's reason counts it.
+    if (waiting > 0 && (tokens || !observation.reason)) parts.push(`${plural(waiting, 'request', 'requests')} not counted yet`);
     else if (observation.reason) parts.push(observation.reason);
     else if (observation.coverage !== 'complete' && amount !== null) parts.push('count incomplete');
     if (budget.basis === 'estimated_api_cost' && amount !== null && hasOllamaVendor(observation.vendor_ids ?? [])) parts.push(OLLAMA_RATE_PROVENANCE);

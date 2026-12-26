@@ -58,7 +58,7 @@ func TestUnpricedRequestDoesNotHideSpendOverTheLimit(t *testing.T) {
 	}{
 		{"own turn", ownTurn, unpriced, seam.GoalBudgetExhausted, "1.5", missing},
 		{"woken child", wokenChild, unpriced, seam.GoalBudgetExhausted, "1.5", missing},
-		{"two currencies", ownTurn, priceIn("EUR", "1.5"), seam.GoalActive, "0", "estimate amounts cannot be combined without one exact currency"},
+		{"two currencies", ownTurn, priceIn("EUR", "1.5"), seam.GoalBlocked, "", "This goal's requests are priced in more than one currency, so they cannot be added up. Remove the spend budget, then resume."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := context.Background()
