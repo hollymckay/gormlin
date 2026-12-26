@@ -7,6 +7,7 @@ import './Composer.css';
 import './ComposerControls.css';
 import './ComposerCompact.css';
 import './ComposerChip.css';
+import './ComposerStop.css';
 import type { ComposerBinding } from './composerTypes';
 import type { ComposerImage, ImageChooserCapture } from './composerTypes';
 import type { ComposerManualRoute, ComposerModelOption } from './useComposerModelOptions';
@@ -246,6 +247,7 @@ export const Composer = memo(function Composer({
               aria-label={stopAction ? 'Stop current chat' : inbox?.busy ? 'Send message to the running agent' : 'Send message'}
               title={stopAction ? 'Stop' : sendDisabled && sendReason !== undefined ? sendReason : interruptHint ? `Send: ${interruptHintText}` : 'Send'}
               aria-describedby={sendDescribedBy}
+              data-stopping={stopAction && inbox?.stopNote?.state === 'stopping' ? '' : undefined}
               disabled={sendDisabled}
               onClick={() => stopAction ? onStop?.() : commitSend()}
             >
@@ -258,6 +260,7 @@ export const Composer = memo(function Composer({
         </div>
 
         {hintText !== '' ? <p className="gormlinComposer__hint" id={hintId}>{hintText}</p> : null}
+        {inbox?.stopNote ? <p key={inbox.stopNote.pressedAt} className="gormlinComposer__imageNote gormlinComposer__stopNote">{inbox.stopNote.text}</p> : null}
         {fieldNote}
         <ComposerImageChips images={images} onRemove={onRemoveImage ?? (() => undefined)} />
         {hasBlockedImage && hasFailedImage && !stopAction ? <p className="gormlinComposer__imageNote" id={sendReasonId} role="status">{sendReason}</p> : null}

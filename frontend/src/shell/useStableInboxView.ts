@@ -1,10 +1,11 @@
 import { useMemo, useRef } from 'react';
 import type { PendingInboxChip } from './useConversationInbox';
 import type { useConversationInbox } from './useConversationInbox';
+import type { StopNote } from './useStopNotes';
 import type { ConversationController } from './conversationControllerState';
 
 type Inbox = ReturnType<typeof useConversationInbox>;
-type InboxView = Omit<Inbox, 'chips' | 'busy'> & { readonly chips: readonly PendingInboxChip[]; readonly busy: boolean };
+type InboxView = Omit<Inbox, 'chips' | 'busy'> & { readonly chips: readonly PendingInboxChip[]; readonly busy: boolean; readonly stopNote?: StopNote };
 
 function sameChips(left: readonly PendingInboxChip[], right: readonly PendingInboxChip[]): boolean {
   return left.length === right.length && left.every((chip, index) => {
@@ -23,11 +24,12 @@ export function useStableInboxView(inbox: Inbox, activeId: string | null, active
   if (!sameChips(previous.current, fresh)) previous.current = fresh;
   const chips = previous.current;
   const busy = inbox.busy(active);
-  return useMemo(() => new Proxy({ ...inbox, chips, busy } as InboxView, {
+  const stopNote = activeId === null ? undefined : inbox.stopNotes[activeId];
+  return useMemo(() => new Proxy({ ...inbox, chips, busy, stopNote } as InboxView, {
     get(target, key: keyof InboxView) {
-      if (key === 'chips' || key === 'busy') return target[key];
+      if (key === 'chips' || key === 'busy' || key === 'stopNote') return target[key];
       const value = current.current[key as keyof Inbox];
       return typeof value === 'function' ? value.bind(current.current) : value;
     },
-  }), [chips, busy]);
+  }), [chips, busy, stopNote]);
 }

@@ -17,6 +17,7 @@ import { inboxDeliveryUncertain, submissionFailure } from './pendingInboxLine';
 import { inboxText, restoredInboxImages, returnUndeliveredMessage } from './pendingInboxReturn';
 import { noteGoneMessage } from './goneInboxMessage';
 import { escapeAfterHold, logStopRequest } from './inboxEscape';
+import { useStopNotes } from './useStopNotes';
 
 export interface PendingInboxChip {
   readonly item: InboxItem; readonly held: boolean; readonly submitting?: boolean; readonly error?: string;
@@ -36,7 +37,6 @@ function observeSendAgainItem(intents: Map<string, SendAgainIntent>, item: Inbox
     intent.onFailure();
   }
 }
-
 function failSendAgain(intents: Map<string, SendAgainIntent>, itemID: string): void {
   const intent = intents.get(itemID);
   if (!intent) return;
@@ -199,20 +199,20 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     else void submit(id, itemID, interrupt ? 'interrupt' : 'accumulate');
     changed(); return itemID;
   }, [activeID, announce, client, current, holdMS, mutate, submit]);
-  const stop = useCallback(async (intent: 'stop' | 'interrupt' = 'stop', target?: string, cause = 'stop_control') => {
-    // Stop is addressed by conversation alone: no attachment scope, no hydrated controller, nothing to wait for.
-    const id = target ?? activeID.current; if (!id) return; logStopRequest(client, id, intent, cause);
-    await client.conversationStop(id, intent, (miss) => reportControlMiss(client, id, 'conversation.stop.v1', miss)); void poll(id); void refresh(id);
-  }, [activeID, client, poll, refresh]);
+  const sendStop = useCallback(async (id: string, intent: 'stop' | 'interrupt', cause: string) => {
+    logStopRequest(client, id, intent, cause); // Stop is addressed by conversation alone: no attachment scope, no hydrated controller, nothing to wait for.
+    const { outcome } = await client.conversationStop(id, intent, (miss) => reportControlMiss(client, id, 'conversation.stop.v1', miss)); void poll(id); void refresh(id); return outcome;
+  }, [client, poll, refresh]);
+  const { stop, notes: stopNotes } = useStopNotes(current, activeID, composerBusy, sendStop, announce);
   const interrupt = useCallback(async (target?: string) => {
     const id = target ?? activeID.current; if (!id) return;
     // The interrupt is on the wire first; held messages are submitted beside it, never before it, and a failed
     // submit does not hold the interrupt back.
-    const stopped = stop('interrupt', id, 'send_now');
+    const stopped = sendStop(id, 'interrupt', 'send_now');
     const submits = [...held.current].filter(([, local]) => local.chip.item.conversation_id === id && local.phase === 'held').map(([key]) => submit(id, key, 'accumulate'));
     const [stopResult] = await Promise.allSettled([stopped, ...submits]);
     if (stopResult.status === 'rejected') throw stopResult.reason;
-  }, [activeID, stop, submit]);
+  }, [activeID, sendStop, submit]);
   const escape = useCallback((target?: string): boolean => {
     const id = target ?? activeID.current; if (!id) return false;
     const locals = [...held.current.values()].filter((local) => local.chip.item.conversation_id === id && local.phase === 'held');
@@ -227,7 +227,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
       announce?.('polite', 'Send cancelled. Message and attachments restored.'); return true;
     }
     const controller = current.current[id]; if (controller?.draft.trim() || controller?.images.length) return true;
-    return escapeAfterHold(client, id, controller?.inbox ?? [], (item) => takeBack.current({ item, held: false }), () => stop('stop', id, 'escape'), announce);
+    return escapeAfterHold(client, id, controller?.inbox ?? [], (item) => takeBack.current({ item, held: false }), () => stop(id, 'escape'), announce);
   }, [activeID, announce, client, current, mutate, stop]);
   const edit = useCallback(async (chip: PendingInboxChip, text: string) => {
     const item = chip.item; const local = held.current.get(item.item_id);
@@ -292,7 +292,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
   const returnUndelivered = (chip: PendingInboxChip) => returnUndeliveredMessage(returns.current, chip, () => restoreToComposer(chip, undefined, true));
   const hasLocal = (id: string) => [...held.current.values()].some((local) => local.chip.item.conversation_id === id);
   const detached = (active: string | null) => [...held.current.values()].filter((local) => active === null || local.chip.item.conversation_id !== active || !current.current[active]?.attachment).map((local) => ({ chip: local.chip, images: local.images, saved: local.phase === 'relocated' }));
-  return { send, busy: composerBusy, stop, interrupt, escape, edit, remove, restore, returnUndelivered, pauseEdit, cancelEdit, chips, hasLocal, detached,
+  return { send, busy: composerBusy, stop, stopNotes, interrupt, escape, edit, remove, restore, returnUndelivered, pauseEdit, cancelEdit, chips, hasLocal, detached,
     retry: async (chip: PendingInboxChip) => {
       const local = held.current.get(chip.item.item_id);
       if (local?.chip.retryable) await submit(chip.item.conversation_id, chip.item.item_id, local.mode);

@@ -1,0 +1,12 @@
+/* While a stop is under way the button looks held down; the line under the field says so in words. */
+.gormlinComposer__send[data-stopping],
+.gormlinComposer__send[data-stopping]:hover:not(:disabled) {
+  border: 2px solid var(--color-primary);
+  color: var(--color-text-emphasis);
+  background: var(--color-surface-raised);
+}
+
+/* Drawn anew on every press, so a second press shows too. The words are readable from the first frame,
+ * and only colour changes, so it stays for people who ask for less motion. */
+.gormlinComposer__stopNote { width: fit-content; animation: gormlinStopNote 400ms ease-out; }
+@keyframes gormlinStopNote { from { color: var(--color-primary-text); background: var(--color-primary); } }

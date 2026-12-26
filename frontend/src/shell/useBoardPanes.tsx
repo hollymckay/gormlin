@@ -71,7 +71,7 @@ export function useBoardPanes({ host, compact, stageTab, openStage, announce, re
     const historyRepair = conversation?.history?.olderFailure === 'refresh';
     const note = open || historyRepair ? null : host.tabsSettled && conversation?.attachment == null ? 'This conversation could not be opened.' : 'Opening the conversation…';
     const route = conversation?.selectedRouteModel ?? null;
-    const inbox = { ...host.inbox, chips: host.inbox.chips(id).filter((chip) => chip.item.state !== 'removed'), busy: host.inbox.busy(conversation),
+    const inbox = { ...host.inbox, chips: host.inbox.chips(id).filter((chip) => chip.item.state !== 'removed'), busy: host.inbox.busy(conversation), stopNote: host.inbox.stopNotes[id],
       interrupt: () => host.inbox.interrupt(id), escape: () => host.inbox.escape(id) };
     const send = (text: string, interrupt: boolean) => {
       if (text.trim() === '/new' && (conversation?.images.length ?? 0) === 0) {
@@ -91,7 +91,7 @@ export function useBoardPanes({ host, compact, stageTab, openStage, announce, re
         olderHistory: olderTranscriptHistory(open || historyRepair ? conversation?.history ?? null : null,
           (signal) => host.journal.loadOlderHistory(id, signal), () => host.refreshHistory(id)) }}
       onSend={send} onDraft={(text) => host.setDraftFor(id, text)} onRemoveImage={host.removeImage} onGiveBack={giveBack}
-      onStop={() => { void host.inbox.stop('stop', id).catch((error: unknown) => announce('assertive', typedErrorOf(error)?.message ?? 'Stop was not confirmed.')); }} />;
+      onStop={() => { void host.inbox.stop(id); }} />;
   };
 
   const context: BoardPaneContextValue = { enabled: !compact, placements: state.placements, panes: state.panes, register: state.register,

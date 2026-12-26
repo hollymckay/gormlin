@@ -3,6 +3,7 @@ import { bridgeFailureText } from '../bridge/bridgeFailureText';
 import { reportActiveUIEvent } from '../diagnostic/uiEvent';
 import type { PendingInboxChip } from './useConversationInbox';
 import type { InboxRemoval } from './inboxRemove';
+import type { StopNote } from './useStopNotes';
 import { typedErrorOf } from './transcriptModel';
 import { reviewFeedbackText } from './reviewFeedbackInput';
 import { inboxDeliveryUncertain, queuedGlyphState, queuedInChat, queuedPreview, queuedStateWord, stateWordShown } from './pendingInboxLine';
@@ -14,6 +15,8 @@ import { rowStateChild, useTranscriptRowValue } from './TranscriptRowState';
 export interface InboxComposerControl {
   readonly chips: readonly PendingInboxChip[];
   readonly busy: boolean;
+  /** The answer to the last Stop press, while there is one. */
+  readonly stopNote?: StopNote;
   readonly interrupt: () => Promise<void>;
   readonly escape: () => boolean;
   readonly edit: (chip: PendingInboxChip, text: string) => Promise<void>;
