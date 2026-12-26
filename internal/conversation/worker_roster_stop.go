@@ -74,22 +74,38 @@ func (s *Store) finishedChildStop(origin seam.OpaqueID, a childStopAssignment) s
 	return seam.WorkerRosterStopReply{Disposition: "already_finished"}
 }
 
+// GoalChildStopsWithRun is StopGoalChild's answer for a worker of a Jobs run:
+// the goal's Stop ends the run, and the run ends its workers.
+const GoalChildStopsWithRun = "stops_with_run"
+
 // StopGoalChild handles a goal that still tracks a coordinator while its own
 // children finish. After restart, the original parent no longer has a live
 // dispatch. A finished assignment needs no control capability or new Stop.
 func (s *Store) StopGoalChild(ctx, lifetime context.Context, parent, origin, commandID seam.OpaqueID) (seam.WorkerRosterStopReply, error) {
-	if _, present := dispatchIntentFor(string(parent)); !present && !workInvocationPresent(origin) {
-		st, err := s.childStateEntry()
-		if err != nil {
-			return seam.WorkerRosterStopReply{}, err
-		}
+	st, err := s.childStateEntry()
+	if err != nil {
+		return seam.WorkerRosterStopReply{}, err
+	}
+	live, running := s.liveChildStopAdmission(st, origin)
+	if running && live.Producer.Kind == seam.DAGRunWorkProducerKind {
+		return seam.WorkerRosterStopReply{Disposition: GoalChildStopsWithRun}, nil
+	}
+	if !running {
 		a, err := s.readChildStopAssignment(st, origin)
 		if err != nil {
 			return seam.WorkerRosterStopReply{}, err
 		}
 		owner := a.admission.Producer
-		if owner.Kind == MessageWorkProducerKind && owner.ResourceID == parent && a.finishedBeforeRestart() {
+		ofRun := owner.Kind == seam.DAGRunWorkProducerKind
+		_, parentLive := dispatchIntentFor(string(parent))
+		direct := owner.Kind == MessageWorkProducerKind && owner.ResourceID == parent && !parentLive
+		switch {
+		case a.boot && a.interrupted && (direct || ofRun):
+			return seam.WorkerRosterStopReply{Disposition: "interrupted"}, nil
+		case direct && a.finishedBeforeRestart(), ofRun && childJobStateFinished(a.state):
 			return s.finishedChildStop(origin, a), nil
+		case ofRun:
+			return seam.WorkerRosterStopReply{Disposition: GoalChildStopsWithRun}, nil
 		}
 	}
 	producer, _, err := s.OpenChildMessageProducer(ctx, lifetime, parent, origin)

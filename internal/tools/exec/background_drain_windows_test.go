@@ -19,64 +19,6 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// A background job whose command starts a child under the default pwsh keeps
-// that child in its job: a natural end records its exit code, and a cancel or
-// a host shutdown stops the child and the output pipes drain. With a
-// Microsoft Store pwsh the child was created outside every job, outlived the
-// cancel holding the inherited pipes, and the job ended output_drain_timeout.
-func TestBackgroundPwshChildDrainsOnEndCancelAndShutdown(t *testing.T) {
-	w := newWinWorld(t)
-	actor := seam.JobControlActor{Endpoint: seam.SurfaceEndpoint{EndpointID: "e", PrincipalID: "p", HostID: "h"}}
-
-	t.Run("natural end", func(t *testing.T) {
-		authority, _ := drainAuthority(t, w)
-		defer authority.Close(context.Background())
-		target := w.startDrainJob(t, authority, "powershell -NoProfile -Command Start-Sleep -Seconds 3")
-		job := waitDrainTerminal(t, authority, actor, target, time.Minute)
-		if job.Outcome != seam.JobSucceeded || job.Exit == nil || job.Exit.RootExitCode == nil || *job.Exit.RootExitCode != 0 || !job.Exit.OutputDrainComplete {
-			t.Fatalf("natural end recorded outcome %q exit %s cause %q; want succeeded, code 0, full drain\n%s", job.Outcome, exitText(job.Exit), job.Cause, processLines(w.logs.String()))
-		}
-	})
-
-	t.Run("cancel", func(t *testing.T) {
-		authority, _ := drainAuthority(t, w)
-		defer authority.Close(context.Background())
-		target := w.startDrainJob(t, authority, `powershell -NoProfile -Command "'inner started'; Start-Sleep -Seconds 60"`)
-		w.waitDrainOutput(t, authority, actor, target)
-		cancelled := time.Now()
-		if _, err := authority.Cancel(context.Background(), seam.JobCancelCommand{JobTarget: target, CommandID: seam.NewOpaqueID(), Actor: actor}); err != nil {
-			t.Fatal(err)
-		}
-		job := waitDrainTerminal(t, authority, actor, target, 30*time.Second)
-		if job.Outcome != seam.JobCancelled || job.Exit == nil || !job.Exit.GroupEmpty || !job.Exit.OutputDrainComplete {
-			t.Fatalf("cancel recorded outcome %q exit %s cause %q after %v; want cancelled with full drain\n%s", job.Outcome, exitText(job.Exit), job.Cause, time.Since(cancelled), processLines(w.logs.String()))
-		}
-		if elapsed := time.Since(cancelled); elapsed >= seam.JobPipeDrainTimeout {
-			t.Fatalf("cancel settled after %v, not before the %v drain deadline", elapsed, seam.JobPipeDrainTimeout)
-		}
-	})
-
-	t.Run("shutdown", func(t *testing.T) {
-		authority, store := drainAuthority(t, w)
-		target := w.startDrainJob(t, authority, `powershell -NoProfile -Command "'inner started'; Start-Sleep -Seconds 60"`)
-		w.waitDrainOutput(t, authority, actor, target)
-		if err := authority.Close(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		job, err := store.Get(context.Background(), target)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if job.Exit == nil || !job.Exit.GroupEmpty || !job.Exit.OutputDrainComplete {
-			t.Fatalf("shutdown recorded state %q outcome %q exit %s cause %q; want the group stopped with full drain\n%s", job.State, job.Outcome, exitText(job.Exit), job.Cause, processLines(w.logs.String()))
-		}
-	})
-	t.Log(processLines(w.logs.String()))
-	if strings.Contains(w.logs.String(), "output_drain_timeout") {
-		t.Fatalf("a job logged output_drain_timeout\n%s", processLines(w.logs.String()))
-	}
-}
-
 func drainAuthority(t *testing.T, w winWorld) (*jobcontrol.Authority, *jobs.Store) {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))

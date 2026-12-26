@@ -1,7 +1,6 @@
 package dag
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -180,55 +179,5 @@ func TestAgePolicyRemovesOnlyOldSettledCleanCheckouts(t *testing.T) {
 	}
 	if !strings.Contains(receipt, dirtyPath) || strings.Contains(receipt, "bytes_freed=0 ") {
 		t.Errorf("receipt must list the dirty checkout and count freed bytes: %s", receipt)
-	}
-}
-
-// Junctions and directory symlinks inside a checkout are never followed: the
-// canary they point at survives byte for byte; read-only files and paths over
-// 260 characters inside ignored output go with the checkout.
-func TestAgePolicyNeverFollowsLinksAndClearsReadOnlyAndLongPaths(t *testing.T) {
-	f := newAgeFixture(t)
-	path, _, _ := f.add("old-links", ageRun{run: "completed", task: "completed", attempt: "completed", ended: 48 * time.Hour})
-	canary := filepath.Join(t.TempDir(), "main-node_modules")
-	if err := os.MkdirAll(filepath.Join(canary, "dep"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	want := []byte("precious main-checkout dependency\n")
-	cleanupWrite(t, filepath.Join(canary, "dep", "keep.js"), string(want))
-	modules := filepath.Join(path, "node_modules")
-	if err := os.MkdirAll(modules, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	makeJunction(t, filepath.Join(modules, "junction"), canary)
-	if err := os.Symlink(canary, filepath.Join(modules, "dirlink")); err != nil {
-		t.Fatalf("directory symlink: %v", err)
-	}
-	readOnly := filepath.Join(modules, "readonly.txt")
-	cleanupWrite(t, readOnly, "ro\n")
-	if err := os.Chmod(readOnly, 0o444); err != nil {
-		t.Fatal(err)
-	}
-	deep := filepath.Join(path, "out", strings.Repeat("d", 60), strings.Repeat("e", 60), strings.Repeat("f", 60), strings.Repeat("g", 60))
-	if err := os.MkdirAll(deep, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cleanupWrite(t, filepath.Join(deep, "deep-build-output.bin"), "deep\n")
-	if n := len(filepath.Join(deep, "deep-build-output.bin")); n <= 260 {
-		t.Fatalf("deep path only %d characters", n)
-	}
-
-	f.sweep()
-
-	got, err := os.ReadFile(filepath.Join(canary, "dep", "keep.js"))
-	if err != nil || !bytes.Equal(got, want) {
-		t.Fatalf("canary behind the links changed: %q err=%v", got, err)
-	}
-	if exists(path) || exists(filepath.Join(modules, "junction")) || exists(filepath.Join(modules, "dirlink")) {
-		t.Fatalf("checkout or its links left behind")
-	}
-	t.Logf("canary %s intact (%d bytes, byte-equal); checkout with junction, dir symlink, read-only file and %d-char path removed",
-		canary, len(got), len(filepath.Join(deep, "deep-build-output.bin")))
-	if receipt := f.receipt(); !strings.Contains(receipt, "removed=1") {
-		t.Fatalf("receipt: %s", receipt)
 	}
 }

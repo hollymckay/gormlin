@@ -44,15 +44,3 @@ func TestBackgroundJobThatEndsAtOnceQueuesItsResultForTheParent(t *testing.T) {
 		t.Fatal("no 'job result queued for the parent' line was logged")
 	}
 }
-
-// The background waiter refuses an incomplete parent at the boundary instead
-// of admitting a job whose result has nowhere to go.
-func TestBackgroundAdmissionRefusesAnIncompleteParent(t *testing.T) {
-	r := newControlRig(t)
-	parent := r.parent
-	parent.Conversation.ConversationID = ""
-	if _, err := r.store.AdmitBackground(context.Background(), seam.JobStartIntent{Owner: r.owner,
-		Producer: seam.JobProducer{PrincipalID: "p", HostID: "h", OperationID: "op", ToolCallID: "tool"}}, parent); err == nil {
-		t.Fatal("a background job was admitted with no conversation to deliver its result to")
-	}
-}

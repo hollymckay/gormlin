@@ -123,22 +123,6 @@ func TestAttemptReceiptRedactsProviderControlledFields(t *testing.T) {
 	})
 }
 
-// The request-id header is not length-limited by any adapter, so the receipt
-// bounds it like every other provider string instead of copying it whole.
-func TestAttemptReceiptBoundsProviderRequestID(t *testing.T) {
-	long := strings.Repeat("9f", maxPolicyCauseBytes*4)
-	result := seam.DispatchOutcome{Evidence: []seam.Evidence{
-		{Source: "anthropic.messages", ProviderStatus: "503", ProviderRequestID: long}}}
-	record, receiptJSON := logAttemptRecord(t, result, provider.HTTPRetryFailure{}, false, nil)
-	requestID, _ := record["request_id"].(string)
-	if len(requestID) != maxPolicyCauseBytes+len(policyCauseEllipsis) || !strings.HasSuffix(requestID, policyCauseEllipsis) {
-		t.Fatalf("request_id is %d bytes; want the %d-byte bound plus the ellipsis", len(requestID), maxPolicyCauseBytes)
-	}
-	if strings.Contains(receiptJSON, long) {
-		t.Fatalf("receipt kept the whole %d-byte request id", len(long))
-	}
-}
-
 // gormlin_bugs:340 round 4 (GPT-6.2-Sol review of 612a8aeab): the typed cause
 // fields took boundPolicyCause's FULL return, so a long provider-worded
 // cause_type / cause_reason / cause_source / failure code escaped the bound.

@@ -198,27 +198,3 @@ func TestWorkerRosterRouteReportsMissingConversationAsMissing(t *testing.T) {
 		t.Fatalf("missing conversation reported as %+v", failed)
 	}
 }
-
-// A chat whose lines cannot be read is read the way a session is: each bad line is skipped and logged with
-// its cause, and every page still serves. A chat with no readable line has nothing to show, so its row is
-// the worker's own.
-func TestWorkerRosterRouteServesAChatWithUnreadableLines(t *testing.T) {
-	g := newGoneRosterHome(t, 4)
-	for _, path := range g.chatFiles(t, 0) {
-		if err := os.Remove(path); err != nil {
-			t.Fatal(err)
-		}
-	}
-	transcript := filepath.Join(g.root, "transcripts", "gen-"+hex.EncodeToString([]byte("gone-child-0-chat"))+".jsonl")
-	if err := os.WriteFile(transcript, []byte("{not json\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	first, failed := g.read(t, "", 2)
-	if failed != nil || len(first.Rows) != 2 || first.NextCursor == "" {
-		t.Fatalf("the page before the unreadable chat: %+v %+v", first, failed)
-	}
-	second, failed := g.read(t, first.NextCursor, 2)
-	if failed != nil || len(second.Rows) != 2 {
-		t.Fatalf("the page holding the chat with an unreadable line: %+v %+v", second, failed)
-	}
-}

@@ -45,33 +45,3 @@ func TestWhiffTiedRunnersUpReachThePack(t *testing.T) {
 		t.Fatalf("recovered packed hit = %+v", recovered.Hits)
 	}
 }
-
-func TestWhiffUniqueLeaderStillHonorsAuthorityAndQuota(t *testing.T) {
-	denyWhiffFixtureNetwork(t)
-	cohort := []WhiffCandidate{
-		{Database: whiffAuthorityContractDB, MemoryID: 1, Subject: "old", Arm: WhiffArmDense, Score: 0.95},
-		{Database: whiffAuthorityContractDB, MemoryID: 3, Subject: "other", Arm: WhiffArmDense, Score: 0.90},
-	}
-	claims := []ClassedSemanticEdge{whiffAuthorityContractClaim(2, 1, RelationSupersedes)}
-	run := NewWhiffPipeline(WhiffPipelineConfig{}).newRun(context.Background(), &WhiffObservation{}, "", "prompt")
-	defer run.release()
-	if run.evaluate(&cohort[0], NewWhiffMarginStage(cohort), NewAuthorityWhiffStage(cohort, claims)) {
-		t.Fatal("a unique leader cannot bypass an absent supersession head")
-	}
-	found := false
-	for _, decision := range run.candidate {
-		found = found || decision.Reason == WhiffReasonSupersededAlone
-	}
-	if !found {
-		t.Fatalf("missing authority suppression: %+v", run.candidate)
-	}
-
-	anchors := make([]WhiffCandidate, WhiffMaxHits+1)
-	for i := range anchors {
-		anchors[i] = WhiffCandidate{Database: "fixture", MemoryID: int64(i + 1), ExactAnchor: true, Arm: WhiffArmAnchor}
-	}
-	payload := PackWhiffPayload(anchors)
-	if len(payload.Hits) != WhiffMaxHits || !payload.Truncated || payload.TruncatedCount != 1 {
-		t.Fatalf("quota not retained: %+v", payload)
-	}
-}

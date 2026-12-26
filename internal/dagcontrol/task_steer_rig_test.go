@@ -197,19 +197,6 @@ func (s *steerRig) wantDelivered(conversation seam.OpaqueID, commands ...seam.Op
 	}
 }
 
-// wantOnceInOrder checks that a turn's input has every part, once, in order.
-func wantOnceInOrder(t *testing.T, input string, parts ...string) {
-	t.Helper()
-	last := -1
-	for _, part := range parts {
-		at := strings.Index(input, part)
-		if strings.Count(input, part) != 1 || at < last {
-			t.Fatalf("want %q once each, in this order, in the turn's input:\n%s", parts, input)
-		}
-		last = at
-	}
-}
-
 // stopAfterCut is the process that dies between the interrupted turn
 // and the one that carries the steer.
 func stopAfterCut(root string) {

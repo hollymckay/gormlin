@@ -108,15 +108,6 @@ func rawEnvelope(t *testing.T, schema, corr string, payload any) json.RawMessage
 	return b
 }
 
-func waitFor(t *testing.T, done <-chan struct{}) {
-	t.Helper()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for async lane job")
-	}
-}
-
 // waitForPosts polls until ch has at least n posted messages or times out.
 // Lane jobs run asynchronously (Lanes.Submit dispatches to a goroutine), so a
 // signal closed mid-job (e.g. right after the authority call returns, before

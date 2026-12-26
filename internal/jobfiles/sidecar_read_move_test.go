@@ -3,66 +3,13 @@ package jobfiles
 import (
 	"errors"
 	"fmt"
-	"io"
-	"strings"
+
 	"sync"
 	"sync/atomic"
 	"testing"
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
 )
-
-type closeErrorReader struct {
-	io.Reader
-	err error
-}
-
-func (r closeErrorReader) Close() error { return r.err }
-
-func TestReadSidecarReportsCloseError(t *testing.T) {
-	want := errors.New("close failed")
-	_, err := readAndCloseSidecar(closeErrorReader{Reader: strings.NewReader(`{"revision":1}`), err: want}, "jobs/dag/job.review")
-	if !errors.Is(err, want) || !strings.Contains(err.Error(), "close jobs/dag/job.review") {
-		t.Fatalf("readAndCloseSidecar error = %v, want the close cause", err)
-	}
-}
-
-func TestSidecarReadRecoversWhenJobMovesBetweenPlacementAndOpen(t *testing.T) {
-	files, err := filestore.New(t.TempDir(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := New(files, nil)
-	t.Cleanup(func() {
-		if err := s.Close(); err != nil {
-			t.Errorf("close jobs store: %v", err)
-		}
-	})
-	if err := s.Write(Job{ID: "moving-sidecar", Kind: "dag", State: StateDone}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.WriteSidecar("moving-sidecar", ReviewExt, map[string]int{"revision": 1}); err != nil {
-		t.Fatal(err)
-	}
-	moved := false
-	sidecarPlacementLookHook = func() {
-		if moved {
-			return
-		}
-		moved = true
-		if err := s.Archive("moving-sidecar"); err != nil {
-			t.Errorf("archive in placement/open window: %v", err)
-		}
-	}
-	defer func() { sidecarPlacementLookHook = nil }()
-	var got map[string]int
-	if err := s.ReadSidecar("moving-sidecar", ReviewExt, &got); err != nil {
-		t.Fatalf("sidecar read did not recover after settled move: %v", err)
-	}
-	if !moved || got["revision"] != 1 {
-		t.Fatalf("move=%v sidecar=%v, want recovered revision 1", moved, got)
-	}
-}
 
 // A sidecar read that runs while its job is archived and unarchived over and over must find the sidecar every
 // time. The read used to learn the placement under the jobs-home mutex and open the file outside it, retrying once

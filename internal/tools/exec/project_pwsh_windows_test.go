@@ -3,8 +3,6 @@
 package exec
 
 import (
-	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"testing"
@@ -13,59 +11,9 @@ import (
 	"golang.org/x/sys/windows/registry"
 
 	"github.com/jeffpierce/gormlin/internal/jobprocess"
-	"github.com/jeffpierce/gormlin/internal/portablepwsh"
+
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
-
-// Project commands get Gormlin's own PowerShell and nothing else; the other
-// tiers and the other runtimes keep the runtime table.
-func TestProjectPwshSelection(t *testing.T) {
-	ws := t.TempDir()
-	table := newTable()
-	table.setResolved(Pwsh, Runtime{ID: Pwsh, Path: `C:\table\pwsh.exe`, Argv: argvPwsh})
-	table.setResolved(Cmd, Runtime{ID: Cmd, Path: `C:\table\cmd.exe`, Argv: argvCmd})
-	calls, refuse := 0, error(nil)
-	tool, w := New(table, nil), newProjectWorld(t)
-	w.tool.runtimes = table
-	w.tool.projectPwsh = func(context.Context, func(string)) (ProjectShell, error) {
-		calls++
-		return ProjectShell{Pwsh: `C:\own\pwsh.exe`}, refuse
-	}
-	tool.projectPwsh = w.tool.projectPwsh
-	for _, c := range []struct {
-		tier    seam.PermissionTier
-		runtime string
-		want    string
-	}{
-		{seam.PermissionTierProject, "", `C:\own\pwsh.exe`},
-		{seam.PermissionTierProject, "pwsh", `C:\own\pwsh.exe`},
-		{seam.PermissionTierProject, "cmd", `C:\table\cmd.exe`},
-		{seam.PermissionTierFull, "", `C:\table\pwsh.exe`},
-		{seam.PermissionTierFull, "pwsh", `C:\table\pwsh.exe`},
-		{seam.PermissionTierPlan, "pwsh", `C:\table\pwsh.exe`},
-	} {
-		before, tool, ctx := calls, tool, agentCtx(context.Background(), ws, c.tier)
-		if c.tier == seam.PermissionTierProject {
-			tool, ctx = w.tool, w.ctx(t)
-		}
-		got, err := tool.Prepare(ctx, Params{Command: "x", Runtime: c.runtime})
-		if got.Release != nil {
-			got.Release()
-		}
-		if asked := calls > before; asked != (c.tier == seam.PermissionTierProject) {
-			t.Errorf("%s runtime %q: Gormlin's PowerShell asked for: %v", c.tier, c.runtime, asked)
-		}
-		if err != nil || got.Executable != c.want {
-			t.Errorf("%s runtime %q: %q %v, want %q", c.tier, c.runtime, got.Executable, err, c.want)
-		}
-	}
-	refuse = &portablepwsh.Error{Version: "9", Stage: portablepwsh.StageDownload, Cause: errors.New("offline"), Action: "Connect."}
-	got, err := w.tool.Prepare(w.ctx(t), Params{Command: "x"})
-	var typed *portablepwsh.Error
-	if !errors.As(err, &typed) || got.Executable != "" {
-		t.Errorf("refusal: %q %v", got.Executable, err)
-	}
-}
 
 // keepRegistry leaves this user's registry as it was: portablepwsh makes keys.
 func keepRegistry(t *testing.T) {

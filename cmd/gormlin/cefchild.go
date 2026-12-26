@@ -14,9 +14,8 @@ import (
 // its bootstrap can fail must end the process: falling through into ordinary
 // startup would run a second Gormlin app inside a helper. The gate classifies
 // first (isCEFChildProcess, per platform) and calls this at each failure point.
-// Linux children that fail inside the loader already exit in bootstrapCEF
-// (cefbootstrap_linux.go); this covers the preflight before it and every
-// platform after it.
+// Linux children normally start, and fail, before Go does: shim_child_entry_linux.c
+// writes the same receipt and status. Only its static TLS retry gets here.
 //
 // The receipt goes to stderr and to the --log-file the engine handed the child
 // (cef.log), because a Finder-launched app keeps no stderr. The shape matches

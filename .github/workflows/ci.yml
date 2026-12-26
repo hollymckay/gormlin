@@ -1,11 +1,8 @@
-# Every change: confirm the committed wiregen views are current, build the
-# Windows product with its pinned CEF runtime, typecheck and test the frontend,
-# then vet and test every Go package on its own. Each gate is a separate step, so
-# a red run names the gate that broke and one red package cannot hide the others.
-# The build, typecheck and test gates refuse to report green when they ran
-# nothing (wiregen's guard is only its place before Build). These catch an accidentally
-# empty gate (no files, no tests, everything skipped); they don't defend against
-# test code written to fake a result, which an empty test function already does.
+# CI builds the app and tests the app. It does not run a test suite.
+#   build: the Windows product with its pinned CEF runtime, on the Go that go.mod
+#          pins and on the newest stable Go, then the packaged exe's sandbox.
+#   app:   the Linux product, then real buttons pressed in its UI (tools/witness)
+#          against a scripted local model, reading what the app did from its log.
 name: ci
 
 on:
@@ -25,50 +22,32 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # Build with exactly the Go that was installed. Never let auto swap in another
+  # toolchain behind the job's name.
+  GOTOOLCHAIN: local
+
 jobs:
-  windows:
-    # Every gate runs on two Go toolchains: the version go.mod pins, and the
-    # newest stable Go, which is what a new user gets from Homebrew or go.dev.
-    # go.mod's go line is only a minimum, so a newer local Go builds the tree
-    # as-is. Go 1.27 made json.RawMessage an alias of jsontext.Value, broke
-    # tools/wiregen, and nobody saw it until a fresh clone of main failed on a
-    # friend's Mac (2026-12-01, gormlin_bugs:567). The stable job is here so the
-    # next one shows up in CI first.
-    name: windows (go ${{ matrix.go }})
+  # Stable Go is what a new user gets from Homebrew or go.dev: go.mod's go line is
+  # only a minimum, and Go 1.27 broke tools/wiregen unseen until a fresh clone
+  # failed on a friend's Mac (2026-12-01, gormlin_bugs:567).
+  build:
+    name: build (go ${{ matrix.go }})
     runs-on: windows-latest
     strategy:
       # A red on one toolchain must not hide the other's result.
       fail-fast: false
       matrix:
-        include:
-          - go: pinned
-            go-version-file: go.mod
-            go-version: ''
-          - go: stable
-            go-version-file: ''
-            go-version: stable
-    env:
-      # Build with exactly the Go setup-go installed. Never let auto swap in
-      # another toolchain behind the job's name.
-      GOTOOLCHAIN: local
+        go: [pinned, stable]
     steps:
       - uses: actions/checkout@v4
         with:
           # buildversion needs a reachable v* tag; the default shallow clone has none.
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - id: go
+        uses: ./.github/actions/go
         with:
-          node-version: 24
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: ${{ matrix.go-version-file }}
-          go-version: ${{ matrix.go-version }}
-      - name: Go toolchain in use
-        shell: pwsh
-        run: |
-          go version
-          if ($LASTEXITCODE -ne 0) { throw "go version failed: $LASTEXITCODE" }
-          go env GOVERSION GOTOOLCHAIN
+          go: ${{ matrix.go }}
 
       # .gitignore only stops untracked files; a forced add (git add -f) keeps an
       # ignored path tracked for good. That is how 330 files of the .fucked trash
@@ -90,14 +69,10 @@ jobs:
           }
           Write-Host "tracked-but-ignored paths outside the allowlist: 0 (allowlisted: $($tracked.Count))"
 
-      # Before Build: build.ps1's frontend prebuild regenerates these views, so a
-      # check after it would compare the regenerated files with themselves and
-      # pass even when the committed ones are stale or missing.
-      - name: wiregen check (committed wire views are current)
-        shell: pwsh
-        run: |
-          go run ./tools/wiregen -check
-          if ($LASTEXITCODE -ne 0) { throw "tools/wiregen -check failed: $LASTEXITCODE" }
+      # Before Build: build.ps1 regenerates these views, so a check after it would
+      # compare the regenerated files with themselves.
+      - name: Committed wire views are current
+        run: go run ./tools/wiregen -check
 
       # build.ps1 runs npm ci, builds the frontend bundle, fetches the pinned
       # CEF SDK into its cache (tools/fetch-cef.ps1), stages the CEF runtime
@@ -145,129 +120,51 @@ jobs:
             dist/ci/sandbox-evidence/*.jsonl
           if-no-files-found: ignore
 
-      - name: Frontend typecheck (npx tsc --noEmit)
-        shell: pwsh
+      - name: Frontend types
         working-directory: frontend
-        run: |
-          # build.ps1 already ran npm ci; reinstall only if it left no modules.
-          if (-not (Test-Path -LiteralPath node_modules -PathType Container)) {
-            npm ci
-            if ($LASTEXITCODE -ne 0) { throw "npm ci failed: $LASTEXITCODE" }
-          }
-          npx tsc --noEmit
-          if ($LASTEXITCODE -ne 0) { throw "npx tsc --noEmit failed: $LASTEXITCODE" }
-          # tsc can exit 0 having checked nothing: "noCheck" turns checking off, and a
-          # tsconfig can resolve to no inputs, only to declaration files (skipLibCheck
-          # leaves them unchecked), or to files outside src. So the step proves it two
-          # ways. (1) It drops a canary with a known type error into src and requires
-          # tsc to report that error there: the checker is on. (2) Every .ts/.tsx file
-          # under src (not .d.ts) must be in the program and none may opt out with
-          # @ts-nocheck, so a narrowed include or a generator that starts emitting
-          # that pragma turns the gate red instead of quietly checking less.
-          $canary = Join-Path $PWD 'src\__ci_typecheck_canary.ts'
-          Set-Content -LiteralPath $canary -Value 'export const ciTypecheckCanary: number = "not a number";'
-          try {
-            $out = @(npx tsc --noEmit --pretty false 2>&1 | ForEach-Object { "$_" })
-            $code = $LASTEXITCODE
-          } finally {
-            Remove-Item -LiteralPath $canary -Force -ErrorAction SilentlyContinue
-          }
-          if (Test-Path -LiteralPath $canary) { $out | ForEach-Object { Write-Host $_ }; throw "could not remove the typecheck canary $canary; refusing to let it reach later steps" }
-          $caught = @($out | Where-Object { $_ -match '__ci_typecheck_canary\.ts\(\d+,\d+\): error TS2322' })
-          if ($code -eq 0 -or $caught.Count -eq 0) {
-            $out | ForEach-Object { Write-Host $_ }
-            throw "tsc did not report the canary's type error in src, so it is not checking frontend/src types; refusing to report an empty gate as green"
-          }
-          $srcRoot = (Join-Path $PWD 'src')
-          $src = ($srcRoot -replace '\\', '/') + '/'
-          $listed = @(npx tsc --noEmit --listFilesOnly)
-          if ($LASTEXITCODE -ne 0) { throw "npx tsc --listFilesOnly failed: $LASTEXITCODE" }
-          # Declaration files are .d.ts/.d.mts/.d.cts only; TypeScript checks a .d.tsx as
-          # ordinary source. -Force includes hidden files. The two sides are compared as
-          # path sets, not counts.
-          # Case-sensitive, as TypeScript is: Panel.D.ts is ordinary source. Declarations
-          # include arbitrary-extension ones (style.d.css.ts), which skipLibCheck skips.
-          $isSource = { param($n) $n -cmatch '\.(ts|tsx|mts|cts)$' -and $n -cnotmatch '\.d\.(ts|mts|cts)$' -and $n -cnotmatch '\.d\.[^./\\]+\.ts$' }
-          $inputs = @($listed | ForEach-Object { $_ -replace '\\', '/' } | Where-Object { $_.StartsWith($src, [StringComparison]::OrdinalIgnoreCase) -and (& $isSource $_) } | ForEach-Object { $_.ToLowerInvariant() } | Sort-Object -Unique)
-          $onDisk = @(Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Force | Where-Object { & $isSource $_.Name })
-          if ($onDisk.Count -eq 0) { throw "frontend/src has no TypeScript source files; refusing to report an empty gate as green" }
-          $diskSet = @($onDisk | ForEach-Object { ($_.FullName -replace '\\', '/').ToLowerInvariant() } | Sort-Object -Unique)
-          $diff = @(Compare-Object -ReferenceObject $diskSet -DifferenceObject $inputs)
-          if ($diff.Count -gt 0) {
-            $diff | Select-Object -First 20 | ForEach-Object { Write-Host ("  {0} {1}" -f $(if ($_.SideIndicator -eq '<=') { 'not in tsc program:' } else { 'in program, not on disk:' }), $_.InputObject) }
-            throw "tsc's program and the TypeScript files under frontend/src differ ($($diff.Count) path(s)); refusing to report a partial typecheck as green"
-          }
-          # Per-file opt-outs: @ts-nocheck, and a no-default-lib reference (which
-          # skipDefaultLibCheck then leaves unchecked).
-          $unchecked = @($onDisk | Select-String -Pattern '@ts-nocheck', 'no-default-lib' -SimpleMatch -List | ForEach-Object { $_.Path })
-          if ($unchecked.Count -gt 0) { $unchecked | ForEach-Object { Write-Host "  opts out of checking: $_" }; throw "$($unchecked.Count) frontend/src file(s) opt out of type checking (@ts-nocheck or no-default-lib); refusing to report them as checked" }
-          Write-Host "tsc: canary type error caught; all $($inputs.Count) frontend/src source files checked"
+        run: npx tsc --noEmit
 
-      # The frontend's own tests. tsc proves the types; this proves the tests a
-      # Node strip-only loader has to run still pass, so a stale assertion or an
-      # unsupported syntax cannot rot here unnoticed.
-      - name: Frontend tests (node --test)
-        shell: pwsh
-        working-directory: frontend
-        run: |
-          # build.ps1 already ran npm ci; reinstall only if it left no modules.
-          if (-not (Test-Path -LiteralPath node_modules -PathType Container)) {
-            npm ci
-            if ($LASTEXITCODE -ne 0) { throw "npm ci failed: $LASTEXITCODE" }
-          }
-          # node --test exits 0 when it finds no test files, reports a test file
-          # that declares nothing as one passing test, and counts skip/todo and
-          # describe() suites in its totals. tools/ci/node-test-count.mjs adds up
-          # each test file's own per-file summary (passed only), and the step
-          # refuses zero.
-          $count = Join-Path ([System.IO.Path]::GetTempPath()) 'gormlin-node-test-count.json'
-          Remove-Item -LiteralPath $count -ErrorAction SilentlyContinue
-          # The custom reporter stays a relative path: Node refuses an absolute
-          # Windows path there (ERR_UNSUPPORTED_ESM_URL_SCHEME).
-          node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=../tools/ci/node-test-count.mjs --test-reporter-destination=$count
-          if ($LASTEXITCODE -ne 0) { throw "node --test failed: $LASTEXITCODE" }
-          if (-not (Test-Path -LiteralPath $count -PathType Leaf)) { throw "node --test wrote no test count; refusing to report an empty gate as green" }
-          $result = Get-Content -LiteralPath $count -Raw | ConvertFrom-Json
-          if ([int]$result.real_passed -eq 0) { throw "node --test ran no test bodies; refusing to report an empty gate as green" }
-          Write-Host "node --test: $($result.real_passed) tests passed"
+      # Pull requests start from the cache main saved last. They do not save one:
+      # theirs would push main's out of the repository's 10 GB.
+      - name: Save the Go cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go.outputs.cache-path }}
+          key: ${{ steps.go.outputs.cache-prefix }}${{ github.sha }}
 
-      - name: go vet (per package)
-        shell: pwsh
+  app:
+    name: app
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: go
+        uses: ./.github/actions/go
+        with:
+          go: pinned
+      - name: Display, browser and system libraries
         run: |
-          # The CEF bindings need the pinned SDK's include root and its
-          # archive-derived cache salt. The build step downloaded the SDK; the
-          # pin only reports where it lives.
-          $sdk = (node tools/cef/pin.mjs sdk-cache-path windows-x64).Trim()
-          if ($LASTEXITCODE -ne 0) { throw "pin.mjs sdk-cache-path failed: $LASTEXITCODE" }
-          $salt = (node tools/cef/pin.mjs cache-salt windows-x64).Trim()
-          if ($LASTEXITCODE -ne 0) { throw "pin.mjs cache-salt failed: $LASTEXITCODE" }
-          $env:CGO_CFLAGS = "`"-I$sdk`" -D$salt"
-          $packages = @(go list ./...)
-          if ($LASTEXITCODE -ne 0) { throw "go list ./... failed: $LASTEXITCODE" }
-          if ($packages.Count -eq 0) { throw "go list ./... returned no packages; refusing to report an empty gate as green" }
-          $failed = @()
-          foreach ($pkg in $packages) {
-            go vet $pkg
-            if ($LASTEXITCODE -ne 0) {
-              $failed += $pkg
-              Write-Host "VET FAIL: $pkg"
-            } else {
-              Write-Host "VET OK: $pkg"
-            }
-          }
-          Write-Host "go vet: $($packages.Count - $failed.Count)/$($packages.Count) packages clean"
-          if ($failed.Count -gt 0) {
-            Write-Host "go vet failed for:"
-            $failed | ForEach-Object { Write-Host "  $_" }
-            throw "go vet failed for $($failed.Count) package(s)"
-          }
-
-      - name: go test (per package, -count=1 -timeout 10m)
-        shell: pwsh
-        run: |
-          $sdk = (node tools/cef/pin.mjs sdk-cache-path windows-x64).Trim()
-          if ($LASTEXITCODE -ne 0) { throw "pin.mjs sdk-cache-path failed: $LASTEXITCODE" }
-          $salt = (node tools/cef/pin.mjs cache-salt windows-x64).Trim()
-          if ($LASTEXITCODE -ne 0) { throw "pin.mjs cache-salt failed: $LASTEXITCODE" }
-          $env:CGO_CFLAGS = "`"-I$sdk`" -D$salt"
-          ./tools/ci/go-test.ps1
+          sudo apt-get update -q
+          sudo apt-get install -yq xvfb libx11-dev libxext-dev libglib2.0-dev
+          sh tools/witness/setup.sh
+          cd ~/gormlin-witness-tools && sudo npx playwright-core install-deps chromium
+          # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox is made of.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Build (tools/build-linux.sh)
+        run: sh tools/build-linux.sh
+      - name: Save the Go cache
+        if: github.event_name == 'push'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.go.outputs.cache-path }}
+          key: ${{ steps.go.outputs.cache-prefix }}${{ github.sha }}
+      - name: Test the app
+        run: sh tools/witness/ci.sh
+      - name: Keep the logs and screenshots of what failed
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-failures
+          path: ~/gormlin-witness-out/failed

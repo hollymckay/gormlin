@@ -24,6 +24,15 @@ func (s *Store) withLogExportIndex(run seam.OpaqueID, fn func(string) error) err
 	return jobs.WithSidecarPath(string(run), jobfiles.DAGLogExportsExt, fn)
 }
 
+// readLogExportIndex is withLogExportIndex for a callback that only reads.
+func (s *Store) readLogExportIndex(run seam.OpaqueID, fn func(string) error) error {
+	jobs, err := s.jobs()
+	if err != nil {
+		return err
+	}
+	return jobs.WithSidecarPathReadOnly(string(run), jobfiles.DAGLogExportsExt, fn)
+}
+
 func ensureLogExportIndex(path string) error {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if errors.Is(err, os.ErrExist) {

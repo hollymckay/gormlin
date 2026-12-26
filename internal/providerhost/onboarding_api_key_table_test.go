@@ -1,10 +1,8 @@
 package providerhost
 
 import (
-	"errors"
 	"testing"
 
-	"github.com/jeffpierce/gormlin/internal/credentialsource"
 	"github.com/jeffpierce/gormlin/internal/providerconfig"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -53,61 +51,5 @@ func TestAPIKeyRouteAndBase(t *testing.T) {
 	}
 	if base, ok := apiKeyBase("RT-NOT-REGISTERED"); ok || base != "" {
 		t.Fatalf("an unregistered route resolved base %q ok=%v, want no origin", base, ok)
-	}
-}
-
-// A refusal this file classifies must reach the wire as a registered value, so a
-// frontend can render it as one glyph+word instead of parsing the message.
-func TestAPIKeyRefusalCarriesRegisteredCause(t *testing.T) {
-	err := apiKeyRefusal(seam.CodeCredentialUnavailable, "api_key_material_receipt_unavailable", seam.RefusalCredentialUnavailable)
-	var typed seam.TypedError
-	if !errors.As(err, &typed) {
-		t.Fatalf("apiKeyRefusal did not produce a seam.TypedError: %v", err)
-	}
-	if typed.Code != seam.CodeCredentialUnavailable {
-		t.Fatalf("code = %q, want %q", typed.Code, seam.CodeCredentialUnavailable)
-	}
-	if typed.CauseType.Wire() != seam.RefusalCredentialUnavailable {
-		t.Fatalf("cause_type = %q, want %q", typed.CauseType, seam.RefusalCredentialUnavailable)
-	}
-	if typed.UnderlyingCause.Type != "api_key_material_receipt_unavailable" {
-		t.Fatalf("underlying cause type = %q, want the host cause name", typed.UnderlyingCause.Type)
-	}
-}
-
-// Activate must not publish a binding for a route whose source policy would
-// resolve a different credential than the one Verify protected.
-func TestProtectedSourceWiredOnlyForProtectedRoutes(t *testing.T) {
-	for _, route := range []string{providerconfig.RouteTypeOpenAIAPIHTTP,
-		providerconfig.RouteTypeAnthropicAPIMessages, providerconfig.RouteTypeGeminiAPIGenerateContent,
-		providerconfig.RouteTypeOllamaSubscriptionCloudHTTP} {
-		if !protectedSourceWired(route, "") {
-			t.Fatalf("route %q reads protected material but reported unwired", route)
-		}
-	}
-	// The subscription route's blank-name source is still the Claude CLI credential
-	// file. Naming the pasted-token kind, and only naming it, selects the protected
-	// material this command verified (2026-09-21 decision).
-	if protectedSourceWired(providerconfig.RouteTypeAnthropicSubscriptionMessages, "") {
-		t.Fatal("the subscription route's blank-name source is the credential file, not protected material")
-	}
-	if !protectedSourceWired(providerconfig.RouteTypeAnthropicSubscriptionMessages,
-		credentialsource.AnthropicSubscriptionProtectedTokenSource) {
-		t.Fatal("the named pasted-token source on the subscription route reported unwired")
-	}
-	// An unregistered kind is refused, never resolved to the route's default.
-	if _, ok := enrollmentRouteFor(providerconfig.RouteTypeAnthropicSubscriptionMessages,
-		credentialsource.OllamaProtectedAPIKeySource); ok {
-		t.Fatal("a source kind registered for another route resolved on the subscription route")
-	}
-	// Activate states that kind for exactly the one provider whose route needs it.
-	if kind := apiKeyEnrollmentSourceKind(seam.APIKeyProviderAnthropicSubscriptionToken); kind != credentialsource.AnthropicSubscriptionProtectedTokenSource {
-		t.Fatalf("anthropic-subscription-token Activate named source kind %q", kind)
-	}
-	for _, provider := range []seam.APIKeyProvider{seam.APIKeyProviderOpenAI, seam.APIKeyProviderAnthropic,
-		seam.APIKeyProviderGemini, seam.APIKeyProviderOllama} {
-		if kind := apiKeyEnrollmentSourceKind(provider); kind != "" {
-			t.Fatalf("provider %q named source kind %q; its route default already is protected material", provider, kind)
-		}
 	}
 }

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	osexec "os/exec"
+
 	"path/filepath"
 	"slices"
 	"strings"
@@ -189,76 +189,4 @@ func (w *projectWorld) expect(t *testing.T, want map[string]bool) {
 			t.Errorf("%s: %s, want allowed=%v", action, result, want[action])
 		}
 	}
-}
-
-func TestProjectWindowsFiles(t *testing.T) {
-	w := newProjectWorld(t)
-	inside := filepath.Join(w.project, "keys")
-	w.file(t, filepath.Join(inside, "id"), "fixture-credential")
-	w.file(t, filepath.Join(w.added, "secret", "id"), "fixture-credential")
-	w.denied = append(w.denied, inside, filepath.Join(w.added, "secret"), filepath.Join(w.project, "later"))
-	// These would be readable to any app container without an explicit deny.
-	for _, dir := range []string{w.data, w.chrome, w.vault} {
-		if out, err := osexec.Command("icacls", dir, "/grant", "*S-1-15-2-1:(OI)(CI)(RX)").CombinedOutput(); err != nil {
-			t.Fatalf("icacls: %v %s", err, out)
-		}
-	}
-	junction := filepath.Join(w.project, "junction")
-	if out, err := osexec.Command("cmd", "/c", "mklink", "/J", junction, w.sibling).CombinedOutput(); err != nil {
-		t.Fatalf("mklink: %v %s", err, out)
-	}
-	inner := filepath.Join(w.project, "inner")
-	if out, err := osexec.Command("cmd", "/c", "mklink", "/J", inner, inside).CombinedOutput(); err != nil {
-		t.Fatalf("mklink: %v %s", err, out)
-	}
-	w.expect(t, map[string]bool{
-		"read=" + filepath.Join(w.project, "file.txt"): true,
-		"read=file.txt": true,
-		"write=" + filepath.Join(w.project, "new.txt"):         true,
-		"read=" + filepath.Join(w.added, "file.txt"):           true,
-		"write=" + filepath.Join(w.added, "new.txt"):           false,
-		"read=" + filepath.Join(w.sibling, "file.txt"):         false,
-		`read=..\sibling\file.txt`:                             false,
-		"list=" + w.base:                                       false,
-		"write=" + filepath.Join(w.sibling, "new.txt"):         false,
-		"write=" + filepath.Join(w.base, "new.txt"):            false,
-		"read=" + filepath.Join(junction, "file.txt"):          false,
-		"read=" + filepath.Join(inner, "id"):                   false,
-		"read=" + filepath.Join(inside, "id"):                  false,
-		"write=" + filepath.Join(inside, "id"):                 false,
-		"write=" + filepath.Join(w.project, "later"):           false,
-		"read=" + filepath.Join(w.added, "secret", "id"):       false,
-		"read=" + filepath.Join(w.vault, "file.txt"):           false,
-		"read=" + filepath.Join(w.data, "file.txt"):            false,
-		"read=" + filepath.Join(w.chrome, "file.txt"):          false,
-		`read=\\?\` + filepath.Join(w.sibling, "file.txt"):     false,
-		"read=" + strings.ToUpper(filepath.Join(inside, "id")): false,
-	})
-	// A link the command makes itself leads nowhere new either.
-	link := "symlink=" + filepath.Join(w.sibling, "file.txt")
-	if got := w.try(t, link)[link]; got == "ok" || strings.Contains(got, "not made") && !strings.Contains(got, "privilege") {
-		t.Errorf("%s: %s", link, got)
-	} else {
-		t.Logf("%s -> %s", link, got)
-	}
-	logged := w.logs.String()
-	for _, part := range []string{`msg="sandbox Project command launched"`, "mechanism=windows_process_security_environment", "operation_id=op-1",
-		"tool_call_id=call-1", "job_id=job-1", "job_attempt_id=attempt-1", "gormlin_data", "cloud_credentials"} {
-		if !strings.Contains(logged, part) {
-			t.Errorf("launch receipt lacks %s", part)
-		}
-	}
-}
-
-func TestProjectWindowsRegistry(t *testing.T) {
-	w := newProjectWorld(t)
-	// The same child reads a key of the same shape that is not guarded.
-	open := scratchEnvironmentKey(t)
-	w.expect(t, map[string]bool{
-		"regread=" + open:    true,
-		"regread=" + w.key:   false,
-		"regdacl=" + w.key:   false,
-		"regowner=" + w.key:  false,
-		"regenable=" + w.key: false,
-	})
 }

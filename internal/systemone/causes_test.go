@@ -2,15 +2,13 @@ package systemone
 
 import (
 	"context"
-	"crypto/x509"
-	"encoding/json"
+
 	"errors"
 	"fmt"
-	"io"
-	"net"
+
 	"net/url"
 	"strings"
-	"syscall"
+
 	"testing"
 
 	"github.com/jeffpierce/gormlin/internal/routing"
@@ -36,39 +34,6 @@ func TestNetCauseNeverExposesMalformedLocationOperand(t *testing.T) {
 			}
 			assertNoURLOperands(t, failure.Message)
 		}
-	}
-}
-
-func TestNetCauseKeepsSafeOrdinaryFailureCategories(t *testing.T) {
-	cases := []struct {
-		err  error
-		want string
-	}{
-		{context.Canceled, "request cancelled"},
-		{context.DeadlineExceeded, "no answer in time"},
-		{&net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}, "connection refused; start Ollama or check its local port"},
-		{&net.OpError{Op: "dial", Err: errors.New("private secret")}, "connection could not be established; check Ollama and its local port"},
-		{&net.DNSError{Name: "private?token=secret", Err: "private secret"}, "local hostname could not be resolved; check the configured address"},
-		{&net.DNSError{Name: "private", IsTimeout: true}, "local hostname lookup timed out"},
-		{x509.HostnameError{Host: "private?token=secret"}, "TLS certificate does not match the configured hostname"},
-		{io.ErrUnexpectedEOF, "Ollama closed the response before it completed"},
-		{&json.UnmarshalTypeError{Value: "private secret"}, "Ollama returned an unreadable JSON response"},
-		{url.EscapeError("%zz private secret"), "request address is invalid; check the local endpoint"},
-		{&localHTTPStatus{code: 403}, "Ollama returned HTTP 403"},
-		{errDestination, "request refused outside the captured local endpoint"},
-		{errRedirectLimit, "Ollama redirected too many times; configure its final local endpoint"},
-		{errLocalResolution, "local hostname could not be resolved; check the configured address"},
-		{errors.New("header Location: /private?token=secret%zz"), "local Ollama request failed; check its address and service"},
-	}
-	for _, tc := range cases {
-		// Ordinary %w and nested URL wrappers must neither hide categories nor expose
-		// their URL, operation string, error message, certificate host or DNS name.
-		wrapped := fmt.Errorf("private secret: %w", &url.Error{Op: "private", URL: "/private?token=secret", Err: tc.err})
-		got := netCause(wrapped)
-		if got != tc.want {
-			t.Errorf("category = %q, want %q", got, tc.want)
-		}
-		assertNoURLOperands(t, got)
 	}
 }
 

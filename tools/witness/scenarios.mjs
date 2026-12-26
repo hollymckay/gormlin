@@ -293,7 +293,7 @@ scenarios['goal-move'] = async (ctx) => {
   await page.getByRole('button', { name: /Goals in other chats/ }).click();
   await ctx.shot('goal-move-elsewhere');
   const t0 = ctx.log.mark();
-  await page.getByRole('button', { name: 'Move to this chat' }).first().click();
+  await page.locator('#goals-panel').getByRole('button', { name: 'Move to this chat' }).click(); // the chat shows one too, under the panel
   const moved = await recordLine(ctx, t0, /^goal moved$/, 10000);
   await ctx.shot('goal-move-after');
   reap(98); // end the old chat's running turn; the goal's next turn must start in the new chat

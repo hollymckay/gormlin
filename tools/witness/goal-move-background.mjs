@@ -40,7 +40,7 @@ export async function goalMoveBackground(ctx) {
   if (!helloTurn) throw new Error(`goal-move-background: no completed, committed message.turn for command ${hello.commandId} within 20 s of the hello prompt`);
   await page.getByRole('button', { name: /^Goals/ }).first().click();
   await page.getByRole('button', { name: /Goals in other chats/ }).click();
-  await page.getByRole('button', { name: 'Move to this chat' }).first().click();
+  await page.locator('#goals-panel').getByRole('button', { name: 'Move to this chat' }).click(); // the chat shows one too, under the panel
   const moved = await recordLine(ctx, t0, /^goal moved$/, 10000);
   // The panel keeps the list open; fold it back so goal-move (which opens it with one click) finds it as usual.
   await page.getByRole('button', { name: /Goals in other chats/ }).click().catch(() => {});

@@ -1,0 +1,49 @@
+# What every job that builds the app needs: Node, the Go toolchain, the newest
+# compile cache from main, and the pinned CEF SDK kept between runs.
+name: Go for building the app
+description: Installs Node and Go and restores the compile and CEF SDK caches.
+inputs:
+  go:
+    description: pinned (the version in go.mod) or stable (the newest release)
+    required: true
+outputs:
+  cache-prefix:
+    description: The Go cache key without its commit
+    value: ${{ steps.version.outputs.prefix }}
+  cache-path:
+    description: The folders the Go cache holds
+    value: ${{ steps.version.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    # Its own cache is keyed on go.sum alone, so it is never saved again until a
+    # dependency changes: in December every run recompiled 18 days of code.
+    - uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ inputs.go == 'pinned' && 'go.mod' || '' }}
+        go-version: ${{ inputs.go == 'stable' && 'stable' || '' }}
+        cache: false
+    - id: version
+      shell: pwsh
+      run: |
+        $version, $build, $mod = go env GOVERSION GOCACHE GOMODCACHE
+        if ($LASTEXITCODE -ne 0 -or -not $mod) { throw "go env failed: $LASTEXITCODE" }
+        go version
+        "prefix=go-app-$env:RUNNER_OS-$version-" >> $env:GITHUB_OUTPUT
+        "path<<END`n$build`n$mod`nEND" >> $env:GITHUB_OUTPUT
+        $platform = $IsWindows ? 'windows-x64' : 'linux-x64'
+        $sdk = (node tools/cef/pin.mjs sdk-cache-path $platform).Trim()
+        if ($LASTEXITCODE -ne 0) { throw "pin.mjs sdk-cache-path failed: $LASTEXITCODE" }
+        "sdk=$sdk" >> $env:GITHUB_OUTPUT
+    - uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.version.outputs.path }}
+        key: ${{ steps.version.outputs.prefix }}${{ github.sha }}
+        restore-keys: ${{ steps.version.outputs.prefix }}
+    - uses: actions/cache@v4
+      with:
+        path: ${{ steps.version.outputs.sdk }}
+        key: cef-sdk-${{ runner.os }}-${{ hashFiles('tools/cef/pin.json') }}

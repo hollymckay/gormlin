@@ -101,6 +101,8 @@ type childRecord struct {
 	// ConversationIDs are the conversations this child's delegated work ran in
 	// (child_conversation.go): a turn woken there later is the goal's work too.
 	ConversationIDs []seam.OpaqueID `json:"conversation_ids,omitempty"`
+
+	startedAt time.Time // when a command job started; read from its record while linking, not saved here
 }
 
 type childJobWakeRecord struct {
@@ -140,6 +142,20 @@ func (g *goal) specAt(revision uint64) (specRecord, bool) {
 		return specRecord{}, false
 	}
 	return g.body.Specs[revision-1], true
+}
+
+// workedAt reports whether the goal took work at that time and has only been
+// paused or run out of budget since: work from then is still its own.
+func (g *goal) workedAt(at time.Time) bool {
+	if g.body.State == seam.GoalStopped || g.body.State == seam.GoalCompleted {
+		return false
+	}
+	for i := len(g.body.Specs) - 1; i >= 0; i-- {
+		if r := g.body.Specs[i]; !r.CreatedAt.After(at) {
+			return !seam.GoalHoldsWork(r.State)
+		}
+	}
+	return false
 }
 
 func decodeGoal(job jobfiles.Job) (*goal, error) {

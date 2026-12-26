@@ -17,7 +17,9 @@
 /* Runs cef_execute_process: >=0 helper, -1 browser, <=-1000 load failure. */
 int shim_bootstrap(const unsigned short* cef_release_dir, int dir_len);
 
-/* Exit status for a CEF helper refused by the macOS sandbox. */
+/* Exit statuses of a CEF helper that refused to run (helper_exit.go): it could
+ * not start (Linux child entry), or the macOS sandbox refused it. */
+#define SHIM_HELPER_EXIT_BOOTSTRAP_FAILED 70
 #define SHIM_HELPER_EXIT_SANDBOX_REFUSED 77
 
 #if defined(__APPLE__)

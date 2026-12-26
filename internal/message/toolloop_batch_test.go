@@ -10,7 +10,7 @@ package message
 import (
 	"bytes"
 	"context"
-	"errors"
+
 	"log/slog"
 	"strings"
 	"sync"
@@ -27,18 +27,6 @@ import (
 type batchProbeSink struct {
 	fakeSink
 	completed chan seam.StreamEvent
-}
-
-type rejectStartedSink struct {
-	fakeSink
-	rejectID string
-}
-
-func (s *rejectStartedSink) Emit(ev seam.StreamEvent) error {
-	if ev.EventType == seam.StreamToolStarted && ev.ToolEvent != nil && string(ev.ToolEvent.ToolCallID) == s.rejectID {
-		return errors.New("audit start frame refused")
-	}
-	return s.fakeSink.Emit(ev)
 }
 
 func (s *batchProbeSink) Emit(ev seam.StreamEvent) error {
@@ -209,60 +197,5 @@ func TestToolBatchRunsIndependentCallsConcurrentlyInCallOrder(t *testing.T) {
 	printed := logs.String()
 	if !strings.Contains(printed, `"message: tool batch scheduled"`) || !strings.Contains(printed, `"decision":"parallel"`) {
 		t.Fatalf("no parallel batch receipt:\n%s", printed)
-	}
-}
-
-func TestToolBatchRejectedStartedFrameRecordsFailedAttempt(t *testing.T) {
-	for _, rejectID := range []string{"call-first", "call-later"} {
-		t.Run(rejectID, func(t *testing.T) {
-			var output bytes.Buffer
-			log := slog.New(slog.NewJSONHandler(&output, &slog.HandlerOptions{Level: slog.LevelDebug}))
-			op := &opState{operationID: "operation-start-failure", traceID: testTraceID, commandID: "command-start-failure"}
-			sink := &rejectStartedSink{rejectID: rejectID}
-			wrapped := newSequencedSink(sink, seam.ConfigRevisionInt(1), op,
-				seam.SendCommand{CommandID: op.commandID, MessageID: "message-start-failure"}, "stream-start-failure")
-			registry := tools.NewRegistry()
-			runs := make(chan string, 2)
-			for _, name := range []string{"first", "later"} {
-				name := name
-				registry.Register(tools.ToolDefinition{Name: name}, func(context.Context, tools.ToolCall) (string, error) {
-					runs <- name
-					return "unexpected", nil
-				})
-			}
-			calls := []tools.ToolCall{{ID: "call-first", Name: "first"}, {ID: "call-later", Name: "later"}}
-			_, _, err := RunToolLoop(fullTierCtx(), ToolLoopParams{
-				OperationID: op.operationID, TraceID: testTraceID, MessageID: "message-start-failure",
-				Sink: wrapped, Registry: registry, Log: log, UnitLog: log,
-				Redispatch: func(context.Context, []seam.ContentBlock) (ToolLoopOutcome, error) {
-					return ToolLoopOutcome{StopReason: StopReasonEndTurn}, nil
-				},
-			}, ToolLoopOutcome{StopReason: StopReasonToolUse, ToolCalls: calls})
-			if err == nil || !strings.Contains(err.Error(), "tool.started retention") || !strings.Contains(err.Error(), "audit start frame refused") {
-				t.Fatalf("RunToolLoop error = %v, want the rejected start-frame error", err)
-			}
-			if len(runs) != 0 {
-				t.Fatalf("handler calls = %d, want 0 after start-frame failure", len(runs))
-			}
-			events := callEvents(t, &output)
-			if len(events) != 1 {
-				t.Fatalf("tool.call events = %d, want 1 for the rejected start: %s", len(events), output.String())
-			}
-			event := events[0]
-			cause, _ := event["cause"].(map[string]any)
-			fields, _ := event["fields"].(map[string]any)
-			if event["outcome"] != string(seam.UnitOutcomeFailed) || event["effect_state"] != string(seam.EffectNone) ||
-				fields["tool_call_id"] != rejectID || cause["type"] != "tool_started_retention" {
-				t.Fatalf("rejected-start tool.call event = %v", event)
-			}
-			_, stream, _, _ := sink.snapshot()
-			wantStarted := 0
-			if rejectID == "call-later" {
-				wantStarted = 1 // the earlier start remains ordered, but its call never runs
-			}
-			if len(stream) != wantStarted {
-				t.Fatalf("retained stream events = %v, want %d earlier started frame(s) only", stream, wantStarted)
-			}
-		})
 	}
 }

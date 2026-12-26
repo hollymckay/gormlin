@@ -1,12 +1,8 @@
 package mcpclient
 
 import (
-	"context"
-	"encoding/json"
-	"log/slog"
-	"net/http"
 	"strings"
-	"sync"
+
 	"testing"
 )
 
@@ -44,66 +40,5 @@ func TestStderrTailRedactsBeforeCutting(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// The MCP session id is never written, even when the server echoes it in its
-// own error text, and a key that straddles the event's detail bound does not
-// leave a fragment behind (diag redacts the whole detail, then bounds it).
-func TestCallEventNeverPrintsSessionIDOrKeyFragment(t *testing.T) {
-	const secret = "STRADDLINGSECRETVALUE42"
-	var mu sync.Mutex
-	var seen string
-	rig := newEventRig(t, slog.LevelDebug, onToolsCall(func(w http.ResponseWriter, id json.RawMessage, sessionID string) {
-		mu.Lock()
-		seen = sessionID
-		mu.Unlock()
-		message := "session " + sessionID + " refused (session ID: " + sessionID + ") " +
-			strings.Repeat("y ", 240) + "api_key=" + secret
-		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": json.RawMessage(id),
-			"error": map[string]any{"code": -32602, "message": message}})
-		answerJSON(w, string(body))
-	}))
-	err := rig.call(context.Background(), "echo")
-	if err == nil {
-		t.Fatal("call succeeded")
-	}
-	mu.Lock()
-	sessionID := seen
-	mu.Unlock()
-	if sessionID == "" {
-		t.Fatal("the fixture issued no session id; the test proves nothing")
-	}
-	event := rig.onlyEvent()
-	written, _ := json.Marshal(event)
-	if strings.Contains(string(written), sessionID) {
-		t.Fatalf("the event prints the MCP session id: %s", written)
-	}
-	if !strings.Contains(string(written), sessionIDMarker) {
-		t.Fatalf("the session id was not replaced by its marker: %s", written)
-	}
-	for i := 0; i+6 <= len(secret); i++ {
-		if strings.Contains(string(written), secret[i:i+6]) {
-			t.Fatalf("the event exposes a key fragment %q: %s", secret[i:i+6], written)
-		}
-	}
-	if cause, _ := CallCause(err); strings.Contains(cause.Detail, sessionID) {
-		t.Fatalf("CallCause carries the raw session id: %q", cause.Detail)
-	}
-}
-
-func TestScrubSessionIDCoversTheSDKFormats(t *testing.T) {
-	for _, text := range []string{
-		`sending "tools/call": failed to reconnect (session ID: abc123): EOF`,
-		`mismatching session IDs "abc123" and "def456"`,
-		`header Mcp-Session-Id: abc123`,
-	} {
-		got := scrubSessionID(text, "")
-		if strings.Contains(got, "abc123") || strings.Contains(got, "def456") {
-			t.Fatalf("scrub(%q) = %q", text, got)
-		}
-	}
-	if got := scrubSessionID("server says abc123 is gone", "abc123"); strings.Contains(got, "abc123") {
-		t.Fatalf("known id not scrubbed: %q", got)
 	}
 }

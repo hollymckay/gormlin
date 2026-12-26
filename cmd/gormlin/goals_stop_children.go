@@ -41,14 +41,20 @@ func goalChildStopper(lifetime context.Context, store *conversation.Store, messa
 			case "stop_requested":
 				// Admission owns the accepted stop request and will report its outcome.
 				continue
-			case "stopped":
+			case "stopped", "interrupted":
+				state := "canceled"
+				if stopped.Disposition == "interrupted" {
+					state = "interrupted"
+				}
 				if runtime == nil {
 					failures = errors.Join(failures, fmt.Errorf("goal child %s has no outcome observer", origin))
 					continue
 				}
-				failures = errors.Join(failures, runtime.RecordGoalChildOriginOutcome(ctx, goal, origin, "canceled", time.Now().UTC()))
+				failures = errors.Join(failures, runtime.RecordGoalChildOriginOutcome(ctx, goal, origin, state, time.Now().UTC()))
 			case "already_finished":
 				// Nothing is running for this origin; nothing to stop.
+			case conversation.GoalChildStopsWithRun:
+				// endOutstandingWork stops the goal's runs right after its children.
 			case "cancel_requested":
 				// The operation to cancel must be the invocation's latest one.
 				if stopped.Invocation == nil || stopped.WorkStop == nil || stopped.WorkStop.LatestOperationID != stopped.Invocation.Accepted.OperationID || stopped.WorkStop.InvocationSequence != stopped.Invocation.Sequence {

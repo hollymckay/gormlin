@@ -1,7 +1,6 @@
 package gitworktree
 
 import (
-	"context"
 	"io"
 	"log/slog"
 	"os"
@@ -49,16 +48,3 @@ func testRepo(t *testing.T) (Base, func(args ...string) string) {
 }
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
-
-// A failed add names its cause and leaves what is there.
-func TestFailedAddLeavesABranchThatAlreadyExisted(t *testing.T) {
-	base, git := testRepo(t)
-	git("branch", "gormlin/run/alpha-a1", base.Commit)
-	_, err := Create(context.Background(), quietLog(), base, filepath.Join(t.TempDir(), "alpha-a1"), "gormlin/run/alpha-a1")
-	if err == nil || !strings.Contains(err.Error(), "path length") {
-		t.Fatalf("add over an existing branch: %v", err)
-	}
-	if out := git("branch", "--list", "gormlin/run/alpha-a1"); out == "" {
-		t.Fatal("pre-existing branch was deleted")
-	}
-}

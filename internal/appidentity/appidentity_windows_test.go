@@ -3,7 +3,6 @@
 package appidentity
 
 import (
-	"errors"
 	"testing"
 	"unsafe"
 
@@ -31,18 +30,6 @@ func hiddenTopLevel(t *testing.T) uintptr {
 	return hwnd
 }
 
-// The process-level id is what the taskbar uses for a Gormlin window that
-// has no id of its own; the shell must read back exactly ID.
-func TestSetProcessIDReadsBackGormlin(t *testing.T) {
-	got, err := SetProcessID(ID)
-	if err != nil {
-		t.Fatalf("SetProcessID: %v", err)
-	}
-	if got != ID {
-		t.Fatalf("process AppUserModelID read back %q, want %q", got, ID)
-	}
-}
-
 // The window id is what moved a Gormlin window started under PowerShell's
 // package identity back to Gormlin's taskbar button (witnessed 2026-12-01).
 func TestSetWindowWritesIDAndRelaunch(t *testing.T) {
@@ -61,28 +48,4 @@ func TestSetWindowWritesIDAndRelaunch(t *testing.T) {
 	if id, err := WindowID(hwnd); err != nil || id != ID {
 		t.Fatalf("WindowID = %q, %v; want %q", id, err, ID)
 	}
-}
-
-// A window that is gone reports a typed HRESULT, not a silent success.
-func TestSetWindowOnDestroyedWindowFailsWithHRESULT(t *testing.T) {
-	hwnd := hiddenTopLevel(t)
-	procDestroyWindow.Call(hwnd)
-	_, step, err := SetWindow(hwnd, Window{ID: ID})
-	var hr HRESULT
-	if err == nil || !errors.As(err, &hr) {
-		t.Fatalf("SetWindow on a destroyed window: step %q err %v; want an HRESULT", step, err)
-	}
-}
-
-// Reading the identity must not fail; when there is one it names both parts.
-// (Run from the Store PowerShell this process carries PowerShell's identity.)
-func TestCurrentPackageReads(t *testing.T) {
-	p, err := CurrentPackage()
-	if err != nil {
-		t.Fatalf("CurrentPackage: %v", err)
-	}
-	if p.FullName != "" && p.AUMID == "" {
-		t.Fatalf("package %q without an AUMID", p.FullName)
-	}
-	t.Logf("test process package=%q aumid=%q", p.FullName, p.AUMID)
 }

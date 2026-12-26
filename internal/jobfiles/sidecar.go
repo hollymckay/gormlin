@@ -113,8 +113,20 @@ func (s *Store) WriteSidecar(id, ext string, v any) error {
 }
 
 // WithSidecarPath keeps a sidecar's placement stable throughout an owner
-// operation. The callback must not call this Store or another kind owner.
+// operation that may write it. The callback must not call this Store or another
+// kind owner.
 func (s *Store) WithSidecarPath(id, ext string, use func(string) error) error {
+	return s.withSidecarPath(id, ext, true, use)
+}
+
+// WithSidecarPathReadOnly is WithSidecarPath for a callback that only reads. It
+// leaves a save of the job that is under way alone: counted as a change, a read
+// of a run's status refused the ruling being saved on it (gormlin_bugs:779).
+func (s *Store) WithSidecarPathReadOnly(id, ext string, use func(string) error) error {
+	return s.withSidecarPath(id, ext, false, use)
+}
+
+func (s *Store) withSidecarPath(id, ext string, writes bool, use func(string) error) error {
 	finish, err := s.beginUse()
 	if err != nil {
 		return err
@@ -138,9 +150,10 @@ func (s *Store) WithSidecarPath(id, ext string, use func(string) error) error {
 	if err != nil {
 		return err
 	}
-	// This callback may write; conservatively invalidate before invoking it.
-	s.noteFinalizationMutationLocked(id)
-	s.noteSidecarLocked(id, ext)
+	if writes {
+		s.noteFinalizationMutationLocked(id)
+		s.noteSidecarLocked(id, ext)
+	}
 	return use(abs)
 }
 

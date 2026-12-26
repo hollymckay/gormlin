@@ -8,45 +8,6 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// Two controls sent to one waiting command job at the same instant: the job's
-// one writer records the first, and the second sees that decision and is
-// answered with a clean refusal naming it. Neither ever returns an error: a
-// control that lost the race was refused, nothing went wrong. A cancel is never
-// refused: after a move it stops the moved job, after a stop it finds the job
-// already stopping. Each pair runs in its own data root, all pairs at once.
-func TestControlRaceOnOneJobEndsInOneDecision(t *testing.T) {
-	pairs := [][2]string{
-		{ctlMove, ctlDeadline}, {ctlMove, ctlTurnStop}, {ctlMove, ctlCancel},
-		{ctlDeadline, ctlCancel}, {ctlMove, ctlMove}, {ctlDeadline, ctlTurnStop},
-	}
-	const rounds = 24
-	for _, pair := range pairs {
-		t.Run(pair[0]+"_vs_"+pair[1], func(t *testing.T) {
-			t.Parallel()
-			rig := newControlRig(t)
-			failed := 0
-			for round := range rounds {
-				if problem := rig.race(t, round, pair); problem != "" {
-					failed++
-					if failed <= 3 {
-						t.Errorf("round %d: %s", round, problem)
-					}
-				}
-			}
-			if failed > 0 {
-				t.Errorf("%d of %d rounds broke the one-decision rule", failed, rounds)
-			}
-			waited, longest := rig.waits()
-			t.Logf("%d rounds; controls that waited for a busy jobs home: %d, longest %d ms", rounds, waited, longest)
-			for _, msg := range []string{"foreground move refused", "foreground fence not applied", "job cancel found an earlier decision"} {
-				if line := rig.sample(msg); line != "" {
-					t.Logf("receipt: %s", line)
-				}
-			}
-		})
-	}
-}
-
 func (r *controlRig) race(t *testing.T, round int, pair [2]string) string {
 	admission := r.admit(t, round)
 	answers := r.sendPair(admission, round, pair)

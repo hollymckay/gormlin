@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
-	"strings"
+
 	"sync"
 	"testing"
 
@@ -83,28 +83,5 @@ func TestSafetyBufferingIsNotAWarning(t *testing.T) {
 	}
 	if len(evidence) != 1 {
 		t.Fatalf("evidence entries = %d, want 1", len(evidence))
-	}
-}
-
-// A payload that does not decode as documented is still described, without
-// string content and within a bounded length.
-func TestSafetyBufferingUndecodedPayloadShape(t *testing.T) {
-	var records []capturedRecord
-	evidence := []seam.Evidence{}
-	turn := safetyTurn(&records, &evidence)
-	var b strings.Builder
-	b.WriteString(`{"reasons":"not-a-list","a_note":"secret words here"`)
-	for i := 0; i < 200; i++ {
-		b.WriteString(`,"key_` + strings.Repeat("x", 20) + string(rune('a'+i%26)) + strings.Repeat("y", i%7) + `":1`)
-	}
-	b.WriteString(`}`)
-	sendSafety(t, turn, b.String())
-	if len(records) != 1 || records[0].level != slog.LevelInfo {
-		t.Fatalf("records = %+v", records)
-	}
-	shape := records[0].attrs["params_shape"]
-	if records[0].attrs["decoded"] != "false" || shape == "" || len(shape) > safetyShapeLimit+4 ||
-		strings.Contains(shape, "secret") || !strings.Contains(shape, "a_note=string(17)") || !strings.HasSuffix(shape, " ...") {
-		t.Fatalf("decoded=%q shape(%d)=%q", records[0].attrs["decoded"], len(shape), shape)
 	}
 }

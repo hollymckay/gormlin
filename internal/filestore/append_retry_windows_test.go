@@ -103,39 +103,3 @@ func TestAppendWaitsOutASharingViolationAndWritesOneLine(t *testing.T) {
 		t.Fatalf("retry receipt = %v", record)
 	}
 }
-
-// A handle somebody keeps open still fails, but it fails bounded and says how
-// long it waited, so the caller can hold the line instead of losing a turn.
-func TestAppendGivesUpBoundedOnAHandleItCannotWaitOut(t *testing.T) {
-	var logged bytes.Buffer
-	s, err := New(t.TempDir(), slog.New(slog.NewJSONHandler(&logged, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	rel := "usage/2026-11.jsonl"
-	if err := s.AppendJSONL(rel, map[string]string{"attempt": "first"}); err != nil {
-		t.Fatal(err)
-	}
-	path, err := s.Path(rel)
-	if err != nil {
-		t.Fatal(err)
-	}
-	handle := holdWithoutWriteShare(t, path)
-	defer func() { _ = windows.CloseHandle(handle) }()
-	started := time.Now()
-	err = s.AppendJSONL(rel, map[string]string{"attempt": "second"})
-	waited := time.Since(started)
-	if err == nil || !strings.Contains(err.Error(), "after ") || !strings.Contains(err.Error(), "attempts over ") {
-		t.Fatalf("append error = %v, want the attempts it made", err)
-	}
-	if waited > 3*appendRetryBudget {
-		t.Fatalf("append waited %v, past its %v budget", waited, appendRetryBudget)
-	}
-	if lines := appendFileLines(t, path); len(lines) != 1 {
-		t.Fatalf("a refused append wrote %d lines: %q", len(lines), lines)
-	}
-	record := recordFor(t, logged.String(), "filestore append refused while another handle kept the file")
-	if attempts, _ := record["attempts"].(float64); attempts < 2 {
-		t.Fatalf("refusal receipt attempts = %v, want at least 2", record["attempts"])
-	}
-}

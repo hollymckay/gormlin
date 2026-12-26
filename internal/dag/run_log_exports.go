@@ -41,7 +41,7 @@ func (s *Store) logExportPage(r *runDoc, cursor string, limit int, cutoff int64)
 	}
 	var nextOffset int64
 	var more bool
-	err := s.withLogExportIndex(r.RunID, func(path string) error {
+	err := s.readLogExportIndex(r.RunID, func(path string) error {
 		// Even when the legacy page is full, inspect one index record so the
 		// continuation does not claim there are no further exports.
 		capacity := limit - len(rows)
@@ -98,7 +98,7 @@ func (s *Store) RunLogExports(_ context.Context, runID seam.OpaqueID) ([]seam.DA
 		return nil, err
 	}
 	var end int64
-	if err := s.withLogExportIndex(runID, func(path string) error {
+	if err := s.readLogExportIndex(runID, func(path string) error {
 		var err error
 		end, err = logExportIndexEnd(path, captured.LogExportIndex)
 		return err
@@ -125,7 +125,7 @@ func (s *Store) RunLogExports(_ context.Context, runID seam.OpaqueID) ([]seam.DA
 
 func (s *Store) latestLogExport(r *runDoc) (*seam.DAGLogExportReceipt, error) {
 	var latest *seam.DAGLogExportReceipt
-	err := s.withLogExportIndex(r.RunID, func(path string) error {
+	err := s.readLogExportIndex(r.RunID, func(path string) error {
 		var err error
 		latest, err = readLatestLogExport(path, r.RunID, r.LogExportIndex)
 		return err

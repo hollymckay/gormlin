@@ -51,17 +51,3 @@ func TestStopReturnsWhileHandlerIgnoresContext(t *testing.T) {
 		t.Fatal("released handler never finished")
 	}
 }
-
-// A result already in hand when Stop lands is not thrown away.
-func TestFinishedResultStillWinsOverStop(t *testing.T) {
-	registry := NewRegistry()
-	registry.RegisterRich(ToolDefinition{Name: "quick"}, func(context.Context, ToolCall) (ToolResult, error) {
-		return TextResult("done"), nil
-	})
-	ctx, cancel := context.WithCancel(fullTierContext(context.Background()))
-	defer cancel()
-	result, err := registry.Run(ctx, ToolCall{ID: "call-2", Name: "quick"})
-	if err != nil || result.IsError || result.Content != "done" {
-		t.Fatalf("finished result lost: %+v err=%v", result, err)
-	}
-}

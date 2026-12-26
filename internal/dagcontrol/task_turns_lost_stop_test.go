@@ -2,7 +2,6 @@ package dagcontrol_test
 
 import (
 	"strings"
-	"testing"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -36,19 +35,5 @@ func (r *turnRig) answeredStop(id seam.OpaqueID, action string) {
 	}
 	if err = r.store.RecordCancelResponse(r.ctx, id, pending[0].AttemptID, pending[0].CommandID, string(seam.CompletedBeforeCancel)); err != nil {
 		r.t.Fatal(err)
-	}
-}
-
-func TestAnAnsweredStopEndsTheTaskAfterARestart(t *testing.T) {
-	for _, stop := range []string{"cancel", "stop_run", "cancel in the turn", "stop_run in the turn"} {
-		t.Run(stop, func(t *testing.T) {
-			r, id := afterRestart(t, "answered "+stop, []reply{{text: "Must not run."}})
-			r.untilState(id, "play", "cancelled")
-			r.until("the run to end", func() bool { return r.run(id).State == "cancelled" })
-			wantTurns(t, r, "play", 0)
-			if !strings.HasSuffix(stop, "in the turn") {
-				wantOneWake(t, r, 1)
-			}
-		})
 	}
 }

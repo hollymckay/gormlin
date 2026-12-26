@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
+
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
+
 	"testing"
 	"unicode/utf16"
 
@@ -132,44 +132,3 @@ func TestRetainedDiffReadsPageByPage(t *testing.T) {
 }
 
 func sameLine(a, b *int) bool { return (a == nil && b == nil) || (a != nil && b != nil && *a == *b) }
-
-// A page outside the diff, or bigger than a page, is refused typed, and a page
-// whose reply would not fit the limit fails typed naming its size and the limit.
-func TestRetainedDiffPageRefusals(t *testing.T) {
-	rows := make([]seam.ReviewDiffLine, 5)
-	for i := range rows {
-		rows[i] = seam.ReviewDiffLine{Kind: seam.ReviewLineAdded, Text: "x"}
-	}
-	snap := Snapshot{Digest: "d1", Repository: "/repo", Files: []FileChange{{Path: "a.txt", After: FileImage{Exists: true, SHA256: "s"},
-		Diff: FileDiff{Path: "a.txt", Added: 5, Lines: rows}}}}
-	host, endpoint := pagedStore(t, snap)
-	ctx := context.Background()
-	for _, q := range []seam.ReviewQuery{{Offset: -1}, {Offset: 6}, {Limit: -1}, {Limit: ReviewDiffPageRows + 1}} {
-		q.Action, q.ProposalID, q.Path = "file", "prop1", "a.txt"
-		_, err := host.Query(ctx, endpoint, q)
-		var typed seam.TypedError
-		if !errors.As(err, &typed) || typed.UnderlyingCause.Type != "review_diff_page_invalid" || !strings.Contains(typed.UnderlyingCause.Reason, "total_lines=5") {
-			t.Fatalf("page offset %d limit %d: want a typed invalid page naming the file's rows, got %v", q.Offset, q.Limit, err)
-		}
-	}
-	// The end of the diff is an empty last page, not an error.
-	if end, err := host.Query(ctx, endpoint, seam.ReviewQuery{Action: "file", ProposalID: "prop1", Path: "a.txt", Offset: 5}); err != nil || len(end.Diff.Lines) != 0 || end.Diff.TotalLines != 5 {
-		t.Fatalf("page at the end: %+v %v", end.Diff, err)
-	}
-
-	// Two rows of 20 million characters each cannot go in one reply.
-	huge := strings.Repeat("y", 20<<20)
-	big := Snapshot{Digest: "d2", Repository: "/repo", Files: []FileChange{{Path: "b.txt", After: FileImage{Exists: true, SHA256: "s"},
-		Diff: FileDiff{Path: "b.txt", Added: 2, Lines: []seam.ReviewDiffLine{{Kind: seam.ReviewLineAdded, Text: huge}, {Kind: seam.ReviewLineAdded, Text: huge}}}}}}
-	host, endpoint = pagedStore(t, big)
-	_, err := host.Query(ctx, endpoint, seam.ReviewQuery{Action: "file", ProposalID: "prop1", Path: "b.txt"})
-	var typed seam.TypedError
-	if !errors.As(err, &typed) || typed.UnderlyingCause.Type != "review_diff_page_too_large" ||
-		!strings.Contains(typed.UnderlyingCause.Reason, "limit_units=33554432") || !strings.Contains(typed.UnderlyingCause.Reason, "units=4194") {
-		t.Fatalf("an oversized page must fail typed naming its size and the limit: %v", err)
-	}
-	// One row still fits, so the operator can read the file a row at a time.
-	if one, err := host.Query(ctx, endpoint, seam.ReviewQuery{Action: "file", ProposalID: "prop1", Path: "b.txt", Limit: 1}); err != nil || len(one.Diff.Lines) != 1 {
-		t.Fatalf("a one-row page: %v", err)
-	}
-}

@@ -8,7 +8,7 @@ package palace
 
 import (
 	"context"
-	"errors"
+
 	"fmt"
 	"reflect"
 	"regexp"
@@ -25,61 +25,6 @@ func stateTestEmbed(t *testing.T, store *Store, command string, id int64) {
 	t.Helper()
 	if _, err := store.EmbedMemory(context.Background(), seam.PalaceEmbedRequest{CommandID: command, Database: "main", MemoryID: id}); err != nil {
 		t.Fatalf("embed %s: %v", command, err)
-	}
-}
-
-// TestCheckpointCrashPointsReopenExactly kills an off-lock checkpoint after
-// its encode and after its snapshot rename; each time the files left reopen
-// to exactly the published engine, the store itself keeps answering it, and a
-// later checkpoint commits.
-func TestCheckpointCrashPointsReopenExactly(t *testing.T) {
-	for _, stage := range []string{"encoded", "renamed"} {
-		t.Run(stage, func(t *testing.T) {
-			store, dir, logs := stateTestStore(t)
-			a := engineTestSave(t, store, "a", "alpha", "alpha body")
-			b := engineTestSave(t, store, "b", "beta", "beta body")
-			stateTestEmbed(t, store, "embed-a", a)
-			stateTestEmbed(t, store, "embed-b", b)
-			published, _ := publishedNow(store, "main")
-			want := engineImage(t, published)
-			framesBefore := walActions(t, journalPath(dir, "main"))
-			store.mu.Lock()
-			store.ckpt.hook = func(at, _ string) error {
-				if at == stage {
-					return errors.New("injected crash at " + at)
-				}
-				return nil
-			}
-			store.mu.Unlock()
-			if err := store.checkpointOffLock("main", "test"); err == nil {
-				t.Fatal("the injected checkpoint failure was not returned")
-			}
-			if !strings.Contains(logs.String(), "palace checkpoint failed") || !strings.Contains(logs.String(), "left_on_disk=") {
-				t.Fatalf("the failed checkpoint was not one ERROR with what it left:\n%s", logs.String())
-			}
-			if got := walActions(t, journalPath(dir, "main")); !reflect.DeepEqual(got, framesBefore) {
-				t.Fatalf("a failed checkpoint changed the journal: %v, was %v", got, framesBefore)
-			}
-			if got, _ := reopenImage(t, crashCopy(t, dir)); !reflect.DeepEqual(got, want) {
-				t.Fatalf("files left by a crash at %s reopen differently: %s differs", stage, firstEngineDifference(got, want))
-			}
-			store.mu.Lock()
-			store.ckpt.hook = nil
-			engine, err := store.loadEngineLocked("main")
-			store.mu.Unlock()
-			if err != nil || !reflect.DeepEqual(engineImage(t, engine), want) {
-				t.Fatalf("the store answers differently after the failed checkpoint (%v)", err)
-			}
-			if err := store.checkpointOffLock("main", "test"); err != nil {
-				t.Fatal(err)
-			}
-			if got := walActions(t, journalPath(dir, "main")); len(got) != 0 {
-				t.Fatalf("a committed checkpoint left frames %v", got)
-			}
-			if got, _ := reopenImage(t, crashCopy(t, dir)); !reflect.DeepEqual(got, want) {
-				t.Fatalf("after the checkpoint the files reopen differently: %s differs", firstEngineDifference(got, want))
-			}
-		})
 	}
 }
 

@@ -10,7 +10,6 @@
 //     no archive WARN or ERROR.
 import fs from 'node:fs';
 import path from 'node:path';
-import { gunzipSync, gzipSync } from 'node:zlib';
 import { sleep } from './lib.mjs';
 import { sendPrompt, untilLine, untilTrue, report } from './scenarios.mjs';
 
@@ -146,16 +145,7 @@ export async function archiveMonths(ctx) {
     flatChat = afterArchive.chats[0];
     fs.renameSync(path.join(chatMonth, flatChat), path.join(chatFlat, flatChat));
     const transcript = path.join(chatFlat, flatChat);
-    const archivedAt = fs.statSync(transcript).mtime;
-    const oldActivity = last.toISOString();
-    const journal = gunzipSync(fs.readFileSync(transcript)).toString().trimEnd().split('\n').map((line) => {
-      const entry = JSON.parse(line);
-      entry.at = oldActivity;
-      if (entry.fact === 'root') entry.value.created_at = oldActivity;
-      return JSON.stringify(entry);
-    });
-    fs.writeFileSync(transcript, gzipSync(journal.join('\n') + '\n'));
-    fs.utimesSync(transcript, archivedAt, archivedAt);
+    fs.utimesSync(transcript, last, last); // a flat archive is filed by its file time; the transcript is not read
     const summaryName = flatChat.replace(/\.jsonl\.gz$/, '.json');
     const summary = path.join(chatMonth, 'summaries', summaryName);
     if (fs.existsSync(summary)) fs.rmSync(summary); // derive the last message time from the transcript

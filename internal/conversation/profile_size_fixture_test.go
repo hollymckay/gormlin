@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -28,108 +27,6 @@ const (
 )
 
 func profileConversationID(i int) string { return fmt.Sprintf("pconv-%03d", i) }
-
-func profileChildJobID(i int) string { return fmt.Sprintf("child-%04d", i) }
-
-// profileTurns spreads about 5,000 turns unevenly over the transcripts.
-func profileTurns(i int) int { return 1 + (i*7919)%131 }
-
-// profileRootOnce writes the profile-sized data root under root the first time
-// and reuses it afterwards; a marker file records that it is complete. It
-// returns the transcript bytes in the root.
-func profileRootOnce(t *testing.T, root string) int64 {
-	t.Helper()
-	marker := filepath.Join(root, "profile-size-fixture.v1")
-	if _, err := os.Stat(marker); err == nil {
-		entries, err := os.ReadDir(filepath.Join(root, "transcripts"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var total int64
-		for _, entry := range entries {
-			if info, err := entry.Info(); err == nil {
-				total += info.Size()
-			}
-		}
-		t.Logf("fixture reused from %s", root)
-		return total
-	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	total := writeProfileRoot(t, root)
-	if err := os.WriteFile(marker, []byte("complete"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return total
-}
-
-// writeProfileRoot writes the jobs and transcripts under root and returns the
-// transcript bytes written.
-func writeProfileRoot(t *testing.T, root string) int64 {
-	t.Helper()
-	base := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
-	if err := os.MkdirAll(filepath.Join(root, jobfiles.Folder), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < profileChildJobs; i++ {
-		writeProfileJob(t, root, profileChildJob(t, i, base))
-	}
-	output := strings.Repeat("compiled ok; 0 warnings; output line of a long command run\n", 700)
-	for i := 0; i < profileOtherJobs; i++ {
-		body, err := json.Marshal(map[string]any{"record": map[string]any{"command": fmt.Sprintf("go test ./pkg%d/...", i), "exit_code": 0, "output_tail": output}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		at := base.Add(time.Duration(i) * time.Minute)
-		writeProfileJob(t, root, jobfiles.Job{ID: fmt.Sprintf("cmd-%04d", i), Kind: "command", Title: "command", State: jobfiles.StateDone, CreatedAt: at, UpdatedAt: at, Body: body})
-	}
-	dir := filepath.Join(root, "transcripts")
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	var total int64
-	for i := 0; i < profileTranscripts; i++ {
-		total += writeProfileTranscript(t, dir, i, profileTurns(i), base.Add(time.Duration(i)*time.Hour))
-	}
-	return total
-}
-
-func profileChildJob(t *testing.T, i int, base time.Time) jobfiles.Job {
-	return childAssignmentJob(t, i, base, profileConversationID(profileTranscripts-profileChildConvs+i%profileChildConvs))
-}
-
-// childAssignmentJob is child i's assignment: one of five parents asked for
-// it, and its own conversation is child.
-func childAssignmentJob(t *testing.T, i int, base time.Time, childConversation string) jobfiles.Job {
-	t.Helper()
-	owner := rosterOwner("p", fmt.Sprintf("r%d", i%profileParentOwners), profileConversationID(i%profileParentOwners))
-	child := seam.OpaqueID(childConversation)
-	created := base.Add(time.Duration(i) * time.Second)
-	admission := seam.ChildAdmission{WorkOriginID: seam.OpaqueID(profileChildJobID(i)), OperationID: seam.OpaqueID(fmt.Sprintf("child-op-%d", i)), Producer: owner, ProducerRevision: 1,
-		Source: seam.ConversationCoordinate{ConversationID: owner.ConversationID, StandingAgentID: owner.StandingAgentID},
-		Child:  seam.ConversationCoordinate{ConversationID: child, StandingAgentID: "child-agent"}, CreatedAt: created}
-	prompt := strings.Repeat("Read the package, change the function the brief names, build it and report what you saw. ", 80)
-	command := canonicalChildCommand{ChildCreateCommand: seam.ChildCreateCommand{Title: fmt.Sprintf("worker %d", i),
-		Input: seam.Content{Blocks: []seam.ContentBlock{{Type: "text", Text: prompt}}}}}
-	body, err := json.Marshal(childOriginRecord{Admission: admission, Command: command})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return jobfiles.Job{ID: string(admission.WorkOriginID), Kind: childJobKind, Title: command.Title, State: jobfiles.StateDone,
-		Owner: jobfiles.Owner{ConversationID: string(owner.ConversationID), StandingAgentID: "child-agent"}, CreatedAt: created, UpdatedAt: created, Body: body}
-}
-
-func writeProfileJob(t *testing.T, root string, job jobfiles.Job) {
-	t.Helper()
-	raw, err := json.Marshal(job)
-	if err == nil {
-		err = os.WriteFile(filepath.Join(root, jobfiles.Folder, job.ID+".json"), raw, 0o600)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-}
 
 // writeProfileTranscript writes one conversation: its root, title and empty
 // head, then turns committed as the store commits them (admission, user and

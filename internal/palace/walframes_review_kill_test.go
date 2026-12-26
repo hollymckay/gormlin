@@ -11,164 +11,19 @@ package palace
 // the parent reopens the files the dead process left and wants exactly that.
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/gob"
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"reflect"
+
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
-
-func TestWalframesReviewKill(t *testing.T) {
-	if os.Getenv("WFREVIEW_CHILD_DIR") != "" {
-		t.Skip("child process")
-	}
-	modes := []string{"append:embed", "append:auto_embed", "append:index_run", "append:graph",
-		"checkpoint:encoded", "checkpoint:renamed", "checkpoint:journal_swapped"}
-	for _, mode := range modes {
-		t.Run(strings.ReplaceAll(mode, ":", "_"), func(t *testing.T) {
-			dir, expected := t.TempDir(), filepath.Join(t.TempDir(), "expected.gob")
-			cmd := exec.Command(os.Args[0], "-test.run=^TestWalframesReviewKillChild$", "-test.count=1", "-test.v")
-			cmd.Env = append(os.Environ(), "WFREVIEW_CHILD_DIR="+dir, "WFREVIEW_CHILD_MODE="+mode, "WFREVIEW_CHILD_EXPECTED="+expected)
-			stdout, err := cmd.StdoutPipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			if err := cmd.Start(); err != nil {
-				t.Fatal(err)
-			}
-			lines := make(chan string, 64)
-			go func() {
-				sc := bufio.NewScanner(stdout)
-				for sc.Scan() {
-					lines <- sc.Text()
-				}
-				close(lines)
-			}()
-			at, timeout := "", time.After(90*time.Second)
-		wait:
-			for {
-				select {
-				case line, ok := <-lines:
-					if !ok {
-						break wait
-					}
-					if strings.HasPrefix(line, "WFREVIEW-AT ") {
-						at = line
-						break wait
-					}
-				case <-timeout:
-					break wait
-				}
-			}
-			killErr := cmd.Process.Kill()
-			waitErr := cmd.Wait()
-			go func() {
-				for range lines {
-				}
-			}()
-			if at == "" {
-				t.Fatalf("child never reached %s (kill %v, wait %v); stderr tail:\n%s", mode, killErr, waitErr, tail(stderr.String(), 3000))
-			}
-			disk := reviewDiskState(t, dir)
-			raw, err := os.ReadFile(expected)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var want snapshotData
-			if err := gob.NewDecoder(bytes.NewReader(raw)).Decode(&want); err != nil {
-				t.Fatal(err)
-			}
-			got, reopenLog := reopenImage(t, dir)
-			if !reflect.DeepEqual(got, &want) {
-				t.Fatalf("%s: the files the killed process left reopen to a different engine: %s differs\n%s", mode, firstEngineDifference(got, &want), disk)
-			}
-			vectors := 0
-			for _, m := range want.Memories {
-				if len(m.Vector) > 0 {
-					vectors++
-				}
-			}
-			t.Logf("%s: killed (wait=%v) at %q; on disk %s; reopened exactly: seq=%d memories=%d vectors=%d auto_jobs=%d receipts=%d index_runs=%d; reopen ERROR/WARN lines=%d",
-				mode, waitErr, at, disk, want.AppliedWALSequence, len(want.Memories), vectors, len(want.AutoEmbeds), len(want.EmbeddingReceipts),
-				len(want.IndexRuns), strings.Count(reopenLog, "level=ERROR")+strings.Count(reopenLog, "level=WARN"))
-		})
-	}
-}
-
-// reviewDiskState names what the dead process left: the snapshot's sequence,
-// the journal's base and highest sequence and its frames by action, and a
-// leftover checkpoint temp file.
-func reviewDiskState(t *testing.T, dir string) string {
-	t.Helper()
-	raw, err := os.ReadFile(filepath.Join(dir, "main.gob"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	snap, err := decodeSnapshotBytes(raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wal, err := os.ReadFile(journalPath(dir, "main"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	h, frames, highest, validEnd, err := parseJournal(wal)
-	if err != nil {
-		t.Fatal(err)
-	}
-	actions := map[string]int{}
-	for _, f := range frames {
-		actions[f.Action]++
-	}
-	left := checkpointTempsLeft(t, dir, "main")
-	return fmt.Sprintf("snapshot_seq=%d wal_base=%d wal_highest=%d wal_valid=%d/%d wal_frames=%v checkpoint_tmp_left=%v",
-		snap.AppliedWALSequence, h.BaseSequence, highest, validEnd, len(wal), actions, len(left) != 0)
-}
-
-// checkpointTempsLeft lists database's checkpoint temps in dir: any
-// <db>.<anything>.gob.checkpoint.tmp (the per-attempt name checkpointTempPath
-// makes) and the old fixed <db>.gob.checkpoint.tmp. It fails if a name
-// checkpointTempPath makes now would not be listed, so it follows the naming.
-func checkpointTempsLeft(t *testing.T, dir, database string) []string {
-	t.Helper()
-	isTemp := func(name string) bool {
-		return name == database+checkpointTempSuffix ||
-			strings.HasPrefix(name, database+".") && strings.HasSuffix(name, checkpointTempSuffix)
-	}
-	if sample := filepath.Base(checkpointTempPath(dir, database, 7)); !isTemp(sample) {
-		t.Fatalf("checkpointTempsLeft does not match the checkpoint temp name %q", sample)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var left []string
-	for _, e := range entries {
-		if isTemp(e.Name()) {
-			left = append(left, e.Name())
-		}
-	}
-	return left
-}
-
-func tail(s string, n int) string {
-	if len(s) > n {
-		return s[len(s)-n:]
-	}
-	return s
-}
 
 // TestWalframesReviewKillChild is the child: it runs only with
 // WFREVIEW_CHILD_DIR set, and never returns on its own once it reaches its

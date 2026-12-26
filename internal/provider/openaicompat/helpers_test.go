@@ -2,7 +2,7 @@ package openaicompat
 
 import (
 	"bytes"
-	"context"
+
 	"encoding/json"
 	"fmt"
 	"io"
@@ -126,31 +126,11 @@ func newAdapter(t *testing.T, h *host, kind, name, model string, d compatdialect
 	return a, buf
 }
 
-func dispatchRequest(a *Adapter, stream bool, maxTokens int64) seam.DispatchRequest {
-	return seam.DispatchRequest{Binding: a.binding, MaxTokens: maxTokens, Credential: testCredential{},
-		Command: seam.SendCommand{ModelBindingID: a.binding.ModelBindingID, Stream: stream, Input: seam.TextContent("hello")}}
-}
-
-func dispatch(a *Adapter, stream bool, maxTokens int64) (seam.DispatchOutcome, *recordingSink, error) {
-	sink := &recordingSink{}
-	out, err := a.Dispatch(context.Background(), dispatchRequest(a, stream, maxTokens), sink)
-	return out, sink, err
-}
-
 func mustContain(t *testing.T, haystack string, needles ...string) {
 	t.Helper()
 	for _, n := range needles {
 		if !strings.Contains(haystack, n) {
 			t.Errorf("missing %q in:\n%s", n, haystack)
-		}
-	}
-}
-
-func mustNotContain(t *testing.T, haystack string, needles ...string) {
-	t.Helper()
-	for _, n := range needles {
-		if strings.Contains(haystack, n) {
-			t.Errorf("unexpected %q in:\n%s", n, haystack)
 		}
 	}
 }

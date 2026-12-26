@@ -39,7 +39,7 @@ func composeGoalChildJobs(lifetime context.Context, jobs *jobcontrol.Authority, 
 	if jobs == nil {
 		return recoverContinuations, retryChildWakes, retryNeeded
 	}
-	jobs.SetAdmissionLink(goalChildJobLink(goals))
+	jobs.SetAdmissionLink(goalChildJobLink(goals, log))
 	observeEnd := func(job seam.JobRecord) {
 		ctx, cancel := context.WithTimeout(lifetime, goalChildJobTimeout)
 		defer cancel()
@@ -105,7 +105,12 @@ func goalMovedJobLink(goals *goalruntime.Runtime, read goalruntime.ChildJobReade
 // call whose accepted operation runs under a goal snapshot links, to that exact
 // parent operation and the goal revision it captured (or was adopted at, when
 // the same operation created the goal earlier in the turn).
-func goalChildJobLink(goals *goalruntime.Runtime) jobcontrol.AdmissionLink {
+//
+// A held goal takes no new work, but the turn it was held in goes on, and its
+// commands run outside the goal: the goal does not wait for them, list them or
+// stop them (gormlin_bugs:776). The one refusal left is a worker of a goal that
+// ended: Stop is taking that worker down, and its command would outlive it.
+func goalChildJobLink(goals *goalruntime.Runtime, log *slog.Logger) jobcontrol.AdmissionLink {
 	return func(ctx context.Context, job seam.JobRecord) error {
 		goal, err := tools.CurrentGoalExecution(ctx, tools.ExecutionContextFrom(ctx), goals)
 		if err != nil || goal == nil {
@@ -115,6 +120,14 @@ func goalChildJobLink(goals *goalruntime.Runtime) jobcontrol.AdmissionLink {
 			return fmt.Errorf("background job operation %s differs from the goal-bound tool call operation", job.Producer.OperationID)
 		}
 		linked, found, err := goals.LinkGoalChildJobToParentOperation(ctx, goal.OperationID, job.JobTarget)
+		if _, state, held := seam.GoalNotActiveOf(err); held {
+			if goal.WorkRole == "delegated" && (state == seam.GoalStopped || state == seam.GoalCompleted) {
+				return err
+			}
+			log.Info("background command started outside its held goal", "module", "goals", "receipt", true, "goal_id", goal.GoalID,
+				"goal_state", state, "job_id", job.JobID, "parent_operation_id", goal.OperationID, "effect", "the goal does not wait for this job or stop it")
+			return nil
+		}
 		if err != nil || !found {
 			return err
 		}

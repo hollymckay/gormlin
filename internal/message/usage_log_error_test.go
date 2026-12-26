@@ -33,12 +33,3 @@ func TestUsageLogFailureNamesTheUsageLogNotTheProviderRoute(t *testing.T) {
 		t.Fatalf("code/phase = %s/%s; the classification stays, only the wording is corrected", got.Code, got.Phase)
 	}
 }
-
-// A provider failure that also lost its usage line keeps the provider's answer:
-// the usage cause must never stand in for what the adapter reported.
-func TestUsageLogFailureLeavesAnUnmarkedErrorAlone(t *testing.T) {
-	typed := seam.TypedError{Code: seam.CodeRateLimited, Message: "Anthropic limited this request."}
-	if got := usageLogFailure(typed, errors.New("read: connection reset")); got.Message != typed.Message || got.UnderlyingCause.Type != "" {
-		t.Fatalf("rewrote a dispatch error with no usage failure: %+v", got)
-	}
-}

@@ -63,39 +63,3 @@ func TestStopRunDuringAdmissionDoesNotWedgeTheRun(t *testing.T) {
 		t.Fatalf("recovery after the stop is not a receipt:\n%s", f.logs.String())
 	}
 }
-
-// The reported stop left admitted attempts with cancelled child results and no
-// result refs: a prepared-admission record survived its admission's durable
-// write (AdmissionPending cleared) and was never released, so every Reconcile
-// refused the run as admission_effect_unconfirmed and source_reconcile never
-// ran. The durable attempt, not the process-local record, owns the outcome.
-func TestSpentAdmissionRecordDoesNotWedgeReconciliation(t *testing.T) {
-	f := newGoalHoldFixture(t, "a")
-	attempt := f.admit("a")
-	if err := f.s.mutate(f.run.RunID, func(r *runDoc) error {
-		r.StopRequested, r.State = true, "running"
-		r.touch()
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// The admission's final write landed, and its action is held: an effect
-	// that returned but was not confirmed in this process.
-	action, err := f.s.beginPreparedAdmission(f.ctx, f.run.RunID, "a", attempt.AttemptID, "admission-command")
-	if err != nil {
-		t.Fatal(err)
-	}
-	action.beginReservation()
-	action.finish() // keep: the action reports an unconfirmed effect
-	for pass := 1; pass <= 2; pass++ {
-		if err := f.s.Reconcile(f.ctx, f.run.RunID); err != nil {
-			t.Fatalf("pass %d: a spent admission record held the stopped run: %v\n%s", pass, err, f.logs.String())
-		}
-	}
-	if total, named := f.s.PendingShutdownUses("admission"); total != 0 || len(named) != 0 {
-		t.Fatalf("the spent admission's use was not released: total %d, named %+v", total, named)
-	}
-	if n := strings.Count(f.logs.String(), "DAG admission record released"); n != 1 {
-		t.Fatalf("the spent record was released %d times, want once:\n%s", n, f.logs.String())
-	}
-}

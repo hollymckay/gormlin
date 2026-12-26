@@ -8,8 +8,7 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-func nativeWorkers(r *turnRig) { r.mode = seam.ExecutionModeNativeAgent }
-func fullAccess(r *turnRig)    { r.tier = seam.PermissionTierFull }
+func fullAccess(r *turnRig) { r.tier = seam.PermissionTierFull }
 
 func verdict(decision, reasons string) seam.ToolCall {
 	return call("dag", fmt.Sprintf(`{"action":"log_verdict","decision":%q,"text":%q}`, decision, reasons))

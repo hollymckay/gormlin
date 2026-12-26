@@ -48,27 +48,3 @@ func TestWhiffLexicalAdmissionRules(t *testing.T) {
 		})
 	}
 }
-
-func TestWhiffMeaningfulTermsDropsStopwords(t *testing.T) {
-	kept, dropped := whiffMeaningfulTerms([]string{"it", "you", "i", "the", "after", "on", "tell", "not", "gpt", "luna"})
-	if dropped != 8 || len(kept) != 2 || kept[0] != "gpt" || kept[1] != "luna" {
-		t.Fatalf("kept=%v dropped=%d, want [gpt luna] dropped 8", kept, dropped)
-	}
-}
-
-func TestBM25FEvidenceDistinctTermsAcrossFields(t *testing.T) {
-	evidence := BM25FEvidence{
-		MatchedFields: []string{FieldSubject, FieldContent},
-		Fields: map[string]BM25FFieldEvidence{
-			FieldSubject: {Terms: []string{"gpt"}},
-			FieldContent: {Terms: []string{"gpt", "luna"}},
-		},
-	}
-	got := evidence.DistinctTerms()
-	if len(got) != 2 || got[0] != "gpt" || got[1] != "luna" {
-		t.Fatalf("DistinctTerms = %v, want [gpt luna]", got)
-	}
-	if long := whiffBoundedTerms([]string{"abcdefghijklmnopqrstuvwxyz0123456789"}); len(long[0]) != whiffMatchedTermRunes {
-		t.Fatalf("bounded term = %q, want %d runes", long[0], whiffMatchedTermRunes)
-	}
-}

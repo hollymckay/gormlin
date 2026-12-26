@@ -40,13 +40,13 @@ export const mono = () => performance.now();
 // command id (request_id; an inbox item's id is its command id too). null when no send was logged.
 export const sentTo = (records) => {
   const r = records.find((x) => x.msg === 'conversation send attachment selected');
-  return r && r.conversation_id && r.request_id ? { conversationId: r.conversation_id, commandId: r.request_id } : null;
+  return r && r.conversation_id && r.request_id ? { conversationId: r.conversation_id, commandId: r.request_id, at: Date.parse(r.time) } : null;
 };
-// That send's own end-of-turn record (internal/message/turn_unit.go), finished and saved; another send's commit
-// in the same chat does not match.
+// The end-of-turn record of the send's chat (internal/message/turn_unit.go), finished and saved after the send. The
+// host gives the turn a command id of its own, so the chat and the time are what join the two.
 export const committedTurnOf = (send) => (r) => Boolean(send) && r.msg === 'unit.end' && r.unit_kind === 'message.turn' &&
   r.outcome === 'completed' && r.effect_state === 'committed' &&
-  r.fields?.conversation_id === send.conversationId && r.fields?.command_id === send.commandId;
+  r.fields?.conversation_id === send.conversationId && Date.parse(r.ended_at) >= send.at;
 
 const parse = (text) => {
   const out = [];

@@ -147,37 +147,3 @@ func connect(t *testing.T, address, version string, options *mcp.ClientOptions, 
 	t.Cleanup(func() { _ = session.Close() })
 	return session
 }
-
-// rawPost sends one body with the headers given and returns status, headers and body.
-func rawPost(t *testing.T, address, body string, headers map[string]string) (int, http.Header, []byte) {
-	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, "http://"+address+"/", strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", defaultAccept)
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true, Proxy: nil}, Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	return resp.StatusCode, resp.Header, raw
-}
-
-// currentHeaders and currentMeta make a raw request a 2026-07-28 one.
-func currentHeaders(method, name string) map[string]string {
-	headers := map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": method}
-	if name != "" {
-		headers["Mcp-Name"] = name
-	}
-	return headers
-}
-
-const currentMeta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
-	`"io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"raw-probe","version":"0.1"}}`

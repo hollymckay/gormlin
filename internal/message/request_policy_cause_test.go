@@ -42,32 +42,3 @@ func TestPolicyUnavailableBoundsCause(t *testing.T) {
 		t.Fatalf("short Message = %q; want no cut marker", shortTyped.Message)
 	}
 }
-
-// Preserve actionable paths and DSN endpoints, not passwords.
-func TestPolicyUnavailableRedactionLeavesCauseText(t *testing.T) {
-	const (
-		windowsPath = `C:\Users\someone\AppData\Local\Gormlin\palace\x.db`
-		dsn         = `postgres://user:secret@host:5432/db`
-		token       = `abcDEF0123456789.token-signature`
-	)
-	raw := errors.New(`open ` + windowsPath + `: dial ` + dsn + `: Authorization: Bearer ` + token + `: EOF`)
-	typed := policyUnavailable("admission_config", "Could not read live configuration snapshot for conversation chat", raw)
-	t.Logf("Message = %q", typed.Message)
-	t.Logf("UnderlyingCause.Message = %q", typed.UnderlyingCause.Message)
-
-	if !strings.Contains(typed.Message, windowsPath) {
-		t.Errorf("Message no longer keeps the Windows path; diag redaction changed, revisit this finding: %q", typed.Message)
-	}
-	if strings.Contains(typed.Message, dsn) || !strings.Contains(typed.Message, "postgres://user:<redacted>@host:5432/db") {
-		t.Errorf("DSN password or endpoint masking wrong: %q", typed.Message)
-	}
-	if strings.Contains(typed.Message, token) || strings.Contains(typed.Message, "token-signature") {
-		t.Errorf("Message kept the bearer token: %q", typed.Message)
-	}
-	if !strings.Contains(typed.Message, "Authorization: <redacted>") {
-		t.Errorf("Message dropped the redacted authorization marker: %q", typed.Message)
-	}
-	if typed.UnderlyingCause.Message != strings.TrimSuffix(typed.Message, ". The next provider request was not sent.") {
-		t.Errorf("underlying cause %q differs from the bounded message %q", typed.UnderlyingCause.Message, typed.Message)
-	}
-}

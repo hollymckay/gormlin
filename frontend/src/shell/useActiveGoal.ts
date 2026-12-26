@@ -13,6 +13,9 @@ export interface ActiveGoal {
   readonly goal: GoalView | null;
   readonly busy: boolean;
   readonly error: string | null;
+  /** A failure of the last control on a goal that is no longer shown (Stop takes its goal away). */
+  readonly endedFailure: { readonly objective: string; readonly error: string } | null;
+  readonly dismissEndedFailure: () => void;
   readonly refresh: () => void;
   readonly control: (action: Extract<GoalAction, 'pause' | 'resume' | 'stop'>) => void;
 }
@@ -27,8 +30,8 @@ export function useActiveGoal(client: HostClient, ready: boolean, coordinate: Co
   const conversationId = coordinate?.conversation_id;
   const standingAgentId = coordinate?.standing_agent_id;
   const [loaded, setLoaded] = useState<{ readonly id: string | undefined; readonly goal: GoalView | null }>({ id: conversationId, goal: null });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [busyGoal, setBusyGoal] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ goalId: string; objective: string; error: string } | null>(null);
   const loadedRef = useRef(loaded);
   loadedRef.current = loaded;
   const epoch = useRef(0);
@@ -55,7 +58,7 @@ export function useActiveGoal(client: HostClient, ready: boolean, coordinate: Co
       // A failed background read keeps the last observed goal; the bridge already logged the cause.
     }
   }, [client, ready, conversationId, standingAgentId]);
-  useEffect(() => { epoch.current += 1; setError(null); }, [conversationId]);
+  useEffect(() => { epoch.current += 1; setBusyGoal(null); setFailure(null); }, [conversationId]);
   useEffect(() => { void refresh(); }, [refresh, revision]);
   useEffect(() => {
     if (!ready || !conversationId) return undefined;
@@ -66,12 +69,29 @@ export function useActiveGoal(client: HostClient, ready: boolean, coordinate: Co
   const goal = loaded.id === conversationId ? loaded.goal : null;
   const control = useCallback((action: Extract<GoalAction, 'pause' | 'resume' | 'stop'>) => {
     if (!goal || !conversationId || !standingAgentId) return;
-    setBusy(true); setError(null);
+    const goalId = goal.goal_id;
+    const objective = goal.spec.objective;
+    const mine = epoch.current;
+    setBusyGoal(goalId);
+    setFailure((prev) => prev?.goalId === goalId ? null : prev); // another goal's failure stays until it is dismissed
+    const finish = (error: string | null) => {
+      if (mine !== epoch.current) return;
+      setBusyGoal((prev) => prev === goalId ? null : prev);
+      if (error) setFailure({ goalId, objective, error });
+    };
     void client.applyGoal({ conversation_id: conversationId, standing_agent_id: standingAgentId },
       { schema_version: 'gormlin.goals.apply.v1', command_id: globalThis.crypto.randomUUID(), action, goal_id: goal.goal_id })
-      .then((outcome) => { if (outcome.follow_up_failure) setError(`Goal change saved. ${outcome.follow_up_failure.cause}`); return refresh(); })
-      .catch((cause: unknown) => setError(bridgeFailureText(cause) || 'The goal change could not be saved.'))
-      .finally(() => setBusy(false));
+      .then(async (outcome) => {
+        if (mine !== epoch.current) return;
+        await refresh();
+        finish(outcome.follow_up_failure ? `${outcome.follow_up_failure.cause} The goal change itself was saved.` : null);
+      })
+      .catch((cause: unknown) => finish(bridgeFailureText(cause) || 'The goal change could not be saved.'));
   }, [client, goal, conversationId, standingAgentId, refresh]);
-  return useMemo(() => ({ goal, busy, error, refresh: () => { void refresh(); }, control }), [goal, busy, error, refresh, control]);
+  const busy = goal !== null && busyGoal === goal.goal_id;
+  const ofThisGoal = goal !== null && failure?.goalId === goal.goal_id;
+  const error = ofThisGoal ? failure.error : null;
+  const endedFailure = ofThisGoal ? null : failure;
+  return useMemo(() => ({ goal, busy, error, endedFailure, dismissEndedFailure: () => setFailure(null), refresh: () => { void refresh(); }, control }),
+    [goal, busy, error, endedFailure, refresh, control]);
 }

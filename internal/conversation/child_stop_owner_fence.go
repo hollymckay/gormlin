@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -12,6 +13,7 @@ type childStopAssignment struct {
 	admission      seam.ChildAdmission
 	state          string
 	boot, archived bool
+	interrupted    bool
 }
 
 // readChildStopAssignment reads one retained assignment for Stop. The job file
@@ -45,7 +47,9 @@ func (s *Store) readChildStopAssignment(st *childState, origin seam.OpaqueID) (c
 		_, found = st.recoveredOrigins[origin]
 	}
 	st.mu.Unlock()
-	return childStopAssignment{admission: retained.Admission, state: job.State, boot: boot || !found, archived: archived}, nil
+	return childStopAssignment{admission: retained.Admission, state: job.State,
+		interrupted: retained.RestartSettled != nil && job.State == jobfiles.StateInterrupted,
+		boot:        boot || !found, archived: archived}, nil
 }
 
 // beginChildStopOperation holds placement stable for a retained Stop. Live

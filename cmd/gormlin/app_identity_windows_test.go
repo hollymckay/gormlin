@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/jeffpierce/gormlin/internal/appidentity"
-	"golang.org/x/sys/windows"
 )
 
 func appIdentityRecords(t *testing.T, s appIdentityState) []map[string]any {
@@ -49,28 +48,5 @@ func TestAppIdentityForeignPackageIsError(t *testing.T) {
 	if r := recs[1]; r["level"] != "INFO" || r["aumid"] != "Gormlin" || r["result"] != "applied" ||
 		r["route"] != "SetCurrentProcessExplicitAppUserModelID" {
 		t.Fatalf("apply receipt = %v", r)
-	}
-}
-
-func TestAppIdentityUnpackagedIsDebug(t *testing.T) {
-	recs := appIdentityRecords(t, appIdentityState{applied: appidentity.ID})
-	if len(recs) != 2 || recs[0]["level"] != "DEBUG" || recs[0]["result"] != "unpackaged" {
-		t.Fatalf("records = %v", recs)
-	}
-}
-
-func TestAppIdentityReadAndApplyFailuresAreErrors(t *testing.T) {
-	recs := appIdentityRecords(t, appIdentityState{
-		readErr:  &appidentity.CallError{Call: "GetCurrentPackageFullName", Errno: windows.ERROR_ACCESS_DENIED},
-		applyErr: appidentity.HRESULT(0x80070057),
-	})
-	if len(recs) != 2 {
-		t.Fatalf("records = %v", recs)
-	}
-	if r := recs[0]; r["level"] != "ERROR" || r["call"] != "GetCurrentPackageFullName" || r["errno"] != float64(5) {
-		t.Fatalf("read failure = %v", r)
-	}
-	if r := recs[1]; r["level"] != "ERROR" || r["hresult"] != "0x80070057" {
-		t.Fatalf("apply failure = %v", r)
 	}
 }

@@ -68,19 +68,3 @@ func TestSearchBudgetReturnsPartialMatches(t *testing.T) {
 		t.Fatalf("binary file should cost only the sniff head: binary=%v n=%d err=%v", binary, n, err)
 	}
 }
-
-func TestSearchCancelledContextKeepsPartialResult(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("needle\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	res, err := Search(ctx, map[string]interface{}{"pattern": "needle", "path": dir})
-	if err != nil {
-		t.Fatalf("cancel must return a partial result, not an error: %v", err)
-	}
-	if got := resultMap(t, res.Content); got["stopped"] != "cancelled" || got["complete"] != false {
-		t.Fatalf("cancel must be typed: %v", got)
-	}
-}

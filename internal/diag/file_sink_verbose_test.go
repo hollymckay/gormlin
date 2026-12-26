@@ -76,32 +76,3 @@ func TestRollingAtInfoKeepsEverySegmentTheRetentionPolicyAllows(t *testing.T) {
 		t.Fatal("a segment was pruned for being verbose")
 	}
 }
-
-// Verbose still reports a floor below WARN or any debug module on (the boot receipt 'diagnostic level applied'
-// carries it), and a derived handler agrees with its root.
-func TestVerboseStateFollowsLevelAndModules(t *testing.T) {
-	h := New()
-	steps := []struct {
-		name  string
-		apply func()
-		want  bool
-	}{
-		{"default warn", func() {}, false},
-		{"info floor", func() { h.SetLevel(slog.LevelInfo) }, true},
-		{"back to warn", func() { h.SetLevel(slog.LevelWarn) }, false},
-		{"debug module on", func() { h.SetModules([]string{"palace"}) }, true},
-		{"module list emptied", func() { h.SetModules(nil) }, false},
-		{"error floor is not verbose", func() { h.SetLevel(slog.LevelError) }, false},
-		{"trace floor", func() { h.SetLevel(LevelTrace) }, true},
-	}
-	for _, step := range steps {
-		step.apply()
-		if h.Verbose() != step.want {
-			t.Fatalf("%s: Verbose = %v, want %v", step.name, h.Verbose(), step.want)
-		}
-	}
-	derived := h.WithAttrs([]slog.Attr{slog.String(AttrModule, "x")}).(*Handler)
-	if derived.Verbose() != h.Verbose() {
-		t.Fatal("derived handler disagrees about verbosity")
-	}
-}

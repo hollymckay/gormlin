@@ -17,11 +17,24 @@ export function ChatGoals({ active, onOpenRun, client, coordinate, catalog }: {
   readonly catalog: readonly ConversationCatalogEntry[];
 }) {
   return <>
+    <EndedGoalFailure active={active} />
     <GoalPanel active={active} onOpenRun={onOpenRun} />
     {coordinate && <OtherChatGoals key={coordinate.conversation_id} client={client}
       conversationId={coordinate.conversation_id} standingAgentId={coordinate.standing_agent_id}
       catalog={catalog} onMoved={active.refresh} />}
   </>;
+}
+
+/** What went wrong with a control on a goal that has since left the chat, named so it is not read as the next goal's. */
+export function EndedGoalFailure({ active }: { readonly active: ActiveGoal }) {
+  const failed = active.endedFailure;
+  if (!failed) return null;
+  return <section className="goalPanel" aria-label="Earlier goal">
+    <div className="goalPanel__body">
+      <p className="planCard__error" role="alert">Goal &ldquo;{failed.objective}&rdquo;: <CodedMessage text={failed.error} /></p>
+      <div className="goalPanel__actions"><button type="button" className="target-size" onClick={active.dismissEndedFailure}>Dismiss</button></div>
+    </div>
+  </section>;
 }
 
 /**
@@ -46,7 +59,7 @@ export function GoalPanel({ active, onOpenRun }: { readonly active: ActiveGoal; 
       <GoalRuns runs={goal.runs ?? []} runsMore={goal.runs_more === true} onOpenRun={onOpenRun} />
       {active.error ? <p className="planCard__error" role="alert"><CodedMessage text={active.error} /></p> : null}
       <div className="goalPanel__actions">
-        {goal.state === 'active' && <button type="button" className="target-size" disabled={active.busy} title="Pauses the goal; running work finishes, nothing new starts" onClick={() => active.control('pause')}>Pause</button>}
+        {goal.state === 'active' && <button type="button" className="target-size" disabled={active.busy} title="Pauses the goal; running work finishes, and the goal starts nothing new" onClick={() => active.control('pause')}>Pause</button>}
         {['paused', 'blocked', 'budget_exhausted'].includes(goal.state) && <button type="button" className="target-size" disabled={active.busy} onClick={() => active.control('resume')}>Resume</button>}
         <button type="button" className="target-size" disabled={active.busy} title="Stops the goal and cancels its running work" onClick={() => active.control('stop')}>Stop goal</button>
       </div>

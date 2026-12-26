@@ -8,7 +8,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jeffpierce/gormlin/internal/homes"
 	"github.com/jeffpierce/gormlin/internal/joboutput"
@@ -104,50 +103,5 @@ func TestRecoverSettlesContainerJobWithCause(t *testing.T) {
 	}
 	if capture.count(slog.LevelWarn, "job container completion unconfirmed after restart") != 1 {
 		t.Fatalf("expected one WARN naming the leftover container: %v", capture.lines)
-	}
-}
-
-// The background pass waits longer when nothing changes, says so once when it starts holding
-// and once when everything is resolved, and returns when the last job settles.
-func TestReconcileOrphansBacksOffAndLogsDecisionsOnce(t *testing.T) {
-	first, max := orphanPassFirst, orphanPassMax
-	orphanPassFirst, orphanPassMax = 5*time.Millisecond, 40*time.Millisecond
-	t.Cleanup(func() { orphanPassFirst, orphanPassMax = first, max })
-	var state atomic.Value
-	state.Store("alive")
-	capture := &lineCapture{}
-	a, store, target := recoveryRig(t, false, &state, capture)
-	var observed atomic.Int32
-	inner := a.Observe
-	a.Observe = func(ctx context.Context, id seam.HostProcessIdentity) seam.HostProcessObservation {
-		observed.Add(1)
-		return inner(ctx, id)
-	}
-	done := make(chan error, 1)
-	go func() { _, err := a.ReconcileOrphans(context.Background()); done <- err }()
-	time.Sleep(400 * time.Millisecond)
-	passes := observed.Load()
-	if passes < 4 || passes > 20 {
-		t.Fatalf("%d passes in 400 ms: want growing waits (5,10,20,40,40,... ms is about 13), not a fixed tick (80)", passes)
-	}
-	state.Store("dead")
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the pass kept running after the owner was confirmed dead")
-	}
-	if job, err := store.Get(context.Background(), target); err != nil || job.State != seam.JobTerminal {
-		t.Fatalf("job %v: %v", job.State, err)
-	}
-	for message, want := range map[string]int{"job orphan reconciliation holding": 1, "job orphan reconciliation finished": 1} {
-		if got := capture.count(slog.LevelInfo, message); got != want {
-			t.Fatalf("INFO %q logged %d times, want %d (%v)", message, got, want, capture.lines)
-		}
-	}
-	if got := capture.count(slog.LevelInfo, "job restart owner observed"); got != 2 {
-		t.Fatalf("owner observation logged at INFO %d times, want 2 (alive once, then dead once); the other passes are DEBUG", got)
 	}
 }

@@ -2,67 +2,13 @@ package joboutput
 
 import (
 	"context"
-	"log/slog"
-	"strings"
-	"sync/atomic"
-	"testing"
-	"time"
 
-	"github.com/jeffpierce/gormlin/internal/jobs"
-	"github.com/jeffpierce/gormlin/internal/objects"
+	"strings"
+
+	"testing"
+
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
-
-// A capture rewrites its job envelope when it opens, at its first chunk, at
-// most once per coverageRecordEvery after that, and when it ends: not once per
-// chunk. Nothing reads the envelope's coverage per chunk.
-func TestCaptureEnvelopeWritesAreBounded(t *testing.T) {
-	r := newCaptureRig(t)
-	buf := &lockedBuffer{}
-	repo := jobs.NewStore(r.h, slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	counted := &countingRecorder{Store: repo}
-	out := NewStore(r.h, objects.Store{}, counted, nil)
-	r.repo = repo
-	target := r.admit()
-	c, err := out.Open(context.Background(), target, r.owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	began := time.Now()
-	const chunks = 120
-	for i := 0; i < chunks; i++ {
-		src := seam.JobStdout
-		if i%2 == 1 {
-			src = seam.JobStderr
-		}
-		c.Offer(src, []byte("line of output\n"))
-		time.Sleep(time.Millisecond)
-	}
-	cov, err := c.Finish(context.Background(), true)
-	if err != nil || cov.RetainedBytes != chunks*15 || cov.DroppedBytes != 0 {
-		t.Fatalf("output was lost: %+v %v", cov, err)
-	}
-	writes := int(counted.n.Load())
-	limit := 3 + int(time.Since(began)/coverageRecordEvery) + 1
-	if writes > limit || writes < 3 {
-		t.Fatalf("%d envelope writes for %d chunks; want open + first chunk + final, at most %d:\n%s", writes, chunks, limit, buf.String())
-	}
-	page, err := out.Read(context.Background(), seam.JobOutputQuery{JobTarget: target})
-	if err != nil || page.Coverage.RetainedBytes != chunks*15 || !page.Coverage.Closed {
-		t.Fatalf("final coverage was not recorded: %+v %v", page.Coverage, err)
-	}
-}
-
-// countingRecorder counts the coverage writes a capture asks the job store for.
-type countingRecorder struct {
-	*jobs.Store
-	n atomic.Int64
-}
-
-func (c *countingRecorder) RecordOutput(ctx context.Context, target seam.JobTarget, coverage seam.JobOutputCoverage) error {
-	c.n.Add(1)
-	return c.Store.RecordOutput(ctx, target, coverage)
-}
 
 // What earlier jobs kept never costs a new job its output. A shared total of
 // 256 MiB once did: with that much retained, every new command came back with

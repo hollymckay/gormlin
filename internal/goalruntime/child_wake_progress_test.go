@@ -11,18 +11,6 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-func controlChildWakeGoal(t *testing.T, r *Runtime, goal seam.OpaqueID, action seam.GoalAction) {
-	t.Helper()
-	command := seam.GoalCommand{SchemaVersion: seam.SchemaGoalsApply, CommandID: seam.NewOpaqueID(), Action: action, GoalID: goal}
-	if action == seam.GoalComplete {
-		command.Completion = &seam.GoalCompletion{Summary: "done", EvidenceRefs: []seam.OpaqueID{"test"}}
-	}
-	if _, err := r.store.ApplyGoal(context.Background(), command,
-		seam.GoalCommandContext{Actor: seam.GoalActorOperator, PrincipalID: "p", DirectHumanRequest: true}); err != nil {
-		t.Fatalf("%s: %v", action, err)
-	}
-}
-
 // reportChildWakeProgress is the agent's goal_progress: it moves the goal to its next revision.
 func reportChildWakeProgress(t *testing.T, r *Runtime, goal seam.GoalReceipt) {
 	t.Helper()

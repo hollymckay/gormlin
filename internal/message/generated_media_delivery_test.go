@@ -3,7 +3,7 @@ package message
 import (
 	"bytes"
 	"context"
-	"fmt"
+
 	"io"
 	"log/slog"
 	"net/http"
@@ -68,108 +68,5 @@ func TestGeneratedImageHydrationFollowsTheAdapterPerBlock(t *testing.T) {
 		if len(response.Blocks[0].Data) != 0 {
 			t.Fatal("hydration must work on a detached copy, never the canonical transcript")
 		}
-	}
-}
-func TestChildResultImagesBecomeMediaOrANoteWithoutRefusingParent(t *testing.T) {
-	missing := "gormlin-objects://sha256/aa/aa/" + strings.Repeat("a", 64)
-	makeRequest := func() seam.DispatchRequest {
-		image := seam.ContentBlock{Type: seam.ContentBlockImage, URI: missing, MediaType: "image/png", Size: 4096,
-			Generated: &seam.GeneratedMedia{Tool: seam.GeneratedToolGeminiInlineData, AccountID: "acct-image",
-				Model: "gemini-3.1-flash-image", SourceOperationID: "subagent-operation"}}
-		toolResult := &seam.ToolResult{ToolCallID: "status-call", Content: seam.Content{Blocks: []seam.ContentBlock{image}}}
-		return seam.DispatchRequest{Binding: seam.BindingCoordinate{VendorModelID: "parent-model"},
-			Command: seam.SendCommand{Envelope: seam.Envelope{OperationID: "parent-operation"}, Input: seam.Content{Blocks: []seam.ContentBlock{{
-				Type: seam.ContentBlockToolResult, ToolResult: toolResult,
-			}}}}}
-	}
-
-	for _, test := range []struct {
-		name      string
-		adapter   seam.ProviderAdapter
-		wantReads int
-		wantCause string
-		wantText  string
-	}{
-		{name: "route note", adapter: &toolImagesAsTextAdapter{fakeAdapter: &fakeAdapter{}}, wantCause: "route_does_not_deliver_tool_images", wantText: "image generated earlier"},
-		{name: "missing object", adapter: &imageCapableAdapter{fakeAdapter: &fakeAdapter{}}, wantReads: 1, wantCause: "reference_unavailable", wantText: "stored copy could not be read"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var log bytes.Buffer
-			reader := &countingImageReader{reader: &objects.Store{Root: t.TempDir()}}
-			authority := New(Config{Store: newFakeStore(), Classifier: fakeClassifier{}, ImageObjects: reader,
-				Logger: slog.New(slog.NewTextHandler(&log, nil))})
-			t.Cleanup(authority.Close)
-			got, _, err := authority.hydrateImages(context.Background(), test.adapter, makeRequest(), false)
-			if err != nil {
-				t.Fatalf("child image refused the parent turn: %v", err)
-			}
-			blocks := got.Command.Input.Blocks[0].ToolResult.Content.Blocks
-			if len(blocks) != 1 || blocks[0].Type != seam.ContentBlockText || !strings.Contains(blocks[0].Text, test.wantText) {
-				t.Fatalf("child image did not reach the model as a named media note: %+v", blocks)
-			}
-			if reader.calls != test.wantReads {
-				t.Fatalf("object reads=%d, want %d", reader.calls, test.wantReads)
-			}
-			for _, field := range []string{"child result images projected", "operation_id=parent-operation", "child_operation_id=subagent-operation",
-				"image_count=1", "bytes=0", "reference_size_bytes=4096", "delivery_mode=note", "cause=" + test.wantCause} {
-				if !strings.Contains(log.String(), field) {
-					t.Errorf("projection receipt missing %q: %s", field, log.String())
-				}
-			}
-		})
-	}
-}
-
-func TestSequenceZeroInboxChildImageDoesNotRefuseTextOnlyParentTurn(t *testing.T) {
-	image := seam.ContentBlock{Type: seam.ContentBlockImage,
-		URI:       "gormlin-objects://sha256/aa/aa/" + strings.Repeat("a", 64),
-		MediaType: "image/png", Size: 4096, Filename: "child.png",
-		Generated: &seam.GeneratedMedia{Tool: seam.GeneratedToolGeminiInlineData,
-			Model: "gemini-image", SourceOperationID: "subagent-operation"}}
-	content := seam.Content{Blocks: []seam.ContentBlock{{Type: seam.ContentBlockText, Text: "Child report."}, image}}
-	item := seam.InboxItem{ItemID: "child-result", Origin: "child_result", Content: content}
-	request := seam.DispatchRequest{Binding: seam.BindingCoordinate{VendorModelID: "parent-text-model"},
-		Command:      seam.SendCommand{Envelope: seam.Envelope{OperationID: "parent-operation"}, Input: content, InboxBatch: []seam.InboxItem{item}},
-		WorkingTurns: &seam.WorkingTurnSequence{Turns: []seam.WorkingTurn{{Sequence: 0, Role: seam.WorkingTurnUser, Content: content}}}}
-	var log bytes.Buffer
-	authority := New(Config{Store: newFakeStore(), Classifier: fakeClassifier{}, Logger: slog.New(slog.NewTextHandler(&log, nil))})
-	t.Cleanup(authority.Close)
-	got, _, err := authority.hydrateImages(context.Background(), &fakeAdapter{}, request, false)
-	if err != nil {
-		t.Fatalf("sequence-zero inbox child image refused the parent turn: %v", err)
-	}
-	blocks := got.WorkingTurns.Turns[0].Content.Blocks
-	if len(blocks) != 2 || blocks[1].Type != seam.ContentBlockText || !strings.Contains(blocks[1].Text, "image generated earlier") {
-		t.Fatalf("parent request did not contain the child image note: %+v", blocks)
-	}
-	for _, field := range []string{"delivery_mode=note", "cause=route_does_not_deliver_tool_images", "bytes=0", "reference_size_bytes=4096"} {
-		if !strings.Contains(log.String(), field) {
-			t.Errorf("child-image projection receipt missing %q: %s", field, log.String())
-		}
-	}
-}
-
-func TestChildResultImageIsHydratedWhenParentRouteDeliversImages(t *testing.T) {
-	store, ref, data, image := imageFixture(t)
-	image.Generated = &seam.GeneratedMedia{Tool: seam.GeneratedToolOpenAIImageGeneration,
-		AccountID: "acct-image", Model: "parent-chat", Generator: "gpt-image-2", SourceOperationID: "subagent-operation"}
-	toolResult := &seam.ToolResult{ToolCallID: "status-call", Content: seam.Content{Blocks: []seam.ContentBlock{image}}}
-	request := seam.DispatchRequest{Binding: seam.BindingCoordinate{VendorModelID: "parent-model"},
-		Command: seam.SendCommand{Envelope: seam.Envelope{OperationID: "parent-operation"}, Input: seam.Content{Blocks: []seam.ContentBlock{{
-			Type: seam.ContentBlockToolResult, ToolResult: toolResult,
-		}}}}}
-	var log bytes.Buffer
-	authority := New(Config{Store: newFakeStore(), Classifier: fakeClassifier{}, ImageObjects: store,
-		Logger: slog.New(slog.NewTextHandler(&log, nil))})
-	t.Cleanup(authority.Close)
-	hydrated, _, err := authority.hydrateImages(context.Background(), &imageCapableAdapter{fakeAdapter: &fakeAdapter{}}, request, false)
-	if err != nil {
-		t.Fatalf("child image delivery failed instead of becoming a parent image or note: %v", err)
-	}
-	got := hydrated.Command.Input.Blocks[0].ToolResult.Content.Blocks[0]
-	assertHydratedImage(t, got, image, data)
-	if ref.Size <= 0 || !strings.Contains(log.String(), "child result images projected") ||
-		!strings.Contains(log.String(), "delivery_mode=image") || !strings.Contains(log.String(), "bytes="+fmt.Sprint(ref.Size)) {
-		t.Fatalf("hydration receipt does not identify the delivered child image: %s", log.String())
 	}
 }

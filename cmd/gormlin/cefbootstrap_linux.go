@@ -29,18 +29,12 @@ type cefTLSPrior struct {
 // Retry only the exact static TLS failure, before config/homes/window boot.
 // Reserving CEF's ELF TLS at process startup keeps its real module pathname
 // intact: Chromium locates early ICU data relative to that module.
-func bootstrapCEF(releaseDir string) (rc int, err error) {
-	defer func() {
-		if err != nil && isLinuxCEFChild() {
-			fmt.Fprintf(os.Stderr, "gormlin: stage=cef-loader action=child_failed pid=%d error=%q\n", os.Getpid(), err.Error())
-			os.Exit(1)
-		}
-	}()
+func bootstrapCEF(releaseDir string) (int, error) {
 	retried, cleanupErr := finishCEFTLSRetry()
 	if cleanupErr != nil {
 		return -1000, fmt.Errorf("cef gate: TLS loader handoff: %w", cleanupErr)
 	}
-	rc, err = cef.Bootstrap(releaseDir)
+	rc, err := cef.Bootstrap(releaseDir)
 	var failure *cef.BootstrapError
 	if retried || !errors.As(err, &failure) || failure.Result != -1000 ||
 		!strings.Contains(failure.Loader, "cannot allocate memory in static TLS block") {
@@ -50,15 +44,6 @@ func bootstrapCEF(releaseDir string) (rc int, err error) {
 		return rc, fmt.Errorf("%w; TLS loader retry: %v", err, retryErr)
 	}
 	return rc, err // syscall.Exec returns only on failure.
-}
-
-func isLinuxCEFChild() bool {
-	for _, argument := range os.Args[1:] {
-		if strings.HasPrefix(argument, "--type=") && len(argument) > len("--type=") {
-			return true
-		}
-	}
-	return false
 }
 
 func execWithCEFTLS(library string) error {

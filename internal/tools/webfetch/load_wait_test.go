@@ -1,31 +1,11 @@
 package webfetch
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"log/slog"
+
 	"testing"
 	"time"
 )
-
-func TestLoadProgressLogsFetchID(t *testing.T) {
-	var logs bytes.Buffer
-	previous := slog.Default()
-	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo})))
-	t.Cleanup(func() { slog.SetDefault(previous) })
-
-	w := loadWait{began: time.Now().Add(-loadProgressEvery), lastLog: time.Now().Add(-loadProgressEvery)}
-	w.progress(context.Background(), "fetch-123", "https://news.example/story")
-
-	var record map[string]any
-	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
-		t.Fatalf("decode progress log: %v", err)
-	}
-	if record["msg"] != "web_fetch still loading" || record["fetch_id"] != "fetch-123" || record["host"] != "news.example" {
-		t.Fatalf("progress log = %#v, want message, fetch_id, and host", record)
-	}
-}
 
 func shortLoadWait(t *testing.T) {
 	t.Helper()

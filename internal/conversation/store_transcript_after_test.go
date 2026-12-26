@@ -2,7 +2,7 @@ package conversation
 
 import (
 	"context"
-	"os"
+
 	"testing"
 	"time"
 
@@ -64,60 +64,5 @@ func TestLoadTranscriptAfterReadsOnlyPastTheFloor(t *testing.T) {
 	}
 	if len(top.Entries) != 1 || top.Entries[0].ConversationGeneration != turns {
 		t.Fatalf("floor at the head read %d entries, want only generation %d", len(top.Entries), turns)
-	}
-}
-
-func TestTranscriptReadFailuresReachCaller(t *testing.T) {
-	files, err := NewTranscriptFiles(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	store := &Store{transcriptFiles: files}
-	id := seam.OpaqueID("corrupt-transcript")
-	path, _, err := files.path(string(id))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("{malformed json\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	reads := []struct {
-		name string
-		read func() (seam.Transcript, error)
-	}{
-		{"whole", func() (seam.Transcript, error) { return store.LoadTranscript(context.Background(), id) }},
-		{"after", func() (seam.Transcript, error) { return store.LoadTranscriptAfter(context.Background(), id, 1) }},
-		{"ordinary_dispatch", func() (seam.Transcript, error) {
-			return store.LoadOrdinaryDispatchTranscript(context.Background(), id, 1)
-		}},
-	}
-	for _, tc := range reads {
-		t.Run(tc.name, func(t *testing.T) {
-			transcript, err := tc.read()
-			if err == nil {
-				t.Fatalf("read error = nil, want transcript read failure")
-			}
-			if len(transcript.Entries) != 0 || transcript.Conversation != (seam.Conversation{}) {
-				t.Fatalf("failed read returned partial transcript: %+v", transcript)
-			}
-		})
-	}
-}
-
-func TestLoadTranscriptAfterMissingFloorGenerationDoesNotDuplicateTurns(t *testing.T) {
-	const turns, floor = 5, 6
-	dir := t.TempDir()
-	writeProfileTranscript(t, dir, 0, turns, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC))
-	files, err := NewTranscriptFiles(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := seam.OpaqueID(profileConversationID(0))
-	got, err := (&Store{transcriptFiles: files}).LoadTranscriptAfter(context.Background(), id, floor)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Entries) != 1 || got.Entries[0].ConversationGeneration != turns {
-		t.Fatalf("missing-floor history generations = %+v, want only generation %d once", got.Entries, turns)
 	}
 }

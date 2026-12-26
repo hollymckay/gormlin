@@ -121,9 +121,9 @@ func (s *Store) linkIntoGoal(g *goal, link childRecord) (bool, error) {
 	if _, ok := g.specAt(link.GoalRevision); !ok {
 		return false, fmt.Errorf("goals: goal %s has no revision %d", goalID, link.GoalRevision)
 	}
-	if seam.GoalHoldsWork(g.body.State) {
+	if seam.GoalHoldsWork(g.body.State) && !g.workedAt(link.startedAt) {
 		s.logEvent("goal refused new child work", "receipt", true, "goal_id", goalID, "goal_state", g.body.State, "origin", link.WorkOriginID,
-			"parent_operation_id", link.ParentOperationID, "cause", seam.CauseGoalNotActive, "effect", "child not admitted; Jobs work starts again when the goal is resumed")
+			"parent_operation_id", link.ParentOperationID, "cause", seam.CauseGoalNotActive, "effect", "not added to the goal")
 		return false, seam.GoalNotActiveRefusal(goalID, g.body.State)
 	}
 	link.State, link.LinkedAt = "outstanding", time.Now().UTC()

@@ -12,29 +12,29 @@ import (
 // beginCommandJobLink makes an exact retained attempt and its goal link one
 // owner operation for deletion verification. It deliberately keeps no lock
 // across goal writes or their notification callbacks.
-func (s *Store) beginCommandJobLink(ctx context.Context, target seam.JobTarget) (func(), error) {
+func (s *Store) beginCommandJobLink(ctx context.Context, target seam.JobTarget) (seam.JobRecord, func(), error) {
 	files, err := s.jobs()
 	if err != nil || files == nil {
-		return nil, fmt.Errorf("goal job link: jobs authority unavailable: %v", err)
+		return seam.JobRecord{}, nil, fmt.Errorf("goal job link: jobs authority unavailable: %v", err)
 	}
 	finish, err := files.BeginOwnerOperation(ctx, string(target.JobID))
 	if err != nil {
-		return nil, err
+		return seam.JobRecord{}, nil, err
 	}
 	record, found, err := s.LookupCommandJob(ctx, target.JobID)
 	if err != nil {
 		finish()
-		return nil, err
+		return seam.JobRecord{}, nil, err
 	}
 	if !found || record.JobTarget != target {
 		finish()
-		return nil, fmt.Errorf("goal job link: retained command job %s does not match attempt %s", target.JobID, target.JobAttemptID)
+		return seam.JobRecord{}, nil, fmt.Errorf("goal job link: retained command job %s does not match attempt %s", target.JobID, target.JobAttemptID)
 	}
 	if err = ctx.Err(); err != nil {
 		finish()
-		return nil, err
+		return seam.JobRecord{}, nil, err
 	}
-	return finish, nil
+	return record, finish, nil
 }
 
 // LookupCommandJob reads the command record from either retained home, including

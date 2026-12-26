@@ -44,6 +44,12 @@ host summary request with its canned brief.
 * **Playwright headless Chromium** opens the remote view (the same React bundle over `/lan/ws`)
   and clicks the real buttons. Screenshots go to the out folder, one per step.
 
+## In CI
+
+`ci.sh` runs every scenario named in `ci-scenarios.txt` against the newest Linux build, four at a time, each in an app
+of its own. It is CI's test of the app (the `app` job). A failed one leaves its log and screenshots in
+`~/gormlin-witness-out/failed`, which CI keeps as the `app-failures` artifact.
+
 ## Scenarios (each prints its host log lines and client-measured timings)
 
 | name | control pressed | proves |
@@ -62,6 +68,8 @@ host summary request with its canned brief.
 | `archive-months` | Archive two chats and two child jobs, move one of each back to the legacy flat layout and age their activity in scratch, restart, delete the older month from both lists, then remove the other month from disk and restart | Last-activity month folders, migration alongside chat startup, grouped lists and per-item deletes, INFO receipts for missing month folders, and correct lists without archive warnings after disk removal |
 | `child-labels` | Board "Archive" on a finished subagent (mock `WITNESS_CHILD` spawns it), then two host restarts, the second after deleting the archived child job file | the parent chat's worker-result card keeps the child's title and agent after the archive and restart (`conversation.child.result_label_archive_read found=true`), says "a worker" once the file is gone (`conversation.child.result_label_plain`, INFO), and no `child result label unavailable` / `transcript.child_result_label_unavailable` line appears. Uses `ctx.restartApp` (same data root and port) |
 | `goal-move-background` | row "Run in background", then Goals "Move to this chat", then the job ends | the goal waits after the move, continues in the new chat when its job ends, no held child wake |
+| `goal-pause-job` | A message redirects a running goal turn, the goal is paused (by the agent, then by the Pause button), and the same turn starts a background command | the command runs, and the log says it started outside the paused goal; Stop goal still ends the command that ran before the pause |
+| `goal-stop-worker` | Stop goal with a Jobs worker running, then Pause, restart and Stop goal | the worker stops, no Stop reports a failure, and the next goal shows no error |
 | `command-sweep` | Admin > Storage "Run now" after three finished commands, one moved to the background and one still running (the app is restarted with the jobs aged two days and two of them moved into `jobs/archive/command`) | finished commands are deleted, not archived, and the archived ones too; the running one stays; receipt `storage sweep: finished commands deleted` counts it (`deleted`, `kept_running`, `kept_undelivered`, `kept_resources`, `failed`, `elapsed_ms`) and `jobs/archive/command` is empty |
 
 `node tools/witness/permissions.mjs <absolute package dir>` is a separate run for permission rules: it adds Ask

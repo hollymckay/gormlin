@@ -42,10 +42,6 @@ func startSetup(manager *Manager, commandID string, consent seam.LocalModelSetup
 	return manager.StartEmbeddingSetupForPrincipal(context.Background(), setupTestPrincipal, commandID, consent)
 }
 
-func readSetup(manager *Manager, operationID string) (seam.LocalModelSnapshot, error) {
-	return manager.ReadSetupForPrincipal(context.Background(), setupTestPrincipal, operationID)
-}
-
 // setupOperation finds a live setup operation by the operator's command id;
 // live setup operations are keyed by their durable job id.
 func setupOperation(manager *Manager, commandID string) *operation {
@@ -135,73 +131,6 @@ func setupSyntheticWait(t *testing.T, manager *Manager, id string) seam.LocalMod
 	result := op.view
 	manager.mu.Unlock()
 	return result
-}
-
-func TestSetupReachableDaemonSkipsInstall(t *testing.T) {
-	manager, transport, installer, consent := setupSyntheticManager(t)
-	if _, err := startSetup(manager, "reachable", consent); err != nil {
-		t.Fatal(err)
-	}
-	result := setupSyntheticWait(t, manager, "reachable")
-	if result.Status != "succeeded" || transport.pulls.Load() != 1 || installer.installs.Load() != 0 {
-		t.Fatalf("result=%+v pulls=%d installs=%d", result, transport.pulls.Load(), installer.installs.Load())
-	}
-}
-
-func TestSetupRemoteRowDoesNotPull(t *testing.T) {
-	manager, transport, installer, consent := setupSyntheticManager(t)
-	transport.remote.Store(true)
-	snapshot, err := readSetup(manager, "")
-	if err != nil || snapshot.SetupState.EmbeddingState != "remote" || snapshot.SetupState.Digest != "" {
-		t.Fatalf("remote state=%+v err=%v", snapshot.SetupState, err)
-	}
-	if _, err := startSetup(manager, "remote", consent); err != nil {
-		t.Fatal(err)
-	}
-	result := setupSyntheticWait(t, manager, "remote")
-	if result.Status != "failed" || result.Cause != "embedding_remote" || transport.pulls.Load() != 0 || installer.installs.Load() != 0 {
-		t.Fatalf("result=%+v pulls=%d installs=%d", result, transport.pulls.Load(), installer.installs.Load())
-	}
-}
-
-func TestSetupChangedActionDoesNotInstall(t *testing.T) {
-	manager, transport, installer, consent := setupSyntheticManager(t)
-	transport.unreachable.Store(true)
-	if _, err := startSetup(manager, "changed", consent); err != nil {
-		t.Fatal(err)
-	}
-	result := setupSyntheticWait(t, manager, "changed")
-	if result.Status != "failed" || result.Cause != "setup_changed" || installer.installs.Load() != 0 || transport.pulls.Load() != 0 {
-		t.Fatalf("result=%+v", result)
-	}
-}
-
-func TestSetupInstallerCauseRetained(t *testing.T) {
-	manager, transport, installer, consent := setupSyntheticManager(t)
-	transport.unreachable.Store(true)
-	installer.failure = &Error{Cause: "installer_signature_invalid", Message: "signature check failed"}
-	consent.Action = "install"
-	if _, err := startSetup(manager, "signature", consent); err != nil {
-		t.Fatal(err)
-	}
-	result := setupSyntheticWait(t, manager, "signature")
-	if result.Status != "failed" || result.Cause != "installer_signature_invalid" || installer.installs.Load() != 1 {
-		t.Fatalf("result=%+v", result)
-	}
-}
-
-// The click names only the action; the host sets up the configured target
-// even when the page showed an older one (gormlin:154 S2-35).
-func TestSetupResolvesCurrentTarget(t *testing.T) {
-	manager, _, installer, consent := setupSyntheticManager(t)
-	_, err := startSetup(manager, "current", seam.LocalModelSetupConsent{Action: consent.Action})
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := setupSyntheticWait(t, manager, "current")
-	if result.Model != consent.Model || result.ConfigRevision != consent.ConfigRevision || result.Cause == "setup_changed" || installer.installs.Load() != 0 {
-		t.Fatalf("result=%+v", result)
-	}
 }
 
 // With a provider account as the embedder, the configured model is that

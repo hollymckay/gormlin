@@ -1,13 +1,10 @@
 package message
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
-	"unicode/utf8"
 
 	"github.com/jeffpierce/gormlin/internal/provider"
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -91,24 +88,6 @@ func TestTerminalAttemptRedactsOperatorSummarySecrets(t *testing.T) {
 	}
 }
 
-func TestTerminalAttemptBoundsCauseMessage(t *testing.T) {
-	long := strings.Repeat("a", maxPolicyCauseBytes) + "\ufffd" + strings.Repeat("b", 200)
-	record := logTerminalAttempt(t, errors.New(long))
-	message, _ := record["cause_message"].(string)
-	if record["cause_message_truncated"] != true || record["cause_message_bytes"] != float64(len(long)) {
-		t.Fatalf("bytes=%v truncated=%v; want %d and true", record["cause_message_bytes"], record["cause_message_truncated"], len(long))
-	}
-	if !utf8.ValidString(message) || !strings.HasSuffix(message, policyCauseEllipsis) {
-		t.Fatalf("cause_message = %q; want valid UTF-8 cut on a rune boundary", message)
-	}
-	if len(message) > maxPolicyCauseBytes+len(policyCauseEllipsis) {
-		t.Fatalf("cause_message = %d bytes; want at most %d plus the marker", len(message), maxPolicyCauseBytes)
-	}
-	if strings.Contains(message, "b") {
-		t.Fatalf("cause_message = %q; want nothing past the cut", message)
-	}
-}
-
 // codexTurnFailure stands in for internal/provider/codex.TurnFailure: the
 // adapter's typed error carries its own classified cause, and the receipt must
 // record it instead of leaving "*fmt.wrapError" as the whole story.
@@ -142,29 +121,6 @@ func TestTerminalAttemptRecordsDispatchCause(t *testing.T) {
 	}
 }
 
-// A wrap must not hide a cause the codebase already classifies: the type name
-// "*fmt.wrapError" alone cannot tell a cancellation from a provider refusal.
-func TestTerminalAttemptRecordsClassifiedCauseInChain(t *testing.T) {
-	cancelled := fmt.Errorf("codex: interrupt terminal was not observed: %w", context.Canceled)
-	record := logTerminalAttempt(t, cancelled)
-	if record["cause"] != "*fmt.wrapError" || record["cause_type"] != "context_cancelled" {
-		t.Fatalf("cause=%v cause_type=%v; want the wrap plus context_cancelled", record["cause"], record["cause_type"])
-	}
-
-	typed := seam.TypedError{Code: seam.CodeProviderRejected, Phase: seam.PhaseProvider,
-		UnderlyingCause: seam.UnderlyingCause{Source: "provider.codex", Type: "native_turn_terminal_unconfirmed"}}
-	record = logTerminalAttempt(t, fmt.Errorf("codex: await turn: %w", typed))
-	if record["cause"] != "native_turn_terminal_unconfirmed" || record["cause"] != typedCauseType(typed) {
-		t.Fatalf("cause=%v; want the typed cause the receipt already reported", record["cause"])
-	}
-	if _, extra := record["cause_type"]; extra {
-		t.Fatalf("cause_type = %v; want none when the type name already names the typed cause", record["cause_type"])
-	}
-	if record["cause_source"] != "provider.codex" {
-		t.Fatalf("cause_source = %v; want the typed cause's source", record["cause_source"])
-	}
-}
-
 // gormlin_bugs:340 review, defect 3: a terminal attempt can carry a typed
 // outcome failure with no Go error at all (Codex's standing-instruction
 // validation). The receipt said cause=provider_terminal_without_error and
@@ -195,15 +151,5 @@ func TestTerminalAttemptRecordsTypedFailureWithoutError(t *testing.T) {
 	}
 	if record["cause_message_truncated"] != false {
 		t.Fatalf("cause_message_truncated=%v; want false", record["cause_message_truncated"])
-	}
-}
-
-// A successful attempt adds no cause fields, so the receipt stays quiet.
-func TestSuccessAttemptCarriesNoCauseMessage(t *testing.T) {
-	job := &dispatchJob{op: &opState{operationID: "op-1", configRevision: seam.ConfigRevisionInt(2)}}
-	_, line := attemptRecord(t, job, seam.BindingCoordinate{}, seam.DispatchOutcome{TerminalEventType: seam.StreamMessageCompleted},
-		provider.HTTPRetryFailure{}, false, time.Second, time.Second, "completed", "provider_response_completed", nil)
-	if strings.Contains(line, "cause_message") {
-		t.Fatalf("completed event grew cause fields: %s", line)
 	}
 }

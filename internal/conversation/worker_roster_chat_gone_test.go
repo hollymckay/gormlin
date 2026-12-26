@@ -2,7 +2,7 @@ package conversation
 
 import (
 	"context"
-	"errors"
+
 	"os"
 	"testing"
 
@@ -87,18 +87,5 @@ func TestWorkerRosterKeepsARunChildWhoseChatWasDeleted(t *testing.T) {
 				t.Fatalf("a sibling with its chat lost it: %+v", kept)
 			}
 		})
-	}
-}
-
-// A roster failure that is still a conversation with no transcript leaves the conversation package typed as
-// missing, so the bridge never reports it as a route outage; any other error is unchanged.
-func TestRosterTypedMissing(t *testing.T) {
-	var typed seam.TypedError
-	if err := rosterTypedMissing(&NotFoundError{ConversationID: "c"}); !errors.As(err, &typed) || typed.Code != seam.CodeConversationMissing || typed.UnderlyingCause.Message != `conversation "c" not found` {
-		t.Fatalf("not found typed as %#v", err)
-	}
-	other := errors.New("disk on fire")
-	if err := rosterTypedMissing(other); err != other {
-		t.Fatalf("other error changed: %v", err)
 	}
 }

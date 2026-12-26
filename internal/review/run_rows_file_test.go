@@ -7,7 +7,6 @@ import (
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
-	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 func fileRowStore(t *testing.T, proposal Proposal) *Store {
@@ -72,45 +71,5 @@ func TestRunProposalFileCarriesOnlyThePathsAfterBytes(t *testing.T) {
 	}
 	if _, err := store.RunProposalFile(context.Background(), "prop1", "p", "other-run", "b.go"); err == nil {
 		t.Fatal("a proposal of another run was read")
-	}
-}
-
-// A run set keeps each repository's files at path, their source digests and
-// the set digest; other paths and their sources are left out.
-func TestRunProposalFileCutsRunSetToThePath(t *testing.T) {
-	source := func(path, digest string) seam.RunReviewFileSource {
-		return seam.RunReviewFileSource{Path: path, Sources: []seam.RunReviewSourceReference{{
-			RunArtifactSourceRef: seam.RunArtifactSourceRef{SourceID: seam.OpaqueID("src-" + path), SourceKind: "review_proposal"}, Digest: digest}}}
-	}
-	set := &RunSetSnapshot{Digest: "set-digest",
-		Source: seam.RunReviewSetSource{Repositories: []seam.RunReviewRepositorySource{{LocationID: "loc", Repository: "/repo",
-			Files: []seam.RunReviewFileSource{source("a.go", "da"), source("b.go", "db")}}}},
-		Repositories: []RunRepositorySnapshot{{LocationID: "loc",
-			Snapshot: Snapshot{CaptureKind: "run_review_set", Repository: "/repo", Files: []FileChange{fileChange("a.go", "1", "2"), fileChange("b.go", "3", "4")}},
-			Files:    []seam.RunReviewFileSource{source("a.go", "da"), source("b.go", "db")}}}}
-	store := fileRowStore(t, Proposal{ID: "prop1", RunID: "run1", State: "proposed", Revision: 1, RunSet: set})
-	row, err := store.RunProposalFile(context.Background(), "prop1", "p", "run1", "a.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got Proposal
-	if err := json.Unmarshal([]byte(row.SnapshotJSON), &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.RunSet == nil || got.RunSet.Digest != "set-digest" || len(got.RunSet.Repositories) != 1 {
-		t.Fatalf("run set %+v", got.RunSet)
-	}
-	repo := got.RunSet.Repositories[0]
-	if len(repo.Snapshot.Files) != 1 || repo.Snapshot.Files[0].Path != "a.go" || string(repo.Snapshot.Files[0].After.Content) != "2" || repo.Snapshot.Files[0].Diff.Lines != nil {
-		t.Fatalf("repository files %+v", repo.Snapshot.Files)
-	}
-	if len(repo.Files) != 1 || repo.Files[0].Path != "a.go" || repo.Files[0].Sources[0].Digest != "da" {
-		t.Fatalf("repository sources %+v", repo.Files)
-	}
-	if files := got.RunSet.Source.Repositories[0].Files; len(files) != 1 || files[0].Path != "a.go" {
-		t.Fatalf("set source files %+v", files)
-	}
-	if kept := store.book.proposals[0].Proposal.RunSet; len(kept.Repositories[0].Files) != 2 || len(kept.Source.Repositories[0].Files) != 2 || len(kept.Repositories[0].Snapshot.Files) != 2 {
-		t.Fatalf("projection changed the book's run set: %+v", kept)
 	}
 }

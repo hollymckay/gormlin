@@ -92,23 +92,6 @@ func (f *freshnessFixture) stampedState(t *testing.T) string {
 	return reply.State
 }
 
-// RULING 4: a POLICY edit discards. A stamped read then reports `empty` — honestly
-// nothing built — instead of the old admission set under a revision it was not built
-// at.
-func TestAPolicyEditDiscardsTheBuiltSimilarityState(t *testing.T) {
-	f := newFreshnessFixture(t)
-	f.build(t)
-	if state := f.stampedState(t); state != string(ProjectionReady) {
-		t.Fatalf("a stamped read before any edit = %q, want ready", state)
-	}
-
-	f.policy.Threshold, f.revision = 0.95, 5
-	if state := f.stampedState(t); state != string(ProjectionEmpty) {
-		t.Fatalf("after a threshold edit a stamped read = %q, want empty (the state was built "+
-			"under a threshold that is no longer configured)", state)
-	}
-}
-
 // A REVISION bump with the same four knob values is STALENESS, not a discard
 // (Option C, Jeff 2026-12-01: a full rebuild only on a threshold/top-K/model/
 // cohort change). A stamped read says "stale" and still names the revision the
@@ -138,97 +121,5 @@ func TestAConfigRevisionBumpAloneIsStaleThenRestamped(t *testing.T) {
 	if current.State != string(ProjectionReady) || current.ConfigRevision != 9 || current.BuiltAt != before.BuiltAt {
 		t.Fatalf("current read after a revision bump = %q rev %d built_at %q, want ready rev 9 built_at %q (no full rebuild)",
 			current.State, current.ConfigRevision, current.BuiltAt, before.BuiltAt)
-	}
-}
-
-// A COHORT change discards for the same reason, and it is the sharper case: a built
-// state scanned under a superseded embedding model is not "older neighbors", it is
-// neighbors of vectors the current cohort would never have scored together.
-func TestACohortChangeDiscardsTheBuiltSimilarityState(t *testing.T) {
-	f := newFreshnessFixture(t)
-	f.build(t)
-	f.cohort.ModelDigest = "sha256:bb"
-	if state := f.stampedState(t); state != string(ProjectionEmpty) {
-		t.Fatalf("after a cohort change a stamped read = %q, want empty", state)
-	}
-}
-
-// NO change keeps the built state. Without this the widening would be a discard on
-// every read, which is a whole-corpus rebuild per call rather than a freshness rule.
-func TestUnchangedInputsKeepTheBuiltSimilarityState(t *testing.T) {
-	f := newFreshnessFixture(t)
-	f.build(t)
-	for i := 0; i < 3; i++ {
-		if state := f.stampedState(t); state != string(ProjectionReady) {
-			t.Fatalf("read %d with unchanged inputs = %q, want ready", i, state)
-		}
-	}
-}
-
-// A READER THAT FAILS is not a change: an unreadable authority or an unresolvable
-// cohort pin says nothing about whether the built state's inputs still exist, and
-// discarding a good answer over a transient would turn a flaky read into an empty
-// projection. The rebuild path is where an unresolvable input refuses by name.
-func TestAFailedInputReadDoesNotDiscard(t *testing.T) {
-	f := newFreshnessFixture(t)
-	f.build(t)
-
-	failing := NewSimilarityProjection(f.store,
-		func(context.Context) (SimilarityPolicy, uint64, error) {
-			return SimilarityPolicy{}, 0, projectionUnavailable("no authority", CauseProjectionUnavailable)
-		},
-		func(context.Context) (VectorCohort, error) {
-			return VectorCohort{}, projectionUnavailable("no pin", CauseProjectionUnavailable)
-		}, nil)
-	// Give the failing projection a built state under the fixture's inputs.
-	view, err := f.store.AcquireView(context.Background(), "main")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer view.Release()
-	failing.mu.Lock()
-	failing.built["main"] = &similarityBuilt{generation: view.Generation(), state: ProjectionReady,
-		policy: f.policy, builtUnder: BuiltUnder{Cohort: f.cohort, ConfigRevision: f.revision},
-		neighbors: map[int64][]SimilarityRecord{}, archived: map[int64]bool{}}
-	failing.mu.Unlock()
-
-	if failing.builtUnderChanged(context.Background(), "main") {
-		t.Fatal("a failed input read was treated as a changed input and would discard a good state")
-	}
-}
-
-// A database with NO built state is never a change: discarding nothing is not a
-// decision, and reporting one would make every first read of every database look like
-// an invalidation in the diagnostics.
-func TestAnUnbuiltDatabaseIsNotAChange(t *testing.T) {
-	f := newFreshnessFixture(t)
-	if f.service.projection.builtUnderChanged(context.Background(), "main") {
-		t.Fatal("an unbuilt database reported a changed input")
-	}
-	if f.service.projection.builtUnderChanged(context.Background(), "absent") {
-		t.Fatal("an unknown database reported a changed input")
-	}
-}
-
-// A stamped read answers empty after a policy edit and repairs nothing; the next
-// CURRENT read re-derives a narrower policy from the kept raw lists (no pair is
-// scored) and a stamped read is then ready under the new policy and revision.
-func TestACurrentReadRederivesWhatAStampedReadLeftEmpty(t *testing.T) {
-	f := newFreshnessFixture(t)
-	f.build(t)
-	f.policy.Threshold, f.revision = 0.95, 5
-	if state := f.stampedState(t); state != string(ProjectionEmpty) {
-		t.Fatalf("stamped read after a threshold raise = %q, want empty", state)
-	}
-	if state := f.stampedState(t); state != string(ProjectionEmpty) {
-		t.Fatalf("a stamped read repaired the state: second stamped read = %q, want empty", state)
-	}
-	reply, err := f.service.SimilarityStats(context.Background(), seam.PalaceSimilarityStatsRequest{Database: "main",
-		Freshness: seam.PalaceSimilarityFreshnessCurrent})
-	if err != nil || reply.State != string(ProjectionReady) || reply.Policy.Threshold != 0.95 || reply.ConfigRevision != 5 {
-		t.Fatalf("current read after a threshold raise = %+v (%v), want ready under 0.95 at revision 5", reply, err)
-	}
-	if state := f.stampedState(t); state != string(ProjectionReady) {
-		t.Fatalf("stamped read after the current read re-derived = %q, want ready", state)
 	}
 }

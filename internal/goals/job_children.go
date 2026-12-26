@@ -30,18 +30,20 @@ type ChildJobOutcome struct {
 // goal of the exact operation whose tool call started it, by the rules a
 // spawned child follows: the parent snapshot decides the goal and revision, an
 // operation selected without a goal links nothing, and a job already linked
-// as another attempt or to another goal is an error, not a relink.
+// as another attempt or to another goal is an error, not a relink. A paused
+// goal still takes a job that started before the pause and moved to the
+// background after it: that is the goal's running work, which Stop must reach.
 func (s *Store) LinkGoalChildJobToParentOperation(ctx context.Context, parentOperationID seam.OpaqueID, job seam.JobTarget) (seam.GoalExecutionSnapshot, bool, error) {
 	if parentOperationID == "" || job.JobID == "" || job.JobAttemptID == "" {
 		return seam.GoalExecutionSnapshot{}, false, fmt.Errorf("goals: exact parent operation and command job required")
 	}
-	finish, err := s.beginCommandJobLink(ctx, job)
+	record, finish, err := s.beginCommandJobLink(ctx, job)
 	if err != nil {
 		return seam.GoalExecutionSnapshot{}, false, err
 	}
 	defer finish()
 	parent, found, added, err := s.linkRecordToParent(parentOperationID,
-		childRecord{WorkOriginID: job.JobID, Kind: childKindJob, JobAttemptID: job.JobAttemptID})
+		childRecord{WorkOriginID: job.JobID, Kind: childKindJob, JobAttemptID: job.JobAttemptID, startedAt: record.CreatedAt})
 	if err != nil || !found {
 		return parent, found, err
 	}

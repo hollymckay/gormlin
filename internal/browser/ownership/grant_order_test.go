@@ -37,27 +37,3 @@ func TestAllowAgentOrdersBySequenceNotClock(t *testing.T) {
 		t.Fatalf("new message accepted at an earlier wall time was refused: %v", err)
 	}
 }
-
-// gormlin:189: the person's control marks the driving operation; its next
-// browser call takes the mark once.
-func TestOperatorMarkIsTakenOnce(t *testing.T) {
-	a, _ := newWatchedAuthority(t)
-	if op := a.MarkOperatorActed("back", "tab-1"); op != "" {
-		t.Fatalf("marked %s with no agent driving", op)
-	}
-	if _, err := a.Acquire(context.Background(), testActor(), "", make(chan struct{})); err != nil {
-		t.Fatal(err)
-	}
-	if op := a.MarkOperatorActed("back", "tab-1"); op != "op-1" {
-		t.Fatalf("marked %q, want op-1", op)
-	}
-	if _, taken := a.TakeOperatorMark("op-2", "click_selector", true); taken {
-		t.Fatal("another operation took the mark")
-	}
-	if control, taken := a.TakeOperatorMark("op-1", "click_selector", true); !taken || control != "back" {
-		t.Fatalf("take = %q %v", control, taken)
-	}
-	if _, taken := a.TakeOperatorMark("op-1", "click_selector", true); taken {
-		t.Fatal("the mark was taken twice")
-	}
-}

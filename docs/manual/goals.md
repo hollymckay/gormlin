@@ -17,7 +17,7 @@ Each goal has a state:
 | State | Meaning |
 |---|---|
 | active | The agent is working, or will continue after the current turn. |
-| paused | You paused it. Running work finishes, nothing new starts. |
+| paused | You paused it. Running work finishes, and the goal starts nothing new. |
 | blocked | It cannot continue without you. The reason is shown (see [Blocked](#blocked)). |
 | out of budget | A budget you set was used up (the saved state is `budget_exhausted`). |
 | completed | The agent declared it done. |
@@ -89,10 +89,10 @@ Blocked and out-of-budget goals raise an alert and count toward the Board's wait
 
 ## Stopping
 
-- **Pause** stops the loop but lets running work finish. Use it to take a breath. **Resume** continues. A Jobs task that was about to start while the goal was paused, blocked or out of budget sends nothing and shows "Waiting for the goal to be resumed"; it starts by itself when you resume the goal, also after a restart.
+- **Pause** stops the loop but lets running work finish. Use it to take a breath. **Resume** continues. The rest of the chat keeps working: a background command the agent starts while the goal is paused runs on its own. The goal does not list it, wait for it or stop it. A Jobs task that was about to start while the goal was paused, blocked or out of budget sends nothing and shows "Waiting for the goal to be resumed"; it starts by itself when you resume the goal, also after a restart.
 - **Stop goal** ends the goal. Its hover text says "Stops the goal and cancels its running work". The host cancels the agent's in-flight turn, the goal's command jobs, its runs and its helper agents. Cancellation is requested and then observed, and the host logs how each one ended. The host cancels first and saves the stopped state after, so Stop acts at once even while a lot is running. A stopped goal is final: to continue the work, start a new goal (**Reopen as new goal**).
 - Completing a goal also cancels any work it still has running.
-- Pause, resume and stop are also on the Board row, so you do not need to open the panel. They never wait for a refresh or for another change: each acts on the goal's latest state the moment you click. If you click **Resume** while the goal's last turn is still running or work is already queued, the goal becomes **active** and continues through that work. It may also wait for child work or a provider retry. The INFO `goal control effect` log line explains why no new turn was queued. If a continuation fails to start or the goal immediately blocks again, the controls show that the Resume was saved and give the cause.
+- Pause, resume and stop are also on the Board row, so you do not need to open the panel. They never wait for a refresh or for another change: each acts on the goal's latest state the moment you click. If you click **Resume** while the goal's last turn is still running or work is already queued, the goal becomes **active** and continues through that work. It may also wait for child work or a provider retry. The INFO `goal control effect` log line explains why no new turn was queued. If a continuation fails to start or the goal immediately blocks again, the controls show that the Resume was saved and give the cause. If a **Stop** in the chat could not finish its work, the message stays above the message box with the goal's name until you dismiss it or open another chat.
 - The agent may pause or stop its own goal, and resume a pause it made itself. It resumes a pause you made, or a blocked or out-of-budget goal, only when you ask it to in your message. The saved pause receipt says whether you or the agent paused.
 
 ## Cost and limits

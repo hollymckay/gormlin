@@ -96,13 +96,15 @@ function chat(body, res, log) {
   const lastUser = msgs.filter((m, i) => m.role === 'user' && !imageAfterTool(i)).pop();
   let prompt = text(lastUser);
   // A goal continuation prompt carries no objective text; the objective ("WITNESS_GOAL <secs>") sits earlier in the context.
-  if (/Continue the active goal/.test(prompt)) {
+  if (/Continue the active goal|automatic_continuation|goal_created|goal_resumed/.test(prompt)) {
     // The active goal's objective is in the system context. Older user messages that survive a compaction or an earlier
     // scenario can carry a stale "WITNESS_GOAL <n>", so look at the system context first.
     const goalIn = (list) => list.map(text).join('\n').match(/WITNESS_GOAL (\d+)/g)?.pop();
     const goal = goalIn(msgs.filter((m) => m.role === 'system')) || goalIn(msgs);
     if (goal) prompt = goal.replace('GOAL', 'EXEC');
   }
+  // A goal's worker gets its task in an earlier message than the host's goal note.
+  if (/This task belongs to a parent goal/.test(prompt)) prompt = msgs.map(text).join('\n').match(/witness task WITNESS_EXEC \d+/)?.[0] || prompt;
   const thisTurn = msgs.slice(msgs.lastIndexOf(lastUser)); // only what happened since the latest user message
   const mode = /WITNESS_EXEC (\d+)/.exec(prompt) || /WITNESS_SLOW (\d+)/.exec(prompt) || /WITNESS_DAG (\d+)/.exec(prompt);
   if (process.env.WITNESS_DUMP_TOOLS && tools.length) fs.writeFileSync(process.env.WITNESS_DUMP_TOOLS, JSON.stringify(tools, null, 1));
@@ -180,6 +182,20 @@ function chat(body, res, log) {
   const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
   if (!body.stream) { // only the connect probe uses this; keep it minimal
     return res.end(JSON.stringify({ id: 'wit-1', object: 'chat.completion', created: 1, model: 'witness-model', choices: [{ index: 0, message: { role: 'assistant', content: 'mock reply' }, finish_reason: 'stop' }], usage }));
+  }
+  // WITNESS_CALLS [{name, args}, ...]: make these tool calls in order, one per reply. $GOAL is the newest goal id a tool answered.
+  // The newest script runs until a reply without a call answers it; the host may add a goal note after the person's message.
+  const scriptAt = msgs.findLastIndex((m) => m.role === 'user' && /WITNESS_CALLS \[/.test(text(m)));
+  const sinceScript = scriptAt < 0 ? [] : msgs.slice(scriptAt);
+  const script = !sinceScript.some((m) => m.role === 'assistant' && !m.tool_calls?.length) && /WITNESS_CALLS (\[.*\])$/m.exec(text(sinceScript[0]));
+  if (script) {
+    const call = (name, args) => { send({ role: 'assistant', content: null, tool_calls: [{ index: 0, id: `call_wit_${name}_${++callSeq}`, type: 'function', function: { name, arguments: args } }] }); send({}, 'tool_calls'); return done('tool_calls', usage); };
+    const made = sinceScript.flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name !== 'tool_search').length;
+    const next = JSON.parse(script[1])[made];
+    if (!next) { send({ role: 'assistant', content: 'calls-done' }); send({}, 'stop'); return done('stop', usage); }
+    if (!tools.some((t) => t.function?.name === next.name)) return call('tool_search', JSON.stringify({ query: `select:${next.name}` }));
+    const goal = msgs.filter((m) => m.role === 'tool').map(text).join('\n').match(/"goal_id"\s*:\s*"[a-f0-9]+"/g)?.pop().split('"')[3];
+    return call(next.name, JSON.stringify(next.args).replaceAll('$GOAL', goal || '$GOAL'));
   }
   if (mode && mode[0].startsWith('WITNESS_DAG') && !thisTurn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'dag'))) {
     const call = (name, args) => { send({ role: 'assistant', content: null, tool_calls: [{ index: 0, id: `call_wit_${name}_${++callSeq}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }); send({}, 'tool_calls'); return done('tool_calls', usage); };

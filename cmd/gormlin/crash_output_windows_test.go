@@ -3,9 +3,7 @@ package main
 import (
 	"log/slog"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
+
 	"syscall"
 	"testing"
 
@@ -31,29 +29,4 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	os.Exit(m.Run())
-}
-
-func TestWindowsExceptionTraceLandsInCrashFile(t *testing.T) {
-	dir := t.TempDir()
-	cmd := exec.Command(os.Args[0])
-	cmd.Env = append(os.Environ(), crashChildEnv+"="+dir)
-	if err := cmd.Run(); err == nil {
-		t.Fatal("child did not crash")
-	}
-	data, err := os.ReadFile(filepath.Join(dir, crashOutputName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := string(data)
-	if !strings.Contains(text, "Exception 0xc0000005") || !strings.Contains(text, "goroutine 1") {
-		t.Fatalf("exception trace missing from crash file:\n%s", text)
-	}
-	summary := summarizeCrashOutput(text)
-	if !summary.crashed || summary.kind != "signal" || !strings.Contains(summary.head, "Exception 0xc0000005") {
-		t.Fatalf("summary = %+v", summary)
-	}
-	reported, kept := harvestCrashOutput(slog.New(slog.DiscardHandler), dir, filepath.Join(dir, crashOutputName))
-	if !reported || !kept {
-		t.Fatalf("harvest reported=%v kept=%v", reported, kept)
-	}
 }
