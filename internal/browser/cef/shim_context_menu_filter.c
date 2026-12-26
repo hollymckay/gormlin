@@ -51,7 +51,8 @@ static int shell_edit_command(int id, const shim_context_menu_policy_t* policy) 
   if (id == MENU_ID_COPY)
     return editable || (policy != NULL && policy->has_selection);
   if (id == MENU_ID_UNDO || id == MENU_ID_REDO || id == MENU_ID_CUT ||
-      id == MENU_ID_PASTE || id == MENU_ID_SELECT_ALL)
+      id == MENU_ID_PASTE || id == MENU_ID_SELECT_ALL ||
+      shim_context_menu_is_spelling(id))
     return editable;
   return 0;
 }
@@ -164,6 +165,7 @@ void shim_context_menu_filter(cef_context_menu_params_t* params,
   policy->editable = (type_flags & CM_TYPEFLAG_EDITABLE) != 0;
   record_ids(model, context_kind, policy);
   remove_disallowed(model, context_kind, policy);
+  shim_context_menu_spelling_first(model);
   prune_separators(model);
 }
 

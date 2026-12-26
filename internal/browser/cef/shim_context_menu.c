@@ -231,6 +231,8 @@ static int CEF_CALLBACK context_menu_command(
   }
   if (handled && !shell_menu_handled)
     goCefContextMenuCommand(handle, command_id, context_kind, performed, cause);
+  if (!handled && shim_context_menu_is_spelling(command_id))
+    goCefContextMenuCommand(handle, command_id, context_kind, 1, 6);
   release_menu_args(browser, frame, params, NULL);
   return handled;
 }

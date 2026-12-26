@@ -120,6 +120,10 @@ func goCefContextMenuCommand(handle C.int, command C.int, contextKind C.int,
 		name = "search_selection"
 	case 35002: // Chrome's IDC_VIEW_SOURCE, opened in a Gormlin tab
 		name = "view_page_source"
+	case 200, 201, 202, 203, 204, 41000, 41001, 41002, 41003, 41004: // CEF's ids in the shell, Chrome's in pages
+		name = "spelling_suggestion"
+	case 206, 41110:
+		name = "add_to_dictionary"
 	}
 	decision := "not_performed"
 	if performed != 0 {
@@ -137,6 +141,8 @@ func goCefContextMenuCommand(handle C.int, command C.int, contextKind C.int,
 		cause = "host_event_queued"
 	case 5:
 		cause = "page_address_or_selection_unavailable"
+	case 6:
+		cause = "handed_to_chromium"
 	}
 	h.log.Info("cef.context_menu.command", "module", moduleBrowser, "receipt", true,
 		"operation_id", nextContextMenuOperationID("command"),

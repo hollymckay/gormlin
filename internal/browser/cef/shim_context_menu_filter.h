@@ -35,4 +35,7 @@ void shim_context_menu_add_gormlin_items(cef_context_menu_params_t* params,
 void shim_context_menu_record_kept_ids(cef_menu_model_t* model,
                                       shim_context_menu_policy_t* policy);
 
+int shim_context_menu_is_spelling(int id);
+void shim_context_menu_spelling_first(cef_menu_model_t* model);
+
 #endif
