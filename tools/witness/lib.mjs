@@ -22,6 +22,8 @@ export function freePort() {
 // Xvfb on the first free display from :90. WSLg mounts /tmp/.X11-unix read-only,
 // so `-displayfd` probing fails there; an explicit display number still serves
 // clients over the abstract socket (Xvfb prints socket warnings and carries on).
+// Several harnesses start at once in CI: the display's lock file says whose it is. One that took another's display
+// for its own lost its app when the other one ended.
 // macOS has no X display: the app opens its window on the logged-in desktop.
 export async function startXvfb() {
   if (mac) return { display: 'desktop', stop: () => {} };
@@ -29,8 +31,11 @@ export async function startXvfb() {
     const child = spawn('Xvfb', [`:${n}`, '-screen', '0', '1440x900x24', '-nolisten', 'tcp'], { stdio: ['ignore', 'ignore', 'ignore'] });
     let died = false;
     child.once('exit', () => { died = true; });
+    const mine = () => { try { return Number(fs.readFileSync(`/tmp/.X${n}-lock`, 'utf8')) === child.pid; } catch { return false; } };
+    for (let i = 0; i < 60 && !died && !mine(); i++) await sleep(250);
     await sleep(1500);
-    if (!died) return { display: `:${n}`, stop: () => child.kill('SIGTERM') };
+    if (!died && mine()) return { display: `:${n}`, stop: () => child.kill('SIGTERM') };
+    child.kill('SIGTERM');
   }
   throw new Error('no free Xvfb display between :90 and :109');
 }

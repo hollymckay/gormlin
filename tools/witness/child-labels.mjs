@@ -77,7 +77,7 @@ export async function childLabels(ctx) {
     label_failures_after_archive: afterArchive.map((r) => `${r.level}:${r.msg}`).join(',') || 'none',
     label_failures_after_delete: afterDelete.map((r) => `${r.level}:${r.msg}`).join(',') || 'none',
   });
-  if (!archivedLabel?.includes(TITLE) || !deletedLabel?.startsWith('Child result from a worker') || afterArchive.length || afterDelete.length) {
+  if (!archivedLabel?.includes(TITLE) || !archiveRead?.found || !deletedLabel?.startsWith('Child result from a worker') || !plain || afterArchive.length || afterDelete.length) {
     throw new Error('child-labels: a card lost its label or a label failure was logged; see lines above');
   }
 }

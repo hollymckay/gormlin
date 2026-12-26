@@ -62,8 +62,8 @@ export async function commandSweep(ctx) {
   await ctx.restartApp(() => ageAndArchive(root, 48 * 3600 * 1000, toArchive));
   const filesBefore = { hot: envelopes(hot(root)).length, archived: envelopes(archive(root)).length };
   // One still running when the pass runs (fresh, so it is also young; the running check comes first).
-  await sendPrompt(ctx, 'witness cmdsweep running WITNESS_EXEC 97');
-  await untilTrue(() => alive(97) > 0, 30000, 'sleep 97 started');
+  await sendPrompt(ctx, 'witness cmdsweep running WITNESS_EXEC 104');
+  await untilTrue(() => alive(104) > 0, 30000, 'sleep 104 started');
 
   await page.getByRole('tab', { name: 'Admin' }).first().click();
   await page.locator('#admin-section-storage').click();
@@ -91,7 +91,7 @@ export async function commandSweep(ctx) {
     ui_result: resultText || 'none',
     click_to_result_ms: Math.round(shownAt - t1.mono),
   });
-  reap(97);
+  reap(104);
   const ok = receipt && receipt.deleted === finished.length && receipt.kept_running >= 1 && receipt.failed === 0 && left.archived.length === 0 && label && oldLabel === 0;
   if (!ok) throw new Error('command-sweep: the pass did not delete exactly the finished commands; see lines above');
 }

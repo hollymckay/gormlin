@@ -8,7 +8,7 @@
 //   summarize-bad     a heading-less summary: kept, and the WARN with source=summary
 import fs from 'node:fs';
 import { mono, sentTo } from './lib.mjs';
-import { sendPrompt, recordLine, untilTrue } from './scenarios.mjs';
+import { sendPrompt, recordLine, untilTrue, requireAll } from './scenarios.mjs';
 
 const BRIEF_KEYS = ['instruction_version', 'instruction_sha256', 'brief_headings_present', 'brief_headings_missing', 'brief_headings_empty',
   'items_checked', 'items_dropped', 'handoff_memory'];
@@ -64,4 +64,13 @@ export async function compactBrief(ctx) {
   out.summarize_bad = `outcome=${sbad.receipt?.outcome} missing=${JSON.stringify(sbad.receipt?.brief_headings_missing)} warn=${sbad.warn ? `${sbad.warn.level} op=${sbad.warn.operation_id} source=${sbad.warn.source}` : 'NONE'}`;
   for (const [k, v] of Object.entries(out)) console.log(`compact-brief: ${k}: ${v}`);
   ctx.results.push({ name: 'compact-brief', ...out, at_mono: Math.round(mono()) });
+  const whole = (r) => r.receipt?.brief_headings_missing?.length === 0 && !r.warn;
+  const warned = (r) => r.receipt?.brief_headings_missing?.length > 0 && r.warn?.level === 'WARN';
+  requireAll('compact-brief', {
+    'a whole handoff is recorded without a warning and carried on': whole(good) && good.finished && good.next?.has_handoff_marker,
+    'a handoff without headings is kept and warned about': warned(bad) && bad.finished && bad.next?.has_handoff_marker,
+    'a whole summary is saved without a warning and carried on': sgood.receipt?.outcome === 'done' && whole(sgood) && sgood.next?.has_summary_marker,
+    'a summary that drops items is kept and warned about': sdrop.receipt?.outcome === 'done' && sdrop.dropped?.items_dropped === 2 && sdrop.next?.has_summary_marker,
+    'a summary without headings is kept and warned about': sbad.receipt?.outcome === 'done' && warned(sbad) && sbad.next?.has_summary_marker,
+  });
 }

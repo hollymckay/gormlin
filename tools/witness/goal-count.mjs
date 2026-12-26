@@ -4,6 +4,7 @@
 // since the panel closed are counted by projection: a closed panel should show current reads and no detail reads.
 import { execFileSync } from 'node:child_process';
 import { sleep, mono, openGoals } from './lib.mjs';
+import { requireAll } from './scenarios.mjs';
 
 const alive = (secs) => { try { return execFileSync('pgrep', ['-fx', `sleep ${secs}`]).toString().trim().split('\n').length; } catch { return 0; } };
 const reap = (secs) => { try { execFileSync('pkill', ['-fx', `sleep ${secs}`]); } catch { /* none left */ } };
@@ -19,10 +20,10 @@ export async function goalCountClosed(ctx) {
   const label = () => page.locator('button.goals__trigger').first().getAttribute('aria-label');
   await openGoals(page);
   await page.getByRole('button', { name: 'New goal' }).click();
-  await page.getByLabel('Objective').fill('witness count WITNESS_GOAL 97');
+  await page.getByLabel('Objective').fill('witness count WITNESS_GOAL 103');
   await page.getByLabel('Completion criteria').fill('the sleep ends');
   await page.getByRole('button', { name: 'Create goal' }).click();
-  await until(() => alive(97) > 0, 15000);
+  await until(() => alive(103) > 0, 15000);
   await page.getByRole('button', { name: 'Close goals' }).click();
   const closed = log.mark();
   const result = { created: await until(async () => (await label()) === 'Goals, 1 current' && 'Goals, 1 current', 8000) ?? `label=${await label()}` };
@@ -47,8 +48,15 @@ export async function goalCountClosed(ctx) {
   result.closed_panel_list_reads = reads.length ? `current=${by('current')} detail=${by('detail')} (host reads of one goal by id: ${reads.length - lists.length})`
     : 'none logged (run with --app-args "--debug=bridge,dag,goals --log-level=info")';
   await ctx.shot('goal-count-closed');
-  reap(97);
+  reap(103);
   console.log('\n--- goal-count-closed ---');
   for (const [k, v] of Object.entries(result)) console.log(`goal-count-closed: ${k}=${v}`);
   ctx.results.push({ name: 'goal-count-closed', ...result });
+  const counts = 'label=Goals, 1 current';
+  requireAll('goal-count-closed', {
+    'the count follows Create goal': result.created === 'Goals, 1 current',
+    'the count follows Pause': result.pause.startsWith('Resume shown') && result.pause.endsWith(counts),
+    'the count follows Resume': result.resume.startsWith('Pause shown') && result.resume.endsWith(counts),
+    'the count follows Stop goal': dropped,
+  });
 }

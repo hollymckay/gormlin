@@ -8,11 +8,11 @@ export async function goalMoveBackground(ctx) {
   const { page } = ctx;
   await openGoals(page);
   await page.getByRole('button', { name: 'New goal' }).click();
-  await page.getByLabel('Objective').fill('witness movebg WITNESS_GOAL 94');
+  await page.getByLabel('Objective').fill('witness movebg WITNESS_GOAL 102');
   await page.getByLabel('Completion criteria').fill('the sleep ends');
   await page.getByRole('button', { name: 'Create goal' }).click();
   await page.getByRole('button', { name: 'Close goals' }).click().catch(() => {});
-  await untilTrue(() => alive(94) > 0, 15000, 'goal sleep 94 started');
+  await untilTrue(() => alive(102) > 0, 15000, 'goal sleep 102 started');
   await rowBackground(ctx).waitFor({ state: 'visible', timeout: 30000 });
   const t0 = ctx.log.mark();
   await rowBackground(ctx).click();
@@ -45,12 +45,12 @@ export async function goalMoveBackground(ctx) {
   // The panel keeps the list open; fold it back so goal-move (which opens it with one click) finds it as usual.
   await page.getByRole('button', { name: /Goals in other chats/ }).click().catch(() => {});
   await page.getByRole('button', { name: 'Close goals' }).click().catch(() => {});
-  await sleep(3000); // the move's Resume finds the job running and waits: only the background job's `sleep 94` runs
-  const sleepsAfterMove = alive(94);
+  await sleep(3000); // the move's Resume finds the job running and waits: only the background job's `sleep 102` runs
+  const sleepsAfterMove = alive(102);
   await ctx.shot('goal-movebg-moved');
   const t1 = ctx.log.mark();
-  reap(94); // the background job ends: the goal's next turn (another `sleep 94`) must start in the new chat
-  const resumed = await untilTrue(() => alive(94) > 0, 30000, 'the moved goal continued after its job ended').catch(() => null);
+  reap(102); // the background job ends: the goal's next turn (another `sleep 102`) must start in the new chat
+  const resumed = await untilTrue(() => alive(102) > 0, 30000, 'the moved goal continued after its job ended').catch(() => null);
   await ctx.shot('goal-movebg-continued');
   const after = ctx.log.after(t1);
   const to = moved ? moved.to_conversation_id : '';
@@ -68,11 +68,16 @@ export async function goalMoveBackground(ctx) {
     goal_wakes_in_old_chat: inOld.length,
     held_wake_lines: held.length ? held.map((r) => r.cause || r.msg).join(' | ').slice(0, 300) : 0,
     obsolete_wake_receipts: ctx.log.after(t0).filter((r) => r.msg === 'goal child wake finished as obsolete').length,
+  }, {
+    'the new chat starts on the same model': inherited,
+    'the moved command belongs to the goal': linked,
+    'the goal moved and still waits for the command': moved && sleepsAfterMove === 1,
+    'it continues in the new chat only, with no wake held': resumed && inNew.length > 0 && inOld.length === 0 && held.length === 0,
   });
   await page.getByRole('button', { name: /^Goals/ }).first().click().catch(() => {});
   await page.getByRole('button', { name: /^Stop .*goal/ }).first().click().catch(() => {});
   await sleep(1000);
-  reap(94);
+  reap(102);
   await page.getByRole('button', { name: 'Close goals' }).click().catch(() => {});
   await sleep(500);
 }

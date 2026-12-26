@@ -1,31 +1,28 @@
 #!/bin/sh
 # Drives the newest build (Linux or macOS) through its UI scenarios, each in an app of its own
-# with its own data folder. Prints the output of the ones that fail and keeps their
-# logs and screenshots in ~/gormlin-witness-out/failed.
+# with its own data folder; on a Mac it then checks the app's own window, alone. Prints the output of
+# the ones that fail and keeps their output and screenshots in ~/gormlin-witness-out/failed. The app's
+# own log stays in ~/gormlin-witness-out/witness-ci-<scenario>/logs.
 set -eu
 cd "$(dirname -- "$0")/../.."
 out="$HOME/gormlin-witness-out"
-rm -rf "$out/ci" "$out/failed"
+rm -rf "$out/ci" "$out/failed" "$out"/witness-ci-*
 mkdir -p "$out/ci" "$out/failed"
-# A Mac has no timeout command. This kills the harness and the app it started when
-# launch, scenario and shutdown together pass the limit; the harness's own shorter
-# limit covers only the scenario, and says which step it was in.
-deadline='
-$t = shift; $p = fork; defined $p or die "fork: $!";
-if (!$p) { setpgrp; exec @ARGV or exit 127 }
-$SIG{ALRM} = sub { print STDERR "KILLED: still running after $t s\n"; kill "KILL", -$p };
-alarm $t; 1 while waitpid($p, 0) != $p; exit($? != 0)'
+# A scenario is in failed until it has ended well, so its files are kept even if this script is stopped.
+# The harness's own limit says which step a scenario was in; limit.pl also covers launch and shutdown.
 one='
-s=$1; d=$2/ci/$s; data=$2/witness-ci-$s; start=$(date +%s); mkdir -p "$d"
-if perl -e "$3" 420 node tools/witness/ui-controls.mjs --limit-seconds 300 --scenarios "$s" --data-root "$data" --out "$d" >"$d/output.txt" 2>&1
-then echo "ok      $s $(( $(date +%s) - start ))s"
-else
-  echo "FAILED  $s $(( $(date +%s) - start ))s"
-  [ -e "$d/gormlin.log.jsonl" ] || cp "$data/logs/gormlin.log.jsonl" "$d/" || : # a killed harness did not copy it
-  mv "$d" "$2/failed/$s"
+s=$1; out=$2; d=$out/failed/$s; data=$out/witness-ci-$s; start=$(date +%s); mkdir -p "$d"
+case $s in
+  mac-window) set -- swift tools/witness/mac-window.swift dist/Gormlin.app "$data" "$d" ;;
+  *) set -- node tools/witness/ui-controls.mjs --limit-seconds 300 --scenarios "$s" --data-root "$data" --out "$d" ;;
+esac
+if perl tools/witness/limit.pl 420 "$@" >"$d/output.txt" 2>&1
+then echo "ok      $s $(( $(date +%s) - start ))s"; mv "$d" "$out/ci/"
+else echo "FAILED  $s $(( $(date +%s) - start ))s"
 fi'
 # One at a time per processor: GitHub's Linux runners have 4, its Macs 3.
-grep -v '^#' tools/witness/ci-scenarios.txt | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I '{}' sh -c "$one" one '{}' "$out" "$deadline"
+grep -v '^#' tools/witness/ci-scenarios.txt | xargs -P "$(getconf _NPROCESSORS_ONLN)" -I '{}' sh -c "$one" one '{}' "$out"
+[ "$(uname -s)" != Darwin ] || sh -c "$one" one mac-window "$out"
 failed=$(ls "$out/failed")
 [ -n "$failed" ] || exit 0
 for s in $failed; do printf '\n===== %s =====\n' "$s"; tail -n 40 "$out/failed/$s/output.txt"; done

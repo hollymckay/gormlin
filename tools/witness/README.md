@@ -51,9 +51,16 @@ host summary request with its canned brief.
 
 ## In CI
 
-`ci.sh` runs every scenario named in `ci-scenarios.txt` against the newest Linux build, four at a time, each in an app
-of its own. It is CI's test of the app (the `app` job). A failed one leaves its log and screenshots in
-`~/gormlin-witness-out/failed`, which CI keeps as the `app-failures` artifact.
+`ci.sh` runs every scenario named in `ci-scenarios.txt` against the newest build, one per processor at a time, each in an
+app of its own. It is CI's test of the app (the `app` and `app (macOS)` jobs). One that fails, or is still running when the
+step's time is up, leaves its output and screenshots in `~/gormlin-witness-out/failed`; the app's log is in
+`~/gormlin-witness-out/witness-ci-<scenario>/logs`. CI keeps both as `app-failures` and `app-macos-failures`.
+
+On a Mac `ci.sh` then runs `mac-window.swift`, alone: it starts the packaged app with `open`, opens a magenta local page in
+it, and looks at the screen until the app's own window shows the interface (its tabs, read from the picture) and the page
+(the middle of the magenta area). It presses Cmd+Q and requires that the app is gone within 60 s, that macOS recorded an
+end without a signal, and that no crash report appeared. It fails when there is no logged-in desktop. Not checked there:
+where exactly the page sits in its pane, the Dock, and typing.
 
 ## Scenarios (each prints its host log lines and client-measured timings)
 
@@ -136,8 +143,9 @@ no backwards pair; the `clock:` lines catch it).
   model behaviour, streaming quality, billing lanes and a stop during a real provider stream are
   not exercised. `WITNESS_SLOW` exists in the mock for a Stop-during-stream scenario; none is
   written yet.
-* The native window: the CEF shell runs on Xvfb (or a Mac's desktop) but the harness drives the remote view, not the
-  shell's own page (no keyboard/focus/IME paths, no Windows-only code such as the job object).
+* The native window: the CEF shell runs on Xvfb (or a Mac's desktop) but the scenarios drive the remote view, not the
+  shell's own page; only `mac-window.swift` looks at the app's window (no keyboard/focus/IME paths, no Windows-only
+  code such as the job object).
 * Windows process semantics (process groups, `kill_ms` on a real Windows tree) and the packaged
   Windows app's behaviour.
 * The Graph canvas has no size in a headless page, so task selection uses the Table view.
