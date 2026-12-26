@@ -34,6 +34,9 @@ const (
 	// (Samsung Ultra, 16320x12240) decodes to ~300 MB; 512 MP leaves room for
 	// stitched panoramas while keeping a decode under ~2 GB in the worst format.
 	MaxPixels = 512 << 20
+	// MaxToolPixels is the most Gormlin decodes of a picture an MCP tool
+	// returns: nobody chose that file, and a few bytes can declare any size.
+	MaxToolPixels = 64_000_000
 )
 
 var passThroughTypes = map[string]string{"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
