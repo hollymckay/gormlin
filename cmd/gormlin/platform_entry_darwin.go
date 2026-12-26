@@ -12,6 +12,11 @@ import (
 	"github.com/jeffpierce/gormlin/internal/defaultbrowser"
 )
 
+// Go promises the process's original thread to main only when an init function
+// locks it. A lock taken in main can come after the scheduler has moved main to
+// another thread, and AppKit then aborts the launch at the first menu call.
+func init() { runtime.LockOSThread() }
+
 // Bootstrap and the Views host both run on the process's original macOS thread.
 func lockCEFMainThread() { runtime.LockOSThread() }
 
