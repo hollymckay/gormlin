@@ -66,7 +66,7 @@ const newestBuild = () => {
   for (const d of dirs.reverse()) { const p = path.join(cache, d, 'package', 'Gormlin'); if (fs.existsSync(path.join(p, 'gormlin'))) return p; }
   throw new Error('no Linux build found under ~/.cache/gormlin-linux-build-*; run tools/build-linux.sh first');
 };
-const pkg = arg('pkg', newestBuild());
+const pkg = arg('pkg', null) ?? newestBuild();
 const dataRoot = arg('data-root', path.join(home, '.gormlin-witness'));
 const port = arg('port', null) ? Number(arg('port', 0)) : await freePort();
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
