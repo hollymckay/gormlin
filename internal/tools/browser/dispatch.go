@@ -109,11 +109,12 @@ func (f *Family) Dispatch(ctx context.Context, call tools.ToolCall) (result tool
 		if f.AdmitMutation == nil {
 			return tools.ToolResult{}, newError(CodeDenied, action, "browser ownership authority unavailable", nil)
 		}
-		var err error
-		ctx, err = f.AdmitMutation(ctx, action)
+		// A refusal returns no context, and the deferred steps above still use ctx.
+		admitted, err := f.AdmitMutation(ctx, action)
 		if err != nil {
 			return tools.ToolResult{}, newError(CodeDenied, action, err.Error(), err)
 		}
+		ctx = admitted
 		f.guardFileNavigation(ctx, action)
 		defer func() {
 			if resultErr != nil || result.IsError {
