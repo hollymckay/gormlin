@@ -96,7 +96,7 @@ func (e *callEnd) failureText(server string) string {
 	message, _ := untrustedcontent.Sanitize(e.cause.Detail)
 	if why := whyWithheld(message); why != "" {
 		e.serverMessage = "withheld_" + why
-		return text + ". The server's message was left out because it may contain a credential; the person can read it, redacted, in the Gormlin log."
+		return text + ". The server's message was left out because it may contain a credential."
 	}
 	e.serverMessage = "passed"
 	if runes := []rune(message); len(runes) > serverMessageLimit {
