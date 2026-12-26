@@ -206,3 +206,10 @@ jobs:
           path: |
             ~/gormlin-witness-out/failed
             ~/gormlin-witness-out/witness-ci-*/logs
+      - name: Keep the window check's picture and logs
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-macos-window
+          path: |
+            ~/gormlin-witness-out/ci/mac-window
+            ~/gormlin-witness-out/witness-ci-mac-window/logs

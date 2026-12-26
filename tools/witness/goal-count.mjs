@@ -1,7 +1,7 @@
 // goal-count-closed: the closed Goals button keeps its count of current goals from the cheap 'current' read, never the
 // detail of every goal. The goal is paused, resumed and stopped from the in-chat goal line while the Goals panel is
-// closed, and the button's label is read after each press. With `goals` in --debug, the host's goal read lines
-// since the panel closed are counted by projection: a closed panel should show current reads and no detail reads.
+// closed, and the button's label is read after each press. The host's goal read lines (`goals` in
+// --debug) since the panel closed are counted by projection: a closed panel must show current reads and no detail reads.
 import { execFileSync } from 'node:child_process';
 import { sleep, mono, openGoals } from './lib.mjs';
 import { requireAll } from './scenarios.mjs';
@@ -46,7 +46,7 @@ export async function goalCountClosed(ctx) {
   const lists = reads.filter((r) => !r.goal_id);
   const by = (p) => lists.filter((r) => r.projection === p).length;
   result.closed_panel_list_reads = reads.length ? `current=${by('current')} detail=${by('detail')} (host reads of one goal by id: ${reads.length - lists.length})`
-    : 'none logged (run with --app-args "--debug=bridge,dag,goals --log-level=info")';
+    : 'none logged (they need `goals` in --debug)';
   await ctx.shot('goal-count-closed');
   reap(103);
   console.log('\n--- goal-count-closed ---');
@@ -58,5 +58,6 @@ export async function goalCountClosed(ctx) {
     'the count follows Pause': result.pause.startsWith('Resume shown') && result.pause.endsWith(counts),
     'the count follows Resume': result.resume.startsWith('Pause shown') && result.resume.endsWith(counts),
     'the count follows Stop goal': dropped,
+    'the closed panel reads current goals, never their detail': by('current') > 0 && by('detail') === 0,
   });
 }

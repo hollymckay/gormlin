@@ -3,7 +3,7 @@
 //
 //   node tools/witness/ui-controls.mjs [--scenarios stop,background,send-now,dag-stop,...|all]
 //        [--pkg <dir with gormlin + cef>] [--out <dir>] [--port <free port, default OS-chosen>]
-//        [--data-root ~/.gormlin-witness] [--keep-data] [--app-args "--debug=bridge,dag"]
+//        [--data-root ~/.gormlin-witness] [--keep-data] [--app-args "--debug=bridge,dag,goals"]
 //        [--limit-seconds <n>: a scenario still running then fails, and its logs are kept]
 //
 // What it starts (all scratch, all loopback): Xvfb on a free display (Linux), a scripted
@@ -86,10 +86,10 @@ const { chromium } = createRequire(`${tools}/`)('playwright-core'); // npm i pla
 console.log(`pkg=${pkg}\ndata_root=${dataRoot}\nout=${outDir}\nscenarios=${names.join(',')}`);
 const xvfb = await startXvfb();
 const mock = await startMockModel({ logPath: path.join(outDir, 'mock-model.jsonl') });
-// bridge and dag log their route lines (request arrived / served / recorded) only when enabled,
+// bridge, dag and goals log their route lines (request arrived / served / recorded) only when enabled,
 // and the default level is WARN, so the INFO receipts the harness waits for (remote listener
 // serving, controls, compaction) need --log-level=info.
-const extraArgs = String(arg('app-args', '--debug=bridge,dag --log-level=info')).split(/\s+/).filter(Boolean);
+const extraArgs = String(arg('app-args', '--debug=bridge,dag,goals --log-level=info')).split(/\s+/).filter(Boolean);
 let app = await startApp({ pkg, dataRoot, port, display: xvfb.display, outDir, extraArgs });
 console.log(`display=${xvfb.display} mock=http://127.0.0.1:${mock.port}/v1 app=http://127.0.0.1:${port} app_args=${app.args.join(' ')}`);
 const browser = await chromium.launch();

@@ -127,6 +127,16 @@ let ending = until(20, "macOS's record of how the app ended") { () -> String? in
 }
 if ending != "0, 0, 0)" { fail("the app did not end by itself; macOS recorded (\(ending)") }
 
+// The app logs the key press it quits on (internal/browser/cef/mac_key_route_darwin.go). SIGTERM ends it just as cleanly.
+let hostLog = data.appendingPathComponent("logs/gormlin.log.jsonl")
+guard let lines = try? String(contentsOf: hostLog, encoding: .utf8) else { fail("the app ended, but its log \(hostLog.path) cannot be read") }
+let quitKey = lines.split(separator: "\n").last {
+  let record = (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+  return record?["msg"] as? String == "cef.mac.key_route.quit" && record?["key"] as? String == "q" && record?["handled"] as? Bool == true
+}
+if quitKey == nil { fail("the app ended, but not because of Cmd+Q: no handled cef.mac.key_route.quit for key q in \(hostLog.path)") }
+print("quit by Cmd+Q: \(quitKey!)")
+
 sleep(40) // a crash report was seen 24 s after its crash
 let reports = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
 let crashes = (try? FileManager.default.contentsOfDirectory(at: reports, includingPropertiesForKeys: [.contentModificationDateKey]))?.filter {

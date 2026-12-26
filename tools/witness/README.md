@@ -22,7 +22,7 @@ Flags: `--pkg <dir>` (default: the newest `~/.cache/gormlin-linux-build-*/packag
 `~/.gormlin-witness`, wiped each run unless `--keep-data`; the name must contain "witness" or
 "scratch"), `--port` (default: a free port the OS picks; WSL here uses mirrored networking, so
 127.0.0.1 is shared with Windows and no fixed port is used), `--app-args` (default
-`--debug=bridge,dag --log-level=info`: the DAG and bridge route lines are debug-gated, and the
+`--debug=bridge,dag,goals --log-level=info`: the DAG and bridge route lines are debug-gated, and the
 default WARN level would hide the INFO receipts the harness waits for).
 Scenario `compact-in-place` sends `/compact`-style work through the mock (`WITNESS_COMPACT`) and
 checks that the same chat continues and the next request carries the handoff, not the old history.
@@ -54,13 +54,14 @@ host summary request with its canned brief.
 `ci.sh` runs every scenario named in `ci-scenarios.txt` against the newest build, one per processor at a time, each in an
 app of its own. It is CI's test of the app (the `app` and `app (macOS)` jobs). One that fails, or is still running when the
 step's time is up, leaves its output and screenshots in `~/gormlin-witness-out/failed`; the app's log is in
-`~/gormlin-witness-out/witness-ci-<scenario>/logs`. CI keeps both as `app-failures` and `app-macos-failures`.
+`~/gormlin-witness-out/witness-ci-<scenario>/logs`. CI keeps both as `app-failures` and `app-macos-failures`;
+a green Mac run keeps the window check's picture and logs as `app-macos-window`.
 
 On a Mac `ci.sh` then runs `mac-window.swift`, alone: it starts the packaged app with `open`, opens a magenta local page in
 it, and looks at the screen until the app's own window shows the interface (its tabs, read from the picture) and the page
 (the middle of the magenta area). It presses Cmd+Q and requires that the app is gone within 60 s, that macOS recorded an
-end without a signal, and that no crash report appeared. It fails when there is no logged-in desktop. Not checked there:
-where exactly the page sits in its pane, the Dock, and typing.
+end without a signal, that the app's log says Cmd+Q ended it, and that no crash report appeared. It fails when there is no
+logged-in desktop. Not checked there: where exactly the page sits in its pane, the Dock, and typing.
 
 ## Scenarios (each prints its host log lines and client-measured timings)
 
@@ -75,7 +76,7 @@ where exactly the page sits in its pane, the Dock, and typing.
 | `dag-cancel-task` | Jobs tab task "Cancel task" | task cancelled, worker exec killed |
 | `goal-pause-resume` | Goals panel Pause, Resume, Stop goal | goal control receipts, exec killed on Stop |
 | `phone-retry` | phone view Retry while its connection is refused | reconnects; host log has ui event `bridge.runtime.restart` with `ui.who=Retry button`, cause and `ui.sent_after_reconnect_ms` |
-| `goal-count-closed` | in-chat goal line Pause, Resume, Stop goal with the Goals panel closed | the closed Goals button's count follows each press; with `goals` in `--debug`, its reads are `current`, not `detail` |
+| `goal-count-closed` | in-chat goal line Pause, Resume, Stop goal with the Goals panel closed | the closed Goals button's count follows each press; its reads are `current`, not `detail` |
 | `dag-evidence` | Jobs tab, the finished run's row | the worker's command output is listed under LOGS & TRANSCRIPTS (`job-output-...json`, `exit 0`); host log has `run output evidence exported` for the run |
 | `archive-months` | Archive two chats and two child jobs, move one of each back to the legacy flat layout and age their activity in scratch, restart, delete the older month from both lists, then remove the other month from disk and restart | Last-activity month folders, migration alongside chat startup, grouped lists and per-item deletes, INFO receipts for missing month folders, and correct lists without archive warnings after disk removal |
 | `child-labels` | Board "Archive" on a finished subagent (mock `WITNESS_CHILD` spawns it), then two host restarts, the second after deleting the archived child job file | the parent chat's worker-result card keeps the child's title and agent after the archive and restart (`conversation.child.result_label_archive_read found=true`), says "a worker" once the file is gone (`conversation.child.result_label_plain`, INFO), and no `child result label unavailable` / `transcript.child_result_label_unavailable` line appears. Uses `ctx.restartApp` (same data root and port) |
