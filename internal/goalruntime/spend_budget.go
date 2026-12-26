@@ -32,9 +32,6 @@ func sumEstimateKind(kind string, attempts []seam.GoalAttemptAccounting, hasUnal
 			continue
 		}
 		relevant = true
-		if attempt.VendorID != "" {
-			vendors[attempt.VendorID] = true
-		}
 		if attempt.NoEffectQualified {
 			continue
 		}
@@ -81,6 +78,8 @@ func sumEstimateKind(kind string, attempts []seam.GoalAttemptAccounting, hasUnal
 		if !priced {
 			complete = false
 			unpriced++
+		} else if attempt.VendorID != "" {
+			vendors[attempt.VendorID] = true
 		}
 	}
 	for vendor := range vendors {
