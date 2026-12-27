@@ -114,7 +114,9 @@ func images(ctx context.Context, root string, entries map[string]gitEntry, paths
 			if err != nil {
 				return nil, err
 			}
-			wanted[oid] = FileImage{SHA256: sum, Size: size, Blob: oid}
+			// oid is a field of the one listing string, so storing it as-is would keep
+			// that whole listing alive behind this one image.
+			wanted[oid] = FileImage{SHA256: sum, Size: size, Blob: strings.Clone(oid)}
 			continue
 		}
 		batch, held = append(batch, oid), held+size
@@ -131,7 +133,9 @@ func images(ctx context.Context, root string, entries map[string]gitEntry, paths
 	for _, path := range paths {
 		if entry, ok := entries[path]; ok {
 			image := wanted[entry.oid]
-			image.Exists, image.Mode = true, entry.mode
+			// The mode is a field of the one listing string; clone it so the caller's
+			// image does not retain that listing.
+			image.Exists, image.Mode = true, strings.Clone(entry.mode)
 			out[path] = image
 		}
 	}
