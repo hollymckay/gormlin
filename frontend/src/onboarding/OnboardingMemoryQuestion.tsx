@@ -67,6 +67,6 @@ export function OnboardingMemoryQuestion({ setup, choice, heading, onInstall, on
       <p>You can continue. This goes on by itself while Gormlin is open.</p>
       <div className="setup__actions"><button type="button" disabled={setup.starting || setup.cancelling} onClick={() => void setup.cancel()}>Stop</button></div>
     </>}
-    {page === 'ready' && <OnboardingStateRow state={stateFor('completed')} line="The download is finished. Gormlin uses it to find things by meaning." />}
+    {page === 'ready' && <OnboardingStateRow state={stateFor('completed')} line="Ollama and the model for the search are in place." />}
   </section>;
 }

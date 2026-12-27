@@ -31,8 +31,8 @@ function startingModelRow(starting: StartingModelController): ReviewRow | null {
 /** Finding by meaning: what the person chose, or what is there. Nothing they declined is reported as a fault. */
 function memoryRow(ollama: OllamaSetupController, choice: MemoryChoice): ReviewRow | null {
   const page = memoryPage(ollama);
-  if (page === 'running') return { ok: false, what: 'Ollama is being set up. When that is done, Gormlin also finds things by meaning.' };
-  if (page === 'ready') return { ok: true, what: 'Gormlin finds things in its memory by exact words. What it needs to find them by meaning is there too.' };
+  if (page === 'running') return { ok: false, what: 'Ollama is being set up for finding things by meaning.' };
+  if (page === 'ready') return { ok: true, what: 'Gormlin finds things in its memory by exact words. Ollama and the model for finding them by meaning are in place.' };
   const failure = memoryFailure(ollama, choice);
   if (failure) return { ok: false, what: 'The search setup did not finish. You can try again later in Admin.', note: failure };
   const state = ollama.reply?.setup_state;
