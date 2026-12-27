@@ -107,8 +107,11 @@ func (t *inputTracer) scheduled(delayMS int64) {
 }
 
 // dequeued opens a record for one native input event and returns its
-// correlation id, or 0 when the pending table is full. Owner thread.
+// correlation id, or 0 when the pending table is full. Owner thread. It is
+// also where the person's own click or key in a page is noticed, before
+// anything is written down (page_input_notice.go).
 func (t *inputTracer) dequeued(now time.Time, kind inputKind, osQueue time.Duration, target inputTarget) uint64 {
+	notePageInput(kind, target)
 	t.ensureStarted("native_input")
 	if kind == 0 || kind >= inputKinds {
 		kind = 0

@@ -89,13 +89,9 @@ int shim_linux_apply_region(shim_linux_native_t* state) {
   }
   if (ok) {
     XShapeCombineRegion(dpy, state->browser, ShapeBounding, 0, 0, visible, ShapeSet);
-    if (!state->active) {
-      Region none = state->input_off ? XCreateRegion() : NULL;
-      XShapeCombineRegion(dpy, state->browser, ShapeInput, 0, 0, none ? none : visible, ShapeSet);
-      if (none) XDestroyRegion(none);
-    }
-    if (state->input_gate)
-      XShapeCombineRegion(dpy, state->input_gate, ShapeInput, 0, 0, visible, ShapeSet);
+    Region none = state->input_off ? XCreateRegion() : NULL;
+    XShapeCombineRegion(dpy, state->browser, ShapeInput, 0, 0, none ? none : visible, ShapeSet);
+    if (none) XDestroyRegion(none);
     if (state->cursor) {
       Region empty = XCreateRegion();
       XShapeCombineRegion(dpy, state->cursor, ShapeInput, 0, 0, empty, ShapeSet);

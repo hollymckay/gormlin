@@ -49,6 +49,10 @@ int shim_focus(int handle) {
   if (shim_linux_owner_active(handle)) { release_ref(&h->base); return 1; }
   /* Like the Mac key window: the shell needs X focus back from a page. */
   if (handle == g_shell_handle) shim_linux_shell_takes_keyboard();
+#else
+  /* An agent's click must not pull the keyboard out of the chat box, as on
+   * Mac and Linux: the agent's input goes to CEF without physical focus. */
+  if (shim_owner_active(handle)) { release_ref(&h->base); return 1; }
 #endif
   shim_views_request_focus(handle);
   h->set_focus(h, 1);
@@ -88,8 +92,14 @@ int shim_mouse_click(int handle, int x, int y, int button, int up,
   Window held = 0;
   int keep = shim_linux_focus_before_click(handle, &held);
 #endif
+#if defined(__APPLE__)
+  shim_mac_agent_click_begin();
+#endif
   h->send_mouse_click_event(h, &m, (cef_mouse_button_type_t)button, up,
                             click_count);
+#if defined(__APPLE__)
+  shim_mac_agent_click_end();
+#endif
 #if defined(__linux__)
   if (keep) shim_linux_focus_after_click(handle, held);
 #endif
@@ -153,7 +163,13 @@ int shim_key_event(int handle, int type, int windows_key_code,
   e.modifiers = (uint32_t)modifiers;
   e.character = character;
   e.unmodified_character = unmodified_character;
+#if defined(__linux__)
+  shim_linux_agent_key(1);
+#endif
   h->send_key_event(h, &e);
+#if defined(__linux__)
+  shim_linux_agent_key(0);
+#endif
   release_ref(&h->base);
   return 1;
 }

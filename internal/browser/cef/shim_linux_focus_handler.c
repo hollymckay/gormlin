@@ -13,10 +13,9 @@
 static cef_focus_handler_t* focus_handler;
 
 /* CEF asks for focus for every navigation it starts, and a page can ask too.
- * Allowed, CEF gives X focus to its own window inside the page view. While an
- * agent drives the page that breaks the input gate (shim_linux_owner_ready:
- * page_holds_x_focus), and the next action on the tab, the agent's or the
- * operator's, is refused. As on macOS, such a page may not take focus. */
+ * Allowed, CEF gives X focus to its own window inside the page view and the
+ * chat box loses the keyboard. While an agent drives the page such a request
+ * is refused, unless the operator's own pointer button is down in the page. */
 static int CEF_CALLBACK focus_set(cef_focus_handler_t* self,
                                   cef_browser_t* browser, cef_focus_source_t source) {
   int handle;
@@ -24,7 +23,8 @@ static int CEF_CALLBACK focus_set(cef_focus_handler_t* self,
   if (browser == NULL) return 0;
   handle = shim_table_find_by_browser_id(browser->get_identifier(browser));
   browser->base.release(&browser->base); /* as focus_got below */
-  if (handle <= 0 || !shim_linux_owner_active(handle)) return 0;
+  if (handle <= 0 || !shim_linux_owner_active(handle) ||
+      shim_linux_pointer_pressed_in_page(handle)) return 0;
   shim_emit_event(handle, SHIM_EV_KEYBOARD_RETURN, NULL, SHIM_KEYBOARD_PAGE_REFUSED);
   return 1;
 }

@@ -13,16 +13,16 @@ import (
 )
 
 // Linux readback reports the actual X11 child XID, shell parent, sibling,
-// physical-pixel bounds, shape, gate, and cursor geometry. X11 does not expose
+// physical-pixel bounds, shape, and cursor geometry. X11 does not expose
 // the platform-specific native hit-test chain reported by Windows.
 type WindowReadback struct {
-	HWND, Parent, Prev, Next       uintptr
-	NativeChild, InputGate, Cursor uintptr
-	GeometryRevision               uint64
-	Hit0, Hit1, Hit2, Hit3         uintptr
-	X, Y, Width, Height            int
-	RegionType                     int
-	Visible                        bool
+	HWND, Parent, Prev, Next uintptr
+	NativeChild, Cursor      uintptr
+	GeometryRevision         uint64
+	Hit0, Hit1, Hit2, Hit3   uintptr
+	X, Y, Width, Height      int
+	RegionType               int
+	Visible                  bool
 }
 type OcclusionRect struct{ X, Y, Width, Height, Radius int }
 
@@ -41,8 +41,8 @@ func (h *Host) WindowReadbackContext(ctx context.Context, handle Handle) (Window
 		return WindowReadback{}, err
 	}
 	return WindowReadback{HWND: uintptr(raw.hwnd), Parent: uintptr(raw.parent),
-		NativeChild: uintptr(raw.native_child), InputGate: uintptr(raw.input_gate),
-		Cursor: uintptr(raw.cursor), GeometryRevision: uint64(raw.geometry_revision),
+		NativeChild: uintptr(raw.native_child),
+		Cursor:      uintptr(raw.cursor), GeometryRevision: uint64(raw.geometry_revision),
 		X: int(raw.x), Y: int(raw.y), Width: int(raw.width), Height: int(raw.height),
 		RegionType: int(raw.region_type), Visible: raw.visible != 0}, nil
 }

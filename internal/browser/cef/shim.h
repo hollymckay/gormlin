@@ -146,7 +146,7 @@ unsigned long long shim_get_hwnd(int handle);
  * immediate sibling z-order neighbors. */
 typedef struct shim_window_readback_t {
   unsigned long long hwnd, parent, prev, next;
-  unsigned long long native_child, geometry_revision, input_gate, cursor;
+  unsigned long long native_child, geometry_revision, cursor;
   unsigned long long hit0, hit1, hit2, hit3;
   int x, y, width, height, region_type;
   int visible;

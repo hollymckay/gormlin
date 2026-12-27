@@ -31,12 +31,18 @@ func (b *browserWiring) startOwnership(ctx context.Context) error {
 		return err
 	}
 	b.ownership = a
+	// The person's own click or key in a page an agent drives is taken here,
+	// from the browser's native input route (browser_page_input.go).
+	cef.SetPageInputObserver(b.observePageInput)
 	return nil
 }
 
 // closeOwnership joins the authority's in-memory latch writer before the
 // browser releases shared settings and data-root resources.
 func (b *browserWiring) closeOwnership() error {
+	// Stop taking page notices before the latch writer joins: a click during
+	// shutdown marks an operation that is no longer driving the browser.
+	cef.SetPageInputObserver(nil)
 	if b.ownership == nil {
 		return nil
 	}

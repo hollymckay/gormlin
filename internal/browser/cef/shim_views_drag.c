@@ -4,21 +4,6 @@
 #if defined(_WIN32)
 #include "shim_caption_windows.h"
 #endif
-#if defined(__APPLE__)
-#include "shim_presentation_mac.h"
-/* Each drag callback owns the browser, frame and data references CEF hands it
- * (drag_handler cpptoc) and releases them once (gormlin_bugs:591). */
-static int CEF_CALLBACK drag_enter(cef_drag_handler_t* self, cef_browser_t* browser,
-    cef_drag_data_t* data, cef_drag_operations_mask_t mask) {
-  (void)self; (void)mask;
-  if (data) data->base.release(&data->base);
-  if (!browser) return 0;
-  int h = shim_table_find_by_browser_id(browser->get_identifier(browser));
-  browser->base.release(&browser->base);
-  shim_mac_content_t* r = shim_mac_content_get(h);
-  return r && r->owner_active; /* Native human drag/drop is unchanged otherwise. */
-}
-#endif
 
 static cef_drag_handler_t* g_drag_handler;
 
@@ -73,9 +58,6 @@ void shim_views_install_drag_handler(cef_client_t* client) {
     g_drag_handler = (cef_drag_handler_t*)shim_rc_new(sizeof(*g_drag_handler));
     if (g_drag_handler == NULL) return;
     g_drag_handler->on_draggable_regions_changed = draggable_regions;
-#if defined(__APPLE__)
-    g_drag_handler->on_drag_enter = drag_enter;
-#endif
   }
   client->get_drag_handler = get_drag_handler;
 }

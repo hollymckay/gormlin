@@ -238,6 +238,7 @@ extern cef_app_t* g_app;
 
 /* Slot pointers are lifetime-scoped; do not retain one across a retiring callback. */
 int shim_owner_refresh(int handle);
+int shim_owner_active(int handle);
 void shim_owner_target(int handle, int x, int y);
 void shim_owner_forget(int handle);
 int shim_owner_reserve(int handle);
