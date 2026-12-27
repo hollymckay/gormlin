@@ -28,9 +28,6 @@ int shim_download_control(unsigned int download_id, int op);
 void shim_download_save_as_mark(int browser_id, const unsigned short* url, int len);
 int shim_download_save_as_take(int browser_id, const cef_string_t* url);
 void shim_download_save_as_forget_browser(int browser_id);
-int shim_download_save_as_folder(cef_browser_t* browser, const unsigned short* path, int len);
-/* Reports that a Save As dialog is about to open and whether its folder was set. */
-extern void goCefDownloadSaveAsDialog(int handle, unsigned int download_id, int folder_set);
 void shim_download_install(cef_download_handler_t* handler);
 /* Native Chrome keeps its ordinary download UI, behind the same mode fence. */
 void shim_download_install_gate(cef_download_handler_t* handler);

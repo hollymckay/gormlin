@@ -176,21 +176,6 @@ func SetDownloadTarget(fn DownloadTarget) {
 	downloadTarget.Store(&fn)
 }
 
-// goCefDownloadSaveAsDialog records that a Save image as... download opens the
-// system dialog, and whether the dialog's start folder could be set (when not,
-// it starts where Chromium last saved).
-//
-//export goCefDownloadSaveAsDialog
-func goCefDownloadSaveAsDialog(handle C.int, downloadID C.uint, folderSet C.int) {
-	level := slog.LevelInfo
-	if folderSet == 0 {
-		level = slog.LevelWarn
-	}
-	slog.Log(context.Background(), level, "cef.download.save_as_dialog", "module", moduleBrowser, "receipt", true,
-		"handle", int(handle), "download_id", uint32(downloadID), "start_folder_set", folderSet != 0,
-		"effect", "the system Save As dialog asks where to save")
-}
-
 //export goCefDownloadTarget
 func goCefDownloadTarget(handle C.int, downloadID C.uint, name *C.ushort, nameLen C.int, out *C.ushort, outCap C.int) C.int {
 	target := downloadTarget.Load()

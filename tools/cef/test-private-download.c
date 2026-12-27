@@ -95,10 +95,6 @@ void goCefDownloadRefused(int handle, int stage, int refusal) {
 void goCefSecureDownloadRefused(int handle, int stage, unsigned short* raw, int len) {
   (void)handle; (void)stage; (void)raw; (void)len; refusals++;
 }
-cef_value_t* (*p_cef_value_create)(void); /* NULL: the doubles take no preferences */
-void goCefDownloadSaveAsDialog(int handle, unsigned int id, int folder_set) {
-  (void)handle; (void)id; (void)folder_set;
-}
 int goCefDownloadTarget(int handle, unsigned int id, unsigned short* name, int name_len,
                         unsigned short* out, int cap) {
   (void)handle; (void)id; (void)name; (void)name_len; (void)cap;
