@@ -30,7 +30,7 @@
 static NSDictionary *captureFailure(NSString *cause) { return @{@"ok":@NO,@"cause":cause}; }
 
 NSDictionary *cu_mac_screenshot(NSDictionary *request) {
-    if(!CGPreflightScreenCaptureAccess()){CGRequestScreenCaptureAccess();return captureFailure(@"screen_recording_permission_required");}
+    if(!CGPreflightScreenCaptureAccess())return captureFailure(@"screen_recording_permission_required");
     NSDictionary *window=cu_mac_window_for_id(request[@"window_id"]);if(!window)return captureFailure(@"window_stale_or_invalid");
     uint32_t target=(uint32_t)[[[window[@"id"] componentsSeparatedByString:@":"] lastObject] intValue];
     dispatch_semaphore_t listed=dispatch_semaphore_create(0);__block SCShareableContent *content=nil;__block NSError *listError=nil;

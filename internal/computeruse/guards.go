@@ -33,6 +33,13 @@ func (s *Service) SetHolders(holders func() []string) {
 	s.holders = holders
 }
 
+// SetNeeded installs what runs beside every session as it starts.
+func (s *Service) SetNeeded(needed func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.needed = needed
+}
+
 // SetPromptProbe installs the operator-prompt probe. Until it is installed,
 // input actions are refused with operator_prompt_state_unavailable.
 func (s *Service) SetPromptProbe(probe PromptProbe) {

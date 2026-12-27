@@ -128,11 +128,9 @@ static void *cuEscapeListener(void *unused) {
 }
 
 static int cuStartEscapeListener(const char **cause) {
-  // The preflight answers from what this process held when it started, so it stays NO after the
-  // operator grants Input Monitoring in a running Gormlin. The request asks macOS now (and shows
-  // its prompt if the permission was never asked for); only when both say NO is the listener
-  // skipped. The indicator then shows without Escape (CUIndicatorShow).
-  if (!CGPreflightListenEventAccess() && !CGRequestListenEventAccess()) {
+  // Only looks: the request to macOS is made by the permissions window's Input Monitoring button,
+  // so the person sees one question at a time. Without it the indicator shows without Escape.
+  if (!CGPreflightListenEventAccess()) {
     *cause = "escape_listener_permission_missing";
     return 0;
   }

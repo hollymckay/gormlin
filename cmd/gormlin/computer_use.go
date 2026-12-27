@@ -30,10 +30,10 @@ func computerUseWorkerMain(args []string, stdout, stderr io.Writer) (bool, int) 
 // computerUsePermissionsMain is the helper mode behind the macOS permissions window: a fresh
 // process prints the permission bits it holds and exits, before CEF, config and the homes.
 func computerUsePermissionsMain(args []string, stdout io.Writer) (bool, int) {
-	if len(args) != 1 || args[0] != computeruse.PermissionsFlag {
+	if len(args) == 0 || len(args) > 2 || args[0] != computeruse.PermissionsFlag {
 		return false, 0
 	}
-	fmt.Fprintln(stdout, computeruse.OSPermissions())
+	fmt.Fprintln(stdout, computeruse.OSPermissions(len(args) == 2 && args[1] == computeruse.ListScreenRecording))
 	return true, exitOK
 }
 
@@ -57,7 +57,8 @@ func newComputerUse(dataRoot string, log *slog.Logger) (*computeruse.Service, er
 		_ = backend.Close()
 		return nil, err
 	}
-	// Off the boot path: a macOS permission request must never hold up the window.
-	go computeruse.RequestOSPermissions(log)
+	// Off the boot path: reading the macOS permissions must never hold up the window.
+	go computeruse.ResetStaleOSPermissions(log)
+	service.SetNeeded(func() { computeruse.RequestOSPermissions(log) })
 	return service, nil
 }

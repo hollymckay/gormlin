@@ -10,16 +10,6 @@
 #define CU_MAX_TREE_NODES 50000
 #define CU_MAX_VALUE_CHARS 65536
 
-// cuAXTrustedOrAsk reports Accessibility trust; when it is missing it asks macOS to show its
-// prompt, so the operator is asked once and is not left to find the setting alone.
-static BOOL cuAXTrustedOrAsk(void){
-  if(AXIsProcessTrusted())return YES;
-  NSDictionary *options=@{(__bridge id)kAXTrustedCheckOptionPrompt:@YES};
-  AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
-  return NO;
-}
-
-
 static id axValue(AXUIElementRef element, CFStringRef key) {
     CFTypeRef value = NULL;
     AXError err = AXUIElementCopyAttributeValue(element, key, &value);
@@ -83,7 +73,7 @@ static AXUIElementRef axWindow(NSDictionary *window, NSString **cause) {
 }
 
 NSDictionary *cu_mac_focus_window(NSDictionary *window) {
-    if(!cuAXTrustedOrAsk())return @{ @"cause":@"accessibility_permission_required", @"effect_possible":@NO };
+    if(!AXIsProcessTrusted())return @{ @"cause":@"accessibility_permission_required", @"effect_possible":@NO };
     NSString *cause=nil;AXUIElementRef target=axWindow(window,&cause);if(!target)return @{ @"cause":cu_mac_cause(cause), @"effect_possible":@NO };
     pid_t pid=[window[@"process_id"] intValue];NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid];
     if(!app||app.terminated){CFRelease(target);return @{ @"cause":@"window_stale_or_invalid", @"effect_possible":@NO };}
@@ -184,7 +174,7 @@ static void walk(AXUIElementRef e, NSString *wid, NSArray<NSNumber *> *path, NSS
 }
 
 NSDictionary *cu_mac_inspect(NSDictionary *request) {
-    if(!cuAXTrustedOrAsk())return @{@"ok":@NO,@"cause":@"accessibility_permission_required"};
+    if(!AXIsProcessTrusted())return @{@"ok":@NO,@"cause":@"accessibility_permission_required"};
     NSString *cause=nil; NSDictionary *window=cu_mac_window_for_id(request[@"window_id"]);
     if(!window)return @{@"ok":@NO,@"cause":@"window_stale_or_invalid"};
     AXUIElementRef root=axWindow(window,&cause);if(!root)return @{@"ok":@NO,@"cause":cu_mac_cause(cause)};
@@ -236,7 +226,7 @@ static NSArray *axEffectSnapshot(pid_t pid, AXUIElementRef element) {
 }
 
 NSDictionary *cu_mac_ax_action(NSDictionary *request, NSDictionary *window) {
-    if(!cuAXTrustedOrAsk())return @{@"ok":@NO,@"cause":@"accessibility_permission_required"};
+    if(!AXIsProcessTrusted())return @{@"ok":@NO,@"cause":@"accessibility_permission_required"};
     NSDictionary *expected=request[@"expected_bounds"];if(expected&&![expected isEqual:window[@"bounds"]])return @{@"ok":@NO,@"cause":@"window_geometry_changed"};
     NSString *cause=nil;AXUIElementRef e=elementForLocator(request,window,&cause);if(!e)return @{@"ok":@NO,@"cause":cu_mac_cause(cause)};
     NSDictionary *latest=cu_mac_window_for_id(window[@"id"]);if(!latest||![latest[@"bounds"] isEqual:window[@"bounds"]]){CFRelease(e);return @{@"ok":@NO,@"cause":@"window_geometry_changed"};}

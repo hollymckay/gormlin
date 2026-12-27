@@ -5,16 +5,6 @@
 #import <unistd.h>
 #import <math.h>
 
-// cuAXTrustedOrAsk reports Accessibility trust; when it is missing it asks macOS to show its
-// prompt, so the operator is asked once and is not left to find the setting alone.
-static BOOL cuAXTrustedOrAsk(void){
-  if(AXIsProcessTrusted())return YES;
-  NSDictionary *options=@{(__bridge id)kAXTrustedCheckOptionPrompt:@YES};
-  AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)options);
-  return NO;
-}
-
-
 /* Window management on macOS through the AX window element of the target.
  * Refuses with a typed cause what the window cannot do; otherwise performs the
  * change, waits briefly, and returns the window as AX reports it (Go's
@@ -144,7 +134,7 @@ static NSDictionary *wmRun(NSString *action, NSDictionary *request, AXUIElementR
 }
 
 NSDictionary *cu_mac_window_manage(NSDictionary *request) {
-    if (!cuAXTrustedOrAsk()) return wmFail(@"accessibility_permission_required", NO);
+    if (!AXIsProcessTrusted()) return wmFail(@"accessibility_permission_required", NO);
     NSString *action = request[@"action"];
     NSDictionary *window = cu_mac_window_for_id(request[@"window_id"]);
     if (!window) return wmFail(@"window_stale_or_invalid", NO);

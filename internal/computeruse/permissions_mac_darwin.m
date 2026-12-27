@@ -27,17 +27,19 @@ static NSButton *cuPermGrant[CU_PERM_ROWS];
 static NSTextField *cuPermFooter = nil;
 static id cuPermTarget = nil;
 static volatile int cuPermOpen = 0;
+static volatile int cuPermScreenAsked = 0; // the person opened the Screen Recording list from the box now open
 
-int cu_mac_permissions(void) {
+int cu_mac_permissions(int list_screen_recording) {
   int granted = 0;
   // macOS lists an app under Screen Recording only after a process of that app asks for it and
   // the system's warning agent answers by writing a switched-off row. After the old row is reset
   // there is none, and one request is not always answered (2026-11-11: the request made from the
-  // button got no row, so Gormlin was missing from the list). This runs in a fresh process at
-  // launch and every two seconds while the permissions window is open, so the request repeats
-  // until the row exists; Accessibility is listed the same way by AXIsProcessTrusted below.
+  // button got no row, so Gormlin was missing from the list). This runs in a fresh process every
+  // two seconds while the permissions window is open, so the request repeats until the row
+  // exists. It also brings up the system's own prompt, so it is made only after the person asked
+  // for that list. Accessibility is listed the same way by AXIsProcessTrusted below, without one.
   if (CGPreflightScreenCaptureAccess()) granted |= CU_PERM_SCREEN_RECORDING;
-  else CGRequestScreenCaptureAccess();
+  else if (list_screen_recording) CGRequestScreenCaptureAccess();
   // Clicking and typing need both; both are the one Accessibility switch.
   if (AXIsProcessTrusted() && CGPreflightPostEventAccess()) granted |= CU_PERM_ACCESSIBILITY;
   if (CGPreflightListenEventAccess()) granted |= CU_PERM_INPUT_MONITORING;
@@ -63,7 +65,7 @@ char *cu_mac_bundle_identifier(void) {
 - (void)grant:(NSButton *)sender {
   NSInteger row = sender.tag;
   if (row < 0 || row >= CU_PERM_ROWS) return;
-  if (row == 0) CGRequestScreenCaptureAccess();
+  if (row == 0) { cuPermScreenAsked = 1; CGRequestScreenCaptureAccess(); }
   else if (row == 2) CGRequestListenEventAccess();
   else if (AXIsProcessTrusted()) CGRequestPostEventAccess();
   else AXIsProcessTrustedWithOptions((CFDictionaryRef)@{(id)kAXTrustedCheckOptionPrompt: @YES});
@@ -75,7 +77,8 @@ char *cu_mac_bundle_identifier(void) {
   [cuPermWindow.parentWindow removeChildWindow:cuPermWindow];
   [cuPermWindow close];
 }
-- (void)windowWillClose:(NSNotification *)notification { (void)notification; cuPermOpen = 0; }
+- (BOOL)windowShouldClose:(NSWindow *)sender { (void)sender; return YES; } // the close button; not -close
+- (void)windowWillClose:(NSNotification *)notification { (void)notification; cuPermScreenAsked = 0; cuPermOpen = 0; }
 @end
 
 static NSTextField *cuPermLabel(NSString *text, BOOL bold, CGFloat width) {
@@ -139,23 +142,23 @@ static void cuPermBuild(int granted) {
   cuPermWindow.releasedWhenClosed = NO;
   cuPermWindow.delegate = cuPermTarget;
   cuPermWindow.contentView = content;
-  [cuPermWindow setContentSize:content.fittingSize];
   cuPermApply(granted);
+  [cuPermWindow setContentSize:content.fittingSize]; // after the texts: they decide how wide the rows are
 }
 
 // Shows the window above Gormlin's main window once that window exists: a child window stays in
 // front of its parent and still goes behind System Settings when the operator is working there.
 static void cuPermShow(int granted, int attempt) {
-  if (cuPermWindow || !cuPermOpen) return;
+  if (!cuPermOpen) return;
   NSWindow *parent = nil;
   for (NSWindow *window in [NSApp windows]) {
-    if ([window isVisible] && [window canBecomeMainWindow]) { parent = window; break; }
+    if ([window isVisible] && [window canBecomeMainWindow] && !window.parentWindow) { parent = window; break; } // a web page has a window of its own
   }
   if (!parent && attempt < 30) { // the main window is still opening: look again each second, 30 times
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ cuPermShow(granted, attempt + 1); });
     return;
   }
-  cuPermBuild(granted);
+  if (cuPermWindow) cuPermApply(granted); else cuPermBuild(granted);
   if (parent) {
     NSRect frame = parent.frame, own = cuPermWindow.frame;
     [cuPermWindow setFrameOrigin:NSMakePoint(NSMidX(frame) - own.size.width / 2, NSMidY(frame) - own.size.height / 2)];
@@ -185,3 +188,4 @@ void cu_mac_permission_window_close(void) {
 }
 
 int cu_mac_permission_window_open(void) { return cuPermOpen; }
+int cu_mac_permission_screen_asked(void) { return cuPermScreenAsked; }
