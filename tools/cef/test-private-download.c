@@ -17,6 +17,7 @@ static shim_lifecycle_browser_t popup;
 static shim_slot_t slot;
 static int browser_id = 11, slot_id, owner_id, popup_pending;
 static unsigned int item_id;
+static int last_dialog = -1, target_len;
 static int refusals, starts, continued, cancelled, reports, save_menu_items, targets, last_owner, failures;
 static int last_stage, last_refusal;
 
@@ -44,10 +45,13 @@ static void CEF_CALLBACK start(cef_browser_host_t* self, const cef_string_t* tar
 }
 static void CEF_CALLBACK continuation(cef_before_download_callback_t* self,
                                       const cef_string_t* path, int dialog) {
-  (void)self; (void)path; (void)dialog; continued++;
+  (void)self; (void)path; last_dialog = dialog; continued++;
 }
 static void CEF_CALLBACK cancel(cef_download_item_callback_t* self) { (void)self; cancelled++; }
 static unsigned int CEF_CALLBACK get_id(cef_download_item_t* it) { (void)it; return item_id; }
+static cef_string_userfree_t CEF_CALLBACK original_url(cef_download_item_t* it) {
+  (void)it; return &url;
+}
 static int CEF_CALLBACK valid(cef_download_item_t* it) { (void)it; return 1; }
 static cef_string_userfree_t CEF_CALLBACK source_url(cef_context_menu_params_t* p) {
   (void)p; return &url;
@@ -93,8 +97,9 @@ void goCefSecureDownloadRefused(int handle, int stage, unsigned short* raw, int 
 }
 int goCefDownloadTarget(int handle, unsigned int id, unsigned short* name, int name_len,
                         unsigned short* out, int cap) {
-  (void)handle; (void)id; (void)name; (void)name_len; (void)out; (void)cap;
+  (void)handle; (void)id; (void)name; (void)name_len; (void)cap;
   targets++;
+  if (target_len > 0) { out[0] = 'a'; return 1; }
   return -1;
 }
 void goCefDownloadEvent(int handle, unsigned int id, long long received, long long total, int state,
@@ -121,6 +126,7 @@ int main(void) {
   cef_download_item_t item = {0};
   item.base.release = drop;
   item.get_id = get_id;
+  item.get_original_url = original_url;
   item.is_valid = valid;
   cef_before_download_callback_t before = {0};
   before.base.release = drop; before.cont = continuation;
@@ -177,14 +183,31 @@ int main(void) {
       continued == 0 && refusals == 7,
       "late context qualification cannot restart an already refused item");
   refusals = starts = continued = cancelled = reports = save_menu_items = targets = 0;
-  item_id = 16;
+  item_id = 16; target_len = 1;
   check(hooks.can_download(&hooks, &browser, &url, NULL) == 1,
       "ordinary downloads remain enabled");
   check(hooks.on_before_download(&hooks, &browser, &item, &url, &before) == 1 &&
       continued == 1 && targets == 1,
       "ordinary download receives a destination");
+  check(last_dialog == 0, "an ordinary download saves without a dialog");
   hooks.on_download_updated(&hooks, NULL, &item, &update);
   check(cancelled == 0 && refusals == 0, "ordinary download survives its tab closing");
+  item_id = 19;
+  check(shim_context_menu_start_download(1, raw_url, 12) == 0 && starts == 1,
+      "Save image as starts the download");
+  item_id = 20; /* an ordinary download meanwhile keeps saving silently */
+  check(hooks.on_before_download(&hooks, &browser, &item, &url, &before) == 1 && last_dialog == 0,
+      "Save image as does not turn another download into a dialog");
+  item_id = 19;
+  check(hooks.on_before_download(&hooks, &browser, &item, &url, &before) == 1 && last_dialog == 1,
+      "the Save image as download opens the Save As dialog");
+  check(hooks.on_before_download(&hooks, &browser, &item, &url, &before) == 1 && last_dialog == 0,
+      "the Save As mark is spent after one download");
+  check(shim_context_menu_start_download(1, raw_url, 12) == 0, "Save image as starts again");
+  shim_download_save_as_forget_browser(browser_id);
+  check(hooks.on_before_download(&hooks, &browser, &item, &url, &before) == 1 && last_dialog == 0,
+      "a closed browser leaves no Save As mark");
+  target_len = 0; item_id = 16;
   shim_context_menu_add_gormlin_items(&params, &model, SHIM_CONTEXT_CONTENT, &menu);
   check(save_menu_items == 1, "ordinary menu still has Save image");
 #ifdef CEF_SHIM_DOWNLOAD_POLICY_H

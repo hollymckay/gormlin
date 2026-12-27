@@ -16,7 +16,8 @@ var browserDownloadNames downloadfolder.Names
 
 // installDownloadTarget makes every browser download save straight into the
 // Admin download folder (or the system Downloads folder when none is set),
-// read fresh at each download, with no Save As dialog. A folder that cannot
+// read fresh at each download, with no Save As dialog (Save image as... gets
+// one from the browser: the path returned here is where it opens). A folder that cannot
 // take the file refuses the download with the reason on its row.
 func (b *browserWiring) installDownloadTarget(settings *config.Authority) {
 	cef.SetDownloadTarget(func(handle cef.Handle, id uint32, suggested string) (string, error) {

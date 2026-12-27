@@ -118,7 +118,7 @@ Each tab's icon is fetched by Gormlin itself from the address the page names (ht
 
 ## Downloads
 
-A download saves straight away, with no dialog, into your system **Downloads** folder. To use another folder, set **Download folder** under **Admin > General > Browser**; it must be an existing folder Gormlin can write to (it is checked when you save the setting and again at every download). A file keeps the name the site gave it; if that name is taken, Gormlin adds (1), (2) and so on.
+A download saves straight away, with no dialog, into your system **Downloads** folder. The one exception is **Save image as...** in the right-click menu: it opens your operating system's Save As dialog, starting in that folder with the file name filled in. Pick another folder or name if you like; the Downloads panel shows and opens the file you chose, and cancelling the dialog saves nothing. To use another folder, set **Download folder** under **Admin > General > Browser**; it must be an existing folder Gormlin can write to (it is checked when you save the setting and again at every download). A file keeps the name the site gave it; if that name is taken, Gormlin adds (1), (2) and so on.
 
 If the folder is missing or cannot be written, the download stops before saving anything and its row says why ("Not saved: the download folder does not exist (D:\Downloads)...").
 

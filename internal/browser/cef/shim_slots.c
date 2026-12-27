@@ -1,6 +1,7 @@
 //go:build windows || darwin || linux
 
 #include "shim_internal.h"
+#include "shim_download.h"
 #include <limits.h>
 #if defined(__APPLE__)
 #include "shim_presentation_mac.h"
@@ -98,6 +99,7 @@ void shim_table_free(int handle) {
   goCefFileScopeRetired(handle);
   cef_browser_t* browser = slot->browser;
   int browser_id = slot->browser_id;
+  shim_download_save_as_forget_browser(browser_id);
   slot->browser = NULL;
   free(slot->owner_state);
   slot->owner_state = NULL;
