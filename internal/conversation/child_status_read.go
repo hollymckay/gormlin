@@ -108,7 +108,7 @@ func (s *Store) ReadScopedChildStatus(ctx context.Context, operation, standing, 
 		candidates = append(candidates, seam.ChildOutcomeSource{Key: source.Kind + ":" + string(source.ReceiptID), Source: source})
 	}
 	if !archived && record.RestartSettled == nil {
-		current, sourceErr := joinChildOutcomeCandidates(ctx, origin, "", 26)
+		current, sourceErr := joinChildOutcomeCandidates(ctx, origin)
 		if sourceErr != nil {
 			return out, sourceErr
 		}
@@ -117,7 +117,8 @@ func (s *Store) ReadScopedChildStatus(ctx context.Context, operation, standing, 
 	if out.Execution.Stop != nil {
 		candidates = append(candidates, childStopOutcomeSource(out.Execution.Stop))
 	}
-	out.Sources, err = projectChildOutcomeSources(origin, "", 25, candidates, record.CaptureRefusals)
+	sources, err := projectChildOutcomeSources(origin, candidates, record.CaptureRefusals)
+	out.Sources = seam.ChildOutcomeSourcePage{Sources: sources[:min(len(sources), 25)], HasMore: len(sources) > 25}
 	return out, err
 }
 

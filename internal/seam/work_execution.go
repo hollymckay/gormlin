@@ -64,9 +64,8 @@ type ChildOutcomeSource struct {
 }
 
 type ChildOutcomeSourcePage struct {
-	Sources    []ChildOutcomeSource `json:"sources"`
-	ThroughKey string               `json:"through_key"`
-	HasMore    bool                 `json:"has_more"`
+	Sources []ChildOutcomeSource `json:"sources"`
+	HasMore bool                 `json:"has_more"`
 }
 
 // WorkExecutionAbandoned is the terminal state of enrolled work whose reconcile kept failing: the executor
