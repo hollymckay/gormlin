@@ -19,7 +19,7 @@ import (
 func captureNative(req request) (Result, *Error) {
 	started := time.Now().UTC()
 	var raw C.wgc_result
-	ok := C.wgc_capture(C.uint64_t(req.ChildHWND), C.uint32_t(req.OwnerPID), &raw)
+	ok := C.wgc_capture(C.uint64_t(req.ChildHWND), C.uint64_t(req.StageHWND), C.uint32_t(req.OwnerPID), &raw)
 	defer C.wgc_free(&raw)
 	if ok == 0 {
 		stage := C.GoString(&raw.stage[0])
@@ -31,6 +31,8 @@ func captureNative(req request) (Result, *Error) {
 			code = "unsupported"
 		case "target_not_visible", "target_cloaked":
 			code = "target_not_visible"
+		case "target_left_stage":
+			code = "target_changed"
 		case "geometry_changed", "frame_resized", "frame_origin_unresolved":
 			code = "geometry_changed"
 		}

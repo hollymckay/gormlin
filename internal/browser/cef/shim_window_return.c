@@ -2,6 +2,7 @@
 
 #include "shim_views_private.h"
 #include "shim_window_return.h"
+#include "shim_hidden_capture.h"
 #if defined(__linux__)
 #include "shim_linux_private.h"
 #endif
@@ -39,7 +40,7 @@ static int page_holding_keyboard(void) {
 
 static int page_shown(int handle) {
   HWND page = page_is_live(handle) ? page_window(handle) : NULL;
-  return page != NULL && IsWindowVisible(page);
+  return page != NULL && IsWindowVisible(page) && !shim_hidden_capture_active(handle);
 }
 
 static int pointer_button_down(void) {

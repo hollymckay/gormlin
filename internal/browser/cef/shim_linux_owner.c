@@ -2,6 +2,7 @@
 
 #include "shim_linux_private.h"
 #include "shim_views_private.h"
+#include "shim_hidden_capture.h"
 #include <stdio.h>
 
 static const char* owner_stage = "none";
@@ -171,7 +172,7 @@ int shim_linux_owner_ready(int handle) {
   XGetInputFocus(dpy, &focus, &revert);
   int page_focus = shim_linux_focus_is_under(dpy, focus, state->browser);
   if (!state->visible) {
-    if (browser.map_state == IsViewable || gate.map_state == IsViewable ||
+    if ((browser.map_state == IsViewable && !shim_hidden_capture_active(handle)) || gate.map_state == IsViewable ||
         cursor.map_state == IsViewable) return not_ready("hidden_owner_window_mapped");
     if (page_focus) return not_ready("hidden_page_holds_x_focus");
     owner_stage = "none";

@@ -3,6 +3,7 @@
 #include "shim_internal.h"
 #include "shim_owner_private.h"
 #include "shim_presentation_trace.h"
+#include "shim_hidden_capture.h"
 
 static unsigned long long hwnd_value(HWND hwnd) {
   return (unsigned long long)(ULONG_PTR)hwnd;
@@ -29,7 +30,7 @@ int shim_window_readback(int handle, shim_window_readback_t* out) {
   out->y = rect.top;
   out->width = rect.right - rect.left;
   out->height = rect.bottom - rect.top;
-  out->visible = IsWindowVisible(hwnd) != 0;
+  out->visible = IsWindowVisible(hwnd) != 0 && !shim_hidden_capture_active(handle);
   HRGN current = CreateRectRgn(0, 0, 1, 1);
   out->region_type = current == NULL ? ERROR : GetWindowRgn(hwnd, current);
   if (current != NULL) DeleteObject(current);
@@ -46,6 +47,7 @@ int shim_window_readback(int handle, shim_window_readback_t* out) {
 int shim_set_window_occlusions(int handle, const shim_occlusion_rect_t* rects,
                                int count) {
   if (count < 0 || (count > 0 && rects == NULL)) return 0;
+  shim_hidden_capture_end(handle);
   cef_browser_t* browser = shim_table_get(handle);
   if (browser == NULL) return 0;
   cef_browser_host_t* host = browser->get_host(browser);

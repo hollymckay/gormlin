@@ -53,6 +53,20 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 // deadline includes queue admission, IPC and process reaping; no GUI thread
 // waits on a driver, and no abandoned native thread accumulates in the host.
 func Capture(ctx context.Context, childHWND uintptr, ownerPID uint32) (Result, error) {
+	return captureWindow(ctx, childHWND, 0, ownerPID)
+}
+
+// CaptureHidden reads childHWND while it is lent to stageHWND, the cloaked
+// window of a hidden page. The worker reads that window or refuses: never the
+// shell, the screen or another window.
+func CaptureHidden(ctx context.Context, childHWND, stageHWND uintptr, ownerPID uint32, _ MainDispatch) (Result, error) {
+	if stageHWND == 0 {
+		return Result{}, &Error{Code: "invalid_target", Stage: "stage_identity"}
+	}
+	return captureWindow(ctx, childHWND, stageHWND, ownerPID)
+}
+
+func captureWindow(ctx context.Context, childHWND, stageHWND uintptr, ownerPID uint32) (Result, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -71,7 +85,7 @@ func Capture(ctx context.Context, childHWND uintptr, ownerPID uint32) (Result, e
 	if err != nil {
 		return Result{}, err
 	}
-	raw, _ := json.Marshal(request{Version: 1, ChildHWND: uint64(childHWND), OwnerPID: ownerPID})
+	raw, _ := json.Marshal(request{Version: 1, ChildHWND: uint64(childHWND), OwnerPID: ownerPID, StageHWND: uint64(stageHWND)})
 	cmd := exec.CommandContext(ctx, executable, workerArg)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	cmd.WaitDelay = 250 * time.Millisecond

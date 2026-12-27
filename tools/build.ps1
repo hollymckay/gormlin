@@ -234,7 +234,8 @@ try {
                 'shim_shell_render.c', 'shim_shell_menu_render.c', 'shim_shell_wire.c',
                 'shim_webmcp_common.c', 'shim_webmcp_render.c', 'shim_webmcp_render_msg.c',
                 'shim_webmcp_install.c', 'shim_context_menu_render_effect.c', 'shim_context_menu_render_result.c',
-                'shim_webrtc_render.c', 'shim_webrtc_shared.c', 'shim_ext_render.c', 'shim_input_observe_render.c', 'shim_pin.c', 'shim_refcount.c',
+                'shim_webrtc_render.c', 'shim_webrtc_shared.c', 'shim_ext_render.c', 'shim_input_observe_render.c', 'shim_page_frames_render.c',
+                'shim_navigation_ref.c', 'shim_pin.c', 'shim_refcount.c',
                 'shim_process_switches.c', 'shim_callhome_switches.c', 'shim_child_crash_windows.c',
                 'shim_os_version_windows.c', 'shim_home_scheme.c'
             ) | ForEach-Object { Join-Path $shimRoot $_ }

@@ -29,10 +29,10 @@ int wgc_deadline(wgc_state* s) {
 }
 void wgc_free(wgc_result* out) { if(out) {free(out->pixels);out->pixels=NULL;} }
 
-int wgc_capture(uint64_t child,uint32_t owner_pid,wgc_result* out) {
+int wgc_capture(uint64_t child,uint64_t stage,uint32_t owner_pid,wgc_result* out) {
  if(!out) return 0;
  memset(out,0,sizeof(*out));
- wgc_state s={0};s.out=out;s.child=(HWND)(ULONG_PTR)child;s.pid=owner_pid;
+ wgc_state s={0};s.out=out;s.child=(HWND)(ULONG_PTR)child;s.stage=(HWND)(ULONG_PTR)stage;s.pid=owner_pid;
  s.deadline=GetTickCount64()+5500;
  out->child=child;out->owner_pid=owner_pid;
  typedef HANDLE (WINAPI *dpi_context_fn)(HANDLE);

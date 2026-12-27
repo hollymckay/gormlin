@@ -56,6 +56,8 @@ func decodeRequest(raw []byte) (request, error) {
 			err = dec.Decode(&req.ChildHWND)
 		case "owner_pid":
 			err = dec.Decode(&req.OwnerPID)
+		case "stage_hwnd":
+			err = dec.Decode(&req.StageHWND)
 		default:
 			return req, fmt.Errorf("unknown request field")
 		}
@@ -64,7 +66,7 @@ func decodeRequest(raw []byte) (request, error) {
 		}
 	}
 	end, err := dec.Token()
-	if err != nil || end != json.Delim('}') || len(seen) != 3 {
+	if err != nil || end != json.Delim('}') || !seen["version"] || !seen["child_hwnd"] || !seen["owner_pid"] {
 		return req, fmt.Errorf("incomplete request")
 	}
 	var extra any
