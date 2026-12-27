@@ -110,7 +110,6 @@ func (s *Service) promptConsent(ctx context.Context, c *call, changed []string, 
 		result.decision = ""
 		return result, end
 	case decision == seam.WebMCPConsentDeny || decision == seam.WebMCPConsentDenyOnce:
-		// Both refusals end the call the same way; deny also remembered itself.
 		return result, fail(seam.CodeWebMCPDenied, seam.WebMCPCauseOperatorDeny, "")
 	}
 	return result, nil

@@ -9,19 +9,14 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// ownCommandWaitBound is how long after its turn ended a worker waits for a command it started. A worker that
-// ended its turn to wait for a background command is woken by that command's result (delivered into its
-// conversation, which starts the next turn). Without a bound, a command that never ends (a dev server, a
-// watch) would leave the task open forever and no turn would ever run; after the bound the next turn starts
-// anyway so the worker can look at the command and decide.
+// ownCommandWaitBound stops a command that never ends (a dev server, a watch) from holding the task open forever.
 const ownCommandWaitBound = 10 * time.Minute
 
 const waitOwnCommandRunning = "own_command_running"
 
 // ownCommandWait answers wait=own_command_running while a background command started in the worker's own
 // conversation is still running, no input already waits there, and the turn ended less than the bound ago.
-// Without it the host started a new turn about a second after each turn that ended to wait (gormlin_bugs:785),
-// each one re-reading the whole conversation. Failing to read either source is not a wait: the turn goes on.
+// Failing to read either source is not a wait: the turn goes on.
 func (s *Store) ownCommandWait(ctx context.Context, origin seam.OpaqueID, turnEndedAt time.Time, conversation seam.OpaqueID) string {
 	if s.homes == nil || s.homes.Jobs == nil || conversation == "" || turnEndedAt.IsZero() {
 		return ""

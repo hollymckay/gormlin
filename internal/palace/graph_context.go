@@ -5,11 +5,7 @@
 // InEdges replace the locked memories/outEdges/inEdges maps, and the View's
 // own borrowed []Edge slices replace *Edge pointer walks. The earlier implementation's
 // semanticClaimAdjacency (citation_isolation.go, owned elsewhere per the
-// ownership note for similarity and graph-query) is not ported here: the
-// context walk reads every stored class ("no edges means no graph"), and the
-// node summary's connection count and type list now include citation rows
-// too; only similarity rows, projected from vectors, stay out of both
-// [bug:725]. GraphContext and GraphEdge are declared here rather
+// ownership note for similarity and graph-query) is not ported here. GraphContext and GraphEdge are declared here rather
 // than in types.go: the earlier code has them in types.go, but that file is one of the
 // Store owner's shared files, so they are declared in the
 // one file that produces them instead.

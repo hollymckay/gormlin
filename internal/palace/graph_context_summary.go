@@ -4,11 +4,7 @@
 // file for the 300-line file limit and renamed graphContextNodeSummary /
 // truncateGraphContextStr, scoped to this contract, so they cannot collide
 // with a same-named helper another leaf declares. nodesSummary's outEdges/
-// inEdges map lookups become View.OutEdges/InEdges reads, which here count
-// every class except similarity: a citation row is a real connection and
-// appears in the node's count and type list exactly like a semantic claim
-// does, while similarity rows are projected from vectors rather than written
-// by anyone, so counting them would only restate embedding hubness [bug:725].
+// inEdges map lookups become View.OutEdges/InEdges reads that skip similarity rows.
 // divergences: none beyond the type-seam adaptation above; the "{subject} |
 // N connections | avg {strength:.2f} | >type,<type" format ports unchanged.
 package palace

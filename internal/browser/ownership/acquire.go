@@ -24,9 +24,7 @@ func (a *Authority) Acquire(ctx context.Context, actor seam.BrowserActor, humanI
 	}
 	defer a.operations.Done()
 	if !a.enter() {
-		// A second call of the same operation is not refused while the first is
-		// still changing hands: it waits for the serial slot, bounded so a hung
-		// transition cannot hang the caller.
+		// Wait for the serial slot, bounded so a hung transition cannot hang the caller.
 		select {
 		case a.serial <- struct{}{}:
 		case <-ctx.Done():
