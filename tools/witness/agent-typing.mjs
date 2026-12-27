@@ -1,5 +1,8 @@
 // An agent types into the three kinds of text field of a page nobody has touched: the whole text arrives, with an
-// upper-case letter, umlauts and an emoji, and Enter submits the form. The page itself says what it got.
+// upper-case letter, umlauts and an emoji, and Enter submits the form. Two records must agree, and each one is read
+// where it is written: the page says what it got (its own beacon, independent of the host), and the browser's readback
+// of every field — the text the model itself was handed after each type call (gormlin_bugs:808) — must be that text.
+import fs from 'node:fs';
 import http from 'node:http';
 import { sendPrompt, report, untilLine, untilTrue } from './scenarios.mjs';
 
@@ -14,6 +17,26 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>typing</title><form id
     if (events.filter((x) => x.split(' ')[1] === e.target.id).length < 3) events.push([type, e.target.id, 'trusted=' + e.isTrusted, 'stamped=' + Math.round(e.timeStamp), 'seen=' + Math.round(performance.now()), 'page_focus=' + document.hasFocus()].join(' ')); tell(); }, true);
   at('form').onsubmit = (e) => { e.preventDefault(); submits++; tell(); };</script>`;
 
+// mock-model.mjs logs every tool result it hands the model, cut at 600 characters. The browser's readback is the third
+// member of its JSON result, so the value and its status sit inside that cut (the URL and title after them need not).
+const READBACK = /"readback":"((?:[^"\\]|\\.)*)"/;
+const STATUS = /"readback_status":"([a-z_]+)"/;
+
+const toolResults = (ctx) => fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean)
+  .map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((r) => r.kind === 'tool-result');
+
+// The browser calls the model made and what each result gave it, in the order the model issued them. A result carries
+// readback_status only for an input action (a navigation result has none); a cut or refused result keeps its row and
+// fails its own check instead of disappearing.
+const browserReadbacks = (rows) => rows.filter((r) => /^call_wit_browser_/.test(r.for || '') && STATUS.test(r.content || ''))
+  .map((r) => {
+    const value = READBACK.exec(r.content || '');
+    return { call: r.for, status: (STATUS.exec(r.content) || [])[1] || null,
+      readback: value ? JSON.parse(`"${value[1]}"`) : null };
+  });
+
+const callNumber = (call) => Number(String(call || '').split('_').pop());
+
 export async function agentTyping(ctx) {
   let state = { n: 0, submits: 0, events: [] };
   const server = http.createServer(async (req, res) => {
@@ -24,14 +47,31 @@ export async function agentTyping(ctx) {
   });
   await new Promise((up) => server.listen(0, '127.0.0.1', up));
   const t0 = ctx.log.mark();
+  const before = toolResults(ctx).length; // earlier scenarios' tool results are in the same log
   const browser = (args) => ({ name: 'browser', args });
   const calls = [browser({ action: 'navigate', url: `http://127.0.0.1:${server.address().port}/` }),
     ...FIELDS.map((id) => browser({ action: 'type_into_selector', selector: `#${id}`, text: TEXT, submit: id === 'name' }))];
   await sendPrompt(ctx, `WITNESS_CALLS ${JSON.stringify(calls)}`);
   await untilLine(ctx, t0, (r) => r.msg === 'unit.end' && r.unit_kind === 'message.turn', 60000);
   await untilTrue(() => state.submits > 0, 3000, 'the page').catch(() => {}); // its last word may still be on its way
+  let readbacks = [];
+  await untilTrue(() => (readbacks = browserReadbacks(toolResults(ctx).slice(before))).length === FIELDS.length, 15000,
+    'the model got the readback of all three fields').catch(() => {});
   server.close();
   for (const id of FIELDS) console.log(`page: ${id}=[${state[id] ?? ''}] ${state.events.filter((e) => e.split(' ')[1] === id).join(' | ')}`);
-  report(ctx, 'agent-typing', t0, { submits: state.submits },
-    { ...Object.fromEntries(FIELDS.map((id) => [`the whole text in ${id}`, state[id] === TEXT])), 'one submit by Enter': state.submits === 1 });
+  const observed = FIELDS.map((id, i) => ({ id, ...(readbacks[i] || {}) }));
+  for (const o of observed) console.log(`model: ${o.id} call=${o.call ?? 'none'} status=${o.status ?? 'none'} readback=${o.readback === null || o.readback === undefined ? 'none' : JSON.stringify(o.readback)}`);
+  report(ctx, 'agent-typing', t0, {
+    submits: state.submits,
+    model_readbacks: observed.map((o) => `${o.id}:${o.status ?? 'none'}:${o.readback === null || o.readback === undefined ? 'none' : JSON.stringify(o.readback)}`).join(' '),
+  }, {
+    // The page's own beacon: independent of the model and of the browser's readback. Its fixture comparison is the only
+    // place a non-breaking space is normalized (PAGE above); the readback below is compared character for character.
+    ...Object.fromEntries(FIELDS.map((id) => [`the whole text in ${id}`, state[id] === TEXT])),
+    'one submit by Enter': state.submits === 1,
+    'the model was handed one readback per type call, in the order it made them': readbacks.length === FIELDS.length &&
+      readbacks.every((r, i) => i === 0 || callNumber(r.call) > callNumber(readbacks[i - 1].call)),
+    ...Object.fromEntries(FIELDS.map((id, i) => [`the model's readback of ${id} is the text it typed`,
+      readbacks[i]?.status === 'observed' && readbacks[i]?.readback === TEXT])),
+  });
 }
