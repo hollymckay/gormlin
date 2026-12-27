@@ -13,7 +13,9 @@ Only what you can do something about, newest first. Every other warning and erro
 - One or two sentences that say what to do.
 - The time.
 - **Details**, a fold-out with the level, the module, the message, the cause, the raw fields and the operation id. Quote that id when you report a problem; it ties the row to everything else in the log about the same piece of work.
-- A **Previous session** mark on rows carried over from before the last restart.
+- A **Previous session** mark on a crash report row carried over from before the last restart. No other row is carried over: a problem that is still there shows again in the new session.
+
+A problem that is over leaves the page and the count at once, without a reload: when the thing works again its row is removed, and a new report of the same problem replaces the older row instead of adding a second.
 
 The footer says how many older entries rolled off, the full log path, and the session id. A new row refreshes this list while the page is open; the other parts keep what they read when the page opened, so a new problem never starts another credential-source check.
 

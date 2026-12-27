@@ -55,12 +55,15 @@ func NewRing() *Ring { return &Ring{current: make([]Entry, 0, CurrentRingCapacit
 
 // Add keeps entry as the newest row. Every entry handed here already passed
 // the ring handler's person_can rule, so the row is one the person must see.
+// The sentence is the row's key: an older row with the same sentence is
+// replaced, so one problem is one row however often it is reported.
 func (r *Ring) Add(entry Entry) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.nextSeq++
 	entry.Seq = r.nextSeq
 	entry.PreviousSession = false
+	r.dropSentence(entry.PersonCan)
 	if len(r.current) == CurrentRingCapacity {
 		copy(r.current, r.current[1:])
 		r.current = r.current[:CurrentRingCapacity-1]

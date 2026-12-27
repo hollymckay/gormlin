@@ -68,14 +68,15 @@ func (v *remoteView) run() {
 	v.server = server
 	v.mu.Unlock()
 	var listen net.ListenConfig
-	asked := false // the person is told once; the retries stay in the log only
+	told := "" // the sentence now on the page; the retries stay in the log only
 	for v.ctx.Err() == nil {
 		listener, err := listen.Listen(v.ctx, "tcp", v.address)
 		if err != nil {
 			args := []any{"module", "cli", "address", v.address, "cause", err}
-			if !asked {
-				asked = true
-				args = append(args, diag.PersonCan, "Free "+v.address+" or start Gormlin on another address. Phones and other computers cannot open Gormlin until then.")
+			if sentence := remoteListenerSentence(v.address, err); sentence != told {
+				diag.Withdraw(nil, told)
+				told = sentence
+				args = append(args, diag.PersonCan, sentence)
 			}
 			v.w.log.Error("remote listener failed; retrying", args...)
 			select {
@@ -85,6 +86,8 @@ func (v *remoteView) run() {
 				continue
 			}
 		}
+		diag.Withdraw(v.w.log, told)
+		told = ""
 		v.w.log.Info("remote listener serving", "module", "cli", "receipt", true, "url", "http://"+listener.Addr().String(), "build_version", assets.BuildVersion,
 			"ms_since_process_start", bootClock.sinceProcessStart().Milliseconds())
 		err = server.Serve(listener)

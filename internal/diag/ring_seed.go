@@ -13,8 +13,8 @@ import (
 const PreviousLogReadLimit = 4 << 20
 
 // SeedPrevious reads the newest bounded tail from retained segments followed
-// by path, before the new file sink appends. It imports only WARN/ERROR records
-// that carry a person_can sentence.
+// by path, before the new file sink appends. It imports only the WARN/ERROR
+// crash report records that carry a person_can sentence.
 func (r *Ring) SeedPrevious(path string, maxBytes int64) error {
 	return r.SeedPreviousFormatBefore(path, maxBytes, "json", time.Time{})
 }
@@ -178,8 +178,10 @@ func parseTextFields(line string) (map[string]string, bool) {
 }
 
 func previousEntry(when time.Time, level, message string, attrs map[string]string) (Entry, bool) {
+	// After a restart only a crash report still means something: every other
+	// problem is found again by the new session if it is still there.
 	personCan := attrs[PersonCan]
-	if personCan == "" {
+	if personCan == "" || !crashEffect(attrs["effect"]) {
 		return Entry{}, false
 	}
 	delete(attrs, PersonCan)

@@ -168,6 +168,10 @@ func decodeStoredConfig(raw []byte) (Config, string, bool, *storedEmbeddingTimeo
 	return cfg, migratedFace, envUpgrade, clamp, nil
 }
 
+// settingsNotSavedSentence is on the page while settings cannot be written;
+// the next write that works withdraws it.
+const settingsNotSavedSentence = "Free disk space or make Gormlin's settings folder writable. Your last settings change was not saved."
+
 // persistLocked writes cfg to settings.json. The caller holds writeMu.
 func (a *Authority) persistLocked(cfg Config, joined ...map[string]any) error {
 	stored, err := configForStorage(cfg)
@@ -188,10 +192,12 @@ func (a *Authority) persistLocked(cfg Config, joined ...map[string]any) error {
 	if err := a.homes.Settings.WriteSections(sections); err != nil {
 		committed = false
 		a.log.Error("configuration persist failed", "module", "config", "revision", a.revision, "cause", err.Error(),
-			diag.PersonCan, "Free disk space or make Gormlin's settings folder writable. Your last settings change was not saved.")
+			diag.PersonCan, settingsNotSavedSentence)
 		return err
 	}
 	committed = true
+	// The write worked: the warning that settings could not be saved is over.
+	diag.Withdraw(a.log, settingsNotSavedSentence)
 	a.mu.Lock()
 	a.unsavedLinks = nil
 	a.mu.Unlock()

@@ -98,7 +98,12 @@ func (e *oauthRefreshError) refusedForGood() bool {
 	if e == nil {
 		return false
 	}
-	switch e.code {
+	return refusalCode(e.code)
+}
+
+// refusalCode says a refresh answer names the grant or session as refused.
+func refusalCode(code string) bool {
+	switch code {
 	case "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused":
 		return true
 	}

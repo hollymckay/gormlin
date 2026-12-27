@@ -47,9 +47,11 @@ func (m *Manager) ApplyConfig(ctx context.Context, configs []seam.MCPServerConfi
 	preparations := make([]*preparation, 0)
 	// moved: the server list or a server's state changed, so mcp.status is pushed once the lock is released.
 	moved, orderBefore := false, append([]string(nil), m.order...)
+	var over []string // servers that are gone or switched off: what was said about them is over
 	for name, entry := range m.servers {
 		if !seen[name] {
 			moved = true
+			over = append(over, name)
 			invalidatePreparation(entry)
 			for session := range entry.sessions {
 				retire[session] = true
@@ -75,6 +77,7 @@ func (m *Manager) ApplyConfig(ctx context.Context, configs []seam.MCPServerConfi
 				entry.observed = time.Now().UTC()
 				continue
 			}
+			over = append(over, config.Name)
 			invalidatePreparation(entry)
 			for session := range entry.sessions {
 				retire[session] = true
@@ -102,6 +105,9 @@ func (m *Manager) ApplyConfig(ctx context.Context, configs []seam.MCPServerConfi
 	}
 	moved = moved || !slices.Equal(orderBefore, m.order)
 	m.mu.Unlock()
+	for _, name := range over {
+		diag.Withdraw(m.log, connectorSentence(name))
+	}
 	if moved {
 		m.statusMoved("", "config_applied")
 	}
@@ -208,6 +214,7 @@ func (m *Manager) runPreparation(p *preparation) (seam.MCPServerState, error) {
 	state := m.stateLocked(p.config.Name, p.entry)
 	m.mu.Unlock()
 	m.statusMoved(p.config.Name, "connected")
+	diag.Withdraw(m.log, connectorSentence(p.config.Name))
 	// From here an end the manager did not ask for marks the server failed (session_end.go).
 	if ended, err := session.watchEnd(func(err error) { m.sessionEnded(p.entry, session, err) }); ended {
 		m.sessionEnded(p.entry, session, err)
@@ -269,7 +276,7 @@ func (m *Manager) finishPreparationFailure(p *preparation, err error) (seam.MCPS
 		args := []any{"module", "mcp.client", "operation_id", p.operationID,
 			"server", p.config.Name, "generation", p.generation, "config_revision", p.revision, "cause", cause, "effect", effect}
 		if !retry { // a scheduled retry may still fix it, so only the last failure asks for action
-			args = append(args, diag.PersonCan, "Check the connector "+p.config.Name+": Admin > Integrations > MCP servers. It did not start.")
+			args = append(args, diag.PersonCan, connectorSentence(p.config.Name))
 		}
 		m.log.Warn("mcp client connection preparation failed", args...)
 		if retry {

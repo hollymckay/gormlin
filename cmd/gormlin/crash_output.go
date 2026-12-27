@@ -139,7 +139,7 @@ func harvestCrashOutput(log *slog.Logger, logsDir, path string) (reported, kept 
 		"previous_version", summary.version, "previous_started", summary.started,
 		"crash_file", archived, "crash_bytes", strconv.Itoa(summary.bytes),
 		"crash_head", summary.head,
-		diag.PersonCan, "Send the crash report if you can: "+archived+". Gormlin closed unexpectedly last time.")
+		diag.PersonCan, crashReportSentence(archived))
 	return true, kept
 }
 

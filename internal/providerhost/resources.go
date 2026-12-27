@@ -96,7 +96,9 @@ func Open(ctx context.Context, options Options) (*Resources, error) {
 	if log == nil {
 		log = slog.Default()
 	}
+	labels := accountLabels(options.Config)
 	protectedMaterial := credentialauthority.NewProtectedMaterialStore(options.Homes)
+	protectedMaterial.UseAccountLabels(labels)
 	siwcStore := credentialauthority.NewSIWCStore(options.Homes)
 	oauthSessions := credentialauthority.NewOAuthBundleStore(options.Homes, log)
 	readEnvironment := options.NativeEnvironment
@@ -110,7 +112,7 @@ func Open(ctx context.Context, options Options) (*Resources, error) {
 		ConfigValidator: options.Config.ValidateCredentialMutation,
 		Adapters: []credentialauthority.SourceAdapter{
 			&credentialsource.SIWCObserver{Store: siwcStore},
-			&credentialsource.AnthropicObserver{Logger: log, Sessions: oauthSessions},
+			&credentialsource.AnthropicObserver{Logger: log, Sessions: oauthSessions, Labels: labels},
 			&credentialsource.CodexObserver{Logger: log, RefreshImportedExecutable: newCodexExecutableRefresh(readEnvironment), Logins: codexLogins.asRecords()},
 			&credentialsource.AnthropicEnvTokenObserver{Logger: log},
 			&credentialsource.GeminiAPIKeyObserver{Logger: log},

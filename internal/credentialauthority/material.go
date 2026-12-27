@@ -28,7 +28,17 @@ func (e *LegacyMaterialError) Error() string {
 // key: DPAPI ciphertext on Windows, a keychain reference on macOS/Linux. When
 // no store is available the row stays plaintext and Admin shows why
 // (material_platform.go, internal/secretstore).
-type ProtectedMaterialStore struct{ db *homes.Homes }
+type ProtectedMaterialStore struct {
+	db     *homes.Homes
+	labels AccountLabels
+}
+
+// UseAccountLabels lets the unreadable-key sentence name the account.
+func (s *ProtectedMaterialStore) UseAccountLabels(labels AccountLabels) {
+	if s != nil {
+		s.labels = labels
+	}
+}
 
 func NewProtectedMaterialStore(db *homes.Homes) *ProtectedMaterialStore {
 	return &ProtectedMaterialStore{db: db}
@@ -70,6 +80,10 @@ func (s *ProtectedMaterialStore) putAPIKey(_ context.Context, sourceID, accountI
 	if err != nil {
 		releaseReplaced(sourceID, protected)
 	}
+	if err == nil {
+		// A replaced key is a key that can be read: what was said about the old one is over.
+		KeysTold.Over(slog.Default(), sourceID)
+	}
 	if err == nil && prior != nil {
 		prior.candidate = append([]byte(nil), protected...)
 	}
@@ -90,7 +104,11 @@ func (s *ProtectedMaterialStore) ReadAPIKey(ctx context.Context, sourceID, accou
 	if key, matched, err := s.readPrepared(ctx, sourceID, accountID, providerID, routeTypeID); matched {
 		return key, err
 	}
-	return s.readAPIKey(ctx, sourceID, accountID, providerID, routeTypeID, 0)
+	key, err := s.readAPIKey(ctx, sourceID, accountID, providerID, routeTypeID, 0)
+	if err == nil {
+		KeysTold.Over(slog.Default(), sourceID)
+	}
+	return key, err
 }
 
 func (s *ProtectedMaterialStore) readAPIKey(ctx context.Context, sourceID, accountID, providerID, routeTypeID string, retry int) ([]byte, error) {
@@ -112,7 +130,7 @@ func (s *ProtectedMaterialStore) readAPIKey(ctx context.Context, sourceID, accou
 	payload, wasProtected, err := unprotectProviderMaterial(protected)
 	if err != nil {
 		slog.Default().Error("provider material could not be opened", "effect", "the saved key cannot be read, so requests through this account fail until it is re-entered", "module", "credential", "source_id", sourceID, "account_id", accountID, "store", secretstore.Method(), "cause", err.Error(),
-			diag.PersonCan, "Enter the API key again: Admin > Providers. Gormlin cannot read the key it saved for this account.")
+			diag.PersonCan, KeysTold.Say(sourceID, KeyUnreadableSentence(s.labels.Name(accountID))))
 		zeroMaterial(protected)
 		return nil, fmt.Errorf("protected provider material unavailable: %w", err)
 	}

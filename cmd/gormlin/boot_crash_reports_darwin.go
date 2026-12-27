@@ -49,7 +49,7 @@ func reportPreviousCrashReports(log *slog.Logger, since time.Time, _ int) {
 			"exception_type", report.ExceptionType, "signal", report.Signal,
 			"crashed_thread", strconv.Itoa(report.CrashedThread), "crashed_thread_name", report.ThreadName,
 			"crashed_thread_queue", report.ThreadQueue, "top_frames", strings.Join(report.Frames, "; "),
-			diag.PersonCan, "Send this crash report if you can: "+report.File+". Gormlin closed unexpectedly last time.")
+			diag.PersonCan, crashReportSentence(report.File))
 	}
 	log.Info("crash report scan", "module", "cli", "receipt", true, "dir", dir, "since", evidenceStamp(since),
 		"reports", len(reports), "omitted_older", omitted)
