@@ -46,10 +46,8 @@ func (a *Authority) moveForInput(ctx context.Context, actor seam.JobControlActor
 	} else if disposition == "moved_to_background" {
 		a.Logger.Info("foreground moved to background: a message waits for the agent", fields...)
 	} else {
-		// A nil error is not a move: the job was already in the background, had
-		// ended, or a fast fence owns it. The job stays a foreground job.
 		a.Logger.Info("foreground move for a waiting message did not move the job",
-			append(fields, "disposition", disposition, "effect", "the job stays a foreground job")...)
+			append(fields, "disposition", disposition)...)
 	}
 	return true
 }

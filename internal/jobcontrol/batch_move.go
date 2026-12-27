@@ -62,7 +62,7 @@ func (a *Authority) moveForBatch(ctx context.Context, actor seam.JobControlActor
 			append(fields, settled...)...)
 	} else {
 		a.Logger.Info("foreground move not applied: the other calls of its batch are done",
-			append(append(fields, settled...), "effect", "the call re-reads the job and keeps waiting if it is still running")...)
+			append(fields, settled...)...)
 	}
 	return true
 }

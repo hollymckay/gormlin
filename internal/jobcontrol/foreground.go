@@ -166,18 +166,11 @@ func (a *Authority) Detach(ctx context.Context, command seam.JobDetachCommand) (
 			"decision", "owner_closing", "effect", "shutdown settles the job's result delivery itself")
 		return seam.JobDetachAdmission{}, problem(seam.CodeJobDenied, "command-job owner is shutting down")
 	}
-	// No lock and no scan: the move is one write of the waiter's own job file. The
-	// claim tells a parent-cancel fence arriving now to let that write decide first.
-	// Once a fast fence owns the execution, or no live execution exists to claim for
-	// an attached waiter, the move is refused before any write with a typed refusal
-	// (detachGate): the claim never goes back, so nothing undoes the winner.
-	e, refusal := a.detachGate(ctx, repo, command)
-	if refusal != "" {
-		admission := seam.JobDetachAdmission{Refusal: refusal}
-		if e != nil {
-			admission.Job = e.job
-		}
-		return admission, nil
+	// Claim the move before the write. Only the writer checks the job's
+	// principal, so no job details may accompany a preflight refusal.
+	e, refusal, err := a.detachGate(ctx, repo, command)
+	if err != nil || refusal != "" {
+		return seam.JobDetachAdmission{Refusal: refusal}, err
 	}
 	admission, err := repo.TransferWaiter(ctx, command, a.Owner)
 	if err != nil {

@@ -12,6 +12,10 @@ const (
 	CodeGoalActiveExists Code = "ERR-GOAL-ACTIVE-EXISTS"
 	CodeJobInvalid       Code = "ERR-JOB-INVALID"
 	CodeJobDenied        Code = "ERR-JOB-DENIED"
+
+	// CodeJobDetachNotApplied means the move never reached the writer.
+	// No command was recorded, so the same command ID can be tried again.
+	CodeJobDetachNotApplied Code = "ERR-JOB-DETACH-NOT-APPLIED"
 )
 
 type JobState string

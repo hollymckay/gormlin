@@ -290,7 +290,7 @@ func serviceFailure(action string, err error) *failure {
 		// transfer never started, so the request provably took no effect.
 		out.PossibleControlEffect = false
 		if typed == nil || typed.Message == "" {
-			out.Message = "The move to the background was refused before anything was recorded or moved, so it did not take effect. Retrying with the same command_id is safe."
+			out.Message = "Nothing was moved or recorded. You can try the move again."
 		}
 		slog.Info("worker control refusal classified as not applied", "module", "tools.workercontrol",
 			"decision_point", "service_failure_classification", "action", action, "code", code,

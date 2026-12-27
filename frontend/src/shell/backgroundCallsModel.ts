@@ -57,13 +57,6 @@ export function movedJobOf(raw: string | undefined): { readonly jobId: string } 
 export interface BackgroundOutcome { readonly phase: BackgroundPhase; readonly outcome: string; readonly reason: string; readonly disposition: string }
 
 /**
- * The seam's pre-admission refusal: the move was refused before any command
- * record was written. Nothing was moved and nothing else changed, so it is a
- * plain refusal, not an outcome anyone has to go and check.
- */
-const DETACH_NOT_APPLIED = 'ERR-JOB-DETACH-NOT-APPLIED';
-
-/**
  * The host's settled command, read as one plain outcome. Never a code. The
  * host's disposition says what it found when the move reached the job: it
  * moved it (acted), it was already in the background, already over, already
@@ -75,9 +68,7 @@ export function backgroundOutcomeOf(reply: LiveControlReply): BackgroundOutcome 
   const disposition = command?.result?.disposition ?? '';
   const outcome = (phase: BackgroundPhase, name: string): BackgroundOutcome => ({ phase, outcome: name, reason, disposition });
   if (command?.state === 'detached' || disposition === 'already_background') return outcome('moved', 'moved');
-  // A pre-admission refusal names its own code; it is a refusal, not uncertainty.
-  const errorCode: string = reply.error?.code ?? '';
-  if (errorCode === DETACH_NOT_APPLIED) return outcome('refused', 'not_applied');
+  if (reply.error?.code === 'ERR-JOB-DETACH-NOT-APPLIED') return outcome('refused', 'not_applied');
   if (reply.error !== undefined || command === undefined || command.state === 'interrupted') return outcome('uncertain', 'unconfirmed');
   if (disposition === 'already_stopping') return outcome('refused', 'already_stopping');
   if (disposition === 'already_ended') return outcome('refused', reason === 'execution_deadline_before_detach' ? 'time_limit_first' : 'already_finished');
@@ -87,7 +78,7 @@ export function backgroundOutcomeOf(reply: LiveControlReply): BackgroundOutcome 
 
 /** Why one command did not move, in the tail of a press that moved another. */
 const NOT_MOVED_TAIL: Readonly<Record<string, string>> = {
-  not_applied: 'the move was refused before anything changed',
+  not_applied: 'Gormlin refused the move before recording it',
   already_finished: 'it had already finished',
   time_limit_first: 'it reached its time limit just before the move',
   already_stopping: 'it was already being stopped',
@@ -109,13 +100,17 @@ function notMovedTail(others: readonly string[]): string {
 /** The one sentence the person reads for a press, by what happened to each command. */
 export function backgroundSentence(outcomes: readonly string[]): string {
   const moved = outcomes.filter((outcome) => outcome === 'moved').length;
-  if (outcomes.includes('unconfirmed')) return 'Gormlin could not confirm that the command moved to the background. Check it in Jobs.';
+  if (outcomes.includes('unconfirmed')) return outcomes.length === 1
+    ? 'Gormlin could not confirm that the command moved to the background. Check it in Jobs.'
+    : 'Gormlin could not confirm the outcome for every command. Check them in Jobs.';
   if (moved > 0) {
     const what = moved === 1 ? 'the command' : `${moved} commands`;
-    return `Moved ${what} to the background. The agent carries on, and the result appears in this chat when it finishes. You can also find it in Jobs.${notMovedTail(outcomes.filter((outcome) => outcome !== 'moved'))}`;
+    const tail = notMovedTail(outcomes.filter((outcome) => outcome !== 'moved'));
+    if (tail) return `Moved ${what} to the background.${tail}`;
+    return `Moved ${what} to the background. The agent carries on, and the result appears in this chat when it finishes. You can also find it in Jobs.`;
   }
   if (outcomes.length > 0 && outcomes.every((outcome) => outcome === 'not_applied')) {
-    return `Gormlin refused the move before anything changed, so no command was moved and this chat still waits on ${outcomes.length === 1 ? 'it' : 'them'}.`;
+    return 'Gormlin refused the move. Nothing was moved or recorded.';
   }
   if (outcomes.length !== 1) return 'No command was moved.';
   if (outcomes.includes('already_finished')) return 'The command had already finished, so there was nothing to move.';
