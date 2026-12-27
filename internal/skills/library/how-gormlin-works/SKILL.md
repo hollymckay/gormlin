@@ -14,14 +14,13 @@ first move.
 This is for a conversation that dispatched work; a Jobs worker's task ends by the
 rules in the jobs-dag skill. A result, message or DAG notice that arrives while you are
 idle wakes you (see "Child results and inbox items" below). An operator message sent
-during your turn goes to the running turn at once when the provider can take input
-mid-turn, and otherwise at the turn's next boundary.
+during your turn reaches you in that turn, at the latest at its next boundary.
 
 After dispatch, keep the work IDs and do any independent work. When only waiting
 remains, end your turn: polling spends model tokens while nothing has changed. Don't
 sleep, loop on status or set a heartbeat to wait for a result.
 
-A goal whose agent has sat idle for 10 minutes on work that has not reported gets a
+An active goal that has waited 10 minutes for work that has not reported gets a
 check-in turn. Check the outstanding work once; if it is still running, end your turn
 again.
 
