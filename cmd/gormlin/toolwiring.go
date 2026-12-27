@@ -47,7 +47,8 @@ func buildToolRegistry(ctx context.Context, cfg config.Config, standingID string
 	// toplevel enclosing the LAUNCH directory; otherwise the launch dir
 	// itself (workspace.Resolve). The launch dir is the process working
 	// directory — where the operator started gormlin, not the data root.
-	root, err := resolveToolWorkspace(ctx, cfg)
+	// An app started without a folder of its own stands in "/"; it gets ~/Gormlin.
+	root, err := resolveToolWorkspace(ctx, cfg, log)
 	if err != nil {
 		return nil, "", workspace.Root{}, fmt.Errorf("tools: resolve workspace root: %w", err)
 	}
@@ -153,13 +154,20 @@ func buildToolRegistry(ctx context.Context, cfg config.Config, standingID string
 	return reg, artifactsDir, root, nil
 }
 
-func resolveToolWorkspace(ctx context.Context, cfg config.Config) (workspace.Root, error) {
+func resolveToolWorkspace(ctx context.Context, cfg config.Config, log *slog.Logger) (workspace.Root, error) {
 	launchDir, err := os.Getwd()
 	if err != nil {
 		return workspace.Root{}, fmt.Errorf("tools: resolve launch dir: %w", err)
 	}
 	if cfg.Tools.WorkspaceRoot != "" {
 		ctx = workspace.Override(ctx, cfg.Tools.WorkspaceRoot)
+	} else if launchDir == "/" {
+		root, err := workspace.DefaultFolder()
+		if err == nil {
+			return root, nil
+		}
+		log.WarnContext(ctx, "default workspace folder unavailable", "module", string(seam.ModuleTools), "receipt", true,
+			"effect", "agents work in /, the whole disk", "error", err.Error())
 	}
 	return workspace.Resolve(ctx, launchDir)
 }
