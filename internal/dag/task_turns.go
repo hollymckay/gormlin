@@ -91,6 +91,9 @@ func (s *Store) JudgeTaskTurn(ctx context.Context, obs seam.ChildResultObservati
 	case steered:
 		decision, turn.Open, turn.InterruptedBy = "interrupted_by_steer", true, facts.SteeredBy
 		obs.Outcome, obs.Error = seam.OutcomeCompleted, nil
+	case openHold(run, a.ID) != nil:
+		// Its question is not answered yet: no limit ends the attempt on it.
+		decision, turn.Open = "open", true
 	case turn.MaxTurns > 0 && turn.Turn >= turn.MaxTurns:
 		decision, turn.EndedBy = "not_finished", seam.TaskEndedByMaxTurns
 	case idle >= seam.TaskNoProgressTurns:
@@ -142,7 +145,7 @@ func (s *Store) NextTaskTurn(ctx context.Context, origin seam.OpaqueID) (next se
 		switch {
 		case h.State == holdOpen || h.State == holdCancel:
 			return seam.NextTaskTurn{Wait: "task_hold_open"}, nil
-		case h.Operation == string(open.Source.OperationID) && h.Ruling != nil && h.Ruling.ReceivedAt == "":
+		case h.Operation == a.lastOwnTurn(open) && h.Ruling != nil && h.Ruling.ReceivedAt == "":
 			answer = "Your task_hold was answered after your turn ended: " + h.Ruling.Reply + "\n\n"
 		}
 	}
@@ -163,6 +166,22 @@ func (s *Store) NextTaskTurn(ctx context.Context, origin seam.OpaqueID) (next se
 		}
 	}
 	return seam.NextTaskTurn{Message: answer + nextTurnMessage(t, a.turn(open.TaskTurn)), Answers: answer != ""}, nil
+}
+
+// lastOwnTurn is the operation of the task's own newest turn. open is the
+// newest one; a turn in the worker's chat while a hold waits (a job result, a
+// person's message) is not the task's, and the answer still goes to the next.
+func (a *attemptDoc) lastOwnTurn(open seam.ChildResultObservation) string {
+	operation, newest := string(open.Source.OperationID), int64(-1)
+	if open.Source.Kind != "conversation_result" {
+		return operation
+	}
+	for _, r := range a.Results {
+		if r.Source.Kind == "provider_result" && r.Sequence > newest {
+			operation, newest = string(r.Source.OperationID), r.Sequence
+		}
+	}
+	return operation
 }
 
 func nextTurnMessage(t *taskDoc, turn int) string {
