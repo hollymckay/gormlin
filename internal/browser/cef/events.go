@@ -275,7 +275,12 @@ func goCefEvent(handle C.int, kind C.int, str *C.ushort, length C.int, aux C.int
 	}
 	ev := decodeEvent(Handle(handle), int(kind), decodeUTF16(str, length), int64(aux))
 	capturePopupIdentity(&ev)
-	if ev.Kind == EventCreated || ev.Kind == EventBeforeClose {
+	// The incarnation key is captured before dispatch for the kinds whose
+	// commit/retire decisions compare it against browserTabState.key: close
+	// events for projection removal, address/load_error for the deferred
+	// replay retire check. Later lookups may race a rebind.
+	switch ev.Kind {
+	case EventCreated, EventBeforeClose, EventAddress, EventLoadError:
 		ev.Key, _ = h.BrowserKey(ev.Handle)
 	}
 	h.dispatchEvent(ev)

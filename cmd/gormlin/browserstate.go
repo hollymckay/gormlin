@@ -64,6 +64,18 @@ func (b *browserWiring) routeEvent(ev cef.Event) {
 		b.mu.Unlock()
 		return
 	}
+	// An address or load error from a browser a replacement has since displaced
+	// describes a document the live tab never showed. Judge only when both keys
+	// are valid: an unkeyed projection is not evidence of a replaced browser.
+	if (ev.Kind == cef.EventAddress || ev.Kind == cef.EventLoadError) && tab.Key.Valid() && ev.Key.Valid() && ev.Key != tab.Key {
+		tabID, tabKey := tab.ID, tab.Key.String()
+		b.mu.Unlock()
+		b.log.Info("browser tab commit discarded for replaced browser", "module", string(seam.ModuleBrowser),
+			"receipt", true, "event", ev.Kind.String(), "tab_id", tabID, "handle", ev.Handle,
+			"tab_key", tabKey, "event_key", ev.Key.String(), "cause", "stale_browser_key",
+			"effect", "live_tab_state_left_unchanged")
+		return
+	}
 	b.observation.Revision++
 	b.observation.ObservedAt = time.Now().UTC()
 	b.mu.Unlock()
@@ -81,6 +93,9 @@ func (b *browserWiring) routeEvent(ev cef.Event) {
 	case cef.EventAddress:
 		visitor := b.historyVisitor()
 		b.mu.Lock()
+		// This document is the first real commit since any startup deferral: the
+		// deferred claim is settled here, before the address is observed.
+		b.retireDeferredOnCommitLocked(tab, ev)
 		b.forgetFaviconOnOriginChangeLocked(tab, ev.Address)
 		tab.URL = ev.Address
 		tab.noteAddressReplayable(ev.Address, ev.PostReached)
@@ -134,6 +149,9 @@ func (b *browserWiring) routeEvent(ev cef.Event) {
 		b.postState()
 	case cef.EventLoadError:
 		b.mu.Lock()
+		// A documented failure is a commit too: the startup deferral cannot wait
+		// for an address that will not come.
+		b.retireDeferredOnCommitLocked(tab, ev)
 		report := b.applyLoadErrorLocked(tab, ev)
 		b.mu.Unlock()
 		b.logLoadError(ev, report)
