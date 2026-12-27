@@ -368,7 +368,7 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
       cef_string_t path;
       shim_set_str(&path, target, n);
       /* CEF copies the path before cont returns; the stack buffer may go. */
-      callback->cont(callback, &path, dialog); /* dialog: opens in that folder, name filled in */
+      callback->cont(callback, &path, dialog); /* dialog: file name filled in; CEF drops the folder */
       return 1;
     }
     if (n == 0) {
