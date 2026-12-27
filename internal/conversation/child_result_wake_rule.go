@@ -96,7 +96,7 @@ func (s *Store) childOutstanding(obs seam.ChildResultObservation) (childOutstand
 	if frame, ok := operationFrame(obs.Source.OperationID, "accepted"); ok {
 		conversations[frame.ConversationID] = true
 	}
-	jobs, err := s.homes.Jobs.List("")
+	jobs, err := s.homes.Jobs.ListEnvelopes("")
 	if err != nil {
 		return out, err
 	}
