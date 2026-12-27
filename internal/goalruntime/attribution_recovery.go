@@ -38,7 +38,7 @@ func (r *Runtime) ReconcileUsageAttributionPage(ctx context.Context, cursor stri
 // ReconcileUsageAttribution repeats bounded cursor passes only after durable
 // snapshot or membership inserts, allowing earlier descendants to see a newly
 // repaired parent during this startup. Repeated incomplete observations do not
-// keep the loop alive.
+// keep the loop alive. Completion recovery follows; do not queue live refreshes here.
 func (r *Runtime) ReconcileUsageAttribution(ctx context.Context, limit int) error {
 	r.tally.reset()
 	var failures []error
@@ -85,12 +85,8 @@ func (r *Runtime) reconcileChildAttribution(ctx context.Context, candidate seam.
 	source, err := r.childAttributionReader.ReadGoalChildAttributionSource(ctx, candidate.ParentOperationID, candidate.WorkOriginID)
 	if err != nil {
 		r.tally.add(func(c *AttributionRecoveryCounts) { c.Incomplete++ })
-		changed, recordErr := r.store.RecordGoalUsageAttributionRepair(ctx, seam.GoalUsageAttributionRepair{Candidate: candidate,
+		_, recordErr := r.store.RecordGoalUsageAttributionRepair(ctx, seam.GoalUsageAttributionRepair{Candidate: candidate,
 			Disposition: "incomplete", Cause: "canonical child execution evidence is unavailable", ObservedAt: time.Now().UTC()})
-		if changed && recordErr == nil {
-			r.notifyAccountingChange(ctx, candidate.GoalID)
-			recordErr = r.ObserveGoalAccountingChange(ctx, candidate.PrincipalID, candidate.GoalID)
-		}
 		reason := "child_execution_evidence_unavailable"
 		var typed seam.TypedError
 		if errors.As(err, &typed) && typed.UnderlyingCause.Type != "" {
@@ -106,12 +102,6 @@ func (r *Runtime) reconcileChildAttribution(ctx context.Context, candidate seam.
 		Disposition: "source_verified", ObservedAt: time.Now().UTC()})
 	if err != nil {
 		return false, err
-	}
-	if corrected {
-		r.notifyAccountingChange(ctx, candidate.GoalID)
-		if err = r.ObserveGoalAccountingChange(ctx, candidate.PrincipalID, candidate.GoalID); err != nil {
-			return corrected, err
-		}
 	}
 	attempts, err := r.usageOperations.AttemptsByOperation(ctx, source.OperationID)
 	if err != nil {
@@ -144,12 +134,6 @@ func (r *Runtime) reconcileChildAttribution(ctx context.Context, candidate seam.
 	}
 	if recordErr != nil {
 		failures = append(failures, recordErr)
-	}
-	if productive {
-		r.notifyAccountingChange(ctx, candidate.GoalID)
-		if refreshErr := r.ObserveGoalAccountingChange(ctx, candidate.PrincipalID, candidate.GoalID); refreshErr != nil {
-			failures = append(failures, refreshErr)
-		}
 	}
 	return productive, errors.Join(failures...)
 }

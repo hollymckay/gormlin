@@ -3,6 +3,7 @@ package goals
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -47,7 +48,7 @@ func (s *Store) CompletionAccountingReceiptsForAttempt(ctx context.Context, atte
 	return refs, nil
 }
 
-func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, principal, goalID seam.OpaqueID) ([]seam.GoalReceipt, error) {
+func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, goalID seam.OpaqueID, missingOnly bool) ([]seam.GoalReceipt, error) {
 	if s == nil || s.homes == nil || goalID == "" {
 		return nil, fmt.Errorf("goals: goal is required")
 	}
@@ -56,13 +57,22 @@ func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, princip
 		return nil, err
 	}
 	receipts := completionReceipts(g)
-	if receipts == nil {
-		receipts = make([]seam.GoalReceipt, 0, 1)
+	if !missingOnly {
+		return receipts, nil
 	}
-	return receipts, nil
+	// Startup repairs only a crash between completion and its first save.
+	return slices.DeleteFunc(receipts, func(r seam.GoalReceipt) bool {
+		for _, saved := range g.body.Accounting {
+			if saved.CompletionReceiptID == r.ReceiptID {
+				s.log.Debug("goal usage already saved at startup", "module", "goals", "goal_id", goalID, "receipt_id", r.ReceiptID)
+				return true
+			}
+		}
+		return false
+	}), nil
 }
 
-// CompletedAccountingRecoveryPage walks every completed goal in stable keyset
+// CompletedAccountingRecoveryPage walks finished goals in stable keyset
 // order. The caller owns the background lifetime and repeats until cursor empty.
 func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor string, limit int) (seam.GoalAccountingRecoveryPage, error) {
 	if s == nil || s.homes == nil {
@@ -85,7 +95,7 @@ func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor stri
 	out := seam.GoalAccountingRecoveryPage{}
 	var last *goal
 	for _, g := range goals {
-		if g.body.State != seam.GoalCompleted || (afterID != "" && !afterGoalCursor(g.job.CreatedAt, string(g.id()), afterTime, afterID)) {
+		if (g.body.State != seam.GoalCompleted && g.body.State != seam.GoalStopped) || (afterID != "" && !afterGoalCursor(g.job.CreatedAt, string(g.id()), afterTime, afterID)) {
 			continue
 		}
 		if len(out.Goals) == limit {
