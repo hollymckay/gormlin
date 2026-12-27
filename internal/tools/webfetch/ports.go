@@ -9,6 +9,7 @@ import (
 	"context"
 
 	"github.com/jeffpierce/gormlin/internal/browser/dom"
+	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 // EventKind is what a fetch browser reports while it loads.
@@ -34,6 +35,7 @@ type Event struct {
 // readiness probe (and PDF / empty-page evidence); the text the caller gets
 // comes from Session.Extract.
 type Page struct {
+	Context           seam.BrowserReadContext // native, not supplied by the page
 	URL               string
 	Title             string
 	Text              string
@@ -44,19 +46,22 @@ type Page struct {
 	ContentType        string // document.contentType, e.g. application/pdf
 	DocumentReadyState string
 	BodyBytes          int64 // decoded size of the main document; 0 = unknown
+	HTTPStatus         int   // navigation timing for this context; informational only, 0 = unknown
 	// NavigatorLanguage is the page's navigator.languages[0]: the language the
 	// browser actually presented, checked against a requested language.
 	NavigatorLanguage string
 }
 
 // Session is one open fetch browser. Close is always called exactly once.
-// Extract is the one whole-page walk (dom.NativeExtract, kind text), scoped to
-// the first match of selector when it is not empty; it runs once per fetch,
-// after Read has seen the page rendered.
+// Extract walks the rendered document identified by Read, scoped to the first
+// match of selector when nonempty. A replacement can interrupt a walk; only
+// that document's successor may then supply a new snapshot. Confirm checks the
+// same native fence without walking a PDF or running a caller's script.
 type Session interface {
 	Events() <-chan Event
 	Read(ctx context.Context) (Page, error)
-	Extract(ctx context.Context, selector string) (dom.Extraction, error)
+	Extract(ctx context.Context, selector string, expected seam.BrowserReadContext) (dom.Extraction, error)
+	Confirm(ctx context.Context, expected seam.BrowserReadContext) error
 	Close(ctx context.Context) error
 }
 

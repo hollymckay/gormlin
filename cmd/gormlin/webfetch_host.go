@@ -139,7 +139,7 @@ func (s *cefFetchSession) Read(ctx context.Context) (webfetch.Page, error) {
 	if err != nil {
 		return webfetch.Page{}, err
 	}
-	out := webfetch.Page{URL: page.URL, Title: page.Title, Text: page.Text,
+	out := webfetch.Page{Context: page.Context, URL: page.URL, Title: page.Title, Text: page.Text,
 		Truncated: page.Truncated, TruncationReasons: page.TruncationReasons, DocumentReadyState: page.DocumentReadyState}
 	if err := s.readDocumentMeta(ctx, &out); err != nil {
 		return webfetch.Page{}, err
@@ -147,14 +147,35 @@ func (s *cefFetchSession) Read(ctx context.Context) (webfetch.Page, error) {
 	return out, nil
 }
 
+// An inferred PDF can be a complete-empty candidate at the render deadline.
+// It gets no extraction, so use the same native pin for a value-free check.
+func (s *cefFetchSession) Confirm(ctx context.Context, expected cef.ReadContext) error {
+	_, _, err := s.session.Eval(ctx, &expected, `"ok"`)
+	return err
+}
+
 // Extract walks the rendered page once and pulls its whole text over the read
 // bridge in chunks; dom.NativeExtract logs its outcome and typed refusals, so
 // the per-chunk bridge receipts are quiet (DEBUG) unless a step fails.
-func (s *cefFetchSession) Extract(ctx context.Context, selector string) (dom.Extraction, error) {
+func (s *cefFetchSession) Extract(ctx context.Context, selector string, expected cef.ReadContext) (dom.Extraction, error) {
 	if s.script != "" {
-		return webfetch.ExtractScript(ctx, s.session.Eval, s.script)
+		pinned := func(ctx context.Context, _ *cef.ReadContext, expression string) (string, cef.ReadContext, error) {
+			value, actual, err := s.session.Eval(ctx, &expected, expression)
+			// Dispatch refusal (rc 5) returns no context. In-flight invalidation
+			// answers with the saved browser/frame (shim_read_origins.h); the
+			// script may already have run. Never replay that operation. A native
+			// stale_context refusal precedes execution even in the renderer.
+			var read *cef.ReadError
+			if errors.As(err, &read) && read.Code == "fetch_replacing" && actual.BrowserID != 0 {
+				s.log.WarnContext(ctx, "web_fetch script interrupted", "module", "web_fetch", "request_id", read.RequestID,
+					"cause", read.Code, "effect", "script may have run; not replayed")
+				return "", actual, &cef.ReadError{Code: "fetch_script_interrupted", RequestID: read.RequestID, Cause: read.Code}
+			}
+			return value, actual, err
+		}
+		return webfetch.ExtractScript(ctx, pinned, s.script)
 	}
-	return dom.NativeExtract(quietNativeReads(ctx), s.session.Eval, dom.ExtractRequest{Kind: dom.ExtractKindText, Selector: selector}, nil)
+	return dom.NativeExtract(quietNativeReads(ctx), s.session.Eval, dom.ExtractRequest{Kind: dom.ExtractKindText, Selector: selector}, &expected)
 }
 
 func (s *cefFetchSession) Close(ctx context.Context) error {

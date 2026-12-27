@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/jeffpierce/gormlin/internal/browser/dom"
+	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 type fakeSession struct {
@@ -12,8 +13,18 @@ type fakeSession struct {
 	closed bool
 }
 
-func (f *fakeSession) Extract(_ context.Context, selector string) (dom.Extraction, error) {
-	return dom.Extraction{URL: f.page.URL, Title: f.page.Title, Text: f.page.Text, Selector: selector}, nil
+func (f *fakeSession) Confirm(_ context.Context, expected seam.BrowserReadContext) error {
+	if f.page.Context != expected {
+		return &dom.NativeReadError{Code: "stale_context"}
+	}
+	return nil
+}
+
+func (f *fakeSession) Extract(ctx context.Context, selector string, expected seam.BrowserReadContext) (dom.Extraction, error) {
+	if err := f.Confirm(ctx, expected); err != nil {
+		return dom.Extraction{}, err
+	}
+	return dom.Extraction{Context: expected, URL: f.page.URL, Title: f.page.Title, Text: f.page.Text, Selector: selector}, nil
 }
 
 func (f *fakeSession) Events() <-chan Event               { return f.events }
