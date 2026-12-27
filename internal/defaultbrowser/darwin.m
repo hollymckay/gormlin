@@ -54,6 +54,19 @@ char* gormlin_db_default_handler(const char* scheme) {
   }
 }
 
+/* The name people know that app by ("Safari"), or NULL. The caller frees it. */
+char* gormlin_db_default_name(const char* scheme) {
+  @autoreleasepool {
+    NSURL* probe = [NSURL URLWithString:[NSString stringWithFormat:@"%s://example.com/", scheme]];
+    NSURL* app = [[NSWorkspace sharedWorkspace] URLForApplicationToOpenURL:probe];
+    if (app == nil) return NULL;
+    NSString* name = [[NSFileManager defaultManager] displayNameAtPath:[app path]];
+    /* Finder adds the extension when the person has it show all of them. */
+    if ([[name pathExtension] isEqualToString:@"app"]) name = [name stringByDeletingPathExtension];
+    return strdup([name UTF8String]);
+  }
+}
+
 static void report(NSString* scheme, NSError* error) {
   NSString* text = error != nil ? [error localizedDescription] : @"";
   goDefaultBrowserSetDone((char*)[scheme UTF8String], error == nil ? 1 : 0, (char*)[text UTF8String]);
