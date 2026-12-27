@@ -37,6 +37,9 @@ const (
 	// MaxToolPixels is the most Gormlin decodes of a picture an MCP tool
 	// returns: nobody chose that file, and a few bytes can declare any size.
 	MaxToolPixels = 64_000_000
+	// MaxToolSide is the longest side of such a picture: scaling one that is
+	// 1 pixel wide takes memory by its height, about 6 GB at 64,000,000.
+	MaxToolSide = 16_000
 )
 
 var passThroughTypes = map[string]string{"png": "image/png", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp"}
