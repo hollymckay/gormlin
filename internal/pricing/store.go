@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -31,6 +32,9 @@ type Store struct {
 	log       *slog.Logger
 	client    *http.Client
 	inventory seam.PricingModelInventory
+	// unreadable: one warning per vendor and page text while its price page
+	// cannot be read; offPeakUnread: one until Ollama's off-peak hours are read.
+	unreadable, offPeakUnread diag.Transition
 
 	// compatSources maps an OpenAI-compatible account's pricing identity
 	// (seam.PricingVendorForCompatAccount) to the published source that
