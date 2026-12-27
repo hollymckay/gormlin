@@ -116,9 +116,9 @@ func Write(ctx context.Context, params map[string]interface{}) (it.ToolResult, e
 		}
 		actualHash := sha256Hex(existing)
 		if !strings.EqualFold(actualHash, expectedHash) {
-			message := fmt.Sprintf("the file %q changed before fs.write (expected hash %s, actual hash %s); re-read before overwriting", path, expectedHash, actualHash)
+			message := fmt.Sprintf("the file %q changed before fs.write (expected hash %s); re-read before overwriting", path, expectedHash)
 			slog.Default().InfoContext(ctx, "fs write hash mismatch", "module", fsModule, "action", "write", "path", path, "expected_hash", expectedHash, "actual_hash", actualHash, "receipt", true)
-			return it.ToolResult{}, newToolError(CodeHashMismatch, message, fmt.Errorf("expected hash %s, actual hash %s", expectedHash, actualHash))
+			return it.ToolResult{}, newToolError(CodeHashMismatch, message, fmt.Errorf("expected hash %s", expectedHash))
 		}
 		slog.Default().InfoContext(ctx, "fs write hash guard passed", "module", fsModule, "action", "write", "path", path, "hash", actualHash, "receipt", true)
 	}

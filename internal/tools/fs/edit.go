@@ -68,9 +68,9 @@ func Edit(ctx context.Context, params map[string]interface{}) (it.ToolResult, er
 	if expectedHash != "" {
 		actualHash := sha256Hex(data)
 		if !strings.EqualFold(actualHash, expectedHash) {
-			message := fmt.Sprintf("the file %q changed before fs.edit (expected hash %s, actual hash %s); re-read before editing", rawPath, expectedHash, actualHash)
+			message := fmt.Sprintf("the file %q changed before fs.edit (expected hash %s); re-read before editing", rawPath, expectedHash)
 			slog.Default().InfoContext(ctx, "fs edit hash mismatch", "module", fsModule, "action", "edit", "path", path, "expected_hash", expectedHash, "actual_hash", actualHash, "receipt", true)
-			return it.ToolResult{}, newToolError(CodeHashMismatch, message, fmt.Errorf("expected hash %s, actual hash %s", expectedHash, actualHash))
+			return it.ToolResult{}, newToolError(CodeHashMismatch, message, fmt.Errorf("expected hash %s", expectedHash))
 		}
 		slog.Default().InfoContext(ctx, "fs edit hash guard passed", "module", fsModule, "action", "edit", "path", path, "hash", actualHash, "receipt", true)
 	}
