@@ -24,7 +24,7 @@ import { TranscriptViewport } from './TranscriptViewport';
 import { olderTranscriptHistory } from './TranscriptOlderHistory';
 import { TranscriptLocalNotice } from './TranscriptLocalNotice';
 import { ProviderWaitNotice } from './ProviderWaitNotice';
-import { branchEmptyMessage } from './branchEmptyMessage';
+import { branchEmptyMessage } from './branchEmptyMessage'; import { useModelStep } from './ModelNeeded';
 import { PendingInbox } from './PendingInbox';
 import { DetachedDraftRecovery } from './DetachedDraftRecovery';
 import { representedInboxIDs } from './transcriptPresentation';
@@ -113,7 +113,7 @@ export function ChatSurface({
     if (scan.seeded && fresh.length > 0) void modelPicker.load();
     scan.seeded = true;
   }, [conversationId, host.messages, modelPicker.load]);
-  const pickerPrefs = useModelPickerPrefs(host.client, Boolean(host.ready));
+  const pickerPrefs = useModelPickerPrefs(host.client, Boolean(host.ready)); const modelStep = useModelStep(host, controlPanels.openSetup);
   const goalCoordinate = host.ready ? host.active?.coordinate ?? null : null;
   const activeGoal = useActiveGoal(host.client, Boolean(host.ready), goalCoordinate, transcriptContentRevision);
   const planSurface = usePlanSurface(host.client, Boolean(host.ready), conversationId, transcriptContentRevision,
@@ -279,7 +279,7 @@ export function ChatSurface({
         modelChoicePending={host.active !== null && !host.active.modelChoiceInitialized}
         selectedRouteModel={effectiveRouteChoice} preferredSelection={host.modelChoiceSource === 'agent_preference'} preferenceReason={modelPicker.preferenceReason} modelSelectionReady={modelPicker.selectedReady}
         onSetModelDefault={effectiveRouteChoice ? setModelDefault : undefined}
-        onModelChange={modelPicker.choose} onModelPickerFocus={openModelPicker} onSetUpAuto={modelPicker.autoNeedsSetup ? setUpAuto : undefined} modelOptions={modelPicker.options} manualRoutes={modelPicker.manualRoutes} onManualModelChoice={modelPicker.chooseManual} modelPickerBusy={modelPicker.busy} modelPickerLoading={modelPicker.loading} onOpenProviderAdmin={onComposerOpenAdmin} pickerPrefs={pickerPrefs}
+        onModelChange={modelPicker.choose} onModelPickerFocus={openModelPicker} modelStep={modelStep.step} modelMenuRequest={modelStep.openRequest} onSetUpAuto={modelPicker.autoNeedsSetup ? setUpAuto : undefined} modelOptions={modelPicker.options} manualRoutes={modelPicker.manualRoutes} onManualModelChoice={modelPicker.chooseManual} modelPickerBusy={modelPicker.busy} modelPickerLoading={modelPicker.loading} onOpenProviderAdmin={onComposerOpenAdmin} pickerPrefs={pickerPrefs}
         imageOutputNotice={imageNotice}
         defaultValue={host.active?.draft ?? ''}
         draftStore={host.draftStore?.(host.activeId ?? '')}

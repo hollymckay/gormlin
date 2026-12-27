@@ -31,7 +31,7 @@ The message box says "Message…" until you type. It grows as you type, up to a 
 
 While an input method (Japanese, Chinese, Korean and so on) is still composing text, the Enter that accepts its candidate sends nothing, and the Escape that cancels the composition takes back or stops nothing. See [Keyboard shortcuts](keyboard.md#typing-through-an-input-method).
 
-The send button changes with the state of the conversation. It reads "Send message", then "Send message to the running agent" while a reply is running. When the box and attachments are empty during a running reply it becomes "Stop current chat". If Send is greyed out, hover it: the tooltip names the reason, for example "Send unavailable: choose a provider model." or "Send unavailable: enter a message or attach a file."
+The send button changes with the state of the conversation. It reads "Send message", then "Send message to the running agent" while a reply is running. When the box and attachments are empty during a running reply it becomes "Stop current chat". If Send is greyed out, hover it: the tooltip names the reason, for example "Send unavailable: enter a message or attach a file." Without a chosen model, sending keeps your text and says under the box what to do first, with a button that opens the model menu, or setup if no AI service is connected yet.
 
 ### Queued messages
 

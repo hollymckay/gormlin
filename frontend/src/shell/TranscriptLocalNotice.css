@@ -14,6 +14,7 @@
 }
 .transcriptLocalNotice--success { border-inline-start-color: var(--color-success); color: var(--color-success-text); }
 .transcriptLocalNotice--info { border-inline-start-color: var(--color-info); color: var(--color-info-text); }
+.gormlinComposer__modelNeeded { margin-top: var(--space-sm); }
 .transcriptLocalNotice button {
   min-height: var(--target-min);
   padding: 0 var(--space-sm);

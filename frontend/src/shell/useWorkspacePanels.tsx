@@ -62,6 +62,8 @@ export function useWorkspacePanels({ host, usage, enabled, activeSurface, onSele
     setAdminSection(section); onSelectSurface('admin');
     requestAnimationFrame(() => (document.getElementById(`admin-section-${section}`) ?? document.getElementById(`admin-${section}-heading`))?.focus());
   };
+  const openSetupRef = useRef(setup.open); openSetupRef.current = setup.open;
+  const openSetup = useCallback(() => openSetupRef.current(), []);
   const leaveSetup = async (result: 'skipped' | 'completed') => {
     setup.finish(result); onOpenChat();
     // Refresh is useful observation; it cannot veto the explicit session exit.
@@ -109,5 +111,5 @@ export function useWorkspacePanels({ host, usage, enabled, activeSurface, onSele
   // The alert notice moved off the chat stage to the top of the Board; a hold alert would only repeat the holds inbox beneath it.
   const alertBanner = <AlertNotificationBanner notice={panels.rulingBannerState.count > 0 && alerts.notice?.event.event_kind === 'dag:task_holding' ? null : alerts.notice} onOpen={onOpenAlertEvent} onDismiss={alerts.dismiss} />;
   return { ...panels, board: <>{alertBanner}{panels.board}</>, inlineReview: panels.inlineReview?.conversationId === host.activeId ? panels.inlineReview : null,
-	admin: recovery ? <PaneRecoveryProvider scope={recovery.adminScope} required={recovery.adminRequired}>{admin}</PaneRecoveryProvider> : admin, alerts, onOpenAlertEvent, onOpenPolicyPark, onOpenAdmin, onboarding, onboardingActive: setup.phase === 'setup' };
+	admin: recovery ? <PaneRecoveryProvider scope={recovery.adminScope} required={recovery.adminRequired}>{admin}</PaneRecoveryProvider> : admin, alerts, onOpenAlertEvent, onOpenPolicyPark, onOpenAdmin, openSetup, onboarding, onboardingActive: setup.phase === 'setup' };
 }

@@ -108,7 +108,7 @@ export function EffortChipSelect({ level, effective, source, options, disabled, 
   );
 }
 
-export function BindingChipSelect({ bindings, options = [], selectedRouteModel, preferredSelection = false, preferenceReason = '', disabled, loading = false, onFocus, onChange, onSetDefault, onOpenAdmin, onSetUpAuto, prefs: hostPrefs }: {
+export function BindingChipSelect({ bindings, options = [], selectedRouteModel, preferredSelection = false, preferenceReason = '', disabled, loading = false, onFocus, openRequest = 0, onChange, onSetDefault, onOpenAdmin, onSetUpAuto, prefs: hostPrefs }: {
   readonly bindings: readonly ComposerBinding[];
   readonly options?: readonly ComposerModelOption[];
   readonly selectedRouteModel?: RouteModelChoice | null;
@@ -117,6 +117,8 @@ export function BindingChipSelect({ bindings, options = [], selectedRouteModel, 
   readonly disabled: boolean;
   readonly loading?: boolean;
   readonly onFocus?: () => void;
+  /** A new value opens the menu, as pressing the chip does. */
+  readonly openRequest?: number;
   readonly onChange?: (optionKey: string) => void;
   readonly onSetDefault?: () => void;
   readonly onOpenAdmin?: () => void;
@@ -181,6 +183,13 @@ export function BindingChipSelect({ bindings, options = [], selectedRouteModel, 
     if (open && !wasOpen.current) { setQuery(''); setVisibleCount(MODEL_PAGE); if (searchOnOpen.current) searchRef.current?.focus(); }
     wasOpen.current = open;
   }, [open]);
+  const openedFor = useRef(openRequest);
+  useEffect(() => {
+    if (openedFor.current === openRequest) return;
+    openedFor.current = openRequest;
+    triggerRef.current?.focus(); begin();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
   const move = (key: string, delta: number) => {
     const index = navigableChoices.findIndex((option) => option.key === key);
     const next = navigableChoices[(index + delta + navigableChoices.length) % navigableChoices.length];
