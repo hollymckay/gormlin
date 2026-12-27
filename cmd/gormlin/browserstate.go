@@ -64,11 +64,9 @@ func (b *browserWiring) routeEvent(ev cef.Event) {
 		b.mu.Unlock()
 		return
 	}
-	// A commit callback carries the key of the browser that produced it. When a
-	// replacement already claimed this handle, that address or load error
-	// describes a document the live tab never showed: it must not overwrite
-	// the live tab's URL, GET replay basis or load error. Both keys must be valid to
-	// judge: an unkeyed projection is not evidence of a replaced browser.
+	// An address or load error from a browser a replacement has since displaced
+	// describes a document the live tab never showed. Judge only when both keys
+	// are valid: an unkeyed projection is not evidence of a replaced browser.
 	if (ev.Kind == cef.EventAddress || ev.Kind == cef.EventLoadError) && tab.Key.Valid() && ev.Key.Valid() && ev.Key != tab.Key {
 		tabID, tabKey := tab.ID, tab.Key.String()
 		b.mu.Unlock()
