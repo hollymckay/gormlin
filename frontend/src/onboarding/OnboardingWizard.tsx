@@ -57,7 +57,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
   }, [flow, accessibilityCurrent, accessibility.preference]);
   const designStep = designStepOf(flow.step);
   const pendingReview = (ollamaSetupAction(ollama.reply?.setup_state) ? 1 : 0) + (starting.presence === 'absent' ? 1 : 0);
-  const goto = (step: DesignStep) => { if (step === 'Provider') flow.back(); else flow.toModel(); };
+  const goto = (step: DesignStep) => { if (step === 'AI service') flow.back(); else flow.toModel(); };
   // The names and level are written first; the starting model is saved only once they are confirmed. An invalid
   // person name holds Continue (below), so no write starts that the name would then leave half done.
   const continueModel = async () => { if (await primary.save() && await person.save()) flow.continueModel(); };
@@ -76,7 +76,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       <p>{RAIL_COPY[designStep].body}</p>
       <OnboardingStepper current={designStep} onGoto={goto} />
       <div className="onboarding__skipNote"><strong>SKIPPABLE</strong>
-        <p>{flow.connected !== null ? 'All of this is in Admin afterwards. Skipping keeps the provider you connected.' : 'All of this is in Admin afterwards. Skipping leaves no connected provider, so the first message you send will fail.'}</p></div>
+        <p>{flow.connected !== null ? 'You can do all of this later in Admin. What you connected stays connected.' : 'You can do all of this later in Admin. Gormlin cannot answer you until an AI service is connected.'}</p></div>
     </aside>
     <main className="onboarding__main">
       <div className="onboarding__content">
@@ -103,7 +103,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       </div>
       <footer className="onboarding__footer">
         <button type="button" onClick={onSkip} disabled={onSkip === undefined}>Skip setup</button>
-        <span role="status">{flow.busy ? 'Connecting provider…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : footNote(designStep, flow.connected !== null, pendingReview)}</span>
+        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : footNote(designStep, flow.connected !== null, pendingReview)}</span>
         {flow.step !== 'accessibility' || !accessibilityCurrent ? <button type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
       </footer>
     </main>

@@ -46,8 +46,8 @@ export function useOnboardingFlow(client: HostClient, topology: ProviderTopology
     return () => { alive.current = false; reporter.current?.dispose(); reporter.current = undefined; };
   }, [client]);
   useEffect(() => {
-    reporter.current?.report({ level: 'info', event: 'onboarding.step', surface: 'onboarding', fields: { step, route: compatKind ? `compat:${compatKind}` : account.route.id } });
-  }, [step, account.route.id, compatKind]);
+    reporter.current?.report({ level: 'info', event: 'onboarding.step', surface: 'onboarding', fields: { step, route: compatKind ? `compat:${compatKind}` : account.chosen ? account.route.id : null } });
+  }, [step, account.route.id, account.chosen, compatKind]);
   useEffect(() => {
     if (initialized.current || !modelDefault.loaded || !view) return;
     initialized.current = true; const saved = modelDefault.current?.route_model ?? null;
@@ -58,7 +58,7 @@ export function useOnboardingFlow(client: HostClient, topology: ProviderTopology
   }, [account, modelDefault.current, modelDefault.loaded, view]);
   // A healthy account the graph already holds for the chosen provider is the selection: Continue goes on to the
   // model step instead of the duplicate-sign-in dead end (project lead, 2026-11-05 20:48). It waits for the saved default.
-  const existing = !compatKind && view && !declined.has(account.route.id)
+  const existing = !compatKind && account.chosen && view && !declined.has(account.route.id)
     ? existingAccountFor(view, account.route.id, modelDefault.current?.route_model?.route_instance_id) : undefined;
   useEffect(() => {
     if (!modelDefault.loaded || !initialized.current || defaultApplied.current || connected || !existing) return;

@@ -77,7 +77,7 @@ On a local account, the model list has a **Pull a model** field and a **Pull** b
 
 ### OpenAI-compatible hosts
 
-Press **Add an OpenAI-compatible host** on the Providers page. In first-run setup these hosts sit in the same Provider list under **OpenAI-compatible hosts**, with the chip "Billed by the host".
+Press **Add an OpenAI-compatible host** on the Providers page. In first-run setup these hosts sit in the same list under **OpenAI-compatible hosts**, with the chip "Billed by the host".
 
 1. Choose a **Host**: OpenRouter, Fireworks, or Custom host. The first two fill in the base URL.
 2. Enter a **Display name**, the **Base URL** (for example `https://host.example/v1`) and an **API key**. The key is not shown again and is not kept in the form after Connect.
