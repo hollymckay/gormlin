@@ -248,14 +248,7 @@ func validateUsageAttempt(view seam.UsageAttemptView) error {
 	return nil
 }
 
+// hasNoKnownMoney: a count of zero is priced "0" even without a rate, so a zero subtotal is no known money.
 func hasNoKnownMoney(e seam.PricingEstimate) bool {
-	if e.Amount != nil || e.ValuedSubtotal != nil {
-		return false
-	}
-	for _, c := range e.Components {
-		if c.Amount != nil {
-			return false
-		}
-	}
-	return true
+	return e.Amount == nil && (e.ValuedSubtotal == nil || *e.ValuedSubtotal == "0")
 }
