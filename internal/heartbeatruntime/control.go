@@ -3,6 +3,7 @@ package heartbeatruntime
 import (
 	"context"
 
+	"github.com/jeffpierce/gormlin/internal/heartbeat"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -17,9 +18,11 @@ func (s *Service) Update(ctx context.Context, endpoint seam.SurfaceEndpoint, cmd
 		return seam.HeartbeatSchedule{}, err
 	}
 	revision := saved.ExpectedConfigRevision
-	if pauseOnly(cmd) {
+	if heartbeat.PauseOnly(cmd) {
 		// A pause only disables the schedule, so there is no setting to qualify
-		// and it must still work while the saved Palace definition is held.
+		// and it must still work while the saved Palace definition is held. The
+		// store keeps whatever revision is saved when the pause applies, so this
+		// earlier read is not written back over a save that qualified meanwhile.
 		s.Logger.Info("heartbeat.update_pause_skips_qualification", "module", "heartbeat", "receipt", true, "schedule_id", cmd.ScheduleID, "agent_id", saved.StandingAgentID,
 			"cause", "a pause-only update keeps the saved qualification")
 	} else {
@@ -45,13 +48,6 @@ func (s *Service) Update(ctx context.Context, endpoint seam.SurfaceEndpoint, cmd
 		return updated, err
 	}
 	return s.returned(s.withMain(ctx, updated), nil)
-}
-
-// pauseOnly reports whether the command asks for nothing but a pause: an
-// explicit disable with no setting to save. That one shape skips qualification;
-// any command carrying a setting, a resume included, is qualified first.
-func pauseOnly(cmd seam.HeartbeatScheduleUpdate) bool {
-	return cmd.Enabled != nil && !*cmd.Enabled && cmd.Prompt == nil && cmd.IntervalSeconds == nil && cmd.Cron == nil && cmd.Trigger == nil
 }
 
 // Delete removes one schedule by id. A schedule already gone is a success:

@@ -35,7 +35,8 @@ const createIntentKey = (agentID: string, timing: object, prompt: string, enable
 const promptText = (s: HeartbeatSchedule): string => s.prompt.blocks.map((b) => b.text ?? '').join('\n');
 const savedTiming = (s: HeartbeatSchedule): HeartbeatTiming => s.trigger ? { trigger: s.trigger } : s.cron ? { cron: s.cron } : { interval_seconds: s.interval_seconds ?? 1800 };
 const triggerKey = (t: HeartbeatTrigger): string => [t.kind, t.server, t.uri, t.selector ?? '', t.min_gap_seconds, t.while_busy ?? 'drop'].join('\u001f');
-const timingKey = (t: HeartbeatTiming): string => 'trigger' in t ? `trigger:${triggerKey(t.trigger)}` : 'cron' in t ? `cron:${t.cron}` : `interval:${t.interval_seconds}`;
+// The host saves a cron as typed (a tool or an older form may have left extra spaces) and compares it by its fields, so both sides are compared that way.
+const timingKey = (t: HeartbeatTiming): string => 'trigger' in t ? `trigger:${triggerKey(t.trigger)}` : 'cron' in t ? `cron:${t.cron.trim().split(/\s+/).join(' ')}` : `interval:${t.interval_seconds}`;
 // Only the fields the operator changed, compared with the schedule this form was opened on (timing in the form's
 // own three-way shape). A Pause all that landed meanwhile is not undone, and the saved target and provenance stay saved.
 const changedScheduleFields = (s: HeartbeatSchedule, timing: HeartbeatTiming, prompt: string, enabled: boolean): HeartbeatScheduleUpdate => ({

@@ -96,13 +96,26 @@ func (s *Store) Delete(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 // pause reason stays unless this command names Enabled. It merges onto the item
 // as it is now saved, under the lock that saves it, so a pause that landed since
 // the caller's read is kept. configRevision is as for Create: the configuration
-// revision the caller qualified the saved agent against (a pause passes the one
-// the schedule was last qualified at).
+// revision the caller qualified the saved agent against; a pause-only command
+// qualified nothing, so it keeps the revision saved at the moment it applies.
 func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.HeartbeatScheduleUpdate, configRevision uint64) (out seam.HeartbeatSchedule, err error) {
 	if err = s.valid(); err != nil || !validID(principal) || !validID(cmd.ScheduleID) {
 		return out, errors.New("heartbeat: update identity is invalid")
 	}
-	timingGiven := cmd.IntervalSeconds != nil || cmd.Cron != nil || cmd.Trigger != nil
+	// Count the timing fields the command carries, not their values: an empty or
+	// zero field is still a supplied choice, so interval_seconds 0 beside a cron
+	// is two choices and is refused rather than read as the cron alone.
+	supplied := 0
+	for _, given := range []bool{cmd.IntervalSeconds != nil, cmd.Cron != nil, cmd.Trigger != nil} {
+		if given {
+			supplied++
+		}
+	}
+	timingGiven := supplied > 0
+	if supplied > 1 {
+		s.log.Info("heartbeat.schedule_update_refused", "receipt", true, "schedule_id", cmd.ScheduleID, "timing_fields_supplied", supplied, "cause", "an update carries one whole timing choice, not several")
+		return out, errors.New("heartbeat: a schedule has exactly one of interval_seconds, cron or trigger, not more")
+	}
 	if !timingGiven && cmd.Prompt == nil && cmd.Enabled == nil {
 		return out, errors.New("heartbeat: update names no setting to change")
 	}
@@ -163,6 +176,12 @@ func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 		// merged onto; the caller sees the cause of the refusal.
 		return out, err
 	}
+	if PauseOnly(cmd) {
+		// A lone pause qualified nothing, so it has no revision of its own to
+		// write: the one saved now stands, even if a qualified save landed
+		// after the caller read the schedule.
+		configRevision = item.ExpectedConfigRevision
+	}
 	if err = validateScheduleInput(item.StandingAgentID, item.Destination, item.Binding, item.RouteModel, configRevision, timing, prompt, due); err != nil {
 		return out, err
 	}
@@ -192,6 +211,13 @@ func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 	s.log.Info("heartbeat.schedule_updated", append(append([]any{"schedule_id", item.ScheduleID, "revision", item.Revision, "fields", fields, "enabled", item.Enabled, "paused_by", item.PausedBy}, timingFields(item)...),
 		"next_due_at", item.NextDueAt, "due", dueCause, "command_id", cmd.CommandID)...)
 	return s.scheduleView(item), nil
+}
+
+// PauseOnly reports whether a command asks for nothing but a pause: an explicit
+// disable with no setting to save. Such a command is neither qualified nor
+// stamped with a configuration revision.
+func PauseOnly(cmd seam.HeartbeatScheduleUpdate) bool {
+	return cmd.Enabled != nil && !*cmd.Enabled && cmd.Prompt == nil && cmd.IntervalSeconds == nil && cmd.Cron == nil && cmd.Trigger == nil
 }
 
 // applyTiming writes t's one whole choice onto a schedule, saved in the form
