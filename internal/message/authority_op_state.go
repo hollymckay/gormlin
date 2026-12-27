@@ -50,16 +50,13 @@ type opState struct {
 	contextCompactionTrigger string
 	handoffInput             string
 	compaction               *compactionCard // live chat card of a /compact (controlled) turn
-	// compactionStoppedNote is the retained account of a /compact the operator
-	// stopped; the live card is not kept, so the stopped turn commits this text.
-	compactionStoppedNote  string
-	forceContextSummary    bool
-	summary                *opSummary // this operation's manual summary, answering repeated requests
-	goalExecution          *seam.GoalExecutionSnapshot
-	goalControlEvents      []seam.GoalControlEvent
-	relatedGoalContext     []seam.GoalReferenceContext
-	relatedGoalContextRead bool
-	goalCaptureErr         error
+	forceContextSummary      bool
+	summary                  *opSummary // this operation's manual summary, answering repeated requests
+	goalExecution            *seam.GoalExecutionSnapshot
+	goalControlEvents        []seam.GoalControlEvent
+	relatedGoalContext       []seam.GoalReferenceContext
+	relatedGoalContextRead   bool
+	goalCaptureErr           error
 
 	dispatchStarted      bool
 	cancelRequested      bool
