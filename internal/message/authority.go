@@ -58,6 +58,9 @@ type Catalog map[seam.OpaqueID]seam.BindingCoordinate
 // Diagnostic never call an adapter or the store directly.
 type Authority struct {
 	imageNoticeMu sync.Mutex
+	// imageOmissionLogged holds the conversations whose left-out images this
+	// run already wrote to the log file (image_replay_report.go).
+	imageOmissionLogged sync.Map
 	// imageReplayRefused holds the accounts whose provider refused an earlier
 	// generated image sent back as a replayed item (image_replay_rejection.go).
 	imageReplayRefused       sync.Map

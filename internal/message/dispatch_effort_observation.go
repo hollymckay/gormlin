@@ -53,7 +53,10 @@ func (a *Authority) resolveEffortFromLateObservation(ctx context.Context, job *d
 				if settings.Effort != "" {
 					reason = "level_not_offered_by_model"
 				}
-				if settings.Effort == "" && knownWithoutEffort(&latest) && settings.ConfiguredEffortSource == "admin" {
+				// An effort left to Gormlin goes on to its own line, whose first
+				// one reaches the log file.
+				if settings.Effort == "" && knownWithoutEffort(&latest) && settings.ConfiguredEffortSource == "admin" &&
+					!effortLeftToGormlin(settings) {
 					log.Info("message: admin default effort not applicable to model", "receipt", true,
 						"decision_point", "provider_request", "resolution", "admin_default_not_applicable_to_model",
 						"configured_effort", settings.ConfiguredEffort, "configured_effort_source", settings.ConfiguredEffortSource,
