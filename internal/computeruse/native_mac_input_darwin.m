@@ -78,7 +78,7 @@ NSDictionary *cu_mac_input(NSDictionary *request) {
     NSString *action=request[@"action"];if([action isEqualToString:@"release_input"])return releaseInput(request);
     NSDictionary *window=nil;
     if([action isEqualToString:@"activate"]){NSDictionary *refusal=validateTarget(request,&window,YES);if(refusal)return refusal;return @{@"ok":@YES,@"window":window};}
-    if(!CGPreflightPostEventAccess()){CGRequestPostEventAccess();return fail(@"post_event_permission_required",NO);}
+    if(!CGPreflightPostEventAccess())return fail(@"post_event_permission_required",NO);
     NSDictionary *refusal=validateTarget(request,&window,YES);if(refusal)return refusal;
     NSDictionary *b=window[@"bounds"];int x=[request[@"x"] intValue],y=[request[@"y"] intValue];
     BOOL hasPoint=![action isEqualToString:@"key"]&&![action isEqualToString:@"type_text"];
