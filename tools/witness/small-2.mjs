@@ -42,6 +42,25 @@ export async function boardClose(ctx) {
   await sleep(1500);
   await ctx.shot('board-nothing-chosen');
   requireAll('board-close', { 'no review area while nothing is chosen': !(await area.isVisible()) && (await splitter.count()) === 0 });
+  // A chat tab dragged onto the Board: the empty review area is drawn while the drag lasts (a target to drop on), gone again after it.
+  const tab = page.locator('.chat-tab-strip__tab').first();
+  const box = await tab.boundingBox();
+  if (box !== null) {
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2 + 120, { steps: 8 });
+    await page.mouse.move(box.x + box.width / 2 + 60, box.y + box.height / 2 + 240, { steps: 8 });
+    await untilTrue(async () => await area.isVisible(), 5000, 'the review area drawn during a chat tab drag').catch(() => {});
+    const during = await area.isVisible();
+    const targets = await page.locator('.boardPaneDragLayer__target').count();
+    await ctx.shot('board-tab-drag');
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+    await untilTrue(async () => !(await area.isVisible()), 5000, 'the review area gone after the drag was cancelled').catch(() => {});
+    console.log(`board-close: chat tab drag: review area visible during ${during}, drop targets ${targets}, visible after ${await area.isVisible()}`);
+    requireAll('board-close', { 'the review area is drawn during a chat tab drag': during, 'the review area is a drop target': targets >= 2,
+      'the review area is gone after the drag': !(await area.isVisible()) });
+  }
   const viewerClose = page.locator('.boardArtifactSlot__viewer').getByRole('button', { name: 'Close', exact: true });
   const shown = async (title) => {
     await page.getByRole('tab', { name: /^Board/ }).first().click();

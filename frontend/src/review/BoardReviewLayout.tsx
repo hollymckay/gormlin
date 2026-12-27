@@ -1,10 +1,11 @@
-import { useRef, useState, type ReactNode, type PointerEvent, type KeyboardEvent } from 'react';
+import { useRef, useState, useSyncExternalStore, type ReactNode, type PointerEvent, type KeyboardEvent } from 'react';
 import './board-review.css';
 import { readShellLayout, saveShellLayout } from '../shell/shellLayoutPreferences';
 import { BoardPaneSlot } from '../control-plane/BoardPaneSlot';
 import { useArtifactSurface } from '../artifacts/artifactSurface';
 import { useBoardPaneContext } from '../shell/boardPaneContext';
 
+const noSubscribe = (): (() => void) => () => {};
 export type ReviewLayout = 'single' | 'stacked' | 'side';
 const labels = { single: 'Board only', stacked: 'Board over diff', side: 'Board beside diff' } as const;
 export function ReviewLayoutControl({ layout, onChange }: { readonly layout: ReviewLayout; readonly onChange: (layout: ReviewLayout) => void }) {
@@ -23,7 +24,8 @@ export function BoardReviewLayout({ layout, board, review, reviewWanted }: { rea
   const panes = useBoardPaneContext();
   const hasSelection = (useArtifactSurface()?.selection ?? null) !== null;
   const placed = panes?.enabled === true && panes.placements.review !== undefined;
-  const shown = layout !== 'single' && (reviewWanted !== false || hasSelection || placed);
+  const dragging = useSyncExternalStore(panes?.drag.subscribe ?? noSubscribe, () => panes?.enabled === true && panes.drag.get() !== null, () => false);
+  const shown = layout !== 'single' && (reviewWanted !== false || hasSelection || placed || dragging);
   const root = useRef<HTMLDivElement>(null);
   const [initialLayout] = useState(readShellLayout);
   const [stack, setStack] = useState(initialLayout.reviewStack), [side, setSide] = useState(initialLayout.reviewSide);

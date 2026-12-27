@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -73,8 +74,13 @@ func (t *Tool) Prepare(ctx context.Context, p Params) (Prepared, error) {
 		return Prepared{}, fmt.Errorf("exec: no workdir supplied and no workspace root resolvable")
 	}
 	// A missing workdir is the caller's mistake: say so before a job exists.
-	if info, statErr := os.Stat(cwd); statErr != nil || !info.IsDir() {
-		return Prepared{}, fmt.Errorf("The working directory %s does not exist.", cwd)
+	if info, statErr := os.Stat(cwd); statErr != nil {
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return Prepared{}, fmt.Errorf("The working directory %s does not exist.", cwd)
+		}
+		return Prepared{}, fmt.Errorf("The working directory %s cannot be read: %w", cwd, statErr)
+	} else if !info.IsDir() {
+		return Prepared{}, fmt.Errorf("The working directory %s is not a directory.", cwd)
 	}
 
 	if project {

@@ -21,6 +21,16 @@ func marshalCapped(payload map[string]any, arrayFields ...string) ([]byte, bool,
 			continue
 		}
 		for len(values) > 0 {
+			if field == "lines" && len(values) == 1 {
+				fitted, err := cutOnlyLine(payload, values)
+				if err != nil {
+					return nil, false, err
+				}
+				if fitted {
+					body, err = json.Marshal(payload)
+					return body, true, err
+				}
+			}
 			if field == "lines" && payload["mode"] == "tail" {
 				values = values[1:]
 			} else {
@@ -45,6 +55,41 @@ func marshalCapped(payload map[string]any, arrayFields ...string) ([]byte, bool,
 		return nil, false, fmt.Errorf("log response metadata exceeds the output limit")
 	}
 	return body, true, nil
+}
+
+// cutOnlyLine keeps the beginning of the one remaining line, cut to what fits and marked as cut.
+// The line was masked before it got here, so the cut text is masked too.
+func cutOnlyLine(payload map[string]any, values []any) (bool, error) {
+	line, ok := values[0].(string)
+	if !ok {
+		return false, nil
+	}
+	const mark = " [line cut to fit the output limit]"
+	runes := []rune(line)
+	fits := func(n int) (bool, error) {
+		payload["lines"] = []any{string(runes[:n]) + mark}
+		reportLogOmissions(payload)
+		body, err := json.Marshal(payload)
+		return err == nil && utf8.RuneCount(body) <= maxLogRunes, err
+	}
+	lo, hi := 0, len(runes)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		ok, err := fits(mid)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			lo = mid
+		} else {
+			hi = mid - 1
+		}
+	}
+	if ok, err := fits(lo); err != nil || !ok {
+		payload["lines"] = values
+		return false, err
+	}
+	return true, nil
 }
 
 // The array order differs by mode, but both modes keep the newest records.
