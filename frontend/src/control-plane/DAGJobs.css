@@ -173,6 +173,11 @@
 .childResultNavigation{padding: var(--space-sm) var(--space-md); overflow-wrap: anywhere;}
 @container stage-panel (max-width: 1599px){.dagJobs__compactObservation{display: flex;}
 }
+/* Wide layout: the run list is one column the reader can widen. 306px is the start width; the browser's
+   resize grip (bottom-inline-end) moves it between 220px and 60% of the Jobs body. The narrow layout
+   below keeps its full-width stacked list, so these properties stay out of it. */
+@container stage-panel (min-width: 701px){.dagJobs__runList{flex: 0 0 auto; width: 306px; min-width: 220px; max-width: 60%; overflow: auto; resize: horizontal;}
+}
 @container stage-panel (max-width: 700px){.dagJobs__body{flex-direction: column;}
 .dagJobs__runList{flex: 0 0 auto; max-height: 260px; border-right: 0; border-bottom: 1px solid var(--color-panel-border);}
 }
