@@ -71,6 +71,12 @@ func (a *Authority) StartForeground(ctx, parentLifetime context.Context, intent 
 	return admission, nil
 }
 
+// Match TransferWaiter: a recorded principal must match the qualified
+// actor, but that principal can act from any host.
+func foregroundPrincipalAllows(producer, actor seam.OpaqueID) bool {
+	return producer == "" || producer == actor
+}
+
 func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlActor, target seam.JobWaiterIdentity) (seam.JobForegroundResult, error) {
 	repo, ok := a.Store.(seam.ForegroundJobRepository)
 	if !ok {
@@ -83,6 +89,11 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 	job, err := a.Store.Get(ctx, target.JobTarget)
 	if err != nil {
 		return seam.JobForegroundResult{}, err
+	}
+	if !foregroundPrincipalAllows(job.Producer.PrincipalID, actor.Endpoint.PrincipalID) {
+		a.Logger.Warn("foreground wait refused", "receipt", true, "job_id", target.JobID, "waiter_id", target.WaiterID,
+			"decision", "principal_denied", "effect", "no waiter was read")
+		return seam.JobForegroundResult{}, problem(seam.CodeJobMissing, "job target was not found")
 	}
 	ownerDone, moveTried := false, false
 	batch := batchMove{done: seam.BatchFirstDone(ctx)}
@@ -142,10 +153,13 @@ func (a *Authority) ListForeground(ctx context.Context, actor seam.JobControlAct
 	}
 	visible := make([]seam.JobWaiter, 0, len(waiters))
 	for _, waiter := range waiters {
-		if _, err := a.Store.Get(ctx, waiter.JobTarget); err != nil {
+		job, err := a.Store.Get(ctx, waiter.JobTarget)
+		if err != nil {
 			return nil, err
 		}
-		visible = append(visible, waiter)
+		if foregroundPrincipalAllows(job.Producer.PrincipalID, actor.Endpoint.PrincipalID) {
+			visible = append(visible, waiter)
+		}
 	}
 	return visible, nil
 }
@@ -166,17 +180,14 @@ func (a *Authority) Detach(ctx context.Context, command seam.JobDetachCommand) (
 			"decision", "owner_closing", "effect", "shutdown settles the job's result delivery itself")
 		return seam.JobDetachAdmission{}, problem(seam.CodeJobDenied, "command-job owner is shutting down")
 	}
-	// No lock and no scan: the move is one write of the waiter's own job file. The
-	// flag tells a parent-cancel fence arriving now to let that write decide first.
-	e := a.lookup(command.Target.JobTarget)
-	if e != nil {
-		e.moving.Store(true)
+	// Check the qualified principal before observing the waiter or claiming
+	// the execution. The writer independently rechecks it, including on replay.
+	e, refusal, err := a.detachGate(ctx, repo, command)
+	if err != nil || refusal != "" {
+		return seam.JobDetachAdmission{Refusal: refusal}, err
 	}
 	admission, err := repo.TransferWaiter(ctx, command, a.Owner)
 	if err != nil {
-		if e != nil {
-			e.moving.Store(false)
-		}
 		return admission, err
 	}
 	if admission.Waiter.TransferReceiptID != "" {
@@ -184,8 +195,6 @@ func (a *Authority) Detach(ctx context.Context, command seam.JobDetachCommand) (
 			e.transferOnce.Do(func() { close(e.transferred) })
 		}
 		a.linkMoved(ctx, admission.Job)
-	} else if e != nil && admission.Waiter.State != seam.JobWaiterTransferred {
-		e.moving.Store(false)
 	}
 	a.Logger.Info("foreground transfer observed", "receipt", true, "job_id", admission.Job.JobID,
 		"job_attempt_id", admission.Job.JobAttemptID, "waiter_id", admission.Waiter.WaiterID,
@@ -196,9 +205,8 @@ func (a *Authority) Detach(ctx context.Context, command seam.JobDetachCommand) (
 }
 
 // Parent cancellation and the absolute execution deadline are separate signals,
-// and a transfer (the move to the background) ends both. Only the durable
-// writer decides which came first; a fence asked for after the transfer is
-// refused there, so the moment between the two cannot cancel a moved job.
+// and a transfer ends both. Once a move has claimed the execution, a fence
+// must go through the writer before acting so it cannot kill a moved job.
 func (a *Authority) watchForeground(parent context.Context, e *execution, waiter seam.JobWaiter) {
 	defer a.controls.Done()
 	// No deadline, no timer: the job runs until it ends, moves or is stopped.

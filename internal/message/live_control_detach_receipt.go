@@ -12,9 +12,12 @@ import (
 // outcome and how long the command had been running. It never logs command
 // text or output.
 func (a *Authority) logDetachDecision(actor seam.LiveControlActor, command seam.LiveControlCommand, selected *seam.JobWaiterTarget, job seam.JobRecord, settled seam.LiveControlCommand, err error) {
+	notApplied := err != nil && detachNotApplied(err)
 	outcome, reason := "unsettled", ""
 	if settled.Result != nil {
 		outcome, reason = settled.Result.State, settled.Result.Reason
+	} else if notApplied {
+		outcome, reason = seam.LiveControlRefused, typedCauseType(err)
 	}
 	fields := []any{"receipt", true, "control_command_id", command.CommandID, "actor", detachActorKind(actor),
 		"outcome", outcome, "reason", reason}
@@ -28,6 +31,10 @@ func (a *Authority) logDetachDecision(actor seam.LiveControlActor, command seam.
 		fields = append(fields, "command_elapsed_ms", time.Since(job.CreatedAt).Milliseconds())
 	}
 	log := a.logWith(command.Target.OperationID, command.Target.TraceID)
+	if notApplied {
+		log.Info("foreground command background move not applied", append(fields, "code", seam.CodeJobDetachNotApplied, "recorded", false)...)
+		return
+	}
 	if err != nil {
 		log.Warn("foreground command background move unsettled", append(fields, "cause", err.Error())...)
 		return

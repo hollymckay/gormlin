@@ -93,30 +93,44 @@ func (a *Authority) detachLive(ctx context.Context, req seam.LiveControlBegin, a
 		a.logControlDecided(req, arrived, seam.LiveDispositionAlreadyEnded, "job_id", waiter.JobID, "waiter_id", waiter.WaiterID)
 		return a.settleControl(command, noOpResult(seam.LiveDispositionAlreadyEnded, "job_completed_before_detach"), arrived, nil), nil
 	}
-	a.logControlDecided(req, arrived, seam.LiveDispositionActed, "job_id", waiter.JobID, "waiter_id", waiter.WaiterID, "job_attempt_id", waiter.JobAttemptID)
 	admission, detachErr := a.live.foreground.Detach(ctx, seam.JobDetachCommand{CommandID: req.CommandID, Target: *selected, Actor: jobActor(req.Actor)})
 	job = admission.Job
 	if detachErr != nil {
+		// The Jobs gate could not authorize or establish the move. No
+		// writer ran; leave the command ID available for a safe retry.
+		if detachNotApplied(detachErr) {
+			return seam.LiveControlCommand{}, detachErr
+		}
 		// The Jobs writer did not answer: whether the move happened is not
 		// known, so it is recorded as uncertain with its real cause.
 		result := uncertainDetach(command, &admission)
 		result.Failure = liveControlFailure("job_detach", detachErr)
 		return a.settleControl(command, result, arrived, nil), detachErr
 	}
-	result := seam.LiveControlResult{Target: command.Target, Detach: &admission}
+	result := seam.LiveControlResult{Target: command.Target}
 	switch {
 	case admission.Refusal != "":
-		// The job was already decided before the move reached it (the Jobs
-		// writer holds that order): that outcome stands and nothing moved.
 		result = noOpResult(detachRefusalDisposition(admission.Refusal), detachRefusalReason(admission.Refusal))
-		result.Detach = &admission
+		// A fast fence can win after authorization but before a write.
+		// Keep that refusal free of job and waiter details.
+		if job.JobID == "" {
+			command.Waiter = nil
+		}
 	case admission.Waiter.State == seam.JobWaiterTransferred || admission.Action.State == seam.JobActionDetached:
 		result.State, result.Disposition, result.Reason = seam.LiveControlDetached, seam.LiveDispositionActed, "transfer_receipt_observed"
 	default:
 		result = noOpResult(seam.LiveDispositionAlreadyEnded, "job_completed_before_detach")
+	}
+	if admission.Job.JobID != "" {
 		result.Detach = &admission
 	}
+	a.logControlDecided(req, arrived, result.Disposition, "job_id", waiter.JobID, "waiter_id", waiter.WaiterID, "job_attempt_id", waiter.JobAttemptID)
 	return a.settleControl(command, result, arrived, nil), nil
+}
+
+func detachNotApplied(err error) bool {
+	var typed seam.TypedError
+	return errors.As(err, &typed) && typed.Code == seam.CodeJobDetachNotApplied
 }
 
 func detachRefusalDisposition(refusal seam.JobDetachRefusal) string {

@@ -49,9 +49,20 @@ func (a *Authority) moveForBatch(ctx context.Context, actor seam.JobControlActor
 	if err != nil {
 		a.Logger.Warn("foreground move for a done batch failed", append(fields, "cause", err.Error(),
 			"effect", "the batch waits for the command to end")...)
-	} else {
+		return true
+	}
+	// A nil error is not a move: the writer may have found the job already in
+	// the background, already ended, or refused before writing. Only the real
+	// move earns the moved text; anything else says plainly that it did not
+	// move, so the log never claims a wait was released when it was not.
+	disposition := moveDisposition(admission)
+	settled := []any{"disposition", disposition, "action_state", admission.Action.State, "refusal", admission.Refusal}
+	if disposition == "moved_to_background" {
 		a.Logger.Info("foreground moved to background: the other calls of its batch are done",
-			append(fields, "action_state", admission.Action.State, "refusal", admission.Refusal)...)
+			append(fields, settled...)...)
+	} else {
+		a.Logger.Info("foreground move not applied: the other calls of its batch are done",
+			append(fields, settled...)...)
 	}
 	return true
 }

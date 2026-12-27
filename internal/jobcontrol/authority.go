@@ -74,9 +74,12 @@ type execution struct {
 	// cancelIntent is set before the process is ended by a stop. recordMu is held
 	// shared by a stop from before the kill until its record is written; the owner's
 	// settlement waits on it so the outcome it reads includes that record.
-	cancelIntent        atomic.Bool
-	killSent            atomic.Bool // a terminate request has been issued (or is unconfirmed)
-	moving              atomic.Bool // a move to the background is in flight or done
+	cancelIntent atomic.Bool
+	killSent     atomic.Bool // a terminate request has been issued (or is unconfirmed)
+	// foregroundClaim is the one-way decision between a move to the background
+	// and a foreground fence: whoever claims it first decides, and neither may
+	// undo the other (805). See allowTransfer, claimFastFence and fenceRecorded.
+	foregroundClaim     atomic.Uint32
 	recordMu            sync.RWMutex
 	processComplete     atomic.Bool
 	holdRelease         atomic.Bool
@@ -90,6 +93,46 @@ type execution struct {
 	escapedCancel          bool // qualified native observation; launch resources remain untouched
 	escapedHandlesReleased bool
 	escapedWitnessSaved    bool
+}
+
+// The claim states of an execution's foreground lifetime. It starts unclaimed
+// and moves forward once; there is no path back to unclaimed.
+const (
+	// unclaimed: neither a transfer attempt nor a fast fence has acted yet, so a
+	// fast fence keeps its act-first kill and a move may still claim writerFirst.
+	unclaimed uint32 = iota
+	// writerFirst: a transfer attempt owns the decision. In-flight and repeated
+	// moves keep going through the Jobs writer, even after one failed, because
+	// the durable outcome of a failed write can be uncertain.
+	writerFirst
+	// fenceFirst: a fast fence won and acts before any write. No transfer is
+	// admitted until that fence's durable record lands (fenceRecorded).
+	fenceFirst
+)
+
+// allowTransfer admits a move to the background for this execution. The first
+// transfer attempt claims writerFirst; concurrent and repeated moves are
+// admitted so the Jobs writer decides, and the claim is never reset.
+func (e *execution) allowTransfer() bool {
+	if e.foregroundClaim.CompareAndSwap(unclaimed, writerFirst) {
+		return true
+	}
+	return e.foregroundClaim.Load() == writerFirst
+}
+
+// claimFastFence admits the act-first kill of a foreground fence. Exactly one
+// fence may win; under writerFirst the Jobs writer decides before any kill, and
+// a later fence in the same episode does not kill again.
+func (e *execution) claimFastFence() bool {
+	return e.foregroundClaim.CompareAndSwap(unclaimed, fenceFirst)
+}
+
+// fenceRecorded follows a successful durable fence: the fast fence has recorded
+// its cause, so a move arriving after it is the Jobs writer's to decide (replay
+// or terminal), not a refusal. A failed or losing fence never calls this, so it
+// cannot undo a winner.
+func (e *execution) fenceRecorded() {
+	e.foregroundClaim.CompareAndSwap(fenceFirst, writerFirst)
 }
 
 func New(options Options) (*Authority, error) {

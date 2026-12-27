@@ -53,8 +53,19 @@ func (a *Authority) moveRootExited(ctx context.Context, actor seam.JobControlAct
 			"effect", "the call keeps waiting for the whole group, as before")...)
 		return true
 	}
-	a.Logger.Info("foreground moved to background: root exited, descendants still running",
-		append(fields, "action_state", admission.Action.State, "refusal", admission.Refusal)...)
+	// Only the disposition that actually put the call in the background may claim
+	// it was moved. A repeat move, a job that ended first or a typed refusal are
+	// all nil-error successes with a different outcome, so they get a neutral log
+	// that names the disposition and keeps the same identifying fields.
+	disposition := moveDisposition(admission)
+	if disposition == "moved_to_background" {
+		a.Logger.Info("foreground moved to background: root exited, descendants still running",
+			append(fields, "action_state", admission.Action.State, "refusal", admission.Refusal)...)
+		return true
+	}
+	a.Logger.Info("foreground root-exit move not applied",
+		append(fields, "disposition", disposition, "action_state", admission.Action.State, "refusal", admission.Refusal,
+			"effect", "nothing was moved; the call keeps the outcome the job already had")...)
 	return true
 }
 
