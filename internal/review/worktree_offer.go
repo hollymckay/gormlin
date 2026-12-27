@@ -26,13 +26,17 @@ func (s *Store) OfferWorktree(ctx context.Context, offer seam.WorktreeOffer) (se
 		return "", fmt.Errorf("review: worktree offer authority unavailable")
 	}
 	var existing Proposal
-	if err := s.book.with(func() error {
+	if err := s.book.with(func() (e error) {
+		var last *proposalRow
 		for _, p := range s.book.proposals {
 			if p.Proposal.AttemptID == offer.AttemptID && p.Proposal.RunID == offer.RunID {
-				existing = p.Proposal
+				last = p
 			}
 		}
-		return nil
+		if last != nil {
+			existing, e = s.book.wholeProposal(last)
+		}
+		return e
 	}); err != nil {
 		return "", err
 	}

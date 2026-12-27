@@ -181,7 +181,7 @@ function TranscriptSegmentView<TToolCall>({ segment, renderToolCall, parentConve
   const selfKey = rowStateChild(rowStateKey, segment.id);
   if (segment.kind === 'input-item') {
     const source = segment.agentSenderName ? `Message from ${segment.agentSenderName}`
-      : segment.origin === 'dag_hold' ? 'DAG hold' : segment.origin === 'operator' ? inputLabel({ kind: 'human' })
+      : segment.origin === 'dag_hold' ? 'Jobs notice' : segment.origin === 'operator' ? inputLabel({ kind: 'human' })
       : segment.origin === 'agent' ? 'Worker result' : segment.origin === 'job' ? 'Job result' : 'Automated input';
     const label = `${source}${segment.editedBy ? ' · edited by you' : ''}`;
     return <section className="gormlinTranscript__inputItem" data-agent-message={segment.agentSenderName ? 'true' : undefined} data-dag-hold={segment.origin === 'dag_hold' ? 'true' : undefined} aria-label={label} data-inbox-item={segment.itemID}

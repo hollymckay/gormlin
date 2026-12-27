@@ -9,9 +9,10 @@ import './WebMCPConsentDialog.css';
 
 /**
  * A page's tool wants to run for the agent. Host-authored facts come first; everything the
- * site wrote sits in its own labelled block. Escape and the backdrop never choose an option:
- * only the three buttons answer. The prompt has no time limit; it stays until it is answered
- * or the agent's call is stopped.
+ * site wrote sits in its own labelled block. The buttons answer, and Escape answers Not now:
+ * that refuses this call and remembers nothing. While an answer is being sent, or is waiting
+ * to be retried, Escape does nothing. Clicking outside never answers. The prompt has no time
+ * limit; it stays until it is answered or the agent's call is stopped.
  */
 export function WebMCPConsentDialog() {
   const view = useWebMCP();
@@ -49,7 +50,7 @@ export function WebMCPConsentDialog() {
   if (!active) return null;
   const { tool } = active;
   const origin = active.origin || '(no origin)';
-  return <Modal open onClose={() => undefined} hideCloseButton title="Allow this site tool to run?" initialFocusRef={intro} className="webmcpConsent">
+  return <Modal open onClose={() => choose('deny_once')} hideCloseButton title="Allow this site tool to run?" initialFocusRef={intro} className="webmcpConsent">
     <p ref={intro} tabIndex={-1} className="webmcpConsent__intro">
       An agent wants to use a tool offered by a website in your browser. Nothing runs until you choose.
     </p>
@@ -81,6 +82,7 @@ export function WebMCPConsentDialog() {
       {retained ? <button type="button" className="webmcpConsent__primary" disabled={busy} onClick={() => void send(retained)}>Retry same answer</button> : <>
         <button type="button" className="webmcpConsent__primary" disabled={busy} onClick={() => choose('allow_once')}>Allow once</button>
         {active.always_offered && <button type="button" disabled={busy} onClick={() => choose('allow_always')}>Always allow on {origin}</button>}
+        <button type="button" disabled={busy} onClick={() => choose('deny_once')}>Not now</button>
         <button type="button" className="webmcpConsent__deny" disabled={busy} onClick={() => choose('deny')} aria-describedby="webmcp-deny-note">Deny</button>
         <span id="webmcp-deny-note" className="webmcpConsent__denyNote">Deny is remembered for this site and tool.</span>
       </>}

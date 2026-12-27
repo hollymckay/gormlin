@@ -191,6 +191,11 @@ func addScanNote(payload map[string]any, stats scanStats) {
 	if stats.unavailable > 0 {
 		notes = append(notes, fmt.Sprintf("Skipped %d file(s) that rotated or were pruned before they could be read.", stats.unavailable))
 	}
+	if stats.oversized > 0 {
+		// No coverage field reports skipped line content, so the note does
+		// (gormlin_bugs:412).
+		notes = append(notes, fmt.Sprintf("Skipped %d line(s) of more than %d bytes: too long to read, so they were not searched.", stats.oversized, maxLogLineBytes))
+	}
 	if len(notes) > 0 {
 		payload["note"] = strings.Join(notes, " ")
 	}

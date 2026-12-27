@@ -4,10 +4,7 @@
 // file for the 300-line file limit and renamed graphContextNodeSummary /
 // truncateGraphContextStr, scoped to this contract, so they cannot collide
 // with a same-named helper another leaf declares. nodesSummary's outEdges/
-// inEdges map lookups become View.OutEdges/InEdges reads, filtered to
-// semantic-class rows by the same crosslinkSemanticEdges helper graph_context.go
-// uses, so a citation or similarity row never inflates a node's connection
-// count or type list.
+// inEdges map lookups become View.OutEdges/InEdges reads that skip similarity rows.
 // divergences: none beyond the type-seam adaptation above; the "{subject} |
 // N connections | avg {strength:.2f} | >type,<type" format ports unchanged.
 package palace
@@ -30,12 +27,18 @@ func graphContextNodeSummary(view View, mem Memory) string {
 	var totalStrength float64
 	connectionCount := 0
 
-	for _, e := range crosslinkSemanticEdges(view.OutEdges(mem.ID)) {
+	for _, e := range view.OutEdges(mem.ID) {
+		if e.Class == EdgeClassSimilarity {
+			continue
+		}
 		outTypes[e.RelationType] = true
 		totalStrength += e.Strength
 		connectionCount++
 	}
-	for _, e := range crosslinkSemanticEdges(view.InEdges(mem.ID)) {
+	for _, e := range view.InEdges(mem.ID) {
+		if e.Class == EdgeClassSimilarity {
+			continue
+		}
 		inTypes[e.RelationType] = true
 		totalStrength += e.Strength
 		connectionCount++
