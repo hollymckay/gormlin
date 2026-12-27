@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	cef "github.com/jeffpierce/gormlin/internal/browser/cef"
 )
@@ -119,35 +118,6 @@ func (s *Shell) raiseHost() (*cef.Host, error) {
 func (s *Shell) Minimize() error { return s.windowAction("minimize", WindowStateMinimized) }
 func (s *Shell) Maximize() error { return s.windowAction("maximize", WindowStateMaximized) }
 func (s *Shell) Restore() error  { return s.windowAction("restore", WindowStateNormal) }
-
-func (s *Shell) Close() error {
-	host, _, ok := s.cefShell()
-	if !ok {
-		return &WindowStateError{Operation: "close", Observed: WindowStateUnavailable,
-			Cause: errors.New("CEF shell window is not attached")}
-	}
-	if err := host.WindowAction("close"); err != nil {
-		return &WindowStateError{Operation: "close", Observed: WindowStateFailed, Cause: err}
-	}
-	timer := time.NewTimer(3 * time.Second)
-	defer timer.Stop()
-	select {
-	case <-host.WindowClosed():
-		s.mu.RLock()
-		layoutDone := s.layoutDone
-		s.mu.RUnlock()
-		waitWindowLayoutObserver(layoutDone)
-		s.logReceipt("shell.window.state", "operation", "close", "observed_state", string(WindowStateClosed))
-		return nil
-	case <-timer.C:
-		state, err := s.ReadState()
-		if err == nil && state == WindowStateClosed {
-			return nil
-		}
-		return &WindowStateError{Operation: "close", Observed: state,
-			Cause: fmt.Errorf("CEF window destruction was not observed: %v", err)}
-	}
-}
 
 // CEF's frameless drag region handles the real pointer gesture. A synthetic
 // begin-move request has no CEF operation and must not claim an effect.

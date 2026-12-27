@@ -2,10 +2,14 @@
 
 package main
 
-import "io"
+import (
+	"io"
+
+	cef "github.com/jeffpierce/gormlin/internal/browser/cef"
+)
 
 func lockCEFMainThread() {}
 
 func runOnPlatform(args []string, stdout, stderr io.Writer, gate Gate, gateErr error) int {
-	return run(args, stdout, stderr, gate, gateErr)
+	return cef.EndProcess(run(args, stdout, stderr, gate, gateErr))
 }

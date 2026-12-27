@@ -8,8 +8,12 @@ package cef
 import "C"
 import (
 	"context"
+	"errors"
 	"fmt"
 )
+
+// errPageStillLoading: the page was told to stop loading and is asked to close once it has. Nothing was asked yet.
+var errPageStillLoading = errors.New("cef: the hidden page is still loading; it closes once it has stopped")
 
 type CloseObservation struct {
 	Key                                        BrowserKey
@@ -82,6 +86,9 @@ func (h *Host) CloseBrowser(ctx context.Context, key BrowserKey, purpose ClosePu
 		}
 		rc := int(C.shim_lifecycle_close(C.uint64_t(key.token), C.uint64_t(attempt), C.int(cleanup)))
 		var err error
+		if rc == C.SHIM_LIFECYCLE_CLOSE_LATER {
+			err = errPageStillLoading
+		}
 		if rc < 0 {
 			err = fmt.Errorf("cef: native close retained blocker %d", rc)
 		}
@@ -92,8 +99,8 @@ func (h *Host) CloseBrowser(ctx context.Context, key BrowserKey, purpose ClosePu
 			if o.Closed || o.Declined {
 				return
 			}
-			o.Requested = rc > 0
-			o.EffectStarted = rc > 0
+			o.Requested = err == nil
+			o.EffectStarted = err == nil
 			o.Error = err
 		})
 		return err

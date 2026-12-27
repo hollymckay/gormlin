@@ -1,14 +1,36 @@
 package main
 
 import (
+	"context"
+	"errors"
+
 	cef "github.com/jeffpierce/gormlin/internal/browser/cef"
 )
+
+// waitingBrowser names the browser a close waits for, and for what of it.
+func waitingBrowser(native cef.ShutdownObservation) (waitingOn string, args []any) {
+	switch {
+	case native.NonShellClosed:
+		return "browser_session_save_or_engine_shutdown", nil
+	case native.WaitingBrowserID == 0:
+		return "pages_and_popup_windows", nil
+	case native.WaitingClosing:
+		waitingOn = "browser_before_close"
+	default:
+		waitingOn = "browser_close_request"
+	}
+	return waitingOn, []any{"waiting_browser_id", native.WaitingBrowserID, "waiting_handle", native.WaitingHandle,
+		"waiting_kind", cef.ContextKindName(native.WaitingKind), "waiting_context_kind", native.WaitingKind, "close_requested", native.WaitingClosing}
+}
 
 // logCloseWaiting records what one close attempt was still waiting for when its
 // observation budget ran out. The budget is not a quit decision and the caller
 // tries again; without this line a close that never finishes leaves no record
 // of which owner held it (gormlin_bugs:389: eight silent 5 s attempts).
 func (b *browserWiring) logCloseWaiting(a *cef.ShutdownAttempt, native cef.ShutdownObservation, preparation *browserClosePreparation, join *browserWriterJoin, cause error) {
+	if errors.Is(cause, context.Canceled) {
+		return // the quit is over: app.quit.engine_given_up says what it waited for
+	}
 	waitingOn := "native_shutdown"
 	args := []any{"module", "browser", "receipt", true, "attempt", a.Identity().String(),
 		"native_phase", string(native.Phase), "non_shell_closed", native.NonShellClosed, "shell_permitted", native.ShellPermitted,
@@ -20,15 +42,9 @@ func (b *browserWiring) logCloseWaiting(a *cef.ShutdownAttempt, native cef.Shutd
 	owner := b.ownerSnapshot()
 	args = append(args, "input_owner_state", owner.State, "input_owner_cause", owner.Cause, "input_owner_revision", owner.Revision)
 	if !native.NonShellClosed {
-		waitingOn = "pages_and_popup_windows"
-		if native.WaitingBrowserID != 0 {
-			waitingOn = "browser_close_request"
-			if native.WaitingClosing {
-				waitingOn = "browser_before_close"
-			}
-			args = append(args, "waiting_browser_id", native.WaitingBrowserID, "waiting_handle", native.WaitingHandle,
-				"waiting_context_kind", native.WaitingKind, "close_requested", native.WaitingClosing)
-		}
+		var browser []any
+		waitingOn, browser = waitingBrowser(native)
+		args = append(args, browser...)
 	}
 	if preparation != nil {
 		prepared, _ := preparation.Observe()

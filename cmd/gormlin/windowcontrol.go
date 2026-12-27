@@ -63,13 +63,10 @@ func windowControlHandler(sh *shell.Shell) bridge.WindowControlHandler {
 			return "", fmt.Errorf("windowcontrol: unknown action %q", action)
 		}
 
-		// Close itself waits for the CEF window-destroyed observation. Once it
-		// succeeds there is no live page or window left to read back, so a
-		// second read would turn a confirmed close into a false failure.
-		if action == bridge.WindowActionClose && actionErr == nil {
-			return string(shell.WindowStateClosed), nil
-		}
 		observed, readErr := sh.ReadState()
+		if action == bridge.WindowActionClose && actionErr == nil {
+			return string(observed), nil // the quit it asked for may have taken the window already
+		}
 		if actionErr != nil {
 			return string(observed), actionErr
 		}

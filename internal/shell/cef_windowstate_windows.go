@@ -63,17 +63,6 @@ func (s *Shell) cefViewsWindowAction(action string, wanted WindowState) error {
 	if err := host.WindowAction(action); err != nil {
 		return s.cefViewsActionError(action, WindowStateFailed, err)
 	}
-	if action == "close" {
-		select {
-		case <-host.WindowClosed():
-			waitWindowLayoutObserver(s.layoutDone)
-			logWindowStateReceipt(s, action, WindowStateClosed, nil)
-			return nil
-		case <-time.After(2 * time.Second):
-			return s.cefViewsActionError(action, WindowStateFailed,
-				fmt.Errorf("CEF did not report window destruction"))
-		}
-	}
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for {
 		value, readErr := host.WindowState()

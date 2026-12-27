@@ -15,9 +15,12 @@ import (
 )
 
 func (h *Host) QuitRequests() <-chan struct{} { h.initLifecycle(); return h.life.quit }
+
+// RequestQuit is every close of the window: its own button, Alt+F4, the taskbar, Cmd+Q, the tray.
 func (h *Host) RequestQuit() {
 	h.initLifecycle()
 	if h.life.phase.Load() != 0 {
+		h.quitPressedAgain()
 		h.wakeLifecycle()
 		return
 	}
@@ -182,7 +185,9 @@ func (a *ShutdownAttempt) publish(s C.shim_lifecycle_snapshot_t) {
 		o.Phase = phase
 		o.Declined = s.declined != 0
 		o.ShellPermitted = s.shell_permitted != 0
-		o.NonShellClosed = s.non_shell == 0 && C.shim_lifecycle_window_count(1) == 0
+		windowsGone := C.shim_lifecycle_window_count(1) == 0
+		o.NonShellClosed = s.non_shell == 0 && windowsGone
+		o.VisibleClosed = s.visible == 0 && windowsGone
 		o.NativeCallEntered = s.native_called != 0
 		o.NativeReturned = s.phase == 3
 		o.PendingCreations = uint32(s.pending)

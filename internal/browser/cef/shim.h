@@ -78,7 +78,7 @@ int shim_views_ready(int handle);
 int shim_views_set_bounds(int handle, int x, int y, int w, int h);
 int shim_views_show(int handle, int show);
 unsigned long long shim_views_window_handle(void);
-/* action: 1=minimize, 2=maximize, 3=restore, 4=close. */
+/* action: 1=minimize, 2=maximize, 3=restore. */
 int shim_views_window_action(int action);
 /* bits: present=1, visible=2, minimized=4, maximized=8, closed=16. */
 int shim_views_window_state(void);

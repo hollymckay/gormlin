@@ -50,7 +50,6 @@ var errWindowStateGone = errors.New("shell window is not live")
 func (s *Shell) Minimize() error { return s.cefViewsWindowAction("minimize", WindowStateMinimized) }
 func (s *Shell) Maximize() error { return s.cefViewsWindowAction("maximize", WindowStateMaximized) }
 func (s *Shell) Restore() error  { return s.cefViewsWindowAction("restore", WindowStateNormal) }
-func (s *Shell) Close() error    { return s.cefViewsWindowAction("close", WindowStateClosed) }
 
 func (s *Shell) ReadState() (WindowState, error) {
 	if s == nil {
