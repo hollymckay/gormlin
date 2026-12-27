@@ -126,6 +126,7 @@ export interface HostDiagnosticEntry {
   readonly error_type?: string;
   readonly cause?: string;
   readonly attrs: Readonly<Record<string, string>>;
+  readonly person_can: string;
   readonly previous_session: boolean;
 }
 

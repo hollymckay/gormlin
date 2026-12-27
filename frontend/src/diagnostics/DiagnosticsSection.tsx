@@ -11,10 +11,10 @@ function RecentProblemsPanel({ reply, error }: { readonly reply: HostDiagnostics
   const recent = reply?.recent;
   const entries = recent?.entries ?? [];
   return <section className="diagnostics__section" aria-labelledby="diagnostics-problems-heading">
-    <div className="diagnostics__sectionHead"><h2 id="diagnostics-problems-heading">Recent problems</h2><span>Warnings and errors retained by this host session.</span></div>
+    <div className="diagnostics__sectionHead"><h2 id="diagnostics-problems-heading">Recent problems</h2><span>What this host session says needs you.</span></div>
     {error && <p className="diagnostics__error" role="status">Diagnostics could not refresh: {error}. The last successful observations remain visible.</p>}
     {!recent && !error && <p role="status">Reading host diagnostics…</p>}
-    {recent && entries.length === 0 && <p>No retained entries match this view.</p>}
+    {recent && entries.length === 0 && <p>Nothing needs you right now.</p>}
     {entries.map((item, index) => <DiagnosticRow key={`${item.previous_session ? 'previous' : 'current'}-${item.seq ?? item.time}-${index}`} entry={item} />)}
     {recent && <footer className="diagnostics__provenance">{recent.rolled_off > 0 && <span>{recent.rolled_off} older entries rolled off.</span>}<span>Full log path: <code>{recent.log_path || 'not reported'}</code></span><span>Session: <code>{reply?.session_id || 'not reported'}</code></span></footer>}
   </section>;
@@ -24,11 +24,15 @@ function DiagnosticRow({ entry }: { readonly entry: HostDiagnosticEntry }) {
   const plain = plainDiagnostic(entry);
   const technical: (readonly [string, string])[] = [...plain.technical, ...Object.entries(entry.attrs)];
   return <article className={`diagnostics__row${entry.previous_session ? ' diagnostics__row--previous' : ''}`}>
-    <div className="diagnostics__rowTop"><span className={`diagnostics__level diagnostics__level--${level.toLowerCase()}`}><span aria-hidden="true">{level === 'ERROR' ? '●' : '▲'}</span> {level}</span><time dateTime={entry.time}>{adminTime(entry.time)}</time><span className="diagnostics__module">{entry.module || 'module not reported'}</span>{entry.previous_session && <span className="diagnostics__previous">Previous session</span>}</div>
-    <p>{plain.message}</p>
-    {plain.detail !== '' && <p className="diagnostics__cause">{plain.detail}</p>}
-    {entry.operation_id && <div className="diagnostics__operation">Operation <code>{entry.operation_id}</code> <CopyDiagnosticButton text={entry.operation_id} label="Copy" description={`Copy operation ID ${entry.operation_id}`} /></div>}
-    {technical.length > 0 && <details><summary>Technical details</summary><dl>{technical.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl></details>}
+    <p className="diagnostics__personCan">{entry.person_can}</p>
+    <div className="diagnostics__rowTop"><time dateTime={entry.time}>{adminTime(entry.time)}</time>{entry.previous_session && <span className="diagnostics__previous">Previous session</span>}</div>
+    <details><summary>Details</summary>
+      <div className="diagnostics__rowTop"><span className={`diagnostics__level diagnostics__level--${level.toLowerCase()}`}><span aria-hidden="true">{level === 'ERROR' ? '●' : '▲'}</span> {level}</span><span className="diagnostics__module">{entry.module || 'module not reported'}</span></div>
+      <p>{plain.message}</p>
+      {plain.detail !== '' && <p className="diagnostics__cause">{plain.detail}</p>}
+      {entry.operation_id && <div className="diagnostics__operation">Operation <code>{entry.operation_id}</code> <CopyDiagnosticButton text={entry.operation_id} label="Copy" description={`Copy operation ID ${entry.operation_id}`} /></div>}
+      {technical.length > 0 && <dl>{technical.map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{value}</dd></div>)}</dl>}
+    </details>
   </article>;
 }
 export function DiagnosticsSection({ reply, error, unseen, client, active }: { readonly reply: HostDiagnosticsReply | null; readonly error: string | null; readonly unseen: number; readonly client: import('../bridge/client').HostClient; readonly active: boolean }) {
@@ -40,6 +44,6 @@ export function DiagnosticsSection({ reply, error, unseen, client, active }: { r
       <StorageDiagnosticsPanel reply={reply} />
       <DebugModulesPanel client={client} active={active} />
     </div>
-    {unseen > 0 && <span className="diagnostics__srOnly" aria-live="polite">{unseen} unseen errors</span>}
+    {unseen > 0 && <span className="diagnostics__srOnly" aria-live="polite">{unseen} unseen problems</span>}
   </section>;
 }

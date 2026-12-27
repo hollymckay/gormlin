@@ -23,6 +23,8 @@ type AnthropicObserver struct {
 	Logger   *slog.Logger
 	Now      func() time.Time
 	Sessions OAuthSessionOwner
+	// Labels names an account in the sentence a sign-in that has ended puts on the page.
+	Labels credentialauthority.AccountLabels
 }
 
 func (a *AnthropicObserver) Kind() string { return AnthropicVendorObserver }
@@ -56,7 +58,7 @@ func (a *AnthropicObserver) Resolve(ctx context.Context, source credentialauthor
 		return a.fail(source, "explicit_observer_source_required")
 	}
 	handle := &anthropicObserverHandle{path: source.Locator.Path, sourceID: source.SourceID,
-		accountID: source.AccountID, now: a.Now, logger: a.Logger, sessions: a.Sessions}
+		accountID: source.AccountID, now: a.Now, logger: a.Logger, sessions: a.Sessions, labels: a.Labels}
 	identity := anthropicSourceIdentityInput(source)
 	if a.Logger != nil {
 		a.Logger.Debug("credential source observed", "module", "credential", "source_id", source.SourceID,

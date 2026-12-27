@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/credentialauthority"
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -29,6 +30,7 @@ type anthropicObserverHandle struct {
 	now       func() time.Time
 	logger    *slog.Logger
 	sessions  OAuthSessionOwner
+	labels    credentialauthority.AccountLabels
 }
 
 type anthropicAccountLogContextKey struct{}
@@ -77,6 +79,8 @@ func (h *anthropicObserverHandle) Apply(request *http.Request) error {
 		return anthropicUseFailureWithReadCause(cause, readCause)
 	}
 	applyAnthropicSubscriptionAuth(request, token)
+	// A request that works says the sign-in is usable again, whoever fixed it.
+	credentialauthority.ClaudeTold.Over(h.logger, h.sourceID)
 	token = ""
 	return nil
 }
@@ -98,6 +102,9 @@ func (h *anthropicObserverHandle) logUse(cause AnthropicSignInCause, readCause s
 		state, unavailable = "expired", true
 	case AnthropicSignInRefreshFailed:
 		state, unavailable = "refresh_failed", true
+		if signInRefused(readCause) {
+			state = "refresh_refused"
+		}
 	case AnthropicSignInCancelled:
 		// Cancellation is not evidence that a prior credential outage recovered.
 		return
@@ -115,8 +122,11 @@ func (h *anthropicObserverHandle) logUse(cause AnthropicSignInCause, readCause s
 	if unavailable {
 		// This makes exactly this provider's routes unavailable, so it is a warning
 		// available without debug enabled.
-		warnTransition(h.logger, "signin-use:"+h.sourceID, state, "Claude sign-in is not usable for this request",
-			append(args, "effect", "requests through this Claude account fail until its sign-in is usable again")...)
+		args = append(args, "effect", "requests through this Claude account fail until its sign-in is usable again")
+		if cause == AnthropicSignInExpired || state == "refresh_refused" { // a refresh that failed once says nothing for certain
+			args = append(args, diag.PersonCan, credentialauthority.ClaudeTold.Say(h.sourceID, credentialauthority.ClaudeSignInEndedSentence(h.labels.Name(h.accountID))))
+		}
+		warnTransition(h.logger, "signin-use:"+h.sourceID, state, "Claude sign-in is not usable for this request", args...)
 		return
 	}
 	noteRecovered(h.logger, "signin-use:"+h.sourceID, "Claude sign-in is usable again", args...)
@@ -188,3 +198,13 @@ func applyAnthropicSubscriptionAuth(request *http.Request, token string) {
 }
 
 var _ seam.HTTPCredentialHandle = (*anthropicObserverHandle)(nil)
+
+// signInRefused says a refresh failure diagnostic ("400 invalid_grant") names the
+// sign-in as refused for good, or that it has nothing to refresh with.
+func signInRefused(diagnostic string) bool {
+	code := diagnostic
+	if i := strings.LastIndexByte(diagnostic, ' '); i >= 0 {
+		code = diagnostic[i+1:]
+	}
+	return refusalCode(code) || code == "refresh_token_unavailable"
+}

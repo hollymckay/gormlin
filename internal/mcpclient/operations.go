@@ -8,6 +8,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/seam"
 	"github.com/jeffpierce/gormlin/internal/tools"
 )
@@ -83,6 +84,7 @@ func (m *Manager) Disable(ctx context.Context, name string) (seam.MCPServerState
 	state := m.stateLocked(name, e)
 	m.mu.Unlock()
 	m.statusMoved(name, "disabled")
+	diag.Withdraw(m.log, connectorSentence(name))
 	for session := range old {
 		session.retire(true)
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/jeffpierce/gormlin/internal/assets"
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/lanui"
 )
 
@@ -67,10 +68,17 @@ func (v *remoteView) run() {
 	v.server = server
 	v.mu.Unlock()
 	var listen net.ListenConfig
+	told := "" // the sentence now on the page; the retries stay in the log only
 	for v.ctx.Err() == nil {
 		listener, err := listen.Listen(v.ctx, "tcp", v.address)
 		if err != nil {
-			v.w.log.Error("remote listener failed; retrying", "module", "cli", "address", v.address, "cause", err)
+			args := []any{"module", "cli", "address", v.address, "cause", err}
+			if sentence := remoteListenerSentence(v.address, err); sentence != told {
+				diag.Withdraw(nil, told)
+				told = sentence
+				args = append(args, diag.PersonCan, sentence)
+			}
+			v.w.log.Error("remote listener failed; retrying", args...)
 			select {
 			case <-v.ctx.Done():
 				return
@@ -78,6 +86,8 @@ func (v *remoteView) run() {
 				continue
 			}
 		}
+		diag.Withdraw(v.w.log, told)
+		told = ""
 		v.w.log.Info("remote listener serving", "module", "cli", "receipt", true, "url", "http://"+listener.Addr().String(), "build_version", assets.BuildVersion,
 			"ms_since_process_start", bootClock.sinceProcessStart().Milliseconds())
 		err = server.Serve(listener)

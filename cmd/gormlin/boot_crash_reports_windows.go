@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/jeffpierce/gormlin/internal/diag"
 )
 
 // maxBootCrashReports bounds how many reports one boot repeats.
@@ -104,7 +106,7 @@ func scanWindowsErrorReports(log *slog.Logger, exe string, since time.Time, main
 			continue
 		}
 		reported++
-		log.Warn("previous crash report", append(args, "effect", "previous_session_crashed_see_report")...)
+		log.Warn("previous crash report", append(args, "effect", "previous_session_crashed_see_report", diag.PersonCan, crashNoFileSentence())...)
 	}
 	log.Info("crash report scan", "module", "cli", "receipt", true, "source", "windows_error_reporting",
 		"since", evidenceStamp(since), "previous_main_pid", pidText(mainPID), "reports", reported,

@@ -46,6 +46,7 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 	// and hung the process.
 	stderrSink := diag.NewAsyncSink(diag.NewStderrSink(stderr), diag.DefaultStderrQueueCapacity)
 	ring := diag.NewRing()
+	diag.Install(ring)
 	sessionID := string(seam.NewOpaqueID())
 	ringHandler := diag.NewRingHandler(ring)
 	earlyLog := diag.NewEarlyBuffer(diag.DefaultEarlyBufferLimit) // into the file once it opens (boot_hold.go)

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/assets"
+	"github.com/jeffpierce/gormlin/internal/diag"
 )
 
 // The Go runtime writes an unrecovered panic or a fatal error (a concurrent
@@ -137,7 +138,8 @@ func harvestCrashOutput(log *slog.Logger, logsDir, path string) (reported, kept 
 		"previous_session_id", summary.sessionID, "previous_pid", summary.pid,
 		"previous_version", summary.version, "previous_started", summary.started,
 		"crash_file", archived, "crash_bytes", strconv.Itoa(summary.bytes),
-		"crash_head", summary.head)
+		"crash_head", summary.head,
+		diag.PersonCan, crashReportSentence(archived))
 	return true, kept
 }
 

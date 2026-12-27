@@ -148,9 +148,9 @@ func (u *Unit) SetCause(c seam.Cause) {
 // on: a refusal because a credential is missing or a policy blocks the route,
 // as opposed to a refusal of a malformed request that the caller will fix.
 // The event is then written at WARN whatever the log floor and carries
-// operator_actionable=true, so it reaches the durable file and Recent
-// problems both. MarkDurable is the mark for a routine end that belongs in
-// the file only. The mark cannot be taken back.
+// operator_actionable=true, so it reaches the durable file. It is a row in
+// Recent problems only if its log call also carries person_can. MarkDurable
+// is the mark for a routine end that belongs in the file only. The mark cannot be taken back.
 //
 // Without the mark, an end that is not a failure follows the floor at INFO
 // only while its effect is known (none, observed or committed). An unknown
@@ -177,9 +177,9 @@ func (u *Unit) MarkOperatorActionable() {
 // not a problem to raise now. The event is then written whatever the floor,
 // at the level it already had (INFO for a routine end), with durable=true.
 // Every sink that takes that level writes it: at boot that is the retained
-// file and stderr. The ring, and so Recent problems, takes WARN and above
-// only, so a durable INFO end never becomes a problem row and never counts
-// toward the badge. The mark never lowers a level: an end that is already
+// file and stderr. Recent problems takes a WARN or ERROR only when its
+// record carries person_can, so a durable INFO end never becomes a problem
+// row and never counts toward the badge. The mark never lowers a level: an end that is already
 // WARN or ERROR stays so. Use MarkOperatorActionable instead when the
 // operator has to act. The mark cannot be taken back.
 func (u *Unit) MarkDurable() {

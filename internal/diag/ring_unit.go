@@ -3,68 +3,7 @@ package diag
 import (
 	"encoding/json"
 	"strings"
-
-	"github.com/jeffpierce/gormlin/internal/seam"
 )
-
-// unitRowKeys are the unit event's keys a Recent problems row is built from.
-// They rank with the legacy priority keys so a wide event cannot crowd them
-// out of a row's bounded attributes.
-var unitRowKeys = []string{seam.KeyUnitKind, seam.KeyOutcome, seam.KeyEffectState,
-	"cause.code", "cause.type", "cause.source", "cause.detail", "event_id", KeyCauseEventID, alsoEndedKey}
-
-func unitRowKey(key string) bool {
-	for _, k := range unitRowKeys {
-		if key == k {
-			return true
-		}
-	}
-	return false
-}
-
-// projectUnitRow turns a canonical unit event's row into a readable one. The
-// event writes one message for every unit (UnitEventMessage) and its cause as
-// a nested group, so without this a row reads "Unit end" with no cause: the
-// row fields only take the legacy flat keys. The message becomes what ended
-// and how ("message.send failed"), the error type the cause's type, and the
-// cause "CODE: detail", which the Recent problems view already splits. A
-// value the record already gave in a flat key is kept. Every other row,
-// including an old flat record, is left exactly as it was.
-func projectUnitRow(e *Entry) {
-	if e.Message != UnitEventMessage {
-		return
-	}
-	a := e.Attrs
-	kind, outcome := a[seam.KeyUnitKind], a[seam.KeyOutcome]
-	if kind == "" && outcome == "" {
-		return
-	}
-	e.unitEvent = true
-	if detail, ok := a["cause.detail"]; ok {
-		a["cause.detail"], _ = RedactOperatorSummary(detail)
-	}
-	msg := strings.TrimSpace(kind + " " + outcome)
-	if a[seam.KeyEffectState] == string(seam.EffectUnknown) {
-		msg += "; effect unknown"
-	}
-	e.Message = bound(msg, MaxDiagnosticValue)
-	if e.ErrorType == "" {
-		e.ErrorType = firstAttr(a, "cause.type", "cause.source")
-	}
-	if e.Cause == "" {
-		cause := firstAttr(a, "cause.detail", "cause.type")
-		if code := a["cause.code"]; code != "" && cause != "" {
-			cause = code + ": " + cause
-		} else if code != "" {
-			cause = code
-		}
-		// The event scrubbed its cause when it was written; a row read back from
-		// a file is scrubbed again, with the same operator-summary rules, since
-		// the file is not this process's word and may predate them.
-		cause, _ = RedactOperatorSummary(cause)
-		e.Cause = bound(cause, MaxDiagnosticValue)
-	}
-}
 
 // causeMembers are the members a unit event's cause group writes as text
 // (causeGroup); an imported "cause.*" key outside them is not kept, since a

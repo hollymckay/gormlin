@@ -168,7 +168,7 @@ func convertEntries(entries []diag.Entry) []seam.HostDiagnosticEntry {
 		out[i] = seam.HostDiagnosticEntry{Seq: seq, Time: entry.Time, Level: entry.Level,
 			Module: entry.Module, Message: entry.Message, OperationID: entry.OperationID,
 			TraceID: entry.TraceID, ErrorType: entry.ErrorType, Cause: entry.Cause,
-			Attrs: entry.Attrs, PreviousSession: entry.PreviousSession}
+			Attrs: entry.Attrs, PersonCan: entry.PersonCan, PreviousSession: entry.PreviousSession}
 	}
 	return out
 }

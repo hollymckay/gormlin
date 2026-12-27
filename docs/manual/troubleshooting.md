@@ -8,11 +8,11 @@ Logging uses the standard levels TRACE < DEBUG < INFO < WARN < ERROR, and the de
 
 Open Admin, then Diagnostics. Three panels matter here:
 
-- **Recent problems** lists the warnings and errors the host kept, newest first, with the level (WARN or ERROR), the time, the module, a plain-language message and, when there is one, the operation ID with a Copy button. "Technical details" expands every field of the record. Rows from the session before this one are marked "Previous session". The panel shows the full log path, the session ID, and how many older entries "rolled off" (it keeps the latest 500 from this session plus up to 200 from earlier ones).
+- **Recent problems** lists what you can do something about, newest first, each with a sentence that says what to do. "Details" expands the level, the module, the message, the operation ID and every other field. Everything else goes only to the log file; the panel shows its full path and the session ID. Rows from the session before this one are not kept, except crash reports, which are marked "Previous session". A row goes away as soon as the problem it describes is over.
 - **Build and host** shows the running build and host values. "Copy all" copies them, which is useful when you ask someone for help.
 - **Storage and settings file** shows the data root, each home on disk, and the latest result of reading `gormlin.json`, including any keys that were skipped and why.
 
-The Admin rail shows a red badge with the number of unseen errors on Diagnostics (a screen reader reads it as "N unseen errors").
+The Admin rail shows a red badge with the number of unseen problems on Diagnostics (a screen reader reads it as "N unseen problems").
 
 ## Debug modules
 
@@ -143,7 +143,7 @@ Each line in the JSON log has `time`, `level`, `msg`, plus the fields below. The
 | `generation` | The exact generation of the thing acted on, where there is one (for example `generation` on the standing conversation) |
 | `stage` | The boot or shutdown stage, on startup receipts |
 
-Timings, queue depths and target identity appear as extra fields on the lines that make a decision, with names such as `elapsed_ms`, `attempts` or `source_id`. They vary by module; use "Technical details" in Diagnostics to see all of them for a row.
+Timings, queue depths and target identity appear as extra fields on the lines that make a decision, with names such as `elapsed_ms`, `attempts` or `source_id`. They vary by module; the log line holds all of them.
 
 A WARN or ERROR line almost always has an `effect` field. Read `msg`, then `effect`, then `cause`.
 
@@ -327,7 +327,7 @@ An unpriced request is still counted; only its money value is missing. For a com
 
 ### Gormlin vanished or the window closed by itself
 
-At the next start Gormlin checks what the last session left behind and writes receipts about it. They show in Diagnostics, Recent problems, marked "Previous session".
+At the next start Gormlin checks what the last session left behind and writes receipts about it. They are in the log; a crash report also shows in Diagnostics, Recent problems, with a sentence that says where to send it. A crash found at this start is an ordinary new row; the mark "Previous session" appears on it only after a further restart.
 
 | `msg` | Meaning |
 | --- | --- |

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/secretstore"
 )
 
@@ -14,6 +15,10 @@ const oauthRetryDelay = time.Second
 const oauthMaxRetryDelay = 30 * time.Second
 
 var oauthSectionMu sync.Mutex
+
+// oauthNotSavedSentence is on the page while a renewed Claude sign-in cannot
+// be written; the next write that works withdraws it.
+const oauthNotSavedSentence = "Free disk space or make Gormlin's data folder writable. A renewed Claude sign-in could not be saved, so you may have to sign in again after a restart."
 
 type oauthRow struct {
 	Coordinate OAuthCoordinate `json:"coordinate"`
@@ -124,6 +129,8 @@ func (s *OAuthBundleStore) publishOAuth(p *oauthPending) error {
 	} else {
 		secretstore.ClearNotice(subject)
 	}
+	// Writing works: the warning that a renewed sign-in could not be saved is over.
+	diag.Withdraw(s.log, oauthNotSavedSentence)
 	if p.failed {
 		s.log.Info("Claude refreshed session retention recovered", "module", "credential", "source_id", row.Coordinate.SourceID, "account_id", row.Coordinate.AccountID, "retention", "durable", "external_store_written", false)
 	}
@@ -141,7 +148,7 @@ func (s *OAuthBundleStore) oauthWriteFailure(p *oauthPending) {
 	if p.failed {
 		s.log.Debug("Claude refreshed session retention retry", args...)
 	} else {
-		s.log.Warn("Claude refreshed session could not be saved", args...)
+		s.log.Warn("Claude refreshed session could not be saved", append(args, diag.PersonCan, oauthNotSavedSentence)...)
 		p.failed = true
 	}
 }

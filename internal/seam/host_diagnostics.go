@@ -44,6 +44,7 @@ type HostDiagnosticEntry struct {
 	ErrorType       string            `json:"error_type,omitempty"`
 	Cause           string            `json:"cause,omitempty"`
 	Attrs           map[string]string `json:"attrs"`
+	PersonCan       string            `json:"person_can"`
 	PreviousSession bool              `json:"previous_session"`
 }
 
