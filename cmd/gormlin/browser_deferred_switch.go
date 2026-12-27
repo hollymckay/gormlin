@@ -65,6 +65,22 @@ func (b *browserWiring) prepareDeferredSwitch(ctx context.Context, id string) (c
 	return context.WithValue(ctx, browserDeferredSwitchKey{}, browserDeferredSwitchStamp{key: key, deferred: d}), nil
 }
 
+// switchSupersedesAgentClaim reports whether this switch publishes a fresh
+// selection owner over the one a tab already carries. An agent's claim belongs
+// to the one operation that prepared it: the agent's own next switch_tab, or a
+// later ordinary selection of the same tab (the person taking it back),
+// supersedes that owner even once the saved page it claimed has committed. A
+// prompt claim is the person's and is never displaced here. Caller holds b.mu.
+func switchSupersedesAgentClaim(target *browserTabState, old cef.Handle, scope browserSelectionScope, agentClaim bool) bool {
+	if target == nil || old != target.Handle || scope.id != 0 {
+		return false
+	}
+	if prior := target.selection; prior != nil && prior.promptScope != 0 {
+		return false
+	}
+	return agentClaim || (target.selection != nil && target.selection.agentClaim)
+}
+
 // checkDeferredSwitchLocked refuses a selection whose prepared tab changed
 // underneath it: another live page, or a different (or no longer pending) saved
 // page that no rule above checked. No stamp means the caller is not the agent's
