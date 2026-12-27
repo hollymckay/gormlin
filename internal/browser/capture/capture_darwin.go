@@ -131,6 +131,10 @@ func captureMac(ctx context.Context, view uintptr, pid uint32, dispatch MainDisp
 		}
 		return Result{}, &Error{Code: "capture_failed", Stage: stage}
 	}
+	if detail := C.GoString(&image.detail[0]); detail != "" {
+		slog.WarnContext(ctx, "browser capture stopped late", "module", "browser", "window_id", uint32(before.window_id),
+			"effect", "picture_kept", "cause", detail)
+	}
 	if image.png_len == 0 || image.png_len > C.size_t(maxPNGBytes) {
 		return Result{}, &Error{Code: "capture_failed", Stage: "png_size"}
 	}
