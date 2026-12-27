@@ -23,6 +23,7 @@ type pendingConsent struct {
 	view   seam.WebMCPPendingConsent
 	call   *call
 	fields map[string]string
+	opened time.Time // the same instant as view.CreatedAt, keeping its monotonic reading
 
 	mu       sync.Mutex
 	settled  bool
@@ -108,7 +109,8 @@ func (s *Service) promptConsent(ctx context.Context, c *call, changed []string, 
 			"consent_id", pc.view.ConsentID, "wait_ms", wait, "decision", "none", "cause", end.Cause)
 		result.decision = ""
 		return result, end
-	case decision == seam.WebMCPConsentDeny:
+	case decision == seam.WebMCPConsentDeny || decision == seam.WebMCPConsentDenyOnce:
+		// Both refusals end the call the same way; deny also remembered itself.
 		return result, fail(seam.CodeWebMCPDenied, seam.WebMCPCauseOperatorDeny, "")
 	}
 	return result, nil
