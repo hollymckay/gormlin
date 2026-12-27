@@ -70,6 +70,15 @@ function compactFailedMessages<T>(messages: readonly TranscriptMessage<T>[]): re
   });
 }
 
+/** A held job result the operator delivered by hand. The host declares it as origin wake
+ * with the exact source ref job <32 lowercase hex> (internal/conversation/job_result_manual_delivery.go,
+ * inbox.go). That tuple is metadata; the text is never inspected, and any other wake stays. */
+const HELD_JOB_RESULT_REF = /^job [0-9a-f]{32}$/;
+function heldJobResult(segment: { origin: string; sourceRef?: string }): boolean {
+  return segment.origin === 'wake' && typeof segment.sourceRef === 'string'
+    && segment.sourceRef.length === 36 && HELD_JOB_RESULT_REF.test(segment.sourceRef);
+}
+
 /** A row whose whole content is a job's own completion payload. The host declares
  * that origin (`InboxOrigin: "job"`, internal/conversation/job_result_wake_publish.go):
  * it is never inferred from text, and nothing here parses it. An item the
@@ -77,7 +86,7 @@ function compactFailedMessages<T>(messages: readonly TranscriptMessage<T>[]): re
  * content too, so both stay verbatim. */
 function jobPayloadSegment<T>(segment: TranscriptSegment<T>): boolean {
   if (segment.kind !== 'inbox' && segment.kind !== 'input-item') return false;
-  return segment.origin === 'job' && segment.childResult === undefined
+  return (segment.origin === 'job' || heldJobResult(segment)) && segment.childResult === undefined
     && (segment.editedBy === undefined || segment.editedBy === '');
 }
 
