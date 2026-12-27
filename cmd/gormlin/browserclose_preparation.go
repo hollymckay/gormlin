@@ -73,9 +73,9 @@ func (b *browserWiring) PrepareClose(attempt *cef.ShutdownAttempt) (*browserClos
 	p := &browserClosePreparation{attempt: attempt, changed: make(chan struct{}), declinedDone: make(chan struct{}), observation: browserClosePreparationObservation{Attempt: attempt.Identity()}}
 	b.persistence.preparation = p
 	b.persistence.mu.Unlock()
-	p.snapshot = b.captureSession(b.configuredHomepage())
+	snapshot, keys := b.captureSession(b.configuredHomepage())
 	var partialStartup bool
-	p.snapshot, partialStartup = b.startupRestartSnapshot(p.snapshot)
+	p.snapshot, partialStartup = b.startupRestartSnapshot(snapshot, keys)
 	var err error
 	if b.libraryStore == nil {
 		err = errors.New("browser session persistence unavailable")
