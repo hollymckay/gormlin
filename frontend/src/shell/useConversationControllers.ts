@@ -108,7 +108,7 @@ export function useConversationControllers(options: UseConversationControllersOp
     void refreshRef.current().catch((error) =>
       console.warn('conversation.catalog.refresh.failed', typedErrorOf(error)?.code ?? 'unavailable', 'effect: conversation list may be stale'));
   }, []);
-  const { operations, inbox, permissionTier, defaultPermissionTier } = useConversationMessaging(client, draftAwareJournal, activeID, ready, options.announce, undefined, onAcceptedInput);
+  const { operations, inbox, permissionTier, defaultPermissionTier } = useConversationMessaging(client, draftAwareJournal, activeID, ready, globalCounts.turns, options.announce, undefined, onAcceptedInput);
   const beginLeave = useCallback((id: string) => {
     // A second archive or delete of the same conversation goes to the host too; it applies after the first.
     // Archive keeps the conversation, so it is never refused for local unsent work; only delete asks (below).
