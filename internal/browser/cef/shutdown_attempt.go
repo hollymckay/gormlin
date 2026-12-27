@@ -4,6 +4,7 @@ package cef
 
 /*
 #include "shim.h"
+#include "shim_hidden_capture.h"
 */
 import "C"
 import (
@@ -127,6 +128,7 @@ func (a *ShutdownAttempt) step() error {
 		}
 		return errors.New("cef: shutdown admission retained blocker")
 	}
+	C.shim_hidden_capture_end(0) // a page lent to a screenshot closes from its own place
 	h.flushProfileReleases()
 	a.stepMu.Lock()
 	permit := a.permitRequested

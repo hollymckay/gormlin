@@ -36,7 +36,7 @@ static const GUID wgc_iid_dxgi_access={0xa9b3d012,0x3df2,0x4ee3,{0xb8,0xd1,0x86,
 
 typedef struct {
  wgc_result* out;
- HWND child,shell;
+ HWND child,shell,stage;
  DWORD pid;
  ULONGLONG deadline;
  ID3D11Device* device;

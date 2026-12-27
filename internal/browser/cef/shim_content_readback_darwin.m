@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #include "shim_presentation_mac.h"
 #include "shim_views_private.h"
+#include "shim_hidden_capture.h"
 
 int shim_window_readback(int handle, shim_window_readback_t* out) {
   if (!out || ![NSThread isMainThread]) return 0;
@@ -15,7 +16,8 @@ int shim_window_readback(int handle, shim_window_readback_t* out) {
     out->parent = (uintptr_t)container;
     out->x = r->x; out->y = r->y;
     out->width = NSWidth(bounds); out->height = NSHeight(bounds);
-    out->visible = ![container isHiddenOrHasHiddenAncestor] && [[container window] isVisible];
+    out->visible = ![container isHiddenOrHasHiddenAncestor] && [[container window] isVisible] &&
+                   !shim_hidden_capture_active(handle);
     out->region_type = r->presentation_ok ? (r->hole_count ? 3 : 1) : 0;
     NSPoint center = NSMakePoint(NSWidth([container bounds])/2, NSHeight([container bounds])/2);
     NSPoint parentPoint = [container convertPoint:center toView:[[container superview] superview]];

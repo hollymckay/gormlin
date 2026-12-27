@@ -80,6 +80,7 @@ type request struct {
 	Version   int    `json:"version"`
 	ChildHWND uint64 `json:"child_hwnd"`
 	OwnerPID  uint32 `json:"owner_pid"`
+	StageHWND uint64 `json:"stage_hwnd,omitempty"`
 }
 type response struct {
 	Version int     `json:"version"`

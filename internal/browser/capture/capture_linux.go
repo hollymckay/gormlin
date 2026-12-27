@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image/png"
 	"io"
@@ -15,8 +14,6 @@ import (
 	"os/exec"
 	"time"
 )
-
-var workerSlot = make(chan struct{}, 1)
 
 type limitedBuffer struct {
 	bytes.Buffer
@@ -30,26 +27,12 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
-// Capture isolates X11 connection and capture calls in an owned process. The
-// deadline includes queue admission, IPC and process reaping; no GUI thread
-// waits on a driver, and no abandoned native thread accumulates in the host.
+// Capture isolates X11 connection and capture calls in an owned process, which
+// ends with ctx (InTurn); no GUI thread waits on a driver, and no abandoned
+// native thread accumulates in the host.
 func Capture(ctx context.Context, childHWND uintptr, ownerPID uint32) (Result, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if childHWND == 0 || uint64(childHWND) > 0xffffffff || ownerPID == 0 || ownerPID != uint32(os.Getpid()) {
 		return Result{}, &Error{Code: "invalid_target", Stage: "parent_identity"}
-	}
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
-	defer cancel()
-	if ctx.Err() != nil {
-		return Result{}, linuxContextError(ctx, "worker_admission")
-	}
-	select {
-	case workerSlot <- struct{}{}:
-		defer func() { <-workerSlot }()
-	case <-ctx.Done():
-		return Result{}, linuxContextError(ctx, "worker_admission")
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -67,11 +50,7 @@ func Capture(ctx context.Context, childHWND uintptr, ownerPID uint32) (Result, e
 	err = cmd.Run()
 	slog.Info("browser capture worker settled", "module", "browser", "owner_pid", ownerPID, "child_hwnd", childHWND, "elapsed_ms", time.Since(started).Milliseconds(), "output_bytes", out.Len(), "process_error", err)
 	if ctx.Err() != nil {
-		code := "cancelled"
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code = "timeout"
-		}
-		return Result{}, &Error{Code: code, Stage: "worker_process"}
+		return Result{}, contextError(ctx, "worker_process")
 	}
 	var reply response
 	dec := json.NewDecoder(bytes.NewReader(out.Bytes()))
@@ -95,11 +74,7 @@ func Capture(ctx context.Context, childHWND uintptr, ownerPID uint32) (Result, e
 		return Result{}, err
 	}
 	if ctx.Err() != nil {
-		code := "cancelled"
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code = "timeout"
-		}
-		return Result{}, &Error{Code: code, Stage: "response_validation"}
+		return Result{}, contextError(ctx, "response_validation")
 	}
 	return r, nil
 }
@@ -117,12 +92,4 @@ func validateResult(r Result, hwnd uintptr, pid uint32) error {
 		return &Error{Code: "worker_protocol", Stage: "png_dimensions"}
 	}
 	return nil
-}
-
-func linuxContextError(ctx context.Context, stage string) error {
-	code := "cancelled"
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		code = "timeout"
-	}
-	return &Error{Code: code, Stage: stage}
 }

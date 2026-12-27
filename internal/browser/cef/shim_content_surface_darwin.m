@@ -5,6 +5,7 @@
 #import <dispatch/dispatch.h>
 #include <math.h>
 #include "shim_presentation_mac.h"
+#include "shim_hidden_capture.h"
 
 /* Presentation of a page window: stage rect -> child NSWindow frame, holes ->
  * content-view layer mask, selection -> ordered in or out. The window is
@@ -28,6 +29,11 @@ void shim_mac_content_retry(shim_mac_content_t* r) {
 
 int shim_mac_content_refresh(shim_mac_content_t* r) {
   if (![NSThread isMainThread] || !r || r->closing) return 0;
+  if (shim_hidden_capture_active(r->handle)) {
+    if (!r->visible) return r->presentation_ok; /* applied when the capture ends */
+    shim_hidden_capture_end(r->handle); /* refreshes again */
+    return r->presentation_ok;
+  }
   if (r->geometry_pending) {
     shim_mac_page_window_order(r, 0);
     shim_mac_cursor_remove(r);

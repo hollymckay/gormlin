@@ -34,6 +34,25 @@ unmap:
  ID3D11DeviceContext_Unmap(s->context,(ID3D11Resource*)s->staging,0);
  return ok;
 }
+/* A page just lent to the stage may still have a newer frame on its way. Keeps the
+ * newest one until the stage presents none for 100 ms, or for 500 ms on a page that
+ * keeps moving, whose frames are current by then. */
+static int newest_frame(wgc_state* s) {
+ ULONGLONG started=GetTickCount64(),last=started;
+ while(GetTickCount64()-last<100 && GetTickCount64()-started<500) {
+  IDirect3D11CaptureFrame* next=NULL;
+  if(!wgc_deadline(s)) return 0;
+  HRESULT hr=IDirect3D11CaptureFramePool_TryGetNextFrame(s->pool,&next);
+  if(FAILED(hr)) return wgc_fail(s,"frame_dequeue",hr);
+  if(!next) {Sleep(4);continue;}
+  TimeSpan stamp;
+  hr=IDirect3D11CaptureFrame_get_SystemRelativeTime(next,&stamp);
+  if(FAILED(hr)) {wgc_close(next);wgc_release(next);return wgc_fail(s,"frame_timestamp",hr);}
+  wgc_close(s->frame);wgc_release(s->frame);
+  s->frame=next;s->out->frame_time=stamp.Duration;last=GetTickCount64();
+ }
+ return 1;
+}
 int wgc_frame_read(wgc_state* s) {
  HRESULT hr;
  while(!s->frame) {
@@ -50,6 +69,7 @@ int wgc_frame_read(wgc_state* s) {
   }
   if(!s->frame) Sleep(4);
  }
+ if(s->stage && !newest_frame(s)) return 0;
  SizeInt32 size;
  hr=IDirect3D11CaptureFrame_get_ContentSize(s->frame,&size);
  if(FAILED(hr)) return wgc_fail(s,"frame_content_size",hr);

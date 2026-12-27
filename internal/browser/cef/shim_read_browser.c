@@ -3,6 +3,7 @@
 #include "shim_internal.h"
 #include "shim_webrtc.h"
 #include "shim_page_canvas_bridge.h"
+#include "shim_page_frames.h"
 #include "shim_read_render_private.h"
 
 #define READ_ORIGIN_SLOTS 64
@@ -263,6 +264,7 @@ static int read_client_message_impl(cef_client_t* self, cef_browser_t* browser,
     return 1;
   if (shim_input_observe_browser_message(browser, frame, source_process, message))
     return 1;
+  if (shim_page_frames_browser_message(browser, source_process, message)) return 1;
   if (source_process != PID_RENDERER || browser == NULL || message == NULL ||
       message->get_argument_list == NULL)
     return 0;

@@ -22,6 +22,8 @@ typedef struct {
  char stage[64];
  int32_t hr;
 } wgc_result;
-int wgc_capture(uint64_t child,uint32_t owner_pid,wgc_result* out);
+/* stage 0: child as it is on screen. Otherwise the cloaked window a hidden page
+ * is lent to: the capture reads that window or nothing. */
+int wgc_capture(uint64_t child,uint64_t stage,uint32_t owner_pid,wgc_result* out);
 void wgc_free(wgc_result* out);
 #endif
