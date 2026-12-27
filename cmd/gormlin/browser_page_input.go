@@ -31,16 +31,9 @@ func (b *browserWiring) observePageInput(in cef.PageInput) {
 		tabID = tab.ID
 	}
 	b.mu.Unlock()
-	switch {
-	case tabID == "":
-		// A page that is not one of this browser's tabs (a popup Gormlin has
-		// not listed yet, or one already closing): no tab to name in the mark.
-		return
-	case agentTabID == "":
-		// No agent action has been resolved in a tab yet, so there is no page
-		// this could have moved under it.
-		return
-	case tabID != agentTabID:
+	// No tab for the handle, no agent action resolved yet, or a click in a tab
+	// the agent is not driving: nothing moved under the agent.
+	if tabID == "" || agentTabID == "" || tabID != agentTabID {
 		return
 	}
 	b.fileGateEpoch.Add(1)
