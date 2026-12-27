@@ -153,7 +153,7 @@ export function ChatSurface({
     }
     return host.send(text, interrupt);
   }, [announce, host.create, host.images.length, host.send, host.setDraft, runConversationAction]);
-  const onComposerStop = useCallback(() => runConversationAction(host.inbox.stop()), [host.inbox, runConversationAction]);
+  const onComposerStop = useCallback(() => { void host.inbox.stop(); }, [host.inbox]);
   const onComposerImageFeedback = useCallback((message: string | null) => { setPasteError(message); if (message) announce('assertive', message); }, [announce, setPasteError]);
   const onComposerAccessChange = useCallback((tier: PermissionTier | null) => accessMutation.apply(tier, accessTier),
     [accessMutation.apply, accessTier]);
