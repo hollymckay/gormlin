@@ -42,7 +42,7 @@ func (s *Store) Query(ctx context.Context, endpoint seam.SurfaceEndpoint, query 
 	if query.ProposalID == "" || (query.Action != "proposal" && query.Action != "file") {
 		return seam.ReviewReply{}, errors.New("review: invalid query action or proposal identity")
 	}
-	proposal, err := s.Read(ctx, endpoint, query.ProposalID)
+	proposal, err := s.readProposal(ctx, query.ProposalID, query.Action == "file")
 	if err != nil {
 		return seam.ReviewReply{}, err
 	}

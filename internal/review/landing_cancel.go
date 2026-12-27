@@ -47,6 +47,11 @@ func (h *Host) cancelLanding(ctx context.Context, endpoint seam.SurfaceEndpoint,
 		case proposal.RunSet != nil && (stage == "queued" || stage == "running"):
 			refusal = "A whole-run landing cannot be stopped. Its outcome is reported when it finishes."
 		case stage == "queued" || stage == "running":
+			if stage == "queued" { // settled below, against the reviewed content
+				if proposal, e = h.book.wholeProposal(row); e != nil {
+					return e
+				}
+			}
 			h.book.setAction(landing, "cancel_requested", "", "")
 		case stage == "cancel_requested" || stage == "cancelled":
 		case stage == "ref_pending":

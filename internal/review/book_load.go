@@ -114,6 +114,7 @@ func (b *book) loadRun(run string) error {
 		// Listing order is process-local. Archived rows may carry reused old sequences.
 		b.seq++
 		row.Seq = b.seq
+		row.letGo()
 		b.proposals = append(b.proposals, row)
 	}
 	b.actions = append(b.actions, file.Actions...)

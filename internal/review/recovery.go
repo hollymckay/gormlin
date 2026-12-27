@@ -68,7 +68,9 @@ func (h *Host) reconcile(ctx context.Context, endpoint seam.SurfaceEndpoint, com
 		if e != nil {
 			return e
 		}
-		proposal = row.Proposal
+		if proposal, e = h.book.wholeProposal(row); e != nil {
+			return e
+		}
 		if runSet = proposal.RunSet != nil; runSet {
 			return nil
 		}

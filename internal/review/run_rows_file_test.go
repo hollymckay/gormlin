@@ -7,6 +7,7 @@ import (
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
+	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 func fileRowStore(t *testing.T, proposal Proposal) *Store {
@@ -65,7 +66,11 @@ func TestRunProposalFileCarriesOnlyThePathsAfterBytes(t *testing.T) {
 	if file.Before.SHA256 == "" || file.Diff.Added != 1 {
 		t.Fatalf("projection lost the manifest: %+v", file)
 	}
-	kept := store.book.proposals[0].Proposal.Snapshot.Files
+	whole, err := store.Read(context.Background(), seam.SurfaceEndpoint{}, "prop1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := whole.Snapshot.Files
 	if len(kept) != 2 || kept[1].Diff.Lines == nil || kept[1].Before.Content == nil {
 		t.Fatalf("projection changed the book's proposal: %+v", kept)
 	}

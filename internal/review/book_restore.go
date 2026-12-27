@@ -47,6 +47,7 @@ func (b *book) restoreRun(run string) error {
 	}
 	for i, slot := range proposals {
 		file.Proposals[i].Seq = b.proposals[slot].Seq
+		file.Proposals[i].letGo()
 		b.proposals[slot] = file.Proposals[i]
 	}
 	for i, slot := range actions {
