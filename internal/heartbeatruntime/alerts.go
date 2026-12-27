@@ -52,7 +52,6 @@ func promptLine(prompt seam.Content) string {
 // causeWords are the causes this package gives a run's end, in plain words.
 var causeWords = map[string]string{
 	"destination_unavailable":       "The conversation it writes to no longer exists.",
-	"destination_changed":           "The conversation it writes to changed or belongs to another agent.",
 	"agent_unavailable":             "Its agent could not be found.",
 	"agent_disabled":                "Its agent is turned off.",
 	"configuration_unavailable":     "Gormlin could not read its settings to start it.",
