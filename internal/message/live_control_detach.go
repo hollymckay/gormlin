@@ -107,20 +107,21 @@ func (a *Authority) detachLive(ctx context.Context, req seam.LiveControlBegin, a
 		result.Failure = liveControlFailure("job_detach", detachErr)
 		return a.settleControl(command, result, arrived, nil), detachErr
 	}
-	result := seam.LiveControlResult{Target: command.Target, Detach: &admission}
+	result := seam.LiveControlResult{Target: command.Target}
 	switch {
 	case admission.Refusal != "":
+		result = noOpResult(detachRefusalDisposition(admission.Refusal), detachRefusalReason(admission.Refusal))
 		// A fast fence can win after authorization but before a write.
 		// Keep that refusal free of job and waiter details.
 		if job.JobID == "" {
 			command.Waiter = nil
 		}
-		result = noOpResult(detachRefusalDisposition(admission.Refusal), detachRefusalReason(admission.Refusal))
-		result.Detach = &admission
 	case admission.Waiter.State == seam.JobWaiterTransferred || admission.Action.State == seam.JobActionDetached:
 		result.State, result.Disposition, result.Reason = seam.LiveControlDetached, seam.LiveDispositionActed, "transfer_receipt_observed"
 	default:
 		result = noOpResult(seam.LiveDispositionAlreadyEnded, "job_completed_before_detach")
+	}
+	if admission.Job.JobID != "" {
 		result.Detach = &admission
 	}
 	a.logControlDecided(req, arrived, result.Disposition, "job_id", waiter.JobID, "waiter_id", waiter.WaiterID, "job_attempt_id", waiter.JobAttemptID)
