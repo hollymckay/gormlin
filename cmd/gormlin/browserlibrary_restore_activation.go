@@ -99,6 +99,23 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 			b.presentationMu.Unlock()
 			return errRestoreSelectionSuperseded
 		}
+		// The startup cursor must not publish over a selection that owns the tab
+		// on screen. That owner may still be driving the browser it has to show,
+		// or the one it has yet to hide, and taking the logical active tab here
+		// would leave a browser on screen with no owner left to present or hide
+		// it. An ordinary switch made exactly this claim itself and still takes
+		// the tab, so only the startup cursor steps aside.
+		if s == &b.tabRestore {
+			if active := b.tabs[b.activeHandle]; active != nil && active.Handle != target.Handle && active.selection != nil && active.selection != s {
+				tabID, browserKey, activeID := target.ID, target.Key, active.ID
+				b.mu.Unlock()
+				b.presentationMu.Unlock()
+				b.log.Info("browser restore activation yielded active selection", "module", "browser", "receipt", true,
+					"tab_id", tabID, "browser_key", browserKey.String(), "active_tab_id", activeID,
+					"cause", "active_tab_selection_owned_before_claim")
+				return errRestoreSelectionSuperseded
+			}
+		}
 		// A selection that claimed this tab after the target was staged owns it
 		// and the hide it still owes. Publishing over it here would leave that
 		// browser on screen with no owner left to hide it.
@@ -114,24 +131,10 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 		// active one: a pending selection that never hid its own predecessor
 		// never reached its presentation, so the browser it inherited is the
 		// visible one. A presentation already queued has paid that hide and
-		// left no debt, and the replaced tab itself is then on screen. An
-		// X->Y->Y reselection carries its predecessor's debt on this state, and
-		// the tab being presented is never its own hide.
-		inheritedHide := false
-		if old := b.tabs[b.activeHandle]; old != nil && old.Handle != target.Handle {
-			switch prior := old.selection; {
-			case prior != nil && prior != s && prior.hideKey.Valid():
-				s.hideKey, s.hideID, inheritedHide = prior.hideKey, prior.hideID, true
-			case old.Key.Valid():
-				s.hideKey, s.hideID = old.Key, old.ID
-			default:
-				s.hideKey, s.hideID = cef.BrowserKey{}, ""
-			}
-		} else if s.hideKey == target.Key {
-			s.hideKey, s.hideID = cef.BrowserKey{}, ""
-		} else {
-			inheritedHide = s.hideKey.Valid()
-		}
+		// left no debt, and the replaced tab itself is then on screen. The tab
+		// being presented is never its own hide, and a browser the host has
+		// already retired cannot be carried as visible.
+		inheritedHide := b.recordRestoreHideDebtLocked(s, target)
 		a.old, a.oldID = s.hideKey, s.hideID
 		if inheritedHide {
 			b.log.Info("browser restore activation hides inherited browser", "module", "browser", "receipt", true,
@@ -153,10 +156,18 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 	// here, on this goroutine, so the activation is never written elsewhere.
 	b.mu.Lock()
 	if !a.old.Valid() && s.hideKey.Valid() && s.hideKey != a.target {
-		a.old, a.oldID = s.hideKey, s.hideID
-		b.log.Info("browser restore activation hides inherited browser", "module", "browser", "receipt", true,
-			"tab_id", a.targetID, "browser_key", a.target.String(), "outstanding_hide", a.old.String(),
-			"cause", "unresolved_hide_obligation")
+		if s.host.BrowserClosed(s.hideKey) {
+			retiredHide := s.hideKey
+			forgetRestoreHideDebtLocked(s, s.hideKey, s.hideID)
+			b.log.Info("browser restore activation released retired hide", "module", "browser", "receipt", true,
+				"tab_id", a.targetID, "browser_key", a.target.String(), "outstanding_hide", retiredHide.String(),
+				"cause", "hide_target_retired_before_claim")
+		} else {
+			a.old, a.oldID = s.hideKey, s.hideID
+			b.log.Info("browser restore activation hides inherited browser", "module", "browser", "receipt", true,
+				"tab_id", a.targetID, "browser_key", a.target.String(), "outstanding_hide", a.old.String(),
+				"cause", "unresolved_hide_obligation")
+		}
 	}
 	b.mu.Unlock()
 	selectionGuard := func() error {
@@ -174,14 +185,29 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 		return nil
 	}
 	// The debt names the browser a predecessor left un-hidden, never the tab
-	// this selection presents.
-	if a.old.Valid() && a.old != a.target && !s.host.BrowserClosed(a.old) {
-		if restoreDispatchRetryable(a.hide) {
+	// this selection presents. A retained hide can outlive the browser it
+	// names: the host checks the native key before selectionGuard, so a hide
+	// queued while that browser lived settles as a no-effect refusal once it
+	// retires. A confirmed exact retirement pays that debt, and the failed
+	// ticket is dropped instead of waited on again. An effect that started, or
+	// that an interruption left uncertain, stays a real failure with its debt.
+	retired := a.old.Valid() && s.host.BrowserClosed(a.old)
+	if retired && a.hide != nil {
+		if settled, ok := restoreHideSettledNoEffect(a.hide); ok {
+			b.mu.Lock()
+			forgetRestoreHideDebtLocked(s, a.old, a.oldID)
+			b.mu.Unlock()
+			b.log.Info("browser restore activation released retired hide", "module", "browser", "receipt", true,
+				"tab_id", a.targetID, "browser_key", a.target.String(), "outstanding_hide", a.old.String(),
+				"cause", "hide_target_retired_before_guard", "error", settled)
 			a.hide = nil
 		}
-		if a.hide == nil {
-			a.hide = s.host.ShowBrowser(ctx, a.old, false, selectionGuard)
-		}
+	}
+	if !retired && restoreDispatchRetryable(a.hide) {
+		a.hide = nil
+	}
+	if a.old.Valid() && a.old != a.target && !retired && a.hide == nil {
+		a.hide = s.host.ShowBrowser(ctx, a.old, false, selectionGuard)
 	}
 	b.presentationMu.Unlock()
 	b.postState()
@@ -258,24 +284,6 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 	b.observation.Revision++
 	b.refreshNavFlagsLocked()
 	return nil
-}
-
-// carryRestoreHideDebtLocked moves the hide a replaced selection still owed
-// onto a pre-claimed owner installed over it, so replacing that selection never
-// drops the debt. Only the debt moves; no activation or ticket does. The caller
-// holds b.mu and s is not yet visible to its own activation.
-func carryRestoreHideDebtLocked(s, prior *browserTabRestoreState) {
-	if s != nil && prior != nil && prior != s && prior.hideKey.Valid() && !s.hideKey.Valid() {
-		s.hideKey, s.hideID = prior.hideKey, prior.hideID
-	}
-}
-
-// forgetRestoreHideDebtLocked clears the hide this selection paid only while
-// it still names the exact browser: a debt a newer claim recorded stays.
-func forgetRestoreHideDebtLocked(s *browserTabRestoreState, key cef.BrowserKey, id string) {
-	if s.hideKey == key && s.hideID == id {
-		s.hideKey, s.hideID = cef.BrowserKey{}, ""
-	}
 }
 
 func sameBrowserOcclusions(a, b []cef.OcclusionRect) bool {
