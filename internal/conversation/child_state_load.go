@@ -29,7 +29,7 @@ func (s *Store) loadChildren(st *childState) (*childState, error) {
 	if err = checkPendingChildCapturesForHome(root); err != nil {
 		return nil, err
 	}
-	jobs, err := s.homes.Jobs.List(childJobKind)
+	jobs, err := s.homes.Jobs.ListEach(childJobKind)
 	if err != nil {
 		return nil, fmt.Errorf("conversation: reading child assignment jobs: %w", err)
 	}
@@ -38,7 +38,7 @@ func (s *Store) loadChildren(st *childState) (*childState, error) {
 		return nil, err
 	}
 	nResults, nPublications, nQuiet, nUnread := 0, 0, 0, 0
-	for _, job := range jobs {
+	for job := range jobs {
 		var rec childOriginRecord
 		if err := json.Unmarshal(job.Body, &rec); err != nil || rec.Admission.WorkOriginID == "" {
 			childLog(s).Error("conversation.child.job_unreadable", "module", "conversation", "job_id", job.ID, "state", job.State)
