@@ -2,21 +2,20 @@
 
 ## Diagnostics
 
-**Admin > Diagnostics** shows what the running Gormlin knows about itself, so that most problems can be understood without reading the code or restarting with different flags. A value the host does not report is shown as `not reported`. The rail badge counts errors you have not yet seen (a screen reader reads it as `N unseen errors`); opening this section marks this session's errors as seen. If the host cannot be reached, the last successful readings stay on screen with a note.
+**Admin > Diagnostics** shows what the running Gormlin knows about itself, so that most problems can be understood without reading the code or restarting with different flags. A value the host does not report is shown as `not reported`. The rail badge counts problems you have not yet seen (a screen reader reads it as `N unseen problems`); opening this section marks them as seen. If the host cannot be reached, the last successful readings stay on screen with a note.
 
 The page has four parts. For reading the results, see [Troubleshooting](troubleshooting.md).
 
 ### Recent problems
 
-Warnings and errors kept by this host session, newest first. Each row shows:
+Only what you can do something about, newest first. Every other warning and error goes to the log file and not to this page. With nothing for you to do it reads `Nothing needs you right now.` Each row shows:
 
-- The level (`ERROR` or `WARN`), the time, and the module that reported it.
-- A plain-language message and, when known, the cause.
-- **Operation** with the operation id and a **Copy** button. That id is what to quote when you report a problem; it ties the row to everything else the host logged for the same piece of work.
-- **Technical details**, a fold-out with the raw fields.
+- One or two sentences that say what to do.
+- The time.
+- **Details**, a fold-out with the level, the module, the message, the cause, the raw fields and the operation id. Quote that id when you report a problem; it ties the row to everything else in the log about the same piece of work.
 - A **Previous session** mark on rows carried over from before the last restart.
 
-The footer says how many older entries rolled off, the full log path, and the session id. Warnings and errors are kept whether or not any debug module is on. A new row refreshes this list while the page is open; the other parts keep what they read when the page opened, so a new problem never starts another credential-source check.
+The footer says how many older entries rolled off, the full log path, and the session id. A new row refreshes this list while the page is open; the other parts keep what they read when the page opened, so a new problem never starts another credential-source check.
 
 ### Build and host
 

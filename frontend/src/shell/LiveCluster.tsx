@@ -7,9 +7,8 @@ export interface LiveClusterCounts {
   readonly holds?: number; // not shown: the waiting chip reads the host alerts badge
 }
 
-/** Unseen current-session host errors from Admin > Diagnostics; null when
- * the count is not known. Log warnings are not counted here: they are notes
- * for diagnosis, not something the person can act on. */
+/** Unseen problems from Admin > Diagnostics, each one something the person
+ * can act on; null when the count is not known. */
 export interface HostProblemCounts { readonly errors: number }
 
 export interface LiveClusterProps {
@@ -57,7 +56,7 @@ export function LiveCluster({ counts, waiting, ceilingStopped, problems, onOpenD
         : waiting !== undefined && <ClusterChip count={waiting} state={stateFor('holding')} word="waiting on you" counts="items waiting on your ruling"
           opens="Opens the Board." className="gormlinLiveCluster__chip--holding" onOpen={onOpenBoard} />}
       {errors !== undefined && <ClusterChip count={errors} state={stateFor(errors > 0 ? 'failed' : 'healthy')}
-        word={plural(errors, 'error', 'errors')} counts={plural(errors, 'host error not yet seen', 'host errors not yet seen')} opens="Open Diagnostics."
+        word={plural(errors, 'needs you', 'need you')} counts={plural(errors, 'problem needs you', 'problems need you')} opens="Open Diagnostics."
         className={errors > 0 ? 'gormlinLiveCluster__chip--failed' : 'gormlinLiveCluster__chip--neutral'} onOpen={onOpenDiagnostics} />}
     </div>
   );
