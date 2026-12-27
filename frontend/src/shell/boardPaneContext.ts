@@ -1,5 +1,6 @@
 import { createContext, useContext, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { BoardPaneId, BoardPanePlacements } from './boardPanePlacement';
+import type { BoardPaneDragStore } from './useBoardPaneDrag';
 
 export type BoardPlaceSource = 'drag' | 'menu';
 export type BoardGiveBackSource = 'header' | 'menu' | 'navigation';
@@ -16,6 +17,8 @@ export interface BoardPaneContextValue {
   /** The panes the Board has now, in order (the review pane only while the layout is stacked or side by side). */
   readonly panes: readonly BoardPaneId[];
   readonly register: (pane: BoardPaneId, element: HTMLElement) => () => void;
+  /** The chat tab drag in progress (null at rest); the Board draws its empty review area while one is under way. */
+  readonly drag: BoardPaneDragStore;
   readonly place: (pane: BoardPaneId, conversationId: string, source: BoardPlaceSource) => void;
   readonly giveBack: (pane: BoardPaneId, source: BoardGiveBackSource) => void;
   readonly beginTabDrag: (event: ReactPointerEvent<HTMLElement>, conversationId: string) => void;

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -141,14 +142,25 @@ func legacyTimeRange(ctx context.Context, item logFile) (_ time.Time, _ time.Tim
 			scanErr = errors.Join(scanErr, fmt.Errorf("close legacy Gormlin log: %w", err))
 		}
 	}()
-	scanner := bufio.NewScanner(reader)
-	scanner.Buffer(make([]byte, 64*1024), maxLogLineBytes)
+	buffered := bufio.NewReaderSize(reader, 64*1024)
 	var first, last time.Time
-	for scanner.Scan() {
+	var scratch []byte
+	for {
+		line, tooLong, err := readLogLine(buffered, scratch)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return time.Time{}, time.Time{}, false, fmt.Errorf("scan legacy log time range: %w", err)
+		}
+		scratch = line[:0]
 		if err := ctx.Err(); err != nil {
 			return time.Time{}, time.Time{}, false, err
 		}
-		stamp, ok := logTimestamp(scanner.Text())
+		if tooLong {
+			continue
+		}
+		stamp, ok := logTimestamp(string(line))
 		if !ok {
 			continue
 		}
@@ -156,9 +168,6 @@ func legacyTimeRange(ctx context.Context, item logFile) (_ time.Time, _ time.Tim
 			first = stamp
 		}
 		last = stamp
-	}
-	if err := scanner.Err(); err != nil {
-		return time.Time{}, time.Time{}, false, fmt.Errorf("scan legacy log time range: %w", err)
 	}
 	return first, last, !first.IsZero(), nil
 }
