@@ -39,7 +39,7 @@ type holdWake struct {
 	Target seam.OpaqueID `json:"target,omitempty"`
 	// NoMain says the notice found no Main to go to, and that this was logged.
 	NoMain bool `json:"no_main,omitempty"`
-	// Lost counts the times Main moved away before the notice was read. Each
+	// Lost counts the times Main was archived or deleted before the notice was read. Each
 	// time the notice is owed again, as a new inbox item.
 	Lost int `json:"lost,omitempty"`
 }
@@ -229,8 +229,8 @@ func (s *Store) saveNoticeTarget(runID, id, was, target seam.OpaqueID) error {
 	return err
 }
 
-// ParentNoticeLost takes back a notice that was not read in its Main: the
-// agent's Main moved to another conversation, or was archived or deleted. While its cause is true the run owes it again, to the new Main.
+// ParentNoticeLost takes back a notice that was not read in its Main: that
+// conversation was archived or deleted. While its cause is true the run owes it again, to the new Main.
 func (s *Store) ParentNoticeLost(_ context.Context, item seam.OpaqueID, hold seam.InboxDAGHold) error {
 	owed := false
 	err := s.mutate(hold.RunID, func(r *runDoc) error {
