@@ -73,6 +73,11 @@ func readForegroundOutput(ctx context.Context, service seam.CommandJobs, actor s
 		page, err := service.Output(ctx, actor, seam.JobOutputQuery{JobTarget: target, Cursor: cursor,
 			MaxBytes: min(seam.JobOutputQueryBytes, remainingRead)})
 		if err != nil {
+			// A page that failed after inspection can still carry the quota
+			// loss it observed. Keep only that coverage; return no payload.
+			if page.Coverage.JobTarget == target && hasQuotaLoss(&page.Coverage) {
+				out.coverage.observe(&page.Coverage)
+			}
 			return foregroundOutput{coverage: out.coverage}, err
 		}
 		// A live job can cross its quota between any two reads. Drop even
