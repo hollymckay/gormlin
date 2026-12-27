@@ -6,6 +6,8 @@ import (
 	"mime"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 func externalObjectDownload(u *url.URL) (bool, string, bool) {
@@ -38,12 +40,18 @@ func externalObjectDownload(u *url.URL) (bool, string, bool) {
 	return true, filename, true
 }
 
+// safeExternalFilename accepts any valid UTF-8 name that is not a path (no
+// separator, no control character) and is not one of the Windows device names,
+// so a download whose name has letters outside ASCII keeps them. The name
+// reaches the client only in Content-Disposition, where
+// mime.FormatMediaType percent-encodes the rest.
 func safeExternalFilename(name string) bool {
-	if name == "" || len(name) > 120 || strings.TrimSpace(name) != name || name == "." || name == ".." || strings.HasSuffix(name, ".") {
+	if name == "" || len(name) > 120 || !utf8.ValidString(name) || strings.TrimSpace(name) != name ||
+		name == "." || name == ".." || strings.HasSuffix(name, ".") {
 		return false
 	}
 	for _, r := range name {
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune(" ._-", r)) {
+		if r == '/' || r == '\\' || unicode.IsControl(r) {
 			return false
 		}
 	}
@@ -62,7 +70,10 @@ func externalDownloadDisposition(filename, mediaType string) string {
 	if !safeExternalFilename(filename) {
 		return ""
 	}
-	return `attachment; filename="` + filename + `"`
+	// RFC 6266: a plain name stays filename="..." and every other one becomes
+	// filename*=utf-8''<percent-encoded> (RFC 5987), which only the client can
+	// read back as the name the download was asked for.
+	return mime.FormatMediaType("attachment", map[string]string{"filename": filename})
 }
 
 func externalFilenameExtension(mediaType string) string {
