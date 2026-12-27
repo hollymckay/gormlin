@@ -74,10 +74,11 @@ async function wholeAppShot(ctx, t0) {
   await sendPrompt(ctx, `WITNESS_CALLS ${JSON.stringify([{ name: 'harness_screenshot', args: {} }])}`);
   let row;
   await untilTrue(() => (row = mockRows(ctx).reverse().find((r) => r.kind === 'tool-result' && /^call_wit_harness_screenshot_/.test(r.for || ''))) !== undefined, 60000, 'the harness_screenshot result reached the model');
-  let receipt;
-  await untilTrue(() => (receipt = ctx.log.after(t0).find((r) => r.msg === 'harness screenshot completed' && r.tool_call_id === row.for)) !== undefined, 30000, `a fresh 'harness screenshot completed' receipt for ${row.for}`);
+  // A refusal reaches the model as text with no object URI: say what it said instead of waiting for a receipt that will not come.
   const uri = objectURI.exec(String(row.content || ''));
   if (!uri) throw new Error(`the model was given no picture for ${row.for}: ${String(row.content || '').slice(0, 200)}`);
+  let receipt;
+  await untilTrue(() => (receipt = ctx.log.after(t0).find((r) => r.msg === 'harness screenshot completed' && r.tool_call_id === row.for)) !== undefined, 30000, `a fresh 'harness screenshot completed' receipt for ${row.for}`);
   const digest = uri[3];
   const file = path.join(ctx.dataRoot, 'objects', 'sha256', digest.slice(0, 2), digest.slice(2, 4), digest);
   if (!fs.existsSync(file)) throw new Error(`the picture ${row.for} names (${digest}) is not in the object store`);
