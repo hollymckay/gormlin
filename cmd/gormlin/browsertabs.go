@@ -57,22 +57,45 @@ func (b *browserWiring) switchTab(ctx context.Context, tabID string) error {
 		b.mu.Unlock()
 		return nil
 	}
+	// The agent's switch_tab stamps its exact prepared tab in ctx. A state this
+	// switch creates for that stamp carries the agent's claim and nothing else:
+	// a state kept from another owner (a popup adoption's) keeps its own claim,
+	// and no operation inherits an earlier one's.
+	_, agentClaim := ctx.Value(browserDeferredSwitchKey{}).(browserDeferredSwitchStamp)
+	// Replacing the active tab's own pending selection (X->Y->Y) must not drop the
+	// hide it still owes: the tab it hid can stay visible until that hide lands.
+	// Only the debt crosses, under b.mu; the prior owner keeps its own tickets,
+	// and its activation is never read here.
+	var owedKey cef.BrowserKey
+	var owedID string
+	if prior := target.selection; prior != nil && old == target.Handle {
+		owedKey, owedID = prior.hideKey, prior.hideID
+	}
 	state := target.selection
+	inherited := false
 	if target.deferred != nil && scope.id == 0 {
 		// An ordinary selection of a tab holding its saved page always claims it
 		// with a fresh owner: the load's ticket belongs to the tab's saved page,
 		// not to a selection state, and a quick reselection takes it over.
-		state = &browserTabRestoreState{host: b.adapter.host, activeID: target.ID, promptScope: scope.id, nativeGuard: scope.guard}
+		state = &browserTabRestoreState{host: b.adapter.host, activeID: target.ID, promptScope: scope.id, nativeGuard: scope.guard,
+			agentClaim: agentClaim, hideKey: owedKey, hideID: owedID}
 		target.selection = state
+		inherited = owedKey.Valid() || owedID != ""
 	} else if old != target.Handle || state == nil || state.promptScope != scope.id {
 		if old == target.Handle && target.adoption != nil && scope.id == 0 {
 			state = &target.adoption.activation
 		} else {
-			state = &browserTabRestoreState{host: b.adapter.host, activeID: target.ID, promptScope: scope.id, nativeGuard: scope.guard}
+			state = &browserTabRestoreState{host: b.adapter.host, activeID: target.ID, promptScope: scope.id, nativeGuard: scope.guard,
+				agentClaim: agentClaim, hideKey: owedKey, hideID: owedID}
+			inherited = owedKey.Valid() || owedID != ""
 		}
 		target.selection = state
 	}
 	b.mu.Unlock()
+	if inherited {
+		b.log.Info("browser tab switch carried an unresolved hide", "module", string(seam.ModuleBrowser), "receipt", true,
+			"tab_id", tabID, "hide_key", owedKey.String(), "hide_tab_id", owedID, "agent_claim", agentClaim)
+	}
 	err := b.restoreSavedActivation(ctx, state)
 	b.postState()
 	if err != nil {
