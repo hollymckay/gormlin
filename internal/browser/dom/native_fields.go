@@ -19,6 +19,10 @@ const (
 	// push the read past the renderer's result cap.
 	nativeMaxFieldValue    = 2000
 	nativeFieldValueBudget = 8000
+
+	// nativeEditableDescendantBudget limits how many descendant nodes an
+	// editable box may contain for its text to be read.
+	nativeEditableDescendantBudget = 1000
 )
 
 // FieldValues counts the form controls one read decided on: values read, and
@@ -129,7 +133,15 @@ function readField(el,tag,item){
 
 // NativeTargetValueExpression builds the qualified post-input read using the
 // same fieldWithheld classifier as page snapshots. It decides before touching
-// el.value and returns no value for a withheld or unreadable classification.
+// the value and returns no value for a withheld or unreadable classification.
+// A contenteditable box keeps what was typed in its children, not in .value,
+// so it is read by its textContent; an input, textarea or select keeps .value.
+// The textContent of a box is the text of everything inside it, so before that
+// text is read every element inside is classified by the same fieldWithheld: if
+// any would be withheld, is a form control of its own (whose textContent is not
+// what it shows), cannot be classified, or the box holds more than
+// nativeEditableDescendantBudget descendant nodes, the result is withheld and no
+// text is read.
 func NativeTargetValueExpression(selector string) string {
 	quoted, _ := json.Marshal(selector)
 	return `(function(){` + nativeFieldFunctions + `
@@ -139,6 +151,31 @@ var withheld="";
 try{withheld=fieldWithheld(el);}catch(_){withheld="unreadable";}
 var metadata={url:String(location.href).slice(0,4096),title:String(document.title).slice(0,512)};
 if(withheld)return JSON.stringify({value_withheld:withheld,url:metadata.url,title:metadata.title});
-var value=String(el.value==null?"":el.value);
+function editableWithheld(root){
+  try{
+    var walker=document.createTreeWalker(root,NodeFilter.SHOW_ALL),node,seen=0;
+    while((node=walker.nextNode())){
+      if(++seen>` + strconv.Itoa(nativeEditableDescendantBudget) + `)return "unreadable";
+      if(node.nodeType!==1)continue;
+      var inner=fieldWithheld(node);
+      if(inner)return inner;
+      var kind=String(node.localName||"");
+      if(kind==="input"||kind==="textarea"||kind==="select")return "unreadable";
+    }
+    return "";
+  }catch(_){return "unreadable";}
+}
+if(!(el.localName==="input"||el.localName==="textarea"||el.localName==="select")&&el.isContentEditable){
+  var inside=editableWithheld(el);
+  if(inside)return JSON.stringify({value_withheld:inside,url:metadata.url,title:metadata.title});
+}
+function targetShownText(node){
+  var tag=String(node.localName||""),text;
+  if(tag==="input"||tag==="textarea"||tag==="select")text=node.value;
+  else if(node.isContentEditable)text=node.textContent;
+  else text=node.value;
+  return text==null?"":String(text);
+}
+var value=targetShownText(el);
 return JSON.stringify({value:value.slice(0,20000),truncated:value.length>20000,url:metadata.url,title:metadata.title});})()`
 }
