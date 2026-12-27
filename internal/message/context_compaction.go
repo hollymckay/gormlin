@@ -218,7 +218,9 @@ func (a *Authority) prepareHostContext(ctx context.Context, job *dispatchJob, ad
 			card.finish(fmt.Sprintf("done, the history is replaced by a %s summary", approxBytes(summaryBytes)))
 		case "cancelled":
 			card.finish("")
-			job.possibleProviderEffect = true // the summary requests were paid: the stopped turn commits like any turn that reached the provider
+			if errors.Is(resultErr, context.Canceled) { // not a Stop before a request was sent (cancelledPreparationOutcome)
+				job.possibleProviderEffect = true // the summary requests were paid: the stopped turn commits like any turn that reached the provider
+			}
 		default:
 			card.finish("failed, the conversation is unchanged: " + truncateCause(cause, 300))
 		}
