@@ -66,7 +66,7 @@ func MarkedForRemoval(dataRoot, name string) bool {
 // is "", or the one an earlier attempt kept in the mark), under a mark that comes up only once all of them are gone.
 func finishRemoval(dataPath, keyPath, markPath, wire string) error {
 	var errs []error
-	if wire == "" {
+	if wire == "" && keyPath != "" {
 		if raw, err := os.ReadFile(keyPath); err == nil {
 			wire = strings.TrimSpace(string(raw))
 		} else if raw, err := os.ReadFile(markPath); err == nil {
@@ -78,6 +78,9 @@ func finishRemoval(dataPath, keyPath, markPath, wire string) error {
 	// store, so it reveals nothing) so a later attempt can still delete the secret-store item.
 	markErr := atomicWrite(markPath, []byte(wire))
 	for _, p := range []string{keyPath, dataPath} {
+		if p == "" {
+			continue
+		}
 		if err := removeFile(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			errs = append(errs, err)
 		}

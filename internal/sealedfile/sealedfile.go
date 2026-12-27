@@ -11,6 +11,8 @@
 // it is gone, Open finishes the removal and never reads what it marks.
 package sealedfile
 
+// sealedfile.go covers sealed file access.
+
 import (
 	"crypto/aes"
 	"crypto/cipher"
@@ -129,14 +131,21 @@ func Open(dataRoot, name string) (*File, error) {
 	if err != nil {
 		return nil, err
 	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, fmt.Errorf("sealedfile: cipher: %w", err)
-	}
-	if f.aead, err = cipher.NewGCM(block); err != nil {
-		return nil, fmt.Errorf("sealedfile: gcm: %w", err)
+	if err := f.seal(key); err != nil {
+		return nil, err
 	}
 	return f, nil
+}
+
+func (f *File) seal(key []byte) error {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return fmt.Errorf("sealedfile: cipher: %w", err)
+	}
+	if f.aead, err = cipher.NewGCM(block); err != nil {
+		return fmt.Errorf("sealedfile: gcm: %w", err)
+	}
+	return nil
 }
 
 func (f *File) loadOrCreateKey(id string) ([]byte, error) {
@@ -200,36 +209,6 @@ func (f *File) Write(plain []byte) error {
 		return fmt.Errorf("sealedfile: write: %w", err)
 	}
 	return nil
-}
-
-// Read returns the plaintext, os.ErrNotExist when no data file exists, or an
-// error when the file is tampered with, sealed under another name, or sealed
-// under a different key.
-func (f *File) Read() ([]byte, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.removed {
-		return nil, errRemoved
-	}
-	raw, err := os.ReadFile(f.dataPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil, os.ErrNotExist
-		}
-		return nil, fmt.Errorf("sealedfile: read: %w", err)
-	}
-	ns := f.aead.NonceSize()
-	if len(raw) < 1+ns+f.aead.Overhead() {
-		return nil, errors.New("sealedfile: file is truncated")
-	}
-	if raw[0] != version {
-		return nil, fmt.Errorf("sealedfile: unknown version %d", raw[0])
-	}
-	plain, err := f.aead.Open(nil, raw[1:1+ns], raw[1+ns:], []byte(aadPrefix+f.name))
-	if err != nil {
-		return nil, errors.New("sealedfile: authentication failed: file was altered, sealed under another name, or the key is wrong")
-	}
-	return plain, nil
 }
 
 func atomicWrite(path string, data []byte) error {
