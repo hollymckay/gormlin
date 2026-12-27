@@ -45,9 +45,6 @@ func (s *Store) QueuePlainRetry(ctx context.Context, cmd seam.DAGTaskCommand) (o
 	if !PlainRetry(cmd) || autoRetryFrom(ctx) {
 		return out, invalid("retry_not_plain", "Only an ordinary public Retry can be queued here.")
 	}
-	if err = s.validateControlCaller(ctx, cmd); err != nil {
-		return out, err
-	}
 	if err = validateControlStatic(cmd); err != nil {
 		return out, err
 	}

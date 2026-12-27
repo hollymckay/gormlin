@@ -168,6 +168,10 @@ func (s *IndexService) resetAutoRetry(database string) {
 		"outage_ms", outage.Milliseconds(), "last_cause", cause, "had_warned", warned, "had_given_up", gaveUp)
 	if requeued, err := s.requeueFailedAuto(database); err != nil {
 		s.indexDiagnostic("error", "", database, "auto_retry_requeue_failed", "snapshot_save_failed")
+		// The jobs are still failed because that requeue did not save. Arm the
+		// retry again, or they wait for the next failure, a success or a
+		// restart, and nothing says retries stopped (gormlin_bugs:579).
+		s.scheduleAutoRetry(database, cause, false)
 	} else if requeued > 0 {
 		s.autoRetryLog(slog.LevelInfo, "requeued", "action", "auto_embed_retry", "database", database, "requeued", requeued)
 	}
@@ -175,8 +179,9 @@ func (s *IndexService) resetAutoRetry(database string) {
 
 func (s *IndexService) fireAutoRetry(database string) {
 	s.mu.Lock()
+	cause := ""
 	if r := s.autoRetry[database]; r != nil {
-		r.timer = nil
+		r.timer, cause = nil, r.cause
 	}
 	closed := s.closed
 	s.mu.Unlock()
@@ -186,6 +191,12 @@ func (s *IndexService) fireAutoRetry(database string) {
 	requeued, err := s.requeueFailedAuto(database)
 	if err != nil {
 		s.indexDiagnostic("error", "", database, "auto_retry_requeue_failed", "snapshot_save_failed")
+		// This tick armed nothing, so a failed requeue would stop retries until
+		// the next failure, a success or a restart. Arm the same timer again.
+		if cause == "" {
+			cause = "requeue_failed"
+		}
+		s.scheduleAutoRetry(database, cause, false)
 		return
 	}
 	s.autoRetryLog(slog.LevelInfo, "requeued", "action", "auto_embed_retry", "database", database, "requeued", requeued)

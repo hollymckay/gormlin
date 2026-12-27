@@ -9,8 +9,6 @@ import (
 
 const agentMainMessageProducer = "agent.message_main"
 
-const agentMainChanged = "agent_main_changed"
-
 func (s *Store) SendMainMessage(ctx, lifetime context.Context, principal, sender, target seam.OpaqueID, text, urgency string) (seam.InboxItem, error) {
 	var item seam.InboxItem
 	revision, prepared, err := s.prepareCurrentAgentDefinition(ctx, target)
@@ -57,9 +55,7 @@ func (s *Store) SendMainMessage(ctx, lifetime context.Context, principal, sender
 	commandID := seam.NewOpaqueID()
 	identity := seam.WorkProducerIdentity{Kind: agentMainMessageProducer, ResourceID: commandID,
 		PrincipalID: principal, StandingAgentID: target, ConversationID: route.Target.ConversationID}
-	producer, err := s.NewWorkProducer(lifetime, identity, func(_ context.Context, _ seam.WorkProducerIdentity, _ int64) error {
-		return checkAgentMain(meta.TargetID, route.Target.ConversationID)
-	})
+	producer, err := s.NewWorkProducer(lifetime, identity, func(context.Context, seam.WorkProducerIdentity, int64) error { return nil })
 	if err != nil {
 		return item, err
 	}
@@ -73,19 +69,8 @@ func (s *Store) SendMainMessage(ctx, lifetime context.Context, principal, sender
 		CreatedAt: wake.CreatedAt, AgentMessage: meta}, nil
 }
 
-func checkAgentMain(agent, conversation seam.OpaqueID) error {
-	route, err := hub.route(string(agent))
-	if err != nil && !errors.Is(err, errNotFound) {
-		return catalogError(seam.CodeAgentUnavailable, "agent_route_read_failed", "The current Main route could not be verified.")
-	}
-	if err != nil || route.conversation != conversation {
-		return catalogError(seam.CodeAgentUnavailable, agentMainChanged, "The target agent's Main changed before the message could be delivered.")
-	}
-	return nil
-}
-
 // mainOwner is the agent whose Main an item was sent to: an agent message or a
-// hold notice is delivered only while that chat is still its Main.
+// hold notice goes to the chat that is its Main when it is read (followMain).
 func mainOwner(item seam.InboxItem) seam.OpaqueID {
 	if item.DAGHold != nil {
 		return item.DAGHold.OwnerID
@@ -94,6 +79,82 @@ func mainOwner(item seam.InboxItem) seam.OpaqueID {
 		return item.AgentMessage.TargetID
 	}
 	return ""
+}
+
+// followMain moves what still waits in an agent's former Main, in one
+// conversation or, with none named, in all of them, to its current Main.
+func (s *Store) followMain(ctx context.Context, conversation seam.OpaqueID) (err error) {
+	f := s.flight()
+	f.mu.Lock()
+	var waiting []seam.InboxItem
+	for _, r := range f.inbox {
+		if mainOwner(r.item) != "" && r.item.State == seam.InboxStatePending && (conversation == "" || r.item.ConversationID == conversation) {
+			waiting = append(waiting, r.item)
+		}
+	}
+	f.mu.Unlock()
+	for _, item := range waiting {
+		err = errors.Join(err, s.moveToMain(ctx, item))
+	}
+	return err
+}
+
+func (s *Store) moveToMain(ctx context.Context, item seam.InboxItem) error {
+	ctx, flush := stateNotificationScope(ctx)
+	defer flush()
+	for {
+		main, err := hub.route(string(mainOwner(item)))
+		if errors.Is(err, errNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		to := s.rolloverTarget(ctx, main.conversation) // a rollover may have continued Main
+		if to == item.ConversationID {
+			return nil
+		}
+		// The leases keep both chats from being archived or rolled over.
+		lease, err := s.homes.ConversationLifecycle().Acquire(ctx, string(item.ConversationID), string(to))
+		if err != nil {
+			return err
+		}
+		if now, err := hub.route(string(mainOwner(item))); err == nil && now.conversation == main.conversation {
+			defer lease.Release()
+			return s.moveWaitingItem(ctx, item.ItemID, item.ConversationID, to)
+		}
+		lease.Release() // Main moved again
+	}
+}
+
+// moveWaitingItem keeps the item and its id; its queue line names the new chat.
+func (s *Store) moveWaitingItem(ctx context.Context, id, from, to seam.OpaqueID) error {
+	f := s.flight()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	r := f.inbox[id]
+	if r == nil || r.mutating || r.claim != nil || r.rehome != nil || r.item.State != seam.InboxStatePending || r.item.ConversationID != from {
+		return nil // taken, or being changed: the next gather looks again
+	}
+	item := r.item
+	item.ConversationID = to
+	var sequence int64
+	var visible func()
+	err := inboxMutationIO(f, r, func() (err error) {
+		if sequence, visible, err = s.reserveWakeVisibility(ctx, to); err == nil && r.durable {
+			err = s.requeueQueueLog(replayQueueLine(item, r.replay))
+		}
+		return err
+	})
+	if err == nil {
+		r.item.ConversationID = to
+		if wake := f.wakes[id]; wake != nil {
+			wake.queueSequence = sequence
+		}
+		notifyStateContext(ctx, seam.StateTopicConversationInbox, string(from), 0)
+	}
+	finishRehomeVisibilityLocked(f, visible)
+	return err
 }
 
 func (s *Store) logAgentMainDelivery(item seam.InboxItem, batchSize int) {

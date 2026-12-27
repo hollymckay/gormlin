@@ -160,7 +160,13 @@ func (b *book) replay(id seam.DAGWorkerIdentity) (Proposal, bool, error) {
 	return row.Proposal, true, nil
 }
 
-func (s *Store) Read(ctx context.Context, endpoint seam.SurfaceEndpoint, proposalID seam.OpaqueID) (Proposal, error) {
+func (s *Store) Read(ctx context.Context, _ seam.SurfaceEndpoint, proposalID seam.OpaqueID) (Proposal, error) {
+	return s.readProposal(ctx, proposalID, true)
+}
+
+// readProposal reads the run's file only for a whole proposal, one with its
+// file contents and diff rows.
+func (s *Store) readProposal(ctx context.Context, proposalID seam.OpaqueID, whole bool) (Proposal, error) {
 	if s == nil || s.book == nil {
 		return Proposal{}, errors.New("review: read authority unavailable")
 	}
@@ -169,8 +175,13 @@ func (s *Store) Read(ctx context.Context, endpoint seam.SurfaceEndpoint, proposa
 	}
 	var proposal Proposal
 	err := s.book.with(func() error {
-		row, e := s.book.proposal(string(proposalID), string(endpoint.PrincipalID))
-		if e == nil {
+		row, e := s.book.proposal(string(proposalID), "")
+		if e != nil {
+			return e
+		}
+		if whole {
+			proposal, e = s.book.wholeProposal(row)
+		} else {
 			proposal = row.Proposal
 		}
 		return e

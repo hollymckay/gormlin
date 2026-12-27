@@ -82,7 +82,8 @@ func (s *Store) qualifyHoldSnapshots(rows []seam.DAGHoldSnapshot) error {
 	for i := range rows {
 		row := &rows[i]
 		row.WorkerAvailable = available[i]
-		row.CanReply = row.State == holdOpen && row.CanCancel && row.WorkerAvailable
+		// A worker whose turn ended gets the answer in its next turn (NextTaskTurn).
+		row.CanReply = row.State == holdOpen && row.CanCancel
 		row.CanApprove = row.CanReply && row.Proposal != nil
 		if !row.WorkerAvailable && (row.State == holdOpen || row.State == holdRuled) {
 			row.UnavailableReason = "worker_not_available"

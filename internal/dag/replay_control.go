@@ -66,39 +66,6 @@ func qualifyRunPrincipal(runPrincipal string, principal seam.OpaqueID) error {
 	return nil
 }
 
-// validateControlCaller qualifies who is asking, before anything is decided or
-// stopped: the endpoint, the tool caller if an agent, and recovery authority.
-func (s *Store) validateControlCaller(ctx context.Context, cmd seam.DAGTaskCommand) error {
-	if cmd.Endpoint.PrincipalID == "" || !boundedDAGText(string(cmd.Endpoint.PrincipalID), 512) || cmd.CommandID == "" || !boundedDAGText(string(cmd.CommandID), 512) {
-		return invalid("replay_identity", "The original DAG caller and command are required.")
-	}
-	if s.conversations == nil {
-		return held("replay_caller_unavailable", "The DAG caller cannot be qualified.")
-	}
-	if err := s.conversations.ValidateDAGReplayEndpoint(ctx, cmd.Endpoint); err != nil {
-		return err
-	}
-	if cmd.FromAgent {
-		if cmd.Actor == nil {
-			return held("replay_caller_unavailable", "The original DAG tool caller is unavailable.")
-		}
-		if err := s.conversations.ValidateDAGReplayActor(ctx, *cmd.Actor, cmd.Endpoint); err != nil {
-			return err
-		}
-	} else if cmd.Actor != nil {
-		return invalid("replay_caller", "The DAG tool caller does not match this action.")
-	}
-	if cmd.Recovery != nil {
-		if err := s.conversations.ValidateDAGReplayActor(ctx, cmd.Recovery.Actor, cmd.Endpoint); err != nil {
-			return err
-		}
-		if _, err := s.validateRecovery(ctx, *cmd.Recovery, false); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // controlDAGReplay runs a control. stop_run, cancel and the rulings
 // (accept_anyway, retry_at, cancel_task) are idempotent, so they have no
 // command ledger: nothing is scanned or written before they act, and a repeat
@@ -111,9 +78,6 @@ func (s *Store) controlDAGReplay(ctx context.Context, cmd seam.DAGTaskCommand) (
 			return seam.DAGMutation{}, err
 		}
 		return s.RecordStop(ctx, decision)
-	}
-	if err := s.validateControlCaller(ctx, cmd); err != nil {
-		return seam.DAGMutation{}, err
 	}
 	rerun := cmd.Action == seam.DAGActionRetryAt && cmd.RetryChoice == "rerun"
 	if cmd.Action != seam.DAGActionRetry && !rerun {

@@ -51,7 +51,11 @@ func (a *Authority) startInboxTurn(coord seam.AttachmentCoordinate) {
 			}
 			return
 		}
-		if inboxStartsNoTurn(items) {
+		tasks, ok := a.store.(interface {
+			TaskStopped(context.Context, seam.OpaqueID) bool
+		})
+		stopped := ok && tasks.TaskStopped(ctx, coord.ConversationID)
+		if inboxStartsNoTurn(items, stopped) {
 			return
 		}
 		if !settled && allChildResults(items) {
@@ -61,7 +65,7 @@ func (a *Authority) startInboxTurn(coord seam.AttachmentCoordinate) {
 		}
 		// A goal that holds this child conversation's automatic work lets only the person's input start.
 		var scope seam.InboxScope
-		if items, scope = a.goalChildInboxScope(ctx, coord, items); len(items) == 0 || inboxStartsNoTurn(items) {
+		if items, scope = a.goalChildInboxScope(ctx, coord, items); len(items) == 0 || inboxStartsNoTurn(items, stopped) {
 			return
 		}
 		ids := inboxIDs(items)
@@ -152,12 +156,13 @@ func inboxBatchHasOperator(items []seam.InboxItem) bool {
 
 // inboxStartsNoTurn: only the host's image notes and input whose request was
 // refused wait; both go along with the next request made for another reason.
-func inboxStartsNoTurn(items []seam.InboxItem) bool {
+// In the chat of a stopped Jobs task everything but the person's input does.
+func inboxStartsNoTurn(items []seam.InboxItem, stopped bool) bool {
 	if len(items) == 0 {
 		return false
 	}
 	for _, item := range items {
-		if !item.IsHostImageNote() && !item.WaitsForRequest() {
+		if !item.IsHostImageNote() && !item.WaitsForRequest() && (!stopped || item.Origin == seam.InboxOriginOperator) {
 			return false
 		}
 	}

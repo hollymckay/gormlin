@@ -72,7 +72,7 @@ func (s *Service) AnswerConsent(_ context.Context, a seam.WebMCPConsentAnswer) (
 		return seam.WebMCPConsentReply{}, werr
 	}
 	switch a.Decision {
-	case seam.WebMCPConsentAllowOnce, seam.WebMCPConsentAllowAlways, seam.WebMCPConsentDeny:
+	case seam.WebMCPConsentAllowOnce, seam.WebMCPConsentAllowAlways, seam.WebMCPConsentDenyOnce, seam.WebMCPConsentDeny:
 	default:
 		return seam.WebMCPConsentReply{}, s.refuseAnswer(a.CommandID, seam.WebMCPCauseDecisionInvalid)
 	}

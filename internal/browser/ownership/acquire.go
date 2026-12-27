@@ -24,7 +24,14 @@ func (a *Authority) Acquire(ctx context.Context, actor seam.BrowserActor, humanI
 	}
 	defer a.operations.Done()
 	if !a.enter() {
-		return nil, fmt.Errorf("browser ownership: transition_busy")
+		// Wait for the serial slot, bounded so a hung transition cannot hang the caller.
+		select {
+		case a.serial <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(controlTransitionWait):
+			return nil, fmt.Errorf("browser ownership: the browser is still changing hands; try again in a moment")
+		}
 	}
 	defer a.leave()
 	before := a.Snapshot()

@@ -29,16 +29,8 @@ func (s *Store) prepareStop(ctx context.Context, cmd seam.DAGTaskCommand, fence 
 	if cmd.Action != seam.DAGActionStopRun && cmd.Action != seam.DAGActionCancel {
 		return StopDecision{}, nil, invalid("action", "The DAG control must be Stop or Cancel.")
 	}
-	if err := s.validateControlCaller(ctx, cmd); err != nil {
-		return StopDecision{}, nil, err
-	}
 	if err := validateControlStatic(cmd); err != nil {
 		return StopDecision{}, nil, err
-	}
-	if cmd.Recovery != nil {
-		if _, err := s.validateRecovery(ctx, *cmd.Recovery, true); err != nil {
-			return StopDecision{}, nil, err
-		}
 	}
 	decision, targets, err := s.stopDecision(cmd, fence)
 	if err != nil {

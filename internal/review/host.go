@@ -179,11 +179,14 @@ func (h *Host) claim() (string, string, Proposal, bool, error) {
 			if e != nil {
 				return e
 			}
+			if proposal, e = h.book.wholeProposal(row); e != nil {
+				return e
+			}
 			next := "landing"
 			if a.Action == "revert" {
 				next = "reverting"
 			}
-			task, action, proposal, found = a.Task, a.Action, row.Proposal, true
+			task, action, found = a.Task, a.Action, true
 			h.book.setAction(a, "running", "", "")
 			h.book.move(row, next)
 			proposal.State, proposal.Revision = row.Proposal.State, row.Proposal.Revision

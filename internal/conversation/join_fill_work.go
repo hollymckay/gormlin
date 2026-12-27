@@ -86,41 +86,6 @@ func joinChildOutcomeCandidates(_ context.Context, origin seam.OpaqueID) ([]seam
 	return out, nil
 }
 
-// joinWorkInvocationRegistered reports whether an operation is a registered
-// work invocation (first or continuation) of any origin.
-func joinWorkInvocationRegistered(_ context.Context, operation seam.OpaqueID) (bool, error) {
-	work.mu.Lock()
-	defer work.mu.Unlock()
-	return registeredOperationsLocked()[operation], nil
-}
-
-// joinConversationResultAnchor finds the newest accepted invocation of this
-// origin whose accepted frame precedes the later accepted operation's frame in
-// the same conversation, with both conversation sequences.
-func joinConversationResultAnchor(_ context.Context, origin seam.OpaqueID, later seam.Accepted) (anchor seam.OpaqueID, anchorSequence, laterSequence int64, found bool, err error) {
-	laterFrame, ok := operationFrame(later.OperationID, "accepted")
-	if !ok || laterFrame.ConversationID != later.ConversationID {
-		slog.Debug("conversation result anchor: later accepted frame not retained", "module", "conversation", "work_origin_id", origin, "operation_id", later.OperationID)
-		return "", 0, 0, false, nil
-	}
-	laterSequence = laterFrame.ConversationSequence
-	work.mu.Lock()
-	ops := invocationOperationsLocked(origin)
-	work.mu.Unlock()
-	for _, op := range ops {
-		frame, ok := operationFrame(op, "accepted")
-		if !ok || frame.ConversationID != later.ConversationID || frame.ConversationSequence >= laterSequence {
-			continue
-		}
-		if !found || frame.ConversationSequence > anchorSequence {
-			anchor, anchorSequence, found = op, frame.ConversationSequence, true
-		}
-	}
-	slog.Debug("conversation result anchor", "module", "conversation", "work_origin_id", origin, "operation_id", later.OperationID,
-		"anchor_operation_id", anchor, "anchor_sequence", anchorSequence, "later_sequence", laterSequence, "found", found)
-	return anchor, anchorSequence, laterSequence, found, nil
-}
-
 // registeredOperationsLocked is every operation id that is a work invocation.
 // The caller holds work.mu.
 func registeredOperationsLocked() map[seam.OpaqueID]bool {

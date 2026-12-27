@@ -8,27 +8,13 @@ import (
 
 // A later child conversation turn has its own accepted operation and result.
 // It is a supplemental source, never a second invocation for the work origin.
-func resolveConversationResult(ctx context.Context, producer *WorkProducer, evidence childOriginEvidence, out *seam.ChildResultObservation) error {
-	registered, err := registeredWorkInvocation(ctx, out.Source.OperationID)
-	if err != nil {
-		return err
-	}
-	if registered {
-		return admissionProtocol("child_conversation_registered_invocation", "A registered work invocation must use its provider result source.")
-	}
+func resolveConversationResult(ctx context.Context, producer *WorkProducer, out *seam.ChildResultObservation) error {
 	original, err := readWorkInvocation(ctx, out.ChildWorkOriginID)
 	if err != nil {
 		return err
 	}
-	first := original.Invocation.Accepted
-	if first.ConversationID != evidence.Receipt.Child.ConversationID || first.StandingAgentID != evidence.Receipt.Child.StandingAgentID || out.Source.OperationID == first.OperationID {
-		return admissionProtocol("child_conversation_original", "The supplemental source must follow this exact original child invocation.")
-	}
 	accepted, _, err := readAcceptedDispatch(ctx, out.Source.OperationID)
 	if err != nil {
-		return err
-	}
-	if err = qualifyConversationResultAnchor(ctx, out.ChildWorkOriginID, accepted); err != nil {
 		return err
 	}
 	result, err := readAcceptedOperationResult(ctx, accepted, 0, producer.store.transcriptFiles)
@@ -40,7 +26,7 @@ func resolveConversationResult(ctx context.Context, producer *WorkProducer, evid
 	}
 	// InvocationID stays absent: Source names the real later operation and
 	// OriginalOperationID preserves lineage to the one immutable work invocation.
-	out.OriginalOperationID = first.OperationID
+	out.OriginalOperationID = original.Invocation.Accepted.OperationID
 	out.Outcome, out.Response, out.Error = result.Outcome, result.Response, result.Error
 	interruptIfHostShutdown(out)
 	if err = setChildFinalReport(out, result); err != nil {

@@ -92,9 +92,7 @@ func (s *Store) AdmitDAGHoldWake(ctx, lifetime context.Context, id, principal se
 
 		identity := seam.WorkProducerIdentity{Kind: dagHoldWakeProducer, ResourceID: id,
 			PrincipalID: principal, StandingAgentID: target.StandingAgentID, ConversationID: target.ConversationID}
-		producer, err := s.NewWorkProducer(lifetime, identity, func(_ context.Context, _ seam.WorkProducerIdentity, _ int64) error {
-			return checkAgentMain(target.StandingAgentID, target.ConversationID)
-		})
+		producer, err := s.NewWorkProducer(lifetime, identity, func(context.Context, seam.WorkProducerIdentity, int64) error { return nil })
 		if err != nil {
 			return wake, err
 		}
@@ -171,9 +169,8 @@ func dagNoticeSource(hold seam.InboxDAGHold) string {
 	return "DAG run notice"
 }
 
-// dagNoticeUnread tells the Jobs authority that Main moved away from a notice,
-// or was archived or deleted, before it was read, so the run owes it to the
-// new Main. False leaves the item: it is settled only once the run holds that
+// dagNoticeUnread tells the Jobs authority that Main was archived or deleted
+// before a notice was read, so the run owes it to the new Main. False leaves the item: it is settled only once the run holds that
 // debt again.
 func (s *Store) dagNoticeUnread(ctx context.Context, item seam.InboxItem) bool {
 	if item.DAGHold == nil || s.dagNoticeLost == nil {

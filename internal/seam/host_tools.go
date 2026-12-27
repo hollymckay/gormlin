@@ -11,6 +11,10 @@ type HostToolControl struct {
 	// WaitForOperator is a host-owned execution class, never a tool argument.
 	WaitForOperator func(string) bool
 	Execute         func(context.Context, ToolCall) (ToolResult, error)
+	// MoveCommands moves the foreground commands this operation still waits on
+	// to the background, on behalf of callID, one of its unfinished calls. Their
+	// results come back as inbox items. Nil means none can be moved.
+	MoveCommands func(callID OpaqueID)
 	// HydrateImages returns a detached, transient provider-facing projection of
 	// canonical tool-result image and MCP media-object references. Its historical
 	// name remains stable; audio/documents/resources use the same detached path.
