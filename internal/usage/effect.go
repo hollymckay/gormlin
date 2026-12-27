@@ -99,19 +99,18 @@ func (s *Store) nativeBaseline(v seam.UsageAttemptView) *seam.UsageCounters {
 	return &total
 }
 
-// FinishAttempt settles the attempt and writes its usage.settle event
-// (unit_settle.go) once the line is written and the book updated.
+// FinishAttempt publishes settlement even if the usage line could not be saved.
 func (s *Store) FinishAttempt(ctx context.Context, id seam.OpaqueID, result seam.UsageAttemptResult) (err error) {
 	ctx, unit := s.startSettleUnit(ctx, id)
 	defer unit.End(&err)
 	s.opMu.Lock()
 	err = s.finish(ctx, id, result)
 	s.opMu.Unlock()
-	if err != nil {
-		return err
+	var gap *usagelog.StagingError
+	if err == nil || errors.As(err, &gap) {
+		s.notifyAttemptChange(ctx, id)
 	}
-	s.notifyAttemptChange(ctx, id)
-	return nil
+	return err
 }
 
 func (s *Store) finish(ctx context.Context, id seam.OpaqueID, result seam.UsageAttemptResult) error {
@@ -183,19 +182,17 @@ func (s *Store) finish(ctx context.Context, id seam.OpaqueID, result seam.UsageA
 		unit.Set("cost_known", cost != nil)
 		unit.Set("ledger_path", usagelog.Path(*v.FinishedAt))
 		stop = unit.Stage("ledger_append")
-		// A refused line is held by the usage log and retried on a later
-		// write; that is bookkeeping, not the turn's outcome, so it does not
-		// fail here (gormlin_bugs:434).
-		if written, err = s.usageLog.Append(lineFor(st, cost)); err != nil {
-			stop()
+		written, err = s.usageLog.Append(lineFor(st, cost))
+		stop()
+		// The provider has already billed the request, so a staging gap still counts against the budget.
+		var gap *usagelog.StagingError
+		if err != nil && !errors.As(err, &gap) {
 			return err
 		}
-		stop()
 		s.budgetFinished(ctx, v)
 		if written {
 			effect = seam.EffectCommitted
 		} else {
-			// Append held the line but could not confirm that it reached disk.
 			effect = seam.EffectUnknown
 		}
 	}
@@ -203,7 +200,7 @@ func (s *Store) finish(ctx context.Context, id seam.OpaqueID, result seam.UsageA
 	unit.Set("line_written", written)
 	unit.SetEffect(effect)
 	unit.SetOutcome(seam.UnitOutcomeCompleted)
-	return nil
+	return err
 }
 
 // providerFinalObservation reports an adapter's assertion that a request's

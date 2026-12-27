@@ -14,16 +14,18 @@ type owed struct {
 	work     bool // sweep the enrolled work: start, advance, capture and publish each child
 	inbox    bool // start queued inbox items whose conversation is idle
 	jobs     bool // deliver job results already queued in process
+	settle   bool // dismiss final holds without re-queueing archived parents
 	recovery bool // re-examine the retained job results (catch-up, and the retry of held ones)
 	release  bool // retry held enrolled work now: the configuration changed or a conversation came back
 }
 
 func allSteps() owed { return owed{work: true, inbox: true, jobs: true, recovery: true} }
 
-func (o owed) any() bool { return o.work || o.inbox || o.jobs || o.recovery || o.release }
+func (o owed) any() bool { return o.work || o.inbox || o.jobs || o.settle || o.recovery || o.release }
 
 func (o owed) merge(p owed) owed {
-	return owed{work: o.work || p.work, inbox: o.inbox || p.inbox, jobs: o.jobs || p.jobs, recovery: o.recovery || p.recovery, release: o.release || p.release}
+	return owed{work: o.work || p.work, inbox: o.inbox || p.inbox, jobs: o.jobs || p.jobs,
+		settle: o.settle || p.settle, recovery: o.recovery || p.recovery, release: o.release || p.release}
 }
 
 func (o owed) names() string {
@@ -31,7 +33,7 @@ func (o owed) names() string {
 	for _, s := range []struct {
 		on   bool
 		name string
-	}{{o.work, "work"}, {o.inbox, "inbox"}, {o.jobs, "jobs"}, {o.recovery, "job_recovery"}, {o.release, "release_holds"}} {
+	}{{o.work, "work"}, {o.inbox, "inbox"}, {o.jobs, "jobs"}, {o.settle, "job_settlement"}, {o.recovery, "job_recovery"}, {o.release, "release_holds"}} {
 		if s.on {
 			out = append(out, s.name)
 		}

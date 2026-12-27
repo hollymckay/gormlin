@@ -13,9 +13,10 @@ import (
 
 // Line kinds.
 const (
-	KindRequest = "request" // one provider request
-	KindCharge  = "charge"  // a subscription charge the operator recorded
-	KindBilling = "billing" // a provider billing report Gormlin fetched
+	KindObservation = "observation" // a late snapshot, never a second charge
+	KindRequest     = "request"     // one provider request
+	KindCharge      = "charge"      // a subscription charge the operator recorded
+	KindBilling     = "billing"     // a provider billing report Gormlin fetched
 )
 
 // Line is one line of a month file. Request fields sit at the top level of a
@@ -26,7 +27,16 @@ type Line struct {
 	At   time.Time `json:"time"`
 	*Request
 	Charge  *seam.SubscriptionChargeEvidence `json:"charge,omitempty"`
+	Late    *LateObservation                 `json:"late,omitempty"`
 	Billing *seam.BillingReport              `json:"billing,omitempty"`
+}
+
+// LateObservation carries evidence separately so replay never revalues the request.
+type LateObservation struct {
+	Attempt     seam.OpaqueID         `json:"attempt"`
+	Operation   seam.OpaqueID         `json:"operation"`
+	Event       seam.OpaqueID         `json:"event"`
+	Observation seam.UsageObservation `json:"observation"`
 }
 
 // Request is one provider request: who asked, through which account and

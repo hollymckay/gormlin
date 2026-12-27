@@ -57,5 +57,12 @@ func (b *book) latestReport(key string) (seam.BillingReport, bool, error) {
 	if id, ok := b.latest[key]; ok {
 		return b.byID[id], true, nil
 	}
-	return b.find(func(r seam.BillingReport) bool { return reportKey(r) == key })
+	report, ok, err := b.find(func(r seam.BillingReport) bool { return reportKey(r) == key })
+	if err != nil || !ok {
+		return seam.BillingReport{}, false, err
+	}
+	b.retain(report)
+	// An incomplete replay may have retained the body without its latest pointer.
+	b.latest[key] = report.ID
+	return report, true, nil
 }

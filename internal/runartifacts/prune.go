@@ -21,6 +21,7 @@ type PruneReport struct {
 	ViewsDeduped    int   // kept copies whose duplicate readable file was dropped (the object store keeps the bytes)
 	BytesFreed      int64
 	KeptNewest      int // the newest copy of each ended run's conversation
+	KeptBusy        int // deferred until the object can be checked without racing publication
 	KeptReferenced  int // copies of a run that has not ended, or that an export in this process names
 	KeptRecent      int // too new to touch yet
 	KeptUnreadable  int // not recognised as a transcript copy
@@ -31,9 +32,8 @@ type PruneReport struct {
 
 // PruneTranscriptSnapshots removes the superseded transcript copies earlier versions of this package
 // left behind: one copy of the whole growing transcript per refresh. For each run and conversation of
-// a run that has ended it keeps the newest copy and deletes the rest, together with their
-// object-store twin (same digest; that object holds bytes no one else refers to, since the copy's
-// bytes name the run). The conversation's own transcript file still holds everything, so these are
+// a run that has ended it keeps the newest copy and deletes the rest, together with any
+// unreferenced object-store twins. The conversation's own transcript file still holds everything, so these are
 // derivative copies. It never touches a copy of a run that has not ended (running, paused, held), a
 // copy an export in this process names, or one younger than minAge. A kept copy whose bytes are also
 // in the object store (verified by digest) loses its readable duplicate; opening it makes the view
@@ -46,10 +46,6 @@ func (s *Store) PruneTranscriptSnapshots(ctx context.Context, minAge, pause time
 		return report, artifactError("prune_unavailable", "Run evidence is not connected.")
 	}
 	files, err := s.scanCopies(ctx, retainedRoot(s.objects.Root), &report)
-	if err != nil {
-		return report, err
-	}
-	artifactDigests, err := s.artifactReferencedDigests()
 	if err != nil {
 		return report, err
 	}
@@ -115,18 +111,27 @@ func (s *Store) PruneTranscriptSnapshots(ctx context.Context, minAge, pause time
 			}
 		}
 	}
+	busy := make(map[string]bool)
 	for _, f := range remove {
 		if ctx.Err() != nil {
 			return report, ctx.Err()
 		}
-		s.removeCopy(f, keep[f.digest] || artifactDigests[f.digest], &report)
+		deferred, err := s.tryRemoveCopy(f, keep[f.digest], &report)
+		if err != nil {
+			return report, err
+		}
+		if deferred {
+			busy[f.key()] = true
+			continue
+		}
 		restFor(ctx, pause)
 	}
 	for _, f := range dedupe {
 		if ctx.Err() != nil {
 			return report, ctx.Err()
 		}
-		if time.Since(f.modified) >= minAge {
+		// The next scan needs the newer view to recognise a deferred copy as superseded.
+		if !busy[f.key()] && time.Since(f.modified) >= minAge {
 			s.dedupeView(ctx, f, &report)
 			restFor(ctx, pause)
 		}
@@ -148,7 +153,26 @@ func (s *Store) runEnded(ctx context.Context, run seam.OpaqueID) (bool, error) {
 	return false, err
 }
 
-// removeCopy deletes one superseded copy and, unless a kept copy shares the digest, its object.
+func (s *Store) tryRemoveCopy(f *copyFile, objectStays bool, report *PruneReport) (deferred bool, err error) {
+	if objectStays {
+		s.removeCopy(f, true, report)
+		return false, nil
+	}
+	release := objects.TryHoldDeletion()
+	if release == nil {
+		report.KeptBusy++
+		return true, nil
+	}
+	defer release()
+	refs, err := s.artifactReferencedDigests()
+	if err != nil {
+		return false, err
+	}
+	s.removeCopy(f, refs[f.digest], report)
+	return false, nil
+}
+
+// removeCopy deletes one superseded copy and, unless another reference shares the digest, its object.
 func (s *Store) removeCopy(f *copyFile, objectStays bool, report *PruneReport) {
 	_ = os.Chmod(f.path, 0o666) // the copy was written read-only
 	if err := os.Remove(f.path); err != nil && !errors.Is(err, os.ErrNotExist) {

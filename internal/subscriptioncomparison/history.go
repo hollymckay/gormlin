@@ -41,7 +41,10 @@ func (s *Store) ReadChargeHistory(ctx context.Context, request seam.Subscription
 	out := seam.SubscriptionChargeHistoryReply{SubscriptionPeriodScope: request.SubscriptionPeriodScope,
 		Evidence: make([]seam.SubscriptionChargeEvidence, 0, request.Limit)}
 	s.mu.Lock()
-	s.loadLocked()
+	if err := s.loadLocked(); err != nil {
+		s.mu.Unlock()
+		return seam.SubscriptionChargeHistoryReply{}, err
+	}
 	scoped := make([]seam.SubscriptionChargeEvidence, 0)
 	for _, e := range s.evidence {
 		if sameScope(e, request.SubscriptionPeriodScope) {

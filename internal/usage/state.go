@@ -144,7 +144,19 @@ func views(states []attemptState) []seam.UsageAttemptView {
 // replay fills a private book before NewStore shares it with readers.
 func (b *book) replay(log *usagelog.Log) (lines int, coverage usagelog.ReplayCoverage) {
 	share := newReplayShare()
+	gaps := 0
 	coverage = log.ReplayWithCoverage(func(line usagelog.Line) {
+		if line.Kind == usagelog.KindObservation {
+			late := line.Late
+			st, ok := b.attempts[late.Attempt]
+			if !ok || st.view.Attribution.OperationID != late.Operation || validateLateObservation(st.view, late.Observation) != nil {
+				gaps++
+				return
+			}
+			applyLate(&st.view, late)
+			b.attempts[late.Attempt] = st
+			return
+		}
 		if line.Kind != usagelog.KindRequest || line.Request == nil {
 			return
 		}
@@ -154,6 +166,10 @@ func (b *book) replay(log *usagelog.Log) (lines int, coverage usagelog.ReplayCov
 		b.attempts[line.Attempt] = state
 		lines++
 	})
+	if gaps > 0 {
+		coverage.UnreadableLines += gaps
+		coverage.Complete = false
+	}
 	// Index the final state per ID, not intermediate records during replay.
 	for id, st := range b.attempts {
 		b.indexOperation(st.view.Attribution.OperationID, id)

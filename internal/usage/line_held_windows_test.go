@@ -43,9 +43,7 @@ func usageLines(t *testing.T, path string) []string {
 	return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
 }
 
-// gormlin_bugs:434: a finished turn whose usage line the month file refuses must
-// still finish. The loss is recorded against the attempt and the file, and the
-// line reaches the month file before the next usage write.
+// A staged line never fails a turn and drains before the next write (gormlin_bugs:434).
 func TestRefusedUsageLineKeepsTheTurnAndIsWrittenBeforeTheNext(t *testing.T) {
 	ctx := context.Background()
 	root := t.TempDir()
@@ -78,7 +76,7 @@ func TestRefusedUsageLineKeepsTheTurnAndIsWrittenBeforeTheNext(t *testing.T) {
 	}
 	lost := recordsFor(t, logged.String(), "usage: append failed")
 	if len(lost) != 1 || lost[0]["attempt_id"] != string(second) || lost[0]["path"] != rel || lost[0]["decision"] != "not_written" {
-		t.Fatalf("the loss was not recorded against the attempt and the file: %v", lost)
+		t.Fatalf("staging was not recorded against the attempt and the file: %v", lost)
 	}
 	var settled map[string]any
 	for _, record := range recordsFor(t, logged.String(), diag.UnitEventMessage) {

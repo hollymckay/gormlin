@@ -14,9 +14,8 @@ import (
 	"github.com/jeffpierce/gormlin/internal/usagelog"
 )
 
-// shutdownWithHeldUsageLine refuses one usage line by putting a file where the
-// usage folder belongs, then runs the host's shutdown, which takes the file away
-// first.
+// shutdownWithHeldUsageLine refuses one usage line by blocking the month file
+// until the last writer exits, leaving the durable staging queue writable.
 func shutdownWithHeldUsageLine(t *testing.T) (saved int, log string) {
 	t.Helper()
 	root := t.TempDir()
@@ -24,12 +23,12 @@ func shutdownWithHeldUsageLine(t *testing.T) (saved int, log string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocker := filepath.Join(root, "usage")
-	if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+	at := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
+	blocker := filepath.Join(root, usagelog.Path(at))
+	if err := os.MkdirAll(blocker, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
-	line := usagelog.Line{Kind: usagelog.KindRequest, At: at, Request: &usagelog.Request{Attempt: "attempt-exit", Operation: "operation-exit"}}
+	line := usagelog.Line{Kind: usagelog.KindRequest, At: at, Request: &usagelog.Request{Conversation: "conversation", Finished: &at, Attempt: "attempt-exit", Operation: "operation-exit"}}
 	if written, err := h.Usage.Append(line); err != nil || written {
 		t.Fatalf("append = %v, %v; want a held line", written, err)
 	}
@@ -37,7 +36,7 @@ func shutdownWithHeldUsageLine(t *testing.T) (saved int, log string) {
 	h.Go("a last usage writer", func(stop <-chan struct{}) {
 		<-stop
 		late := line
-		late.Request = &usagelog.Request{Attempt: "attempt-late", Operation: "operation-late"}
+		late.Request = &usagelog.Request{Conversation: "conversation", Finished: &at, Attempt: "attempt-late", Operation: "operation-late"}
 		if _, err := h.Usage.Append(late); err != nil {
 			t.Errorf("late append: %v", err)
 		}

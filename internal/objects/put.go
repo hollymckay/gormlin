@@ -1,5 +1,7 @@
 package objects
 
+// put.go covers checked object writes.
+
 import (
 	"context"
 	"crypto/sha256"
@@ -8,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sync"
 )
 
 func (s Store) Put(ctx context.Context, data []byte, mediaType string) (Ref, error) {
@@ -54,6 +55,9 @@ func (s Store) PutChecked(ctx context.Context, data []byte, mediaType string, ch
 		}
 	}()
 	finish := func() (Ref, bool, error) {
+		if err := s.syncPublication(path); err != nil {
+			return Ref{}, created, err
+		}
 		if after != nil {
 			if err := after(ref); err != nil {
 				return Ref{}, created, err
@@ -140,40 +144,6 @@ func (s Store) PutChecked(ctx context.Context, data []byte, mediaType string, ch
 	return finish()
 }
 
-// A bounded process-wide table also covers Store copies and streaming puts.
-var publicationLocks [256]sync.Mutex
-
-func publicationLock(digest string) *sync.Mutex {
-	return &publicationLocks[(digest[0]*17)^digest[1]]
-}
-
-func rollbackPublication(path string, linked os.FileInfo) error {
-	current, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return rollbackIOFailure(err)
-	}
-	if linked == nil || !os.SameFile(linked, current) {
-		return failure("cleanup", CodeIO, errors.New("object changed before rollback"))
-	}
-	if err = os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return rollbackIOFailure(err)
-	}
-	return nil
-}
-
-// A rollback error may reach the screenshot refusal receipt; the pathname
-// contains the precise digest of pixels that the recipient was refused.
-func rollbackIOFailure(err error) error {
-	var path *os.PathError
-	if errors.As(err, &path) {
-		err = path.Err
-	}
-	return failure("cleanup", CodeIO, err)
-}
-
 // PutReader stores a bounded stream without retaining it in memory. A caller
 // may use it for large user artifacts while ordinary Put stays byte-oriented.
 func (s Store) PutReader(ctx context.Context, input io.Reader, mediaType string) (Ref, error) {
@@ -236,39 +206,15 @@ func (s Store) PutReader(ctx context.Context, input io.Reader, mediaType string)
 		return Ref{}, failure("put", CodeIO, err)
 	}
 	if err = os.Link(name, path); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			if _, readErr := readPath(ctx, path, ref, false, s.maxSize()); readErr == nil {
-				return ref, nil
-			} else {
-				return Ref{}, readErr
-			}
+		if !errors.Is(err, os.ErrExist) {
+			return Ref{}, failure("publish", CodeIO, err)
 		}
-		return Ref{}, failure("publish", CodeIO, err)
+		if _, err = readPath(ctx, path, ref, false, s.maxSize()); err != nil {
+			return Ref{}, err
+		}
+	}
+	if err := s.syncPublication(path); err != nil {
+		return Ref{}, err
 	}
 	return ref, nil
-}
-
-func writePrepared(ctx context.Context, file *os.File, data []byte, ref Ref) error {
-	for len(data) > 0 {
-		if err := checkContext(ctx, "put"); err != nil {
-			return err
-		}
-		chunk := min(len(data), 64<<10)
-		n, err := file.Write(data[:chunk])
-		if err != nil {
-			return failure("put", CodeIO, err)
-		}
-		if n != chunk {
-			return failure("put", CodeIO, io.ErrShortWrite)
-		}
-		data = data[n:]
-	}
-	if err := file.Sync(); err != nil {
-		return failure("sync", CodeIO, err)
-	}
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return failure("verify", CodeIO, err)
-	}
-	_, err := readVerified(ctx, file, ref, false, MaxSize)
-	return err
 }

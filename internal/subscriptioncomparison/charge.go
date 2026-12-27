@@ -50,7 +50,7 @@ func Outcome(err error) string {
 	switch {
 	case errors.As(err, &refusal) && refusal.MayHaveLanded:
 		return OutcomeUncertain
-	case errors.As(err, &refusal), errors.Is(err, ErrInvalidRevision):
+	case errors.As(err, &refusal), errors.Is(err, ErrInvalidRevision), errors.Is(err, ErrHistoryIncomplete):
 		return OutcomeNotSaved
 	}
 	return ""
@@ -71,7 +71,9 @@ func (s *Store) RecordCharge(ctx context.Context, request seam.SubscriptionCharg
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loadLocked()
+	if err := s.loadLocked(); err != nil {
+		return seam.SubscriptionChargeEvidence{}, err
+	}
 	item := seam.SubscriptionChargeEvidence{
 		EvidenceID: seam.NewOpaqueID(), CommandID: request.CommandID,
 		SupersedesEvidenceID: request.SupersedesEvidenceID, AccountID: request.AccountID, VendorID: request.VendorID,

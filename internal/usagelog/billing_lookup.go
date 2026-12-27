@@ -54,7 +54,7 @@ func (l *Log) FindBilling(match func(seam.BillingReport) bool) (seam.BillingRepo
 		if err != nil {
 			return seam.BillingReport{}, false, err
 		}
-		if torn {
+		if torn != nil {
 			return seam.BillingReport{}, false, fmt.Errorf("billing history contains torn record in %s", name)
 		}
 	}

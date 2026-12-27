@@ -2,6 +2,7 @@ package usagelog
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -23,16 +24,58 @@ type ReplayCoverage struct {
 // Replay preserves the existing visit-only API for billing and other callers.
 func (l *Log) Replay(visit func(Line)) { l.ReplayWithCoverage(visit) }
 
+func validateReplay(line Line) error {
+	switch line.Kind {
+	case "":
+		return errors.New("line kind is missing")
+	case KindRequest:
+		if line.Request == nil || line.Attempt == "" || line.Conversation == "" || line.Finished == nil || line.Finished.IsZero() {
+			return errors.New("request lacks finalized accounting identity or time")
+		}
+	case KindObservation:
+		o := line.Late
+		if o == nil || o.Attempt == "" || o.Operation == "" || o.Event == "" || o.Observation.ObservedAt.IsZero() || o.Observation.Source == "" {
+			return errors.New("observation lacks identity, source or time")
+		}
+	}
+	return nil
+}
+
 // ReplayWithCoverage calls visit in file order for readable, meaningful lines.
 // Missing counters are valid unavailable evidence; an unidentifiable or
 // unfinished request cannot reconstruct finalized accounting and is a gap.
 func (l *Log) ReplayWithCoverage(visit func(Line)) ReplayCoverage {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	coverage := ReplayCoverage{Complete: true, ReplayMonths: ReplayMonths}
+	if err := l.flushHeld(); err != nil {
+		if l.held == nil {
+			coverage.Complete, coverage.ListingFailed = false, true
+		}
+		l.log.Warn("usage: staged drain stopped", "path", heldDir, "cause", err.Error())
+	}
+	// Match against lines actually visited, even if a separate reconciliation read failed.
+	pending := make(map[[32]byte]bool, len(l.held))
+	keys := make(map[string][32]byte, len(l.held))
+	for _, name := range l.held {
+		line, err := l.readHeld(name)
+		var raw []byte
+		if err == nil {
+			raw, err = json.Marshal(line)
+		}
+		if err != nil {
+			coverage.UnreadableLines++
+			l.log.Warn("usage: staged line unreadable", "path", heldDir+"/"+name, "cause", err.Error())
+			continue
+		}
+		keys[name] = sha256.Sum256(raw)
+		pending[keys[name]] = true
+	}
 	names, err := l.files.List("usage", ".jsonl")
 	if err != nil {
 		coverage.Complete, coverage.ListingFailed = false, true
-		l.log.Error("usage: month files unreadable", "effect", "no usage history is loaded this run", "module", "usage", "path", "usage", "decision", "skipped", "cause", err.Error())
-		return coverage
+		l.log.Error("usage: month files unreadable", "effect", "month history is unavailable", "module", "usage", "path", "usage", "decision", "skipped", "cause", err.Error())
+		names = nil
 	}
 	if len(names) > ReplayMonths {
 		coverage.Complete = false
@@ -52,21 +95,22 @@ func (l *Log) ReplayWithCoverage(visit func(Line)) ReplayCoverage {
 			cause := ""
 			if err := json.Unmarshal(raw, &line); err != nil {
 				cause = err.Error()
-			} else if line.Kind == "" {
-				cause = "line kind is missing"
-			} else if line.Kind == KindRequest && (line.Request == nil || line.Attempt == "" || line.Conversation == "" || line.Finished == nil || line.Finished.IsZero()) {
-				cause = "request lacks finalized accounting identity or time"
+			} else if err := validateReplay(line); err != nil {
+				cause = err.Error()
 			}
 			if cause != "" {
 				bad++
 				l.log.Warn("usage: line unreadable", "module", "usage", "path", path, "decision", "skipped", "cause", cause)
 				return nil
 			}
+			if len(pending) > 0 {
+				delete(pending, sha256.Sum256(raw))
+			}
 			count++
 			visit(line)
 			return nil
 		})
-		if torn {
+		if torn != nil {
 			bad++
 			l.log.Warn("usage: torn replay line skipped", "module", "usage", "path", path, "effect", "session history is incomplete")
 		}
@@ -77,20 +121,32 @@ func (l *Log) ReplayWithCoverage(visit func(Line)) ReplayCoverage {
 		}
 		l.log.Info("usage: month replayed", "module", "usage", "path", path, "lines", count, "skipped", bad)
 	}
+	for _, name := range l.held {
+		if key, ok := keys[name]; !ok || !pending[key] {
+			continue
+		}
+		line, err := l.readHeld(name)
+		if err != nil {
+			coverage.UnreadableLines++
+			l.log.Warn("usage: staged line unreadable", "path", heldDir+"/"+name, "cause", err.Error())
+			continue
+		}
+		visit(line)
+	}
 	coverage.Complete = coverage.Complete && coverage.UnreadableFiles == 0 && coverage.UnreadableLines == 0
 	return coverage
 }
 
 // Unlike a missing graph month, a listed replay file disappearing is a read
 // failure. Reuse the usage log's bounded line reader and expose torn records.
-func (l *Log) readReplayLines(rel string, visit func([]byte) error) (bool, error) {
+func (l *Log) readReplayLines(rel string, visit func([]byte) error) ([]byte, error) {
 	path, err := l.files.Path(rel)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	file, err := os.Open(path)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	defer file.Close()
 	reader := bufio.NewReaderSize(file, 64<<10)
@@ -99,19 +155,19 @@ func (l *Log) readReplayLines(rel string, visit func([]byte) error) (bool, error
 		if len(line) > 0 {
 			if line[len(line)-1] != '\n' {
 				if errors.Is(err, io.EOF) {
-					return true, nil
+					return line, nil
 				}
-				return true, err
+				return line, err
 			}
 			if visitErr := visit(line[:len(line)-1]); visitErr != nil {
-				return false, visitErr
+				return nil, visitErr
 			}
 		}
 		if errors.Is(err, io.EOF) {
-			return false, nil
+			return nil, nil
 		}
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 	}
 }

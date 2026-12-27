@@ -14,44 +14,31 @@ const jobResultsPerPass = 4
 // queuedResults reads the job results already queued in process; a finished job queues its own result when
 // its file is written, so delivering it reads no other job file. An outbox without that read falls back to
 // the scanning one.
-func (e *Executor) queuedResults(ctx context.Context) ([]seam.JobResultOutboxRecord, bool, error) {
+func (e *Executor) queuedResults(ctx context.Context, limit int) ([]seam.JobResultOutboxRecord, bool, error) {
 	if queued, ok := e.jobResults.(interface {
 		QueuedJobResultsForDelivery(context.Context, int) ([]seam.JobResultOutboxRecord, bool, error)
 	}); ok {
-		return queued.QueuedJobResultsForDelivery(ctx, jobResultsPerPass)
+		return queued.QueuedJobResultsForDelivery(ctx, limit)
 	}
 	if queued, ok := e.jobResults.(interface {
 		QueuedJobResults(context.Context, int) ([]seam.JobResultOutboxRecord, error)
 	}); ok {
-		rows, err := queued.QueuedJobResults(ctx, jobResultsPerPass)
+		rows, err := queued.QueuedJobResults(ctx, limit)
 		return rows, false, err
 	}
-	rows, err := e.jobResults.PendingJobResults(ctx, jobResultsPerPass)
+	rows, err := e.jobResults.PendingJobResults(ctx, limit)
 	return rows, false, err
 }
 
-// deliverJobResults publishes queued job results into their parents' conversation inboxes. The retained
-// enrolled wire state means publication, never provider completion. A full page owes another pass at once; a
-// held delivery arms the recovery retry, which re-queues it.
+// deliverJobResults counts saved deliveries toward the pass budget so refused writes cannot block later rows.
+// The retained enrolled state means publication, never provider completion.
 func (e *Executor) deliverJobResults(ctx context.Context, revision uint64) (held bool) {
 	if e.jobResults == nil {
 		return false
 	}
-	rows, retryRows, err := e.queuedResults(ctx)
-	if err != nil {
-		err = at("list_job_results", err)
-		e.notes.Fail(e.log, slog.LevelWarn, "job_results", boundedError(err), "job result reconciliation held", "effect", "job results not delivered this pass; retried at backoff", "cause", boundedError(err))
-		e.retry.arm(owed{recovery: true})
-		return true
-	}
-	e.notes.Recover(e.log, "job_results", "job result reconciliation recovered")
-	held = retryRows
-	for _, row := range rows {
+	deliver := func(row seam.JobResultOutboxRecord) bool {
 		if row.State == seam.JobResultHeld && jobs.JobResultHoldIsFinal(row.ReasonCode) {
-			continue // lifecycle checks may settle it later; never repeat an uncertain wake
-		}
-		if err := ctx.Err(); err != nil {
-			return held
+			return false // lifecycle checks may settle it later; never repeat an uncertain wake
 		}
 		var pub seam.JobResultPublication
 		var deliveryErr error
@@ -102,11 +89,10 @@ func (e *Executor) deliverJobResults(ctx context.Context, revision uint64) (held
 			}
 		}
 		if recordErr != nil {
-			held = true
 			cause := boundedError(recordErr)
 			e.notes.Fail(e.log, slog.LevelError, "retain:"+string(row.ResultID), cause, "job result delivery retention incomplete",
 				"receipt", true, "result_id", row.ResultID, "job_id", row.Result.Source.JobID, "effect", "delivery state not saved; retried at backoff", "cause", cause)
-			continue
+			return false
 		}
 		e.notes.Recover(e.log, "retain:"+string(row.ResultID), "job result delivery retention recovered", "result_id", row.ResultID)
 		if row.State != delivery.State || row.ReasonCode != delivery.ReasonCode {
@@ -137,7 +123,7 @@ func (e *Executor) deliverJobResults(ctx context.Context, revision uint64) (held
 				case seam.JobResultParentUnreadable:
 					// Still held and still the operator's to resolve: keep the WARN
 					// (jeff:167, held_review B3) and name why the parent could not be read.
-					held = parentRecheckAvailable // retry only the parent-status read, not the held delivery
+					held = held || parentRecheckAvailable // retry only the parent-status read, not the held delivery
 					e.log.Warn("job result delivery held for review", "module", string(seam.ModuleConversation), "result_id", row.ResultID,
 						"job_id", row.Result.Source.JobID, "parent_conversation_id", row.Result.Parent.Conversation.ConversationID,
 						"parent_operation_id", row.Result.Parent.OperationID, "parent_work_origin_id", row.Result.Parent.ParentWorkOriginID,
@@ -148,9 +134,52 @@ func (e *Executor) deliverJobResults(ctx context.Context, revision uint64) (held
 				}
 			}
 		}
+		return true
 	}
-	if len(rows) == jobResultsPerPass {
-		e.owe(owed{jobs: true}, "more_job_results", false)
+
+	const maxRead = 100 // jobs.Store.queuedJobResults rejects larger reads.
+	deferred := make(map[seam.OpaqueID]bool)
+	saved := 0
+pages:
+	for {
+		limit := min(maxRead, jobResultsPerPass+len(deferred))
+		probe := saved == jobResultsPerPass
+		if probe {
+			// Probe past every refusal because a full page alone does not prove more work exists.
+			limit = min(maxRead, len(deferred)+1)
+		}
+		rows, retryRows, err := e.queuedResults(ctx, limit)
+		if err != nil {
+			err = at("list_job_results", err)
+			e.notes.Fail(e.log, slog.LevelWarn, "job_results", boundedError(err), "job result reconciliation held", "effect", "job results not delivered this pass; retried at backoff", "cause", boundedError(err))
+			held = true
+			break
+		}
+		e.notes.Recover(e.log, "job_results", "job result reconciliation recovered")
+		held = held || retryRows
+		for _, row := range rows {
+			if deferred[row.ResultID] {
+				continue
+			}
+			if ctx.Err() != nil {
+				break pages
+			}
+			if saved == jobResultsPerPass {
+				if limit < maxRead {
+					e.owe(owed{jobs: true}, "more_job_results", false)
+				}
+				break pages
+			}
+			if deliver(row) {
+				saved++
+			} else {
+				deferred[row.ResultID] = true
+				held = true
+			}
+		}
+		if len(rows) < limit || limit == maxRead || probe {
+			break
+		}
 	}
 	if held {
 		e.retry.arm(owed{recovery: true})

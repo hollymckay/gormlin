@@ -19,11 +19,17 @@ func (b *book) loadLocked() {
 	}
 	b.loaded = true
 	started := time.Now()
-	b.log.Replay(func(line usagelog.Line) {
+	coverage := b.log.ReplayWithCoverage(func(line usagelog.Line) {
 		if line.Kind == usagelog.KindBilling && line.Billing != nil {
 			b.retain(*line.Billing)
 		}
 	})
+	// Only a gap among the replayed months can hide a newer report for a retained window.
+	if coverage.ListingFailed || coverage.UnreadableFiles != 0 || coverage.UnreadableLines != 0 {
+		clear(b.latest)
+		b.slog.Warn("billing: incomplete report replay", "module", "billing", "decision", "latest_from_durable_lookup",
+			"listing_failed", coverage.ListingFailed, "unreadable_files", coverage.UnreadableFiles, "unreadable_lines", coverage.UnreadableLines)
+	}
 	b.slog.Info("billing: reports loaded", "module", "billing", "reports", len(b.byID),
 		"elapsed_ms", time.Since(started).Milliseconds(), "trigger", "first_use")
 }

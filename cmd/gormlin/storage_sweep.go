@@ -37,7 +37,7 @@ func runEvidencePruner(store *runartifacts.Store) storagesweep.EvidencePruner {
 	return func(ctx context.Context, minAge, pause time.Duration) (storagesweep.EvidenceReport, error) {
 		r, err := store.PruneTranscriptSnapshots(ctx, minAge, pause)
 		return storagesweep.EvidenceReport{FilesConsidered: r.FilesConsidered, FilesRemoved: r.FilesRemoved, ObjectsRemoved: r.ObjectsRemoved, ViewsDeduped: r.ViewsDeduped,
-			KeptNewest: r.KeptNewest, KeptReferenced: r.KeptReferenced, KeptRecent: r.KeptRecent, KeptUnreadable: r.KeptUnreadable, KeptUnknownRun: r.KeptUnknownRun,
+			KeptNewest: r.KeptNewest, KeptReferenced: r.KeptReferenced, KeptRecent: r.KeptRecent, KeptUnreadable: r.KeptUnreadable, KeptUnknownRun: r.KeptUnknownRun, KeptBusy: r.KeptBusy,
 			Failed: r.Failed, BytesConsidered: r.BytesConsidered, BytesFreed: r.BytesFreed}, err
 	}
 }

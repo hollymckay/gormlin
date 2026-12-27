@@ -17,7 +17,7 @@ const EvidenceMinAge = 6 * time.Hour
 type EvidenceReport struct {
 	FilesConsidered, FilesRemoved, ObjectsRemoved, ViewsDeduped int
 	KeptNewest, KeptReferenced, KeptRecent, KeptUnreadable      int
-	KeptUnknownRun, Failed                                      int
+	KeptUnknownRun, KeptBusy, Failed                            int
 	BytesConsidered, BytesFreed                                 int64
 }
 
@@ -48,5 +48,5 @@ func (p *pass) pruneRunEvidence(settings seam.StorageSettings) {
 	p.s.cfg.Log.Info("storage run evidence pruned", "module", "storage", "receipt", true, "trigger", p.trigger, "files_considered", report.FilesConsidered,
 		"files_removed", report.FilesRemoved, "objects_removed", report.ObjectsRemoved, "views_deduped", report.ViewsDeduped, "bytes_freed", report.BytesFreed,
 		"kept_referenced", report.KeptReferenced, "kept_newest", report.KeptNewest, "kept_recent", report.KeptRecent, "kept_unreadable", report.KeptUnreadable,
-		"kept_unknown_run", report.KeptUnknownRun, "failed", report.Failed, "elapsed_ms", time.Since(began).Milliseconds())
+		"kept_unknown_run", report.KeptUnknownRun, "kept_busy", report.KeptBusy, "failed", report.Failed, "elapsed_ms", time.Since(began).Milliseconds())
 }

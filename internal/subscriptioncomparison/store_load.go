@@ -1,28 +1,32 @@
 package subscriptioncomparison
 
 import (
+	"errors"
+	"fmt"
 	"time"
 
-	"github.com/jeffpierce/gormlin/internal/usagelog"
+	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// loadLocked folds the charge evidence out of the usage log, once, on the first
-// read or write of the evidence. It used to run in NewStore, which replayed the
-// whole usage log (300 ms on a 37 MB month, after the usage store's own replay)
-// before the first chat could paint, for a panel the chat does not show. The
-// caller holds s.mu; RecordCharge loads before it appends, so an appended
-// charge is never both replayed and appended.
-func (s *Store) loadLocked() {
+var ErrHistoryIncomplete = errors.New("subscription comparison: charge history is incomplete; a usage month file could not be read")
+
+// The caller holds s.mu so no read or append can observe an unfinished fold.
+func (s *Store) loadLocked() error {
 	if s.loaded || s.log == nil {
-		return
+		return nil
 	}
-	s.loaded = true
 	started := time.Now()
-	s.log.Replay(func(line usagelog.Line) {
-		if line.Kind == usagelog.KindCharge && line.Charge != nil {
-			s.evidence = append(s.evidence, *line.Charge)
-		}
+	var evidence []seam.SubscriptionChargeEvidence
+	err := s.log.ReplayCharges(func(charge seam.SubscriptionChargeEvidence) {
+		evidence = append(evidence, charge)
 	})
+	if err != nil {
+		s.slog.Error("subscription comparison: charge load failed", "module", "subscriptioncomparison",
+			"cause", err.Error(), "effect", "charge history incomplete; retried on next use")
+		return fmt.Errorf("%w: %w", ErrHistoryIncomplete, err)
+	}
+	s.evidence, s.loaded = evidence, true
 	s.slog.Info("subscription comparison: charge evidence loaded", "module", "subscriptioncomparison", "charges", len(s.evidence),
 		"elapsed_ms", time.Since(started).Milliseconds(), "trigger", "first_use")
+	return nil
 }

@@ -122,7 +122,11 @@ func (s *Store) ComparePeriod(ctx context.Context, request seam.SubscriptionPeri
 		}
 		return a.ServiceTierBasis < b.ServiceTierBasis
 	})
-	if charge, ok := s.latestCharge(request.SubscriptionPeriodScope); ok {
+	charge, ok, err := s.latestCharge(request.SubscriptionPeriodScope)
+	if err != nil {
+		return seam.SubscriptionPeriodComparisonReply{}, err
+	}
+	if ok {
 		out.ChargeEvidence = &charge
 	} else {
 		out.ChargeEvidenceReason = "no_fixed_charge_evidence_for_exact_account_period"
@@ -140,10 +144,12 @@ func isSubscriptionView(views []seam.UsageAttemptView, id seam.OpaqueID) bool {
 }
 
 // latestCharge is the newest evidence in the scope that nothing supersedes.
-func (s *Store) latestCharge(scope seam.SubscriptionPeriodScope) (seam.SubscriptionChargeEvidence, bool) {
+func (s *Store) latestCharge(scope seam.SubscriptionPeriodScope) (seam.SubscriptionChargeEvidence, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loadLocked()
+	if err := s.loadLocked(); err != nil {
+		return seam.SubscriptionChargeEvidence{}, false, err
+	}
 	superseded := make(map[seam.OpaqueID]bool)
 	for _, e := range s.evidence {
 		if e.SupersedesEvidenceID != "" {
@@ -160,7 +166,7 @@ func (s *Store) latestCharge(scope seam.SubscriptionPeriodScope) (seam.Subscript
 			best, found = e, true
 		}
 	}
-	return best, found
+	return best, found, nil
 }
 
 type counterTotals struct {

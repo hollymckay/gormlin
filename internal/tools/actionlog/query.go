@@ -73,13 +73,20 @@ func conversationFor(r *Recorder, operationID string) (string, error) {
 	return conversation, nil
 }
 
+func staleReference(field string) error {
+	return fmt.Errorf("ERR-ACTION-LOG-STALE: %s is from an earlier recording of this conversation; call list for current references", field)
+}
+
 func list(r *Recorder, operationID string, req request) (page, error) {
 	out := page{Coverage: "retained_tool_frames_only", Actions: []action{}}
 	conversation, err := conversationFor(r, operationID)
 	if err != nil {
 		return out, err
 	}
-	frames, states := r.snapshot(conversation)
+	frames, states, base := r.snapshot(conversation)
+	if req.BeforeSequence > 0 && req.BeforeSequence < base {
+		return out, staleReference("before_sequence")
+	}
 	var picked []frame
 	for _, f := range starts(frames) {
 		if req.BeforeSequence > 0 && f.seq >= req.BeforeSequence {
@@ -111,7 +118,10 @@ func detail(r *Recorder, operationID string, sequence int64) (detailEntry, error
 	if err != nil {
 		return out, err
 	}
-	frames, states := r.snapshot(conversation)
+	frames, states, base := r.snapshot(conversation)
+	if sequence < base {
+		return out, staleReference("start_sequence")
+	}
 	var found *frame
 	for _, f := range starts(frames) {
 		if f.seq == sequence {

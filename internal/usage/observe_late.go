@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
+	"github.com/jeffpierce/gormlin/internal/usagelog"
 )
 
 // ObserveLate retains a qualified native thread snapshot after terminal
@@ -32,17 +33,30 @@ func validateLateObservation(v seam.UsageAttemptView, o seam.UsageObservation) e
 	return nil
 }
 
-// retainLate keeps a late snapshot of the finished request in memory only; the
-// request's usage-log line is not rewritten and its accounting does not move.
+// Keep late evidence in the settlement month so clock changes cannot replay it before its request.
 func (s *Store) retainLate(st attemptState, o seam.UsageObservation) error {
 	v := st.view
 	event := seam.NewOpaqueID()
+	late := &usagelog.LateObservation{Attempt: v.Attribution.AttemptID, Operation: v.Attribution.OperationID, Event: event, Observation: o}
+	if _, err := s.usageLog.Append(usagelog.Line{Kind: usagelog.KindObservation, At: *v.FinishedAt, Late: late}); err != nil {
+		return err
+	}
+	promoted, cause := applyLate(&v, late)
+	st.view = v
+	s.attempts.put(st)
+	s.log.Info("usage: late native evidence retained", "module", "usage", "operation_id", v.Attribution.OperationID, "attempt_id", v.Attribution.AttemptID, "event_id", event, "source", o.Source, "scope", o.Scope, "coverage", v.Coverage, "reason", v.Reason,
+		"promoted", promoted, "not_promoted_cause", cause)
+	return nil
+}
+
+func applyLate(v *seam.UsageAttemptView, late *usagelog.LateObservation) (bool, string) {
+	event, o := late.Event, late.Observation
 	v.EvidenceCount++
 	if v.FirstEvidenceID == "" {
 		v.FirstEvidenceID = event
 	}
 	v.LatestEvidenceID = event
-	promoted, cause := promoteLateObservation(v, o)
+	promoted, cause := promoteLateObservation(*v, o)
 	if promoted {
 		v.LastObservationID = event
 		v.LastSource = o.Source
@@ -54,14 +68,10 @@ func (s *Store) retainLate(st attemptState, o seam.UsageObservation) error {
 		}
 	}
 	v.Reason = "late_native_usage_retained"
-	st.view = v
-	s.attempts.put(st)
-	s.log.Info("usage: late native evidence retained", "module", "usage", "operation_id", v.Attribution.OperationID, "attempt_id", v.Attribution.AttemptID, "event_id", event, "source", o.Source, "scope", o.Scope, "coverage", v.Coverage, "reason", v.Reason,
-		"promoted", promoted, "not_promoted_cause", cause)
-	return nil
+	return promoted, cause
 }
 
-// A late event stays in memory even if it cannot become the latest request
+// A late event remains evidence even if it cannot become the latest request
 // observation. The projection advances only for a complete snapshot of the
 // same native turn with nondecreasing thread counters. Newer means arrived
 // later: events are applied one at a time in arrival order (Store.opMu), so a

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -103,37 +104,54 @@ func (s *Store) EvaluateHeldJobResult(ctx context.Context, resultID seam.OpaqueI
 }
 
 func (s *Store) SettleEndedHeldJobResults(ctx context.Context) (int, error) {
-	rows, err := s.jobs.ListRetainedStrict(Kind)
-	if err != nil {
-		return 0, storeErr("list retained command jobs", err)
+	settled, _, err := s.settleEndedHeldJobResults(ctx)
+	return settled, err
+}
+
+// Keep the first failure for strict readers, but visit every sibling and count each retry.
+func (s *Store) settleEndedHeldJobResults(ctx context.Context) (settled, unreadable int, first error) {
+	failed := func(err error) {
+		unreadable++
+		if first == nil {
+			first = err
+		}
 	}
-	settled := 0
-	for _, file := range rows {
-		if err := ctx.Err(); err != nil {
-			return settled, err
+	_, _, err := s.jobs.ScanRetainedKind(ctx, Kind, func(entry jobfiles.RetainedEntry) error {
+		if entry.Problem != "" {
+			failed(jobErr(seam.CodeJobInvalid, "retained job envelope is "+string(entry.Problem)))
+			return nil
 		}
-		if file.Kind != Kind {
-			continue
+		if entry.Job.Kind != Kind {
+			return nil
 		}
-		row, err := decodeBody(file, seam.JobTarget{})
+		row, err := decodeBody(entry.Job, seam.JobTarget{})
 		if err != nil {
-			return settled, err
+			failed(err)
+			return nil
 		}
 		// Only a final hold can be settled here; a retryable one is still owed
 		// a delivery attempt (held_review B2).
 		if row.Delivery == nil || row.Delivery.State != seam.JobResultHeld || !JobResultHoldIsFinal(row.Delivery.ReasonCode) {
-			continue
+			return nil
 		}
 		status := s.parentStatusFor(ctx, row.Delivery.Result.Parent)
 		if status.State != seam.JobResultParentEnded && status.State != seam.JobResultParentConversationGone {
-			continue
+			return nil
 		}
 		if err := s.settleParentEnded(ctx, row, status, nil); err != nil {
-			return settled, err
+			failed(err)
+			return ctx.Err()
 		}
 		settled++
+		return nil
+	})
+	if ctx.Err() != nil {
+		return settled, unreadable, ctx.Err()
 	}
-	return settled, nil
+	if err != nil {
+		failed(storeErr("list retained command jobs", err))
+	}
+	return settled, unreadable, first
 }
 
 var _ seam.HeldJobResultResolutionStore = (*Store)(nil)

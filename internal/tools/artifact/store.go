@@ -9,7 +9,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/objects"
@@ -192,6 +194,8 @@ func (s *Store) writeReader(ctx context.Context, row manifest, title, family, me
 	}
 	objectsStore := s.Objects
 	objectsStore.Limit = MaxFile
+	release := objects.HoldPublication()
+	defer release()
 	ref, err := objectsStore.PutReader(ctx, input, media)
 	if err != nil {
 		return Document{}, err
@@ -259,5 +263,30 @@ func atomicWrite(path string, data []byte) error {
 	if err != nil {
 		return err
 	}
-	return os.Rename(name, path)
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	// The rename publishes the manifest, but MkdirAll may also have published its root.
+	root := filepath.Dir(path)
+	if err := manifestDirSync(root); err != nil {
+		return err
+	}
+	return manifestDirSync(filepath.Dir(root))
+}
+
+var manifestDirSync = func(path string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	dir, err := os.Open(path)
+	if err == nil {
+		err = dir.Sync()
+		if closeErr := dir.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.ENOTSUP) {
+		return nil
+	}
+	return err
 }

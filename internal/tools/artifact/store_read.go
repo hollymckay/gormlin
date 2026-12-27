@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -53,17 +55,23 @@ func (s *Store) List(conversation string, offset, limit int) ([]Receipt, int, er
 		return nil, 0, err
 	}
 	all := make([]Receipt, 0, len(entries))
+	skipped := 0
+	var first string
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
 			continue
 		}
-		data, e := os.ReadFile(filepath.Join(s.Root, entry.Name()))
-		if e != nil {
-			return nil, 0, e
-		}
+		data, readErr := os.ReadFile(filepath.Join(s.Root, entry.Name()))
 		var row manifest
-		if e = json.Unmarshal(data, &row); e != nil {
-			return nil, 0, e
+		if readErr == nil {
+			readErr = json.Unmarshal(data, &row)
+		}
+		if readErr != nil {
+			skipped++
+			if skipped == 1 {
+				first = fmt.Sprintf("%s: %v", entry.Name(), readErr)
+			}
+			continue
 		}
 		if len(row.Versions) == 0 {
 			continue
@@ -73,6 +81,9 @@ func (s *Store) List(conversation string, offset, limit int) ([]Receipt, int, er
 			continue
 		}
 		all = append(all, receipt(row.ID, meta.Version, meta))
+	}
+	if skipped > 0 {
+		slog.Warn("artifact manifest skipped", "module", "artifact", "skipped", skipped, "first", first)
 	}
 	sort.Slice(all, func(i, j int) bool {
 		a, _ := time.Parse(time.RFC3339Nano, all[i].CreatedAt)

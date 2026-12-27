@@ -17,6 +17,8 @@ func (e *Executor) subscribe(cfg Config) []string {
 			// A run notice for that agent is the DAG executor's to send.
 		case conversation.WorkChangeInbox:
 			e.owe(owed{inbox: true}, string(change), false)
+		case conversation.WorkChangeTurn, conversation.WorkChangeStop:
+			e.owe(owed{work: true, settle: true}, string(change), true)
 		case conversation.WorkChangeUnarchive:
 			// Work parked on the conversation, and job results held for it, can be delivered again.
 			e.owe(owed{work: true, release: true, recovery: true}, string(change), true)

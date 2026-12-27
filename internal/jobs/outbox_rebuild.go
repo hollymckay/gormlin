@@ -113,6 +113,10 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 			// publisher's conversation miss holds it without a timer until the chat returns.
 			if status := s.parentStatusFor(ctx, w.Parent); status.State == seam.JobResultParentConversationGone {
 				if settleErr := s.settleParentDeleted(ctx, b, parent, "conversation_gone", &notices); settleErr != nil {
+					if ctx.Err() != nil {
+						return
+					}
+					unreadable++
 					cause := settleErr.Error()
 					notices = append(notices, func() {
 						s.log.Warn("job result for a deleted conversation not settled", "module", "jobs", "job_id", r.JobID,
@@ -131,6 +135,7 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 				if ctx.Err() != nil {
 					return
 				}
+				unreadable++
 				cause := acquireErr.Error()
 				notices = append(notices, func() {
 					s.log.Warn("job result refill could not acquire owner", "job_id", r.JobID, "cause", cause, "effect", "retry on a later scan")
@@ -182,6 +187,7 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 				}
 			}()
 			if loadErr != nil {
+				unreadable++
 				cause := loadErr.Error()
 				notices = append(notices, func() {
 					s.log.Warn("job result refill could not retain evidence", "job_id", r.JobID, "cause", cause, "effect", "retry on a later scan")

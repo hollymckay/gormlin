@@ -14,8 +14,7 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// reconcile runs the owed steps in order: queued job results, the enrolled work, the inbox, then the
-// job-result recovery scan, the one step that can take long, so it never delays a queued inbox item.
+// Run retained job scans last so they never delay a queued inbox item.
 func (e *Executor) reconcile(ctx context.Context, steps owed) error {
 	if steps.release {
 		e.releaseHolds()
@@ -52,6 +51,16 @@ func (e *Executor) reconcile(ctx context.Context, steps owed) error {
 	}
 	if configured && steps.recovery && ctx.Err() == nil {
 		e.recoverJobResults(ctx, revision)
+	} else if steps.settle && ctx.Err() == nil {
+		// Recovery already settles final holds when both steps are owed.
+		if store, ok := e.jobResults.(interface {
+			SettleEndedHeldJobResults(context.Context) (int, error)
+		}); ok {
+			if _, err := store.SettleEndedHeldJobResults(ctx); err != nil && ctx.Err() == nil {
+				e.log.Warn("held job result settlement incomplete", "module", "workexecution",
+					"cause", boundedError(err), "effect", "unsettled holds wait for the next lifecycle change or recovery")
+			}
+		}
 	}
 	return errors.Join(failures...)
 }

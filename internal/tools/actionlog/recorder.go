@@ -2,6 +2,7 @@ package actionlog
 
 import (
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
@@ -24,7 +25,7 @@ type frame struct {
 }
 
 type conversationFrames struct {
-	next   int64
+	base   int64 // The first sequence of this generation survives frame trimming.
 	frames []frame
 }
 
@@ -32,6 +33,7 @@ type conversationFrames struct {
 // stream frames, with the state of the operation that produced them.
 type Recorder struct {
 	mu      sync.Mutex
+	last    int64
 	convs   map[string]*conversationFrames
 	order   []string // conversations, oldest first
 	opConv  map[string]string
@@ -65,6 +67,10 @@ func (r *Recorder) Record(conversationID, operationID string, event seam.StreamE
 	held, result := holdEvent(event)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.last == math.MaxInt64 {
+		return // Never wrap into a previously issued reference.
+	}
+	r.last++
 	c := r.convs[conversationID]
 	if c == nil {
 		if len(r.order) >= maxConversations {
@@ -79,12 +85,11 @@ func (r *Recorder) Record(conversationID, operationID string, event seam.StreamE
 			}
 			slog.Debug("action frames evicted", "module", "actionlog", "conversation_id", evicted, "decision", "conversation_bound")
 		}
-		c = &conversationFrames{}
+		c = &conversationFrames{base: r.last}
 		r.convs[conversationID] = c
 		r.order = append(r.order, conversationID)
 	}
-	c.next++
-	c.frames = append(c.frames, frame{seq: c.next, op: operationID, created: time.Now().UTC(), event: held, result: result})
+	c.frames = append(c.frames, frame{seq: r.last, op: operationID, created: time.Now().UTC(), event: held, result: result})
 	if len(c.frames) > maxFramesPerConversation {
 		c.frames = append([]frame(nil), c.frames[len(c.frames)-maxFramesPerConversation:]...)
 	}
@@ -112,17 +117,17 @@ func (r *Recorder) conversationOf(operationID string) (string, bool) {
 	return c, ok
 }
 
-// snapshot copies a conversation's frames and operation states.
-func (r *Recorder) snapshot(conversationID string) ([]frame, map[string]string) {
+// snapshot copies frames and operation states with their generation's first sequence.
+func (r *Recorder) snapshot(conversationID string) ([]frame, map[string]string, int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	c := r.convs[conversationID]
 	if c == nil {
-		return nil, nil
+		return nil, nil, 0
 	}
 	states := map[string]string{}
 	for _, f := range c.frames {
 		states[f.op] = r.opState[f.op]
 	}
-	return append([]frame(nil), c.frames...), states
+	return append([]frame(nil), c.frames...), states, c.base
 }
