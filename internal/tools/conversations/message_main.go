@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 	"time"
@@ -21,7 +20,7 @@ type MainMessageSender interface {
 func MessageMainMember(lifetime context.Context, store MainMessageSender, alerts notify.Alerts, log *slog.Logger) tools.Member {
 	return tools.Member{Implicit: "message_main", Def: tools.ToolDefinition{
 		Name:        "message_main",
-		Description: "Send another standing agent a message in its current Main. If they are busy it reaches them at their next tool call; what is still waiting when their turn ends starts one next turn. Supply standing_agent_id and non-empty text (up to 16 KiB). Urgency defaults to normal. Urgent also raises an operator alert and does not interrupt the recipient. Available in your own turns and wakes.",
+		Description: "Send another standing agent a message in its current Main. If they are busy it reaches them at their next tool call; what is still waiting when their turn ends starts one next turn. Supply standing_agent_id and non-empty text (up to 16 KiB). Urgency defaults to normal. Urgent also raises an operator alert and does not interrupt the recipient.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"standing_agent_id":{"type":"string"},"text":{"type":"string"},"urgency":{"type":"string","enum":["normal","urgent"]}},"required":["standing_agent_id","text"],"additionalProperties":false}`),
 	}, Handler: messageMainHandler(lifetime, store, alerts, log)}
 }
@@ -65,13 +64,7 @@ func messageMainHandler(lifetime context.Context, store MainMessageSender, alert
 		case urgency != "normal" && urgency != "urgent":
 			return refuse(mainUnavailable("message_main_urgency_invalid", "Urgency must be normal or urgent."))
 		}
-		if err := messageMainAuthority(ctx, exec); err != nil {
-			return refuse(err)
-		}
-		if request.Target == exec.StandingAgentID {
-			return refuse(mainUnavailable("message_main_self_send", "Choose a standing agent other than yourself."))
-		}
-		if store == nil || lifetime == nil || lifetime.Err() != nil || (urgency == "urgent" && alerts == nil) {
+		if exec.AcceptedOrigin == nil || store == nil || lifetime == nil || lifetime.Err() != nil || (urgency == "urgent" && alerts == nil) {
 			return refuse(mainUnavailable("message_main_unavailable", "Main messaging is unavailable."))
 		}
 		item, err := store.SendMainMessage(ctx, lifetime, exec.AcceptedOrigin.Endpoint.PrincipalID, exec.StandingAgentID, request.Target, request.Text, urgency)
@@ -94,28 +87,4 @@ func messageMainHandler(lifetime context.Context, store MainMessageSender, alert
 			Urgency        string        `json:"urgency"`
 		}{item.ItemID, item.ConversationID, urgency})
 	}
-}
-
-func messageMainAuthority(ctx context.Context, exec tools.ExecutionContext) error {
-	delegated := func() error {
-		return mainUnavailable("message_main_delegated", "Delegated work reports through its parent and cannot send Main messages.")
-	}
-	origin := exec.AcceptedOrigin
-	if origin != nil && origin.Work != nil && (origin.Work.OriginKind == "child" || origin.Work.Producer.Kind == seam.DAGRunWorkProducerKind) {
-		return delegated()
-	}
-	if exec.GoalExecution != nil && exec.GoalExecution.WorkRole == "delegated" {
-		return delegated()
-	}
-	if origin == nil || exec.IsDelegatedConversation == nil || (origin.Kind != seam.WriterKindLocalGUI && (origin.Work == nil || origin.Work.OriginKind != "wake")) {
-		return mainUnavailable("message_main_sender_unqualified", "Main messaging requires a standing agent's own accepted turn or wake.")
-	}
-	isDelegated, err := exec.IsDelegatedConversation(ctx)
-	if err != nil {
-		return fmt.Errorf("read whether this conversation is delegated: %w", err)
-	}
-	if isDelegated {
-		return delegated()
-	}
-	return nil
 }
