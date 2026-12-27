@@ -117,7 +117,7 @@ export async function firstDay(ctx) {
       seen['Open Gormlin waits while the model is being saved'] = gate.held.length === 1 && await open.isDisabled();
       gate.refuse();
       const again = page.getByRole('button', { name: 'Try again', exact: true });
-      await see('a failed save says so', page.getByText(/^Starting model could not be saved/));
+      await see('a failed save says so', page.locator('.setup__rowLine').filter({ hasText: 'Starting model could not be saved' }));
       seen['Open Gormlin still waits, Skip does not'] = await open.isDisabled() && await setupShown(page).isEnabled();
       await shot('resumed-phone-6-save-failed');
       await again.click();

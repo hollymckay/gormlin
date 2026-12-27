@@ -59,3 +59,6 @@
   .setup__row, .setup__consent { transition: none; }
 }
 .setup__retry { margin-inline-start: 0.75rem; }
+/* A failed save above the step's heading: room below it, and its button is a full-size one like the others. */
+.onboarding__content > .setup__row { margin: 0 0 20px; }
+.onboarding .setup__retry { min-height: 44px; padding: 0 16px; border: 1px solid var(--onboarding-input-border); border-radius: 8px; color: var(--onboarding-body); background: transparent; font: 600 var(--font-size-13-5) var(--font-sans); }
