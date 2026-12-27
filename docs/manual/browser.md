@@ -332,9 +332,10 @@ When an agent wants to run a site tool, **Allow this site tool to run?** appears
 
 - **Allow once**.
 - **Always allow on** that site (not offered for tools the site calls consequential, which ask every time).
+- **Not now**, which refuses only this call and remembers nothing.
 - **Deny**, which is remembered for that site and tool.
 
-Escape and clicking outside do not answer. The question has no time limit: it waits until you answer it or the agent's call is stopped. If the call is stopped first, nothing is remembered. If a tool changed since you allowed it, the dialog says so and asks again. Site tools only run for an agent while agents are permitted to drive the Browser. Spawned agents and Jobs workers have an invisible browser of their own, where listing and calling site tools (`webmcp_list` and `webmcp_call`) is not available; they cannot use the tools of the page you have open.
+Escape answers **Not now**; clicking outside does not answer. While an answer is being sent, Escape does nothing. The question has no time limit: it waits until you answer it or the agent's call is stopped. If the call is stopped first, nothing is remembered. If a tool changed since you allowed it, the dialog says so and asks again. Site tools only run for an agent while agents are permitted to drive the Browser. Spawned agents and Jobs workers have an invisible browser of their own, where listing and calling site tools (`webmcp_list` and `webmcp_call`) is not available; they cannot use the tools of the page you have open.
 
 If a page asks you to do something in the Browser itself, a banner "A site needs you in the Browser" appears with **Show browser** and **Decline**.
 

@@ -6,9 +6,11 @@ package gitworktree
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -112,6 +114,13 @@ func Inspect(ctx context.Context, log *slog.Logger, dir string) (base Base, foun
 	}
 	ref, err := run(ctx, log, top, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil {
+		// git symbolic-ref --quiet HEAD exits 1 exactly when HEAD is detached:
+		// there is no branch to name, so say that instead of git's bare status.
+		var command *commandError
+		var exit *exec.ExitError
+		if errors.As(err, &command) && errors.As(command.cause, &exit) && exit.ExitCode() == 1 {
+			return Base{}, false, fail("detached_head", "The workspace %q is not on a branch (detached HEAD). Check out a branch there, then start the run again.", top)
+		}
 		return Base{}, false, discoveryFailure(top, "branch_discovery", err)
 	}
 	commit, err := run(ctx, log, top, "rev-parse", "--verify", "HEAD^{commit}")

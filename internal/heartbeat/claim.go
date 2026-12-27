@@ -72,19 +72,12 @@ func (s *Store) ClaimDue(_ context.Context, principal seam.OpaqueID, cmd seam.He
 		s.log.Debug("heartbeat.claim_skipped_open_occurrence", "schedule_id", schedule.ScheduleID, "last_occurrence_id", schedule.LastOccurrenceID)
 		return out, nil
 	}
-	// The scheduler qualifies the fixed destination only. Provider selection is
-	// resolved by the common inbox turn, independently of schedule provenance.
-	var hold string
-	if cmd.CurrentDestination.ConversationID != schedule.Destination.ConversationID || cmd.CurrentDestination.StandingAgentID != schedule.Destination.StandingAgentID {
-		hold = "destination_changed"
-	}
+	// The run goes to the destination the scheduler resolved when it fell due
+	// (the agent's Main); the schedule's saved destination is not compared.
+	// Provider selection is resolved by the common inbox turn.
 	now := time.Now().UTC()
 	dueSequence := schedule.LastDueSequence + 1
 	o := seam.HeartbeatOccurrence{SchemaVersion: seam.HeartbeatOccurrenceSchema, OccurrenceID: stableOccurrenceID(schedule.ScheduleID, schedule.Revision, dueSequence), PrincipalID: principal, ScheduleID: schedule.ScheduleID, ScheduleRevision: schedule.Revision, DueSequence: dueSequence, DueAt: schedule.NextDueAt, Destination: cmd.CurrentDestination, Binding: cmd.CurrentBinding, RouteModel: cmd.CurrentRouteModel, ExpectedConfigRevision: schedule.ExpectedConfigRevision, QualifiedConfigRevision: cmd.QualifiedConfigRevision, Prompt: schedule.Prompt, State: seam.HeartbeatOccurrencePending, CreatedAt: cmd.Now.UTC(), UpdatedAt: now}
-	if hold != "" {
-		o.State = seam.HeartbeatOccurrenceHeld
-		o.HoldReason = hold
-	}
 	timing, err := NewTiming(schedule.IntervalSeconds, schedule.Cron, schedule.Trigger)
 	if err != nil {
 		return out, err
