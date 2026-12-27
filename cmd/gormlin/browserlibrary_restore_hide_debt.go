@@ -54,20 +54,31 @@ func (b *browserWiring) recordRestoreHideDebtLocked(s *browserTabRestoreState, t
 	return inherited
 }
 
-// restoreHideSettledNoEffect reports a retained hide that the host settled
-// without starting its effect, naming that refusal. A waiter that gave up is
-// not proof (its ticket is not settled), and a cancellation or deadline before
-// start changed nothing but is not a refusal of the browser the debt names.
-func restoreHideSettledNoEffect(ticket *cef.DispatchTicket) (error, bool) {
-	if ticket == nil {
-		return nil, false
+// A waiter giving up is not a refusal. Nor is an interrupted guard whose
+// DispatchError reports uncertainty even though the visibility call never ran.
+func restoreHideRefused(o cef.DispatchObservation) bool {
+	var dispatch *cef.DispatchError
+	return o.Settled && o.Error != nil && !o.EffectStarted &&
+		(!errors.As(o.Error, &dispatch) || (!dispatch.EffectStarted && dispatch.Code != "effect_interrupted"))
+}
+
+// A fresh caller can retry a refused hide. If the browser is already gone,
+// discard only the prior caller's before-start cancellation; all other results
+// still go through Wait, including a retained refusal of the exact key.
+func retryRestoreHide(ctx context.Context, ticket *cef.DispatchTicket, retired bool) bool {
+	if ticket == nil || ctx.Err() != nil {
+		return false
 	}
 	o, _ := ticket.Observe()
-	if !o.Settled || o.Error == nil || o.EffectStarted {
-		return nil, false
+	return restoreHideRefused(o) && (!retired || errors.Is(o.Error, context.Canceled) || errors.Is(o.Error, context.DeadlineExceeded))
+}
+
+// browserGuard checks the native token before the selection guard. Only a
+// settled refusal of that token plus the host's exact close record pays the
+// debt. Wait can return a settled result even when this caller was canceled.
+func restoreHideWaitError(ctx context.Context, o cef.DispatchObservation, waitErr error, retired bool) error {
+	if !retired || !restoreHideRefused(o) || !errors.Is(o.Error, cef.ErrCloseTargetGone) {
+		return waitErr
 	}
-	if errors.Is(o.Error, context.Canceled) || errors.Is(o.Error, context.DeadlineExceeded) {
-		return nil, false
-	}
-	return o.Error, true
+	return ctx.Err()
 }

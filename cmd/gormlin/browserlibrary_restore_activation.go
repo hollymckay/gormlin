@@ -181,26 +181,10 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 		}
 		return nil
 	}
-	// The debt names the browser a predecessor left un-hidden, never the tab
-	// this selection presents. A retained hide can outlive the browser it
-	// names: the host checks the native key before selectionGuard, so a hide
-	// queued while that browser lived settles as a no-effect refusal once it
-	// retires. A confirmed exact retirement pays that debt, and the failed
-	// ticket is dropped instead of waited on again. An effect that started, or
-	// that an interruption left uncertain, stays a real failure with its debt.
 	retired := a.old.Valid() && s.host.BrowserClosed(a.old)
-	if retired && a.hide != nil {
-		if settled, ok := restoreHideSettledNoEffect(a.hide); ok {
-			b.mu.Lock()
-			forgetRestoreHideDebtLocked(s, a.old, a.oldID)
-			b.mu.Unlock()
-			b.log.Info("browser restore activation released retired hide", "module", "browser", "receipt", true,
-				"tab_id", a.targetID, "browser_key", a.target.String(), "outstanding_hide", a.old.String(),
-				"cause", "hide_target_retired_before_guard", "error", settled)
-			a.hide = nil
-		}
-	}
-	if !retired && restoreDispatchRetryable(a.hide) {
+	if retryRestoreHide(ctx, a.hide, retired) {
+		b.log.Info("browser restore activation discarded refused hide", "module", "browser", "receipt", true,
+			"tab_id", a.targetID, "outstanding_hide", a.old.String(), "retired", retired, "cause", "retry_before_effect")
 		a.hide = nil
 	}
 	if a.old.Valid() && a.old != a.target && !retired && a.hide == nil {
@@ -209,18 +193,25 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 	b.presentationMu.Unlock()
 	b.postState()
 	if a.hide != nil {
-		if _, err := a.hide.Wait(ctx); err != nil {
-			return fmt.Errorf("restore previous tab hide: %w", err)
+		if o, err := a.hide.Wait(ctx); err != nil {
+			// The old key may have retired between enqueue and browserGuard.
+			// Check the exact host record now, not the pre-enqueue snapshot.
+			if failure := restoreHideWaitError(ctx, o, err, s.host.BrowserClosed(a.old)); failure != nil {
+				return fmt.Errorf("restore previous tab hide: %w", failure)
+			}
+			a.hide = nil
+			b.log.Info("browser restore activation released retired hide", "module", "browser", "receipt", true,
+				"tab_id", a.targetID, "browser_key", a.target.String(), "outstanding_hide", a.old.String(),
+				"cause", "hide_target_retired_before_guard", "dispatch_id", o.ID)
 		}
+	}
+	if a.old.Valid() {
 		b.mu.Lock()
 		forgetRestoreHideDebtLocked(s, a.old, a.oldID)
 		b.mu.Unlock()
-	} else if a.old.Valid() {
-		// The browser owed a hide is already gone, so the debt is paid without a
-		// dispatch: a closed browser cannot be on screen.
-		b.mu.Lock()
-		forgetRestoreHideDebtLocked(s, a.old, a.oldID)
-		b.mu.Unlock()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := b.activateDeferredTab(ctx, s.host, a.target, s); err != nil {
 		return fmt.Errorf("restore deferred tab navigation: %w", err)
