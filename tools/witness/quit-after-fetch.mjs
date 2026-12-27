@@ -1,6 +1,8 @@
 // A page that replaces itself while it loads ends its fetch at the moment the next document arrives. The hidden browser
 // of that fetch must close all the same, and a restart asked for after it must end the app and bring its tabs back.
+import fs from 'node:fs';
 import http from 'node:http';
+import { FIXTURE812_MARKER } from './mock-model.mjs';
 import { sendPrompt, report, untilLine, untilTrue } from './scenarios.mjs';
 
 // The listener makes the browser ask the page before it closes it. The first page is large, so that taking it down
@@ -9,6 +11,13 @@ const page = (title, body = '') => `<!doctype html><title>${title}</title><p>${t
 const LARGE = `<script>for (let i = 0; i < 60000; i++) document.body.append(document.createElement('p'), 'x');
   setTimeout(() => location.replace('/next'), 300);</script><img src="/never">`;
 const FETCHES = 3;
+// Only the document /first replaces itself with carries FIXTURE812_MARKER. The mock model looks for it, and for the exact
+// /next URL line, in each fetch result it is sent (the title and the URL asked for, /first, cannot supply either).
+const NEXT_MARKER = FIXTURE812_MARKER;
+
+// The mock's rows written since `from` lines.
+const mockRowsSince = (ctx, from) => (fs.existsSync(ctx.mockLog) ? fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean).slice(from)
+  .map((l) => { try { return JSON.parse(l); } catch { return {}; } }) : []);
 
 export async function quitAfterFetch(ctx) {
   let tabLoads = 0;
@@ -16,10 +25,11 @@ export async function quitAfterFetch(ctx) {
     if (req.url === '/never') return; // the picture never arrives: the page is still loading when it replaces itself
     if (req.url === '/tab') tabLoads++;
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      .end(req.url === '/first' ? page('first', LARGE) : page(req.url.slice(1)));
+      .end(req.url === '/first' ? page('first', LARGE) : page(req.url.slice(1), req.url === '/next' ? `<p>${NEXT_MARKER}</p>` : ''));
   });
   await new Promise((up) => server.listen(0, '127.0.0.1', up));
   const site = `http://127.0.0.1:${server.address().port}`;
+  const mockFrom = fs.existsSync(ctx.mockLog) ? fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean).length : 0;
   const t0 = ctx.log.mark();
   const calls = [{ name: 'browser', args: { action: 'navigate', url: `${site}/tab` } },
     ...Array.from({ length: FETCHES }, () => ({ name: 'browser', args: { action: 'fetch_page', url: `${site}/first` } }))];
@@ -28,6 +38,21 @@ export async function quitAfterFetch(ctx) {
   const seen = (msg) => ctx.log.after(t0).filter((r) => r.msg === msg);
   const opened = seen('cef.fetch.created').length;
   const left = seen('cef.fetch.created').filter((c) => !seen('cef.fetch.retired').some((r) => r.browser_key === c.browser_key)).map((c) => c.browser_key);
+  // What the model was sent for each fetch_page of /first. The mock reads the whole tool message it receives (not the
+  // 600 characters its tool-result row keeps) and logs one 'fixture812-result' row per call: the call id, the fetch id,
+  // and whether the result is a success, names exactly <site>/next on its URL line, and holds the /next body marker after
+  // it. Rows are counted per distinct call id; a result that is not a success has no fetch id and counts for nothing.
+  const rowsNow = () => mockRowsSince(ctx, mockFrom).filter((r) => r.kind === 'fixture812-result');
+  await untilTrue(() => new Set(rowsNow().map((r) => r.for)).size >= FETCHES, 10000, 'the model request after the last fetch').catch(() => {});
+  const byCall = new Map();
+  for (const r of rowsNow()) if (!byCall.has(r.for)) byCall.set(r.for, r);
+  const results = [...byCall.values()];
+  const okRows = results.filter((r) => r.ok);
+  const fetchIds = new Set(okRows.map((r) => r.fetch_id));
+  const urlShown = okRows.filter((r) => r.url_match).length;
+  const bodyShown = okRows.filter((r) => r.body_match).length;
+  // Counts only: the returned page text is untrusted, so it is not printed.
+  console.log(`FETCH812 quit-after-fetch: model_fetch_results=${results.length} ok=${okRows.length} distinct_fetch_ids=${fetchIds.size} model_next_url=${urlShown} model_next_body=${bodyShown}`);
   const loadsBefore = tabLoads;
   const t1 = ctx.log.mark();
   const oldGoneMs = await ctx.takeOver(20000);
@@ -35,7 +60,10 @@ export async function quitAfterFetch(ctx) {
   await untilTrue(() => tabLoads > loadsBefore, 30000, 'the open tab after the restart').catch(() => {});
   server.closeAllConnections();
   server.close();
-  report(ctx, 'quit-after-fetch', t0, { fetches: opened, hidden_browsers_left: left.join(',') || 'none', old_app_gone_ms: oldGoneMs, previous_exit: marker?.decision },
+  report(ctx, 'quit-after-fetch', t0, { fetches: opened, hidden_browsers_left: left.join(',') || 'none', old_app_gone_ms: oldGoneMs, previous_exit: marker?.decision,
+      fetch_results: results.length, ok_fetch_results: okRows.length, distinct_fetch_ids: fetchIds.size, fetch_results_with_next_url: urlShown, fetch_results_with_next_body: bodyShown },
     { 'every fetch opened a hidden browser': opened === FETCHES, 'no hidden browser left open': left.length === 0, 'the old app ended within 20 s': oldGoneMs !== null,
-      'the next start calls the last end clean': marker?.decision === 'marker_clean' && marker.clean === true, 'the tab is back': tabLoads > loadsBefore });
+      'the next start calls the last end clean': marker?.decision === 'marker_clean' && marker.clean === true, 'the tab is back': tabLoads > loadsBefore,
+      'all 3 fetch_page calls succeeded and reached the model': results.length === FETCHES && okRows.length === FETCHES, 'the 3 fetch results are distinct fetches': fetchIds.size === FETCHES,
+      'every fetch result reports the /next URL': urlShown === FETCHES, 'every fetch result carries the /next page text': bodyShown === FETCHES });
 }
