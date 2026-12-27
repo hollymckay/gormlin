@@ -12,6 +12,11 @@ int shim_context_menu_is_spelling(int id) {
          id == IDC_SPELLCHECK_ADD_TO_DICTIONARY;
 }
 
+int shim_context_menu_word_refused(int id, int context_kind) {
+  return shim_kind_is_memory_only(context_kind) &&
+         (id == MENU_ID_ADD_TO_DICTIONARY || id == IDC_SPELLCHECK_ADD_TO_DICTIONARY);
+}
+
 /* CEF's Alloy menu puts the corrections for a misspelled word last. They go
  * first, as in Chrome's own menu; CEF still runs them by command id. */
 void shim_context_menu_spelling_first(cef_menu_model_t* model) {

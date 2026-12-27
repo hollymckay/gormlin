@@ -79,7 +79,7 @@ Right-click a web page for Chrome's menu, with the items that fit where you clic
 
 - **An empty part of the page**: **Back**, **Forward**, **Reload**, and **View page source**, which opens the page's source in a new tab. Ctrl+U (Cmd+Option+U on a Mac) does the same with focus in the page or the Browser toolbar, unless the page uses that key itself.
 - **Selected text**, on the page or in a field: **Copy**, and **Search the web for "..."**, which opens a new tab searching your search engine (the **Search engine URL prefix** in Admin, General, Browser) for the selection.
-- **A text field**: Chrome's edit commands (**Undo**, **Redo**, **Cut**, **Copy**, **Paste**, **Paste as plain text**, **Select all**) and, on a misspelled word, its spelling suggestions and **Add to dictionary**. The Spell check and Writing direction submenus are not shown.
+- **A text field**: Chrome's edit commands (**Undo**, **Redo**, **Cut**, **Copy**, **Paste**, **Paste as plain text**, **Select all**) and, on a misspelled word, its spelling suggestions and **Add to dictionary** (left out in secure and private tabs, because an added word is saved on your disk). The Spell check and Writing direction submenus are not shown.
 - **A link**: **Open link in new tab** and **Copy link address**.
 - **An image**: **Copy image**, **Save image as...** (not in a secure tab) and **Copy image address**.
 - Every page's menu ends with **Gormlin Home**, which loads Gormlin Home in that tab.

@@ -142,7 +142,9 @@ func goCefContextMenuCommand(handle C.int, command C.int, contextKind C.int,
 	case 5:
 		cause = "page_address_or_selection_unavailable"
 	case 6:
-		cause = "handed_to_chromium"
+		decision, cause = "delegated", "handed_to_chromium" // Chromium acts after this line
+	case 7:
+		decision, cause = "refused", "tab_keeps_nothing"
 	}
 	h.log.Info("cef.context_menu.command", "module", moduleBrowser, "receipt", true,
 		"operation_id", nextContextMenuOperationID("command"),

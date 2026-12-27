@@ -9,12 +9,14 @@
  * replaced by a new one when a secure session ends (shim_secure_context_renew).
  * Private is a separate memory-only page profile shared by live private tabs.
  *
- * Sites decide by the two predicates below, never by a digit:
+ * Sites decide by the predicates below, never by a digit:
  *  - page browser: an operator tab showing web content (close, presentation,
  *    focus, keyboard chords, page menus, popups, permission prompts);
  *  - host readable: native page read support. The agent tool additionally
  *    checks private-tab access before dispatch and before returning results.
- *    A secure page never has native page read support. */
+ *    A secure page never has native page read support;
+ *  - memory only: a page browser whose text promises that nothing typed in it
+ *    is saved. Chromium still writes an added dictionary word to disk. */
 enum {
   SHIM_CONTEXT_CONTENT = 1,
   SHIM_CONTEXT_SHELL = 2,
@@ -31,6 +33,10 @@ static inline int shim_kind_is_page(int kind) {
 
 static inline int shim_kind_is_host_readable(int kind) {
   return kind == SHIM_CONTEXT_CONTENT || kind == SHIM_CONTEXT_PRIVATE;
+}
+
+static inline int shim_kind_is_memory_only(int kind) {
+  return kind == SHIM_CONTEXT_SECURE || kind == SHIM_CONTEXT_PRIVATE;
 }
 
 #ifdef CEF_INCLUDE_CAPI_CEF_REQUEST_CONTEXT_CAPI_H_

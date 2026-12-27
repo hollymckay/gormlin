@@ -59,6 +59,7 @@ static int shell_edit_command(int id, const shim_context_menu_policy_t* policy) 
 
 static int cef_content_command(int id, int context_kind,
                                const shim_context_menu_policy_t* policy) {
+  if (shim_context_menu_word_refused(id, context_kind)) return 0;
   if (shim_kind_is_page(context_kind)) {
     if (edit_command(id) || chrome_page_command(id)) return 1;
     return id == MENU_ID_BACK || id == MENU_ID_FORWARD ||

@@ -229,10 +229,14 @@ static int CEF_CALLBACK context_menu_command(
         p_cef_string_userfree_utf16_free((void*)target);
     }
   }
+  if (!handled && shim_context_menu_word_refused(command_id, context_kind)) {
+    handled = 1; /* Chromium would write the word to Custom Dictionary.txt */
+    cause = 7;
+  }
   if (handled && !shell_menu_handled)
     goCefContextMenuCommand(handle, command_id, context_kind, performed, cause);
   if (!handled && shim_context_menu_is_spelling(command_id))
-    goCefContextMenuCommand(handle, command_id, context_kind, 1, 6);
+    goCefContextMenuCommand(handle, command_id, context_kind, 0, 6);
   release_menu_args(browser, frame, params, NULL);
   return handled;
 }
