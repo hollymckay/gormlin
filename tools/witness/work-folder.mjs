@@ -24,7 +24,7 @@ export async function workFolder(ctx) {
     const written = path.join(folder, file);
     console.log(`${name}: pwd answered ${pwd}\n${name}: write answered ${write}\n${name}: log says ${root?.path} (${root?.source}); ${written} ${fs.existsSync(written) ? 'is there' : 'is NOT there'}`);
     await ctx.shot(name);
-    requireAll(`work-folder ${name}`, { 'pwd is the folder': pwd.includes(`"stdout":"${folder}\n"`), 'the log names the folder and why': root?.path === folder && root.source === source,
+    requireAll(`work-folder ${name}`, { 'pwd is the folder': pwd.includes(`"stdout":"${folder}\\n"`), 'the log names the folder and why': root?.path === folder && root.source === source,
       'the file is in it': fs.existsSync(written) && fs.readFileSync(written, 'utf8') === name });
     fs.rmSync(written);
   }
