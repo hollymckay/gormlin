@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
 	"time"
 
@@ -23,14 +22,14 @@ func (o outcome) finalURL() string {
 }
 
 // unfinishedNote is for a page that was read without its load event.
-const unfinishedNote = "This page had not finished loading, so text may be missing."
+const unfinishedNote = "This page had not finished loading when it was read; it may be incomplete."
 
-// statusText never shows 0 as if a server had answered it.
-func statusText(status int) string {
+// statusField is empty when no status is known: a 0 is not a status.
+func statusField(status int) string {
 	if status == 0 {
-		return "unknown"
+		return ""
 	}
-	return strconv.Itoa(status)
+	return fmt.Sprintf(" http_status=%d", status)
 }
 
 // succeed stores the extracted text as a snapshot and returns its first (or,
@@ -65,7 +64,7 @@ func succeed(ctx context.Context, store *readsnap.Store, fetchID, host, agent st
 		"document_ready_state", readyState(out.page.DocumentReadyState), "content_type", mediaType(out.page.ContentType),
 		"load_ms", out.loadMS, "settle_ms", out.settleMS, "render_wait_ms", out.renderWaitMS, "read_ms", out.readMS,
 		"duration_ms", time.Since(began).Milliseconds())
-	head := fmt.Sprintf("source=fetch http_status=%s popups_refused=%d", statusText(out.httpStatus), out.popupsRefused)
+	head := fmt.Sprintf("source=fetch%s popups_refused=%d", statusField(out.httpStatus), out.popupsRefused)
 	if req.Language != "" {
 		head += " language=" + languageForLog(req.Language) + " language_check=" + languageCheck + " navigator_language=" + languageForLog(out.page.NavigatorLanguage)
 	}

@@ -8,14 +8,15 @@ import (
 	"time"
 )
 
-// Declared bounds of the load wait. None ends the call: a fetch still has no
-// time limit. They decide when a page that is readable but whose load event
+// Declared bounds of the load wait. Only noTextLimit ends the call: a page that never
+// becomes readable is given up there; a readable page has no other limit. They decide when a page that is readable but whose load event
 // has not fired is read anyway, and how often a long wait says where it is.
 var (
 	loadProbeInterval = time.Second      // how often a waiting load is probed
 	loadProbeRead     = 2 * time.Second  // one probe's read bound
 	interactiveAfter  = 8 * time.Second  // a readable page is read from here on without its load event
 	loadProgressEvery = 10 * time.Second // a waiting load logs where it is
+	noTextLimit       = 30 * time.Second // a page still showing no text (or not interactive) is given up here
 )
 
 // loadWait is the first stage of a fetch: it ends at the main frame's load
