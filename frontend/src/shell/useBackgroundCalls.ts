@@ -128,15 +128,19 @@ export function useBackgroundCalls({ client, conversations, activeId, announce, 
     void client.uiEvent({ level: 'info', event: 'chat.background.pressed', surface: request.surface, conversation_id: conversationId,
       operation_id: targets[0].operationId, fields: { trigger: request.trigger, count: targets.length, tool_call_id: targets[0].toolCallId, job_id: targets[0].waiter.job_id } }).catch(() => undefined);
     void moveToBackground({ client, mark }, targets, request).then((outcomes) => {
+      // A preflight refusal can be temporary. As for an unconfirmed move,
+      // offer it again only if a fresh read still lists the waiter.
+      const refresh = new Set<string>();
       outcomes.forEach((outcome, index) => {
-        const id = targets[index].toolCallId;
-        // An unconfirmed move is offered again only if a fresh read still lists it.
-        if (outcome === 'unconfirmed') write((old) => { const next = new Map(old); next.delete(id); return next; });
+        if (outcome !== 'unconfirmed' && outcome !== 'not_applied') return;
+        const call = targets[index];
+        write((old) => { const next = new Map(old); next.delete(call.toolCallId); return next; });
+        refresh.add(call.operationId);
       });
       const text = backgroundSentence(outcomes);
       announceRef.current(outcomes.includes('unconfirmed') ? 'assertive' : 'polite', text);
       showNotice(conversationId, text);
-      if (outcomes.includes('unconfirmed')) for (const call of targets) void discover(call.operationId);
+      for (const operationId of refresh) void discover(operationId);
     }).finally(() => { inFlight.current.delete(conversationId); });
     return true;
   }, [client, discover, mark, showNotice, write]);
