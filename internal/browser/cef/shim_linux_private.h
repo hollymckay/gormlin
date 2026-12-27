@@ -13,7 +13,7 @@ static inline int shim_linux_coord(long long value) {
 
 typedef struct shim_linux_native_t {
   int handle;
-  Window browser, input_gate, cursor;
+  Window browser, cursor;
   Pixmap cursor_backing;
   unsigned long cursor_blue;
   Colormap cursor_colormap;
@@ -56,11 +56,9 @@ int shim_linux_owner_active(int handle);
 int shim_linux_focus_is_under(Display* dpy, Window focus, Window ancestor);
 /* Around a mouse button event sent into a page (shim_linux_focus.c): the first
  * returns 1 when an agent drives the page and *held is the window to give X
- * focus back to; the second puts the input gate back as it was. */
+ * focus back to; the second puts the cursor back on top and returns that focus. */
 int shim_linux_focus_before_click(int handle, Window* held);
 void shim_linux_focus_after_click(int handle, Window held);
-int shim_linux_owner_stack_ready(Display* dpy, Window parent,
-                                 Window browser, Window gate, Window cursor);
 void shim_linux_owner_forget(int handle);
 int shim_linux_readback(int handle, shim_window_readback_t* out);
 int shim_linux_owner_readback(int handle, shim_owner_readback_t* out);

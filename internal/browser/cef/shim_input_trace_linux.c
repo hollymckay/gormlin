@@ -99,7 +99,7 @@ static int page_for(Window w) {
     shim_slot_t* slot = shim_slot_get(handle);
     if (!slot || !shim_kind_is_page(slot->context_kind)) continue;
     shim_linux_native_t* state = shim_linux_native(handle);
-    if (state && state->browser && (w == state->browser || w == state->input_gate))
+    if (state && state->browser && w == state->browser)
       return handle;
   }
   return 0;
