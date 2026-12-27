@@ -115,11 +115,16 @@ function chat(body, res, log) {
   const summaryRequest = /^PREVIOUS HISTORICAL SUMMARY \(data\):/.test(text(lastUser)); // not prompt: a goal rewrite may replace it
   const system = msgs.filter((m) => m.role === 'system').map(text).join('\n');
   const carried = everything.indexOf(SUMMARY_PREFIX);
+  // The subagent-report and jobs-later-turn scenarios read this: which of their texts each request already holds
+  // (a text reaches a parent once, so a count above 1 is a text delivered twice).
+  const held = msgs.filter((m) => m.role !== 'assistant' && m.role !== 'tool').map(text).join('\n');
+  const marks = Object.fromEntries(['SUBFIRST', 'SUBMSG', 'SUBLATE', 'AFTERDONE'].map((k) => [k, held.split(k).length - 1]));
   log({ kind: 'chat', witness_history: msgs.filter(m => /witness stopped unique|\[Turn stopped by the operator before I replied\./i.test(text(m))).map(m => ({role:m.role, content:text(m).slice(0,300)})), stream: !!body.stream, messages: msgs.length, last_role: last.role, tool_count: tools.length, has_exec: !!execTool, mode: mode?.[0] || '', prompt: prompt.slice(0, 160),
     summary_request: summaryRequest, system_asks_for_brief: system.includes('Write a continuation BRIEF'),
     source_row_times: summaryRequest ? [...text(lastUser).matchAll(/"at":"([^"]+)"/g)].map((m) => m[1]) : undefined,
     source_authors: summaryRequest ? [...new Set([...text(lastUser).matchAll(/"(?:input_)?author":"([^"]+)"/g)].map((m) => m[1]))] : undefined,
-    has_summary_marker: everything.includes('WITNESS_SUMMARY_MARKER'), carried_brief: carried < 0 ? '' : everything.slice(carried, carried + 700),
+    has_summary_marker: everything.includes('WITNESS_SUMMARY_MARKER'), marks,
+    sub_parent: msgs.some((m) => m.role === 'user' && /WITNESS_SUBREPORT_PARENT/.test(text(m))), jobs_parent: msgs.some((m) => m.role === 'user' && /WITNESS_JOBSLATE_PARENT/.test(text(m))), carried_brief: carried < 0 ? '' : everything.slice(carried, carried + 700),
     has_handoff_marker: everything.includes('WITNESS_HANDOFF_MARKER'), has_compact_prompt: everything.includes('witness compact WITNESS_COMPACT'), keyframe: [...text(lastUser).matchAll(/\[hs [^\]]*\]/g)].pop()?.[0] || '',
     has_image: msgs.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url' || p.type === 'image')),
     image_after_tool: msgs.some((m, i) => imageAfterTool(i)),
@@ -203,6 +208,46 @@ function chat(body, res, log) {
     const call = (name, args) => { send({ role: 'assistant', content: null, tool_calls: [{ index: 0, id: `call_wit_${name}_${++callSeq}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }); send({}, 'tool_calls'); return done('tool_calls', usage); };
     if (!tools.some((t) => t.function?.name === 'dag')) return call('tool_search', { query: 'select:dag' });
     return call('dag', { action: 'spec_submit', title: `witness run ${mode[1]}`, tasks: [{ key: 't1', title: 'witness long task', standing_agent_id: process.env.WITNESS_AGENT || 'agent:prime:main', instructions: `witness task WITNESS_EXEC ${mode[1]}`, depends_on: [] }] });
+  }
+  // WITNESS_SUBREPORT_PARENT: spawn a subagent whose task says WITNESS_SUBREPORT. That subagent starts one worker (a slow
+  // subagent of its own), says SUBFIRST and ends its turn; when the worker's result wakes it, it messages the agent
+  // that started it (SUBMSG) and ends with SUBLATE.
+  // WITNESS_JOBSLATE_PARENT: submit a one-task Jobs run whose worker (WITNESS_JOBSLATE) starts a slow subagent, calls
+  // task_complete and is woken again by that subagent's result; its later turn says AFTERDONE.
+  const agent = process.env.WITNESS_AGENT || 'agent:prime:main';
+  const callTool = (name, args) => { send({ role: 'assistant', content: null, tool_calls: [{ index: 0, id: `call_wit_${name}_${++callSeq}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }); send({}, 'tool_calls'); return done('tool_calls', usage); };
+  const sayText = (content) => { send({ role: 'assistant', content }); send({}, 'stop'); return done('stop', usage); };
+  const asked = (name) => msgs.some((m) => m.tool_calls?.some((c) => c.function?.name === name));
+  const saidIn = (re) => msgs.some((m) => m.role === 'assistant' && re.test(text(m)));
+  const userSaid = (re) => msgs.some((m) => m.role === 'user' && re.test(text(m)));
+  if (/WITNESS_SUBREPORT_PARENT/.test(prompt) && !asked('spawn_agent')) {
+    if (!tools.some((t) => t.function?.name === 'spawn_agent')) return callTool('tool_search', { query: 'select:spawn_agent' });
+    return callTool('spawn_agent', { standing_agent_id: agent, title: 'witness subreport child', input: 'witness subreport child WITNESS_SUBREPORT' });
+  }
+  if (userSaid(/WITNESS_SUBREPORT(?!_)/) && !userSaid(/WITNESS_SUBREPORT_PARENT/) && !saidIn(/SUBLATE/)) {
+    if (!saidIn(/SUBFIRST/)) {
+      if (!asked('spawn_agent')) {
+        if (!tools.some((t) => t.function?.name === 'spawn_agent')) return callTool('tool_search', { query: 'select:spawn_agent' });
+        return callTool('spawn_agent', { standing_agent_id: agent, title: 'witness subreport worker', input: 'witness subreport worker WITNESS_SLOW 6' });
+      }
+      return sayText('SUBFIRST I started my worker and am waiting for it.');
+    }
+    if (!asked('agents')) {
+      if (!tools.some((t) => t.function?.name === 'agents')) return callTool('tool_search', { query: 'select:agents' });
+      return callTool('agents', { action: 'message_main', standing_agent_id: agent, text: 'SUBMSG my worker finished.' });
+    }
+    return sayText('SUBLATE my worker finished and I told you.');
+  }
+  if (/WITNESS_JOBSLATE_PARENT/.test(prompt) && !asked('dag')) {
+    if (!tools.some((t) => t.function?.name === 'dag')) return callTool('tool_search', { query: 'select:dag' });
+    return callTool('dag', { action: 'spec_submit', title: 'witness jobs later turn', tasks: [{ key: 't1', title: 'witness jobs later task', standing_agent_id: agent, instructions: 'witness task WITNESS_JOBSLATE', depends_on: [] }] });
+  }
+  if (userSaid(/witness task WITNESS_JOBSLATE(?!_)/) && !userSaid(/WITNESS_JOBSLATE_PARENT/) && !saidIn(/AFTERDONE/)) {
+    if (!asked('spawn_agent')) {
+      if (!tools.some((t) => t.function?.name === 'spawn_agent')) return callTool('tool_search', { query: 'select:spawn_agent' });
+      return callTool('spawn_agent', { standing_agent_id: agent, title: 'witness jobs later subagent', input: 'witness jobs later subagent WITNESS_SLOW 6' });
+    }
+    if (asked('task_complete') && last.role === 'user') { log({ kind: 'jobs-later-turn' }); return sayText('AFTERDONE the worker took another turn after task_complete.'); }
   }
   // WITNESS_CHILD: spawn one subagent (its own turn gets the plain 'mock reply'); its result comes back as a card.
   if (/WITNESS_CHILD/.test(prompt) && !thisTurn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'spawn_agent'))) {
