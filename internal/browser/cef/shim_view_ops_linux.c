@@ -1,6 +1,7 @@
 //go:build linux
 
 #include "shim_linux_private.h"
+#include "shim_views_private.h"
 
 int shim_create_browser(void* parent, int x, int y, int w, int h,
                         const unsigned short* url, int len) {
@@ -40,8 +41,14 @@ int shim_set_bounds(int handle, int x, int y, int w, int h, unsigned int* error)
 void shim_show(int handle, int show) {
   (void)shim_views_show(handle, show && shim_page_profile_show_allowed(handle));
 }
+/* The shell has no CEF-owned child window of its own: its native window is the
+ * Views window, which is what a whole-app capture asks for. A page answers with
+ * its own X child, and a closed or retiring handle with 0. */
 unsigned long long shim_get_hwnd(int handle) {
-  shim_linux_native_t* state = shim_linux_native(handle);
+  shim_linux_native_t* state;
+  if (handle > 0 && handle == g_shell_handle && shim_views_is_handle(handle))
+    return shim_views_window_handle();
+  state = shim_linux_native(handle);
   return state ? (unsigned long long)state->browser : 0;
 }
 void shim_close(int handle) { shim_views_request_close(handle); }
