@@ -104,8 +104,8 @@ func (o *outcome) readRenderedPage(ctx context.Context, s Session, selector, fet
 			}
 			if err == nil {
 				o.page, o.extract = page, extracted
-				// A load end during settle can belong to an earlier page.
-				o.unfinished = o.loads == 0 || (o.interactive && page.DocumentReadyState != "complete")
+				// Settle can miss this document's load end or count another's.
+				o.unfinished = page.DocumentReadyState != "complete"
 				if !o.unfinished {
 					o.httpStatus = page.HTTPStatus
 				}
