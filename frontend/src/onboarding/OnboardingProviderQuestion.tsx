@@ -1,5 +1,6 @@
 /**
- * Step 1, "Who is your provider?": one provider is chosen from a list
+ * Step 1, "Which AI service do you have?": one is chosen from a list. Nothing is chosen, and no state
+ * is shown, until the person picks.
  *
  * One dropdown picks one route; the screen reports what the host saw for it. The
  * route's own state row and its detection pill are the only observations shown.
@@ -47,7 +48,7 @@ const RUN_LABEL = 'Run the install';
 const PANEL_TITLE = 'Install Claude Code';
 /** Select values for the OpenAI-compatible hosts are the preset kind behind this prefix; route ids never carry it. */
 const COMPAT_PREFIX = 'compat:';
-const LEDE = 'One working provider is enough to start. Add more in Admin.';
+const LEDE = 'Pick the one you already use. You can add more later.';
 const OLLAMA_BODY = 'Runs on hardware you already own. Reasoning is supported, and the memory palace needs an Ollama embedding model whichever other providers you add.';
 const GEMINI_BODY = 'API key only. Thinking is supported end to end.';
 const ANTHROPIC_BODY = 'Claude models via API key, or via the local Claude CLI for subscription billing. Reasoning delivery differs between those two routes on some models — if that matters to your work, test it before you rely on it.';
@@ -56,30 +57,32 @@ export function OnboardingProviderQuestion({ account, compat, busy, heading, sel
   const { route, setup } = account;
   const hosts = compat.controller.presets;
   const panelOpen = setup.panel !== 'none' || account.codexInstall.panelOpen;
+  const nothingChosen = !compat.kind && !account.chosen;
   return <section className="setup__question">
-    <h2 ref={heading} tabIndex={-1}>Who is your provider?</h2>
+    <h2 ref={heading} tabIndex={-1}>Which AI service do you have?</h2>
     <p className="onboarding__lede">{LEDE}</p>
     <div className="setup__field">
-      <label htmlFor="setup-provider-route">Provider</label>
-      <select id="setup-provider-route" value={compat.kind ? `${COMPAT_PREFIX}${compat.kind}` : route.id}
+      <label htmlFor="setup-provider-route">AI service</label>
+      <select id="setup-provider-route" value={nothingChosen ? '' : compat.kind ? `${COMPAT_PREFIX}${compat.kind}` : route.id}
         disabled={busy || setup.busy || panelOpen || compat.controller.connecting}
         onChange={(event) => {
           const value = event.target.value;
           if (value.startsWith(COMPAT_PREFIX)) compat.choose(value.slice(COMPAT_PREFIX.length) as CompatHostKind);
           else account.setRoute(value as ProviderRouteId);
         }}>
+        {nothingChosen && <option value="" disabled>Choose one</option>}
         {PROVIDER_ROUTE_CHOICES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
         {hosts && <optgroup label="OpenAI-compatible hosts">
           {hosts.map((host) => <option key={host.kind} value={`${COMPAT_PREFIX}${host.kind}`}>{host.label}</option>)}
         </optgroup>}
       </select>
-      <span className={`onboarding__chip onboarding__chip--${compat.kind ? 'metered' : route.cost.kind}`}>{compat.kind ? 'Billed by the host' : route.cost.text}</span>
+      {!nothingChosen && <span className={`onboarding__chip onboarding__chip--${compat.kind ? 'metered' : route.cost.kind}`}>{compat.kind ? 'Billed by the host' : route.cost.text}</span>}
     </div>
     {compat.kind && !selectedAccount && <CompatHostForm compat={compat.controller} embedded />}
     {compat.kind && selectedAccount && <p>Current account: <strong>{selectedAccount}</strong>. Continue keeps this exact account and provider route.</p>}
     {!compat.kind && selectedAccount && <ExistingAccountChoice label={selectedAccount} count={otherAccounts} busy={busy} onSetUpAnother={onSetUpAnother} />}
-    {!compat.kind && !selectedAccount && <OnboardingRouteBody account={account} busy={busy} onVerify={onVerify} canVerify={canVerify} />}
-    {compat.controller.presetFailure && !hosts && <p className="providerAccounts__meta" role="status">
+    {!nothingChosen && !compat.kind && !selectedAccount && <OnboardingRouteBody account={account} busy={busy} onVerify={onVerify} canVerify={canVerify} />}
+    {!nothingChosen && compat.controller.presetFailure && !hosts && <p className="providerAccounts__meta" role="status">
       OpenAI-compatible hosts are not listed: the presets could not be read ({compat.controller.presetFailure}). <button type="button" onClick={compat.controller.retryPresets}>Try again</button></p>}
   </section>;
 }

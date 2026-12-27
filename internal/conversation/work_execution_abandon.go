@@ -27,11 +27,17 @@ func WorkExecutionAbandonedOf(origin seam.OpaqueID) (seam.WorkExecutionAbandoned
 	return rec, ok
 }
 
-// WorkInvocationCount counts the invocations recorded for an origin; a settled origin is revived when it grows.
-func (s *Store) WorkInvocationCount(origin seam.OpaqueID) int {
+// WorkSequence adds up an origin's invocations and the newest frame sequence of the chat each ran in. It
+// changes when the child runs again, by an invocation or by a later turn in its chat, and then a settled
+// origin is read again.
+func (s *Store) WorkSequence(origin seam.OpaqueID) int64 {
 	work.mu.Lock()
 	defer work.mu.Unlock()
-	return len(work.invocations[origin])
+	var sum int64
+	for _, inv := range work.invocations[origin] {
+		sum += 1 + journalLatestSequence(string(inv.Invocation.Accepted.ConversationID))
+	}
+	return sum
 }
 
 // applyRosterAbandoned marks a roster row whose enrollment was abandoned. The row keeps the child's own state

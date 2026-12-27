@@ -1,15 +1,15 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { HostClient, HostReady } from '../bridge/client';
 import type { ProviderTopologyObservation } from '../admin/providerTopologyObservation';
 import type { PageAccessibilityController } from './usePageAccessibilityPreference';
 import type { ModelDefaultController } from './useModelDefaultPreference';
 import { useOnboardingFlow } from './useOnboardingFlow';
 import { useOllamaSetup } from './useOllamaSetup';
-import { ollamaSetupAction, ollamaSetupContinueLabel } from './ollamaSetupState';
+import { ollamaSetupAction } from './ollamaSetupState';
 import { OnboardingProviderQuestion } from './OnboardingProviderQuestion';
 import { OnboardingModelQuestion } from './OnboardingModelQuestion';
 import { OnboardingAccessibilityQuestion } from './OnboardingAccessibilityQuestion';
-import { OllamaSetupPanel } from './OllamaSetupPanel';
+import { memoryFailure, memoryPage, OnboardingMemoryQuestion, type MemoryChoice } from './OnboardingMemoryQuestion';
 import { OnboardingStateRow } from './OnboardingStateRow';
 import { OnboardingStepper } from './OnboardingStepper';
 import { OnboardingReview } from './OnboardingReview';
@@ -26,12 +26,14 @@ import './setup-conversation.css';
 export interface OnboardingWizardProps {
   readonly client: HostClient; readonly topology: ProviderTopologyObservation; readonly ready?: HostReady | null;
   readonly accessibility: PageAccessibilityController; readonly modelDefault: ModelDefaultController;
+  /** First run is saved as in progress; unmarked while that save is still to come, which holds connecting an account. */
+  readonly firstRun: { readonly inProgress: boolean; readonly unmarked: boolean };
   readonly onSkip?: () => void; readonly onOpenGormlin?: () => Promise<void> | void;
 }
 /** Conditional questions use the same provider/setup actions available in Admin. */
-export function OnboardingWizard({ client, topology, ready, accessibility, modelDefault, onSkip, onOpenGormlin }: OnboardingWizardProps) {
+export function OnboardingWizard({ client, topology, ready, accessibility, modelDefault, firstRun, onSkip, onOpenGormlin }: OnboardingWizardProps) {
   useOnboardingInputObservation(client);
-  const flow = useOnboardingFlow(client, topology, ready, modelDefault);
+  const flow = useOnboardingFlow(client, topology, ready, modelDefault, firstRun);
   const ollama = useOllamaSetup(client);
   const primary = usePrimaryAgentFields(client, flow.step === 'model');
   const person = usePersonName(client, flow.step === 'model');
@@ -50,25 +52,38 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
     else accessibilityEntry.current = undefined;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [flow.step]);
+  const [memoryChoice, setMemoryChoice] = useState<MemoryChoice>();
+  const memory = memoryPage(ollama);
+  // Nothing is missing, or nothing Gormlin can add: there is no question. A setup started here stays on the page to its end.
+  const memoryLeftOut = flow.step === 'ollama' && memoryChoice !== 'install' && (memory === 'ready' || memory === 'nothing');
+  useEffect(() => { if (memoryLeftOut) flow.finishOllama(`left_out_${memory}`); }, [flow, memory, memoryLeftOut]);
+  const installMemory = () => {
+    const action = ollamaSetupAction(ollama.reply?.setup_state); if (!action) return;
+    setMemoryChoice('install'); void ollama.start({ setup_action: action });
+  };
   const accessibilityCurrent = accessibilityEntry.current !== undefined && accessibility.version > accessibilityEntry.current;
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [flow.step, accessibilityCurrent]);
   useEffect(() => {
     if (flow.step === 'accessibility' && accessibilityCurrent && accessibility.preference !== '') flow.answerAccessibility();
   }, [flow, accessibilityCurrent, accessibility.preference]);
   const designStep = designStepOf(flow.step);
-  const pendingReview = (ollamaSetupAction(ollama.reply?.setup_state) ? 1 : 0) + (starting.presence === 'absent' ? 1 : 0);
-  const goto = (step: DesignStep) => { if (step === 'Provider') flow.back(); else flow.toModel(); };
+  const pendingReview = (memoryFailure(ollama, memoryChoice) ? 1 : 0) + (starting.presence === 'absent' ? 1 : 0);
+  // The page's own two buttons are the answer; Continue is for the pages without a question.
+  const asking = flow.step === 'ollama' && memory === 'ask';
+  const goto = (step: DesignStep) => { if (step === 'AI service') flow.back(); else flow.toModel(); };
   // The names and level are written first; the starting model is saved only once they are confirmed. An invalid
   // person name holds Continue (below), so no write starts that the name would then leave half done.
   const continueModel = async () => { if (await primary.save() && await person.save()) flow.continueModel(); };
   const continueAction = flow.step === 'provider' ? () => void flow.continueProvider()
-    : flow.step === 'model' ? () => void continueModel() : flow.step === 'ollama' ? flow.finishOllama
+    : flow.step === 'model' ? () => void continueModel() : flow.step === 'ollama' ? () => flow.finishOllama(`continued_${memory}`)
       : () => { void onOpenGormlin?.(); };
-  const label = flow.step === 'done' ? 'Open Gormlin' : flow.step === 'ollama' ? ollamaSetupContinueLabel(ollamaSetupAction(ollama.reply?.setup_state))
+  const label = flow.step === 'done' ? 'Open Gormlin'
     : flow.step === 'provider' && flow.account.route.id === 'openai-chatgpt' && !flow.chosenAccount ? 'Continue with ChatGPT' : 'Continue';
   const disabled = flow.step === 'provider' ? flow.busy || !flow.canContinueProvider
     : flow.step === 'model' ? !flow.modelId || !flow.models.observed || primary.saving || person.saving || person.problem !== ''
-      : onOpenGormlin === undefined && flow.step !== 'ollama';
+      : flow.step !== 'ollama' && (onOpenGormlin === undefined || modelDefault.persisting);
+  // Setup ends only with the chosen model saved; Skip does not wait for it.
+  const modelWait = flow.step !== 'done' || !modelDefault.persisting ? '' : modelDefault.error ? 'The starting model is not saved yet' : 'Saving the starting model';
   return <div className="onboarding setup" aria-label="Gormlin first-run setup">
     <aside className="onboarding__rail">
       <img className="onboarding__mark" src={raccoon} alt="" />
@@ -76,14 +91,14 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       <p>{RAIL_COPY[designStep].body}</p>
       <OnboardingStepper current={designStep} onGoto={goto} />
       <div className="onboarding__skipNote"><strong>SKIPPABLE</strong>
-        <p>{flow.connected !== null ? 'All of this is in Admin afterwards. Skipping keeps the provider you connected.' : 'All of this is in Admin afterwards. Skipping leaves no connected provider, so the first message you send will fail.'}</p></div>
+        <p>{flow.connected !== null ? 'You can do all of this later in Admin. What you connected stays connected.' : 'You can do all of this later in Admin. Gormlin cannot answer you until an AI service is connected.'}</p></div>
     </aside>
     <main className="onboarding__main">
       <div className="onboarding__content">
         {flow.error && <OnboardingStateRow state={stateFor('failed')} line={flow.error} live="alert" retry={{ run: flow.retry }} />}
         {flow.account.connectError && <OnboardingStateRow state={flow.account.connectErrorState ?? stateFor('failed')} line={flow.account.connectError} live="alert" />}
-        {modelDefault.error && <OnboardingStateRow state={stateFor('unavailable')} line={modelDefault.error} live="alert" retry={{ run: modelDefault.read }} />}
-        {modelDefault.persisting && <OnboardingStateRow state={stateFor('loading')} line="Saving the starting model" />}
+        {modelDefault.error && <OnboardingStateRow state={stateFor('unavailable')} line={modelDefault.error} live="alert" retry={{ run: modelDefault.read, label: 'Try again' }} />}
+        {modelDefault.persisting && !modelDefault.error && <OnboardingStateRow state={stateFor('loading')} line="Saving the starting model" />}
         {flow.step === 'provider' && <OnboardingProviderQuestion account={flow.account} compat={flow.compat} busy={flow.busy} heading={heading} selectedAccount={flow.chosenAccount}
           otherAccounts={flow.existingAccounts} onSetUpAnother={flow.declineExisting} onVerify={() => void flow.continueProvider()} canVerify={flow.canContinueProvider} />}
         {flow.step === 'model' && <>
@@ -91,7 +106,8 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
           {flow.route && flow.route.execution_modes.length > 1 && <label>Execution mode<select value={flow.mode}
             onChange={(event) => flow.setMode(event.target.value as typeof flow.mode)}>{flow.route.execution_modes.map((mode) => <option key={mode} value={mode}>{mode === 'ordinary' ? 'Chat' : 'Native agent'}</option>)}</select></label>}
         </>}
-        {flow.step === 'ollama' && <OllamaSetupPanel setup={ollama} heading={heading} />}
+        {flow.step === 'ollama' && !memoryLeftOut && <OnboardingMemoryQuestion setup={ollama} choice={memoryChoice} heading={heading}
+          onInstall={installMemory} onLater={() => { setMemoryChoice('later'); flow.finishOllama('later'); }} />}
         {flow.step === 'accessibility' && (accessibilityCurrent && accessibility.preference === ''
           ? <OnboardingAccessibilityQuestion preference={accessibility} heading={heading} onAnswered={flow.answerAccessibility} />
           : <section className="setup__question"><h2 ref={heading} tabIndex={-1}>Page accessibility</h2>
@@ -99,12 +115,12 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
             {accessibility.error && <OnboardingStateRow state={stateFor('unavailable')} line={accessibility.error} live="alert" retry={{ run: accessibility.read }} />}</section>)}
         {flow.step === 'done' && <section className="setup__question"><h2 ref={heading} tabIndex={-1}>What is set, and what is not</h2>
           <p className="onboarding__lede">Every line is something Gormlin observed during setup. Anything it could not observe says so rather than assuming it worked.</p>
-          <OnboardingReview ollama={ollama} account={flow.account} starting={starting} /></section>}
+          <OnboardingReview ollama={ollama} memoryChoice={memoryChoice} account={flow.account} starting={starting} /></section>}
       </div>
       <footer className="onboarding__footer">
         <button type="button" onClick={onSkip} disabled={onSkip === undefined}>Skip setup</button>
-        <span role="status">{flow.busy ? 'Connecting provider…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : footNote(designStep, flow.connected !== null, pendingReview)}</span>
-        {flow.step !== 'accessibility' || !accessibilityCurrent ? <button type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
+        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : modelWait || (asking ? 'Your choice' : footNote(designStep, flow.connected !== null, pendingReview))}</span>
+        {!asking && (flow.step !== 'accessibility' || !accessibilityCurrent) ? <button type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
       </footer>
     </main>
   </div>;

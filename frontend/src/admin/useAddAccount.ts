@@ -27,7 +27,8 @@ const pickedCodexSource = (path: string, installationPath: string): DiscoveredCr
     label: path, state: 'found', endpoint: path, installation_path: installationPath, provenance: 'user-picked'
 });
 export function useAddAccount(client: HostClient, active: boolean, revision: number, taken: readonly string[], refreshTopology: () => Promise<ProviderTopology>, freshSetup = false, existing: ProviderTopology | null = null) {
-    const [routeId, setRouteId] = useState<ProviderRouteId>(freshSetup ? 'ollama-local' : DEFAULT_PROVIDER_ROUTE);
+    const [routeId, setRouteId] = useState<ProviderRouteId>(DEFAULT_PROVIDER_ROUTE);
+    const [chosen, setChosen] = useState(!freshSetup); // first run starts with nothing chosen; route is then only a placeholder
     const [keyChoice, setKeyChoice] = useState<KeyChoice>('found');
     const [picked, setPicked] = useState<DiscoveredCredentialSource | null>(null);
     const [connecting, setConnecting] = useState(false);
@@ -81,7 +82,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
     useEffect(() => {
         if (!active)
             return;
-        setRouteId(freshSetup ? 'ollama-local' : DEFAULT_PROVIDER_ROUTE);
+        setRouteId(DEFAULT_PROVIDER_ROUTE); setChosen(!freshSetup);
         setKeyChoice('found');
         setPicked(null);
         sourceIntent.current = undefined;
@@ -93,7 +94,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [active, freshSetup]);
     const setRoute = useCallback((next: ProviderRouteId) => {
-        setRouteId(next);
+        setRouteId(next); setChosen(true);
         setKeyChoice('found');
         setPicked(null);
         sourceIntent.current = undefined;
@@ -137,7 +138,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         }).catch((e) => setFilePickError(errorText(e)))
             .finally(() => setFilePickPending(false));
     }, [client, filePickPending]);
-    const canConnect = Boolean(!connecting && !cancelPending
+    const canConnect = Boolean(chosen && !connecting && !cancelPending
         && setup.panel === 'none' && (routeId === 'openai-chatgpt' || screen.source || keyProvider !== undefined && apiKeys.status(keyProvider) !== 'connecting' && apiKeys.value(keyProvider).length > 0));
     const fail = useCallback((line: string) => {
         setConnectError(line);
@@ -290,7 +291,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         }
     }, [apiKeys, cancelPending, client, fail, keyProvider]);
     return {
-        route, setRoute, screen, discoveryReading: discovery.reading, setup, codexInstall, runSetupCommand, recheck, apiKeyProvider: keyProvider, keyGuidance: route.keyGuidance, apiKeys, keyChoice, setKeyChoice,
+        route, chosen, setRoute, screen, discoveryReading: discovery.reading, setup, codexInstall, runSetupCommand, recheck, apiKeyProvider: keyProvider, keyGuidance: route.keyGuidance, apiKeys, keyChoice, setKeyChoice,
         keyChoiceOffered: Boolean(baseScreen.alternativePaste && !inUseBy), codexSignInLine: codexSignInLine(codexAccountCount(existing)),
         canConnect, connecting, connectError, connectErrorState, connect, cancelConnect, cancelPending, connectHold: null as string | null,
         filePickPending, filePickError, pickFile, ollamaEndpoint: endpoint.text, ollamaEndpointOffered: endpoint.offered, setOllamaEndpoint, ollamaLine,

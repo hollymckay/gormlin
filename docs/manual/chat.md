@@ -31,7 +31,7 @@ The message box says "Message…" until you type. It grows as you type, up to a 
 
 While an input method (Japanese, Chinese, Korean and so on) is still composing text, the Enter that accepts its candidate sends nothing, and the Escape that cancels the composition takes back or stops nothing. See [Keyboard shortcuts](keyboard.md#typing-through-an-input-method).
 
-The send button changes with the state of the conversation. It reads "Send message", then "Send message to the running agent" while a reply is running. When the box and attachments are empty during a running reply it becomes "Stop current chat". If Send is greyed out, hover it: the tooltip names the reason, for example "Send unavailable: choose a provider model." or "Send unavailable: enter a message or attach a file."
+The send button changes with the state of the conversation. It reads "Send message", then "Send message to the running agent" while a reply is running. When the box and attachments are empty during a running reply it becomes "Stop current chat". If Send is greyed out, hover it: the tooltip names the reason, for example "Send unavailable: enter a message or attach a file." Without a chosen model, sending keeps your text and says under the box what to do first, with a button that opens the model menu, or setup if no AI service is connected yet.
 
 ### Queued messages
 
@@ -50,7 +50,7 @@ The agent gets it at its next tool call, together with everything else that is w
 
 A row labeled "Composer settings" sits under the message box. From left to right:
 
-- **Model chip.** Shows the account and the model, such as the account name, a dot, then the model name. Click it to open the model menu (next section). If no model is set it says "Choose model". A saved model that the route's current list does not confirm is marked "not in current model list". The choice is still sent exactly as shown; the mark is only advice.
+- **Model chip.** Shows the account and the model, such as the account name, a dot, then the model name. Click it to open the model menu (next section). If no model is set it says "Choose model", and an empty chat says the same with a button. A saved model that the route's current list does not confirm is marked "not in current model list". The choice is still sent exactly as shown; the mark is only advice.
 - **Effort chip.** A drop-down for how hard the model should think. Hover it to see the effective level and where it came from: "chat override", "agent default", "model default", "model fallback" or "Admin default". Choosing a level sets an override for this chat only. Some models publish their own thinking control, in which case the chip offers that model's own levels (On or Off, or the values the model lists). A model with no effort control shows "No effort control" and the tooltip says why.
 - **Access chip.** The permission tier for the next turn: **Plan**, **Project** or **Full access**. The first option, "Default (...)", clears this conversation's own setting and goes back to the agent's default, then the Admin default. Full access is drawn as elevated. If the host cannot tell, it says "Access unavailable".
 - **Images off.** Appears only when the selected model can generate images but the account has not allowed it. Its tooltip reads "Image generation is off for this account — enable it in Admin → Providers." Click it to open Admin.
@@ -152,13 +152,13 @@ What is kept: whatever the agent put in the summary and handoff, plus whatever t
 
 An agent's worker conversation (a job's task, not a chat you have open) still continues in a new worker conversation, because the job follows it there.
 
-If the agent ends its turn without asking for the handoff, the card says "the agent ended its turn without requesting the handoff; nothing was compacted". If you press Stop, it says "stopped; the conversation is unchanged". The handoff needs a palace scope that has both sessions and handoff databases; without one, the request is refused and the agent is told why. If the host stops partway, it finishes the handoff on restart.
+If the agent ends its turn without asking for the handoff, the card says "the agent ended its turn without requesting the handoff; nothing was compacted". If you press Stop, the card goes away and the turn shows Stopped; a handoff that was already recorded still takes effect. The handoff needs a palace scope that has both sessions and handoff databases; without one, the request is refused and the agent is told why. If the host stops partway, it finishes the handoff on restart.
 
 ### Summarize context (`/compact summarize`)
 
 This keeps the same conversation and replaces older history with a summary for future requests.
 
-- A live card shows progress ("preparing, N of history to summarize") and finishes with "done, the history is replaced by a N summary", or "stopped; the conversation is unchanged", or "failed, the conversation is unchanged: ..." with the cause.
+- A live card shows progress ("preparing, N of history to summarize") and finishes with "done, the history is replaced by a N summary", or "failed, the conversation is unchanged: ..." with the cause. If you press Stop, the card goes away and the turn shows Stopped.
 - The summary is written by the same model on the same account, as separate requests that are billed like any others. It reads the old messages (each with the time it was sent) and any earlier brief and returns the [continuation brief](#the-continuation-brief), updating the earlier one heading by heading. Any non-empty summary up to 256 KiB is accepted. An empty one fails.
 - Everything up to the point it covers is replaced, in what the model sees, by that summary. Messages sent after that point are kept as they are. A manual `/compact summarize` summarizes the whole history so far; the automatic kind keeps a recent tail where there is room.
 - The summarizer is told the brief's headings and rules: quote your requests and rulings word for word, keep exact values exactly, never invent an observation, treat earlier briefs as fallible, and when space is short cut narrative first and never drop requests, rulings, the current step, the ids of work in flight or open questions. That is the summarizer's job; Gormlin adds nothing around it.

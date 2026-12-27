@@ -50,10 +50,10 @@ type childWakeDecision struct {
 // shapeChildDelivery computed, the outcome, and the outstanding counts, never
 // the text itself. The result that ends a Jobs attempt, or any result of a
 // producer other than an agent turn, wakes its parent; a turn that left its
-// Jobs task open wakes no one.
+// Jobs task open, or that handed it to a new context, wakes no one.
 func (s *Store) decideChildWake(obs seam.ChildResultObservation, sum seam.ChildTranscriptSummary) childWakeDecision {
 	switch {
-	case openTurnRow(&obs):
+	case openTurnRow(&obs), obs.Producer.Kind == seam.DAGRunWorkProducerKind && obs.CloseoutRolloverCommandID != "":
 		// The Jobs task goes on in another turn, so the attempt's one result is
 		// still to come and its goal keeps the child outstanding.
 		return childWakeDecision{Reason: quietReasonTaskOpen, Outstanding: childOutstanding{LaterTurns: 1}}

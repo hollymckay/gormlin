@@ -108,7 +108,7 @@ export function EffortChipSelect({ level, effective, source, options, disabled, 
   );
 }
 
-export function BindingChipSelect({ bindings, options = [], selectedRouteModel, preferredSelection = false, preferenceReason = '', disabled, loading = false, onFocus, onChange, onSetDefault, onOpenAdmin, onSetUpAuto, prefs: hostPrefs }: {
+export function BindingChipSelect({ bindings, options = [], selectedRouteModel, preferredSelection = false, preferenceReason = '', disabled, loading = false, onFocus, openRequest = 0, onChange, onSetDefault, onOpenAdmin, onSetUpAuto, prefs: hostPrefs }: {
   readonly bindings: readonly ComposerBinding[];
   readonly options?: readonly ComposerModelOption[];
   readonly selectedRouteModel?: RouteModelChoice | null;
@@ -117,6 +117,8 @@ export function BindingChipSelect({ bindings, options = [], selectedRouteModel, 
   readonly disabled: boolean;
   readonly loading?: boolean;
   readonly onFocus?: () => void;
+  /** A new value opens the menu, as pressing the chip does. */
+  readonly openRequest?: number;
   readonly onChange?: (optionKey: string) => void;
   readonly onSetDefault?: () => void;
   readonly onOpenAdmin?: () => void;
@@ -148,6 +150,8 @@ export function BindingChipSelect({ bindings, options = [], selectedRouteModel, 
   const [focusRequest, setFocusRequest] = useState(0);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const restoringFocus = useRef(false);
+  // The button outside this chip that opened the menu (openRequest), while it is open.
+  const openedBy = useRef<HTMLElement | null>(null);
   const optionRefs = useRef(new Map<string, HTMLButtonElement>());
   const menuFocus = useRef(new ComposerModelMenuFocus());
   const selectedKey = selectedOption?.key;
@@ -172,8 +176,14 @@ export function BindingChipSelect({ bindings, options = [], selectedRouteModel, 
     setOpen(false);
     if (returnFocus) { restoringFocus.current = true; triggerRef.current?.focus(); }
   };
+  // Escape gives the focus back to the button that opened the menu; after a choice that button may be gone, so close(true) uses the chip.
+  const dismiss = () => {
+    const opener = openedBy.current;
+    if (!opener?.isConnected) { close(true); return; }
+    close(); opener.focus();
+  };
   useEffect(() => {
-    if (!open) { menuFocus.current.cancel(); return; }
+    if (!open) { menuFocus.current.cancel(); openedBy.current = null; return; }
     menuFocus.current.flush(navigableChoices[0]?.key, (key) => optionRefs.current.get(key));
   }, [focusRequest, navigableChoices, open]);
   const wasOpen = useRef(false);
@@ -181,6 +191,14 @@ export function BindingChipSelect({ bindings, options = [], selectedRouteModel, 
     if (open && !wasOpen.current) { setQuery(''); setVisibleCount(MODEL_PAGE); if (searchOnOpen.current) searchRef.current?.focus(); }
     wasOpen.current = open;
   }, [open]);
+  const openedFor = useRef(openRequest);
+  useEffect(() => {
+    if (openedFor.current === openRequest) return;
+    openedFor.current = openRequest;
+    openedBy.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    triggerRef.current?.focus(); begin();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openRequest]);
   const move = (key: string, delta: number) => {
     const index = navigableChoices.findIndex((option) => option.key === key);
     const next = navigableChoices[(index + delta + navigableChoices.length) % navigableChoices.length];
@@ -189,7 +207,6 @@ export function BindingChipSelect({ bindings, options = [], selectedRouteModel, 
   const optionKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, option: ComposerModelOption) => {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); move(option.key, event.key === 'ArrowDown' ? 1 : -1); }
     else if (event.key === 'Home' || event.key === 'End') { event.preventDefault(); begin(event.key === 'Home' ? 'first' : 'last'); }
-    else if (event.key === 'Escape') { event.preventDefault(); close(true); }
   };
   return (
     <div className="gormlinComposer__chip gormlinComposer__chip--model gormlinComposer__bindingChip" onBlur={(event) => {
@@ -209,13 +226,14 @@ export function BindingChipSelect({ bindings, options = [], selectedRouteModel, 
         <span className="gormlinComposer__bindingChipText">{account && <><span className="gormlinComposer__modelPrefix">{account} ·&nbsp;</span><wbr /></>}<span className="gormlinComposer__modelChoiceName">{modelLabel}</span>{inventory && <span className="gormlinComposer__inventoryMark" data-inventory-status={selectedOption?.inventoryStatus ?? 'unchecked'}> · {inventory}</span>}{preferredSelection && <small className="gormlinComposer__bindingChipContext">Preferred{selectedOption?.routeLabel ? ` · ${selectedOption.routeLabel}` : ''}</small>}</span>
         <ChipChevron />
       </button>
-      {open && <div className="gormlinComposer__modelMenu" style={menuAboveField(triggerRef.current)}>
+      {open && <div className="gormlinComposer__modelMenu" style={menuAboveField(triggerRef.current)} onKeyDown={(event) => {
+        if (event.key === 'Escape' && !inputMethodOwnsKey(event, 'model_search', 'chat')) { event.preventDefault(); dismiss(); }
+      }}>
         <ModelPickerControls query={query} onQuery={(value) => { setQuery(value); setVisibleCount(MODEL_PAGE); }} filters={filters}
           onFilters={(next) => { setFilters(next); setVisibleCount(MODEL_PAGE); }} hidden={arranged.hiddenByFilters} searchRef={searchRef}
           onSearchKeyDown={(event) => {
             if (inputMethodOwnsKey(event, 'model_search', 'chat')) return; // composing: Down and Esc are the input method's
             if (event.key === 'ArrowDown') { event.preventDefault(); requestOptionFocus(navigableChoices[0]?.key); }
-            else if (event.key === 'Escape') { event.preventDefault(); close(true); }
           }} />
         {preferenceReason && <p className="gormlinComposer__modelEmpty" role="status">{preferenceReason}</p>}
         {prefs.error && <p className="gormlinComposer__modelEmpty" role="alert"><CodedMessage text={prefs.error} /></p>}

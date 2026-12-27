@@ -9,7 +9,7 @@ if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
     printf 'build-linux.sh requires Linux x86_64 (native WSL2 is supported)\n' >&2
     exit 1
 fi
-for tool in gcc g++ pkg-config curl tar sha1sum sha256sum node npm; do
+for tool in gcc g++ pkg-config curl tar sha1sum sha256sum node npm flock; do
     if ! command -v "$tool" >/dev/null 2>&1; then
         printf 'Required Linux build tool is missing: %s\n' "$tool" >&2
         exit 1
@@ -51,6 +51,8 @@ case "$workspace" in
     "$cache_root"/gormlin-linux-build-*) ;;
     *) printf 'Refusing unexpected build workspace path: %s\n' "$workspace" >&2; exit 1 ;;
 esac
+. "$source_root/tools/linux-build-cache.sh"
+manage_build_workspace
 snapshot="$workspace/source"
 mkdir -p "$snapshot"
 if [ -L "$workspace" ] || [ ! -d "$workspace" ] || \
@@ -65,6 +67,7 @@ printf 'Source snapshot: %s\n' "$snapshot"
 tar -C "$source_root" \
     --exclude='./.git' --exclude='./.local-history' --exclude='./.tmp' --exclude='./dist' \
     --exclude='./.claude' --exclude='./.gocache-*' --exclude='./_retired' \
+    --exclude='./.gormlin-build-tmp' --exclude='./.fucked' --exclude='./.sandy' \
     --exclude='./baselines' --exclude='./census' --exclude='./dags' --exclude='./design' \
     --exclude='./provenance' --exclude='./spikes' \
     --exclude='./frontend/node_modules' --exclude='./node_modules' \
@@ -144,7 +147,7 @@ fi
 mkdir -p "$snapshot/internal/assets/dist"
 cp -a "$snapshot/frontend/dist/." "$snapshot/internal/assets/dist/"
 
-package="$workspace/package/Gormlin"
+package="$workspace/staging/Gormlin"
 mkdir -p "$package/cef"
 cp -a "$cef_snapshot/Release/." "$package/cef/"
 cp -a "$cef_snapshot/Resources/." "$package/cef/"
@@ -166,4 +169,5 @@ printf 'Building native linux/amd64 CEF binary\n'
 cgo_cflags="\"-I$cef_snapshot\" -D$cef_cache_salt ${CGO_CFLAGS:-}"
 (cd "$snapshot" && CGO_CFLAGS="$cgo_cflags" CGO_ENABLED=1 "$go_bin" build -trimpath -ldflags "$ldflags" -o "$package/gormlin" ./cmd/gormlin)
 chmod 755 "$package/gormlin"
+publish_linux_package
 printf 'Built portable directory: %s with CEF %s (%s)\n' "$package" "$cef_version" "$cef_build"

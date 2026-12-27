@@ -96,14 +96,14 @@ func TestRetainedDiffReadsPageByPage(t *testing.T) {
 		t.Fatalf("unpaged read: offset %d, %d of %d rows, want the first %d", first.Diff.Offset, len(first.Diff.Lines), first.Diff.TotalLines, ReviewDiffPageRows)
 	}
 
-	// Every row, in order, exactly once.
-	var got []seam.ReviewDiffLine
-	for offset := 0; offset < len(want); {
+	// A page holds the rows at its offset, in order: the first, a middle and
+	// the short last page. Each one reads the whole review file.
+	for _, offset := range []int{0, len(want) / 2, len(want) - ReviewDiffPageRows/2} {
 		page, err := host.Query(ctx, endpoint, seam.ReviewQuery{Action: "file", ProposalID: "prop1", Path: "blank.txt", Offset: offset, Limit: ReviewDiffPageRows})
 		if err != nil {
 			t.Fatalf("page at %d refused: %v", offset, err)
 		}
-		if page.Diff.Offset != offset || page.Diff.TotalLines != len(want) || len(page.Diff.Lines) == 0 || len(page.Diff.Lines) > ReviewDiffPageRows {
+		if page.Diff.Offset != offset || page.Diff.TotalLines != len(want) || len(page.Diff.Lines) != min(ReviewDiffPageRows, len(want)-offset) {
 			t.Fatalf("page at %d: offset %d, %d rows of %d", offset, page.Diff.Offset, len(page.Diff.Lines), page.Diff.TotalLines)
 		}
 		if page.Diff.Added != snap.Files[0].Diff.Added || page.Diff.Removed != snap.Files[0].Diff.Removed {
@@ -114,15 +114,11 @@ func TestRetainedDiffReadsPageByPage(t *testing.T) {
 				t.Fatalf("page is %d UTF-16 units, over %d", units, shellWireUnits)
 			}
 		}
-		got = append(got, page.Diff.Lines...)
-		offset += len(page.Diff.Lines)
-	}
-	if len(got) != len(want) {
-		t.Fatalf("pages gave %d rows, want %d", len(got), len(want))
-	}
-	for i := range want {
-		if got[i].Kind != want[i].Kind || got[i].Text != want[i].Text || !sameLine(got[i].OldLine, want[i].OldLine) || !sameLine(got[i].NewLine, want[i].NewLine) {
-			t.Fatalf("row %d differs: %+v, want %+v", i, got[i], want[i])
+		for i, got := range page.Diff.Lines {
+			want := want[offset+i]
+			if got.Kind != want.Kind || got.Text != want.Text || !sameLine(got.OldLine, want.OldLine) || !sameLine(got.NewLine, want.NewLine) {
+				t.Fatalf("row %d differs: %+v, want %+v", offset+i, got, want)
+			}
 		}
 	}
 	// The stored proposal is untouched by reading it.
