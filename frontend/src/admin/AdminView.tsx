@@ -112,8 +112,9 @@ export function AdminView({ displayControls, client, memoryBank, memorySemantic,
   const visibleSections = sections.filter((item) => sectionMatches(item.label, item.id, query));
   const bodyRef = useRef<HTMLDivElement>(null);
   const [searchRequest, setSearchRequest] = useState<{ query: string; id: number } | null>(null);
-  // The sections share one scrolling panel. A search result or a focused agent scrolls after this.
-  useLayoutEffect(() => { bodyRef.current?.scrollTo(0, 0); }, [activeSection]);
+  // The sections share one scrolling panel: a section opens at its top, or where you left it. A search result or a focused agent scrolls after this.
+  const leftAt = useRef<Partial<Record<AdminSection, number>>>({});
+  useLayoutEffect(() => { bodyRef.current?.scrollTo(0, leftAt.current[activeSection] ?? 0); }, [activeSection]);
   const searchAnnouncement = useAdminSearchFocus(bodyRef, activeSection, searchRequest);
   // A panel reports whether it holds edits it has not saved; the rail badges that section.
   // While it does, the panel stays mounted (hidden) after you open another section, so the draft and the badge survive.
@@ -131,7 +132,7 @@ export function AdminView({ displayControls, client, memoryBank, memorySemantic,
     if (next === undefined) return;
     event.preventDefault(); setRailFocus(next); document.getElementById(`admin-section-${next}`)?.focus();
   };
-  const openSection = (id: AdminSection) => { setActiveSection(id); setSearchRequest(query.trim() === '' ? null : { query, id: (searchRequest?.id ?? 0) + 1 }); };
+  const openSection = (id: AdminSection) => { leftAt.current[activeSection] = bodyRef.current?.scrollTop ?? 0; setActiveSection(id); setSearchRequest(query.trim() === '' ? null : { query, id: (searchRequest?.id ?? 0) + 1 }); };
   return <div className="adminView">
     <aside className="adminView__rail" aria-label="Admin sections">
       <div className="adminView__search"><label htmlFor="admin-section-search">Search settings</label><div className="adminView__searchBox"><svg aria-hidden="true" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.4" /><path d="M10.4 10.4 14 14" /></svg><input id="admin-section-search" type="search" value={query} placeholder="Search settings" onChange={(event) => setQuery(event.target.value)} /></div><p className="adminView__srOnly" role="status">{query.trim() === '' ? '' : `${visibleSections.length} of ${sections.length} sections match`}</p></div>
