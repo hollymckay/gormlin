@@ -35,11 +35,6 @@ const (
 // older direct callers qualified.
 const anthropicMaxTokens = 65536
 
-// claudeCodeSystemPrompt is the system block the subscription messages route
-// requires: the operator's OAuth credential (~/.claude/.credentials.json) is
-// a Claude Code subscription token, and api.anthropic.com accepts it only for
-// requests that identify as Claude Code via this exact system prefix. It is
-// route qualification, not persona content.
 const claudeCodeSystemPrompt = "You are Claude Code, Anthropic's official CLI for Claude."
 
 // buildProviderRegistries composes one adapter and one resolver per catalog
