@@ -45,6 +45,12 @@ func (b *browserWiring) normalTabInFrontLocked() bool {
 // while its identity is held. Each change of that is logged once. Caller holds b.mu.
 func (b *browserWiring) publishedTabLocked(tab *browserTabState, out seam.BrowserTab) seam.BrowserTab {
 	cause := ""
+	// An ordinary tab whose page waits for its selection still says where it will
+	// go: its saved title is overlaid on the blank row, and nothing else is
+	// (browser_restore_defer.go). Withholding below outranks it.
+	if tab.deferred != nil && tab.deferred.title != "" && !tab.Secure && !tab.Private {
+		out.Title = tab.deferred.title
+	}
 	if b.identityHeldLocked(tab) {
 		cause = "capture_protection_not_confirmed_yet"
 		if b.captureWithheldHandleLocked(tab.Handle) {

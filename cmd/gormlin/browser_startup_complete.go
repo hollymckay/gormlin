@@ -24,6 +24,13 @@ func (b *browserWiring) navigateStartupBrowser(ctx context.Context, homepage str
 			"browser_key", state.key.String(), "cause", "initial_tab_already_retired")
 		return nil
 	}
+	if state.initialDeferred {
+		// The initial tab's saved page was left for its selection: nothing is
+		// dispatched, so nothing is accepted and no navigation is reported.
+		b.log.Info("browser initial navigation deferred", "module", "browser", "receipt", true,
+			"browser_key", state.key.String(), "cause", "saved_tab_not_selected", "effect", "page_loads_when_the_tab_is_selected")
+		return nil
+	}
 	saved := state.saved
 	navigationURL := homepage
 	if len(saved.Tabs) > 0 {

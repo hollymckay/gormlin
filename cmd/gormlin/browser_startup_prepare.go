@@ -55,6 +55,9 @@ func (b *browserWiring) attachStartupBrowser(lifetime context.Context) error {
 	}
 	state := &b.startupState
 	state.host, state.handle, state.key = host, handle, key
+	// One saved tab is the selected one, also when the layout's ActiveID has
+	// since closed: the restore and the restart snapshot both read this field.
+	state.saved.ActiveID = savedActiveID(state.saved.Tabs, state.saved.ActiveID)
 	saved := state.saved
 	b.publishStartupRestart(host, saved)
 	b.adapter = &cefBrowserHost{
@@ -80,8 +83,12 @@ func (b *browserWiring) attachStartupBrowser(lifetime context.Context) error {
 	b.tabOrder = []cef.Handle{handle}
 	b.activeHandle = handle
 	b.activeTabID = initial.ID
-	b.tabs[handle] = &browserTabState{ID: initial.ID, Handle: handle, Key: key, URL: initial.URL, Title: initial.Title, Loading: initial.Loading, Pinned: initial.Pinned}
-	b.url, b.title, b.loading = initial.URL, initial.Title, initial.Loading
+	initialTab := &browserTabState{ID: initial.ID, Handle: handle, Key: key, URL: initial.URL, Title: initial.Title, Loading: initial.Loading, Pinned: initial.Pinned}
+	b.tabs[handle] = initialTab
+	// The page is observed through the row, since a saved tab that is not the
+	// selected one is left blank here and loads when it is selected.
+	state.initialDeferred = deferSavedTab(initialTab, initial, saved.ActiveID)
+	b.url, b.title, b.loading = initialTab.URL, initialTab.Title, initialTab.Loading
 	b.history, b.bookmarks, b.closedTabs = saved.History, saved.Bookmarks, closedTabStates(saved.Closed)
 	b.historyStatus = initialHistoryStatus(saved, b.libraryStore != nil)
 	b.answers = append([]seam.BrowserAnswerReference(nil), saved.Answers...)
@@ -90,7 +97,7 @@ func (b *browserWiring) attachStartupBrowser(lifetime context.Context) error {
 		b.closedAnswers[id] = struct{}{}
 	}
 	b.mu.Unlock()
-	b.retainStartupTab(initial.ID, key)
+	b.retainStartupTab(initial.ID, key, state.initialDeferred)
 	b.logHistoryOutcome("initial_load", state.historyLoadStarted, saved.HistoryReadError)
 	if err := host.RequestStageRemeasure(); err != nil {
 		b.log.Warn("browser initial geometry remeasure unavailable", "effect", "page_view_size_set_on_next_remeasure", "module", "browser", "cause", err)
