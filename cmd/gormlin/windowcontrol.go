@@ -33,7 +33,7 @@ func shellActivationFocus(sh *shell.Shell) alerts.WindowFocus {
 }
 
 // windowControlHandler closes over sh and returns the bridge.Deps callback.
-// Each verb is followed by a fresh CEF window-state readback. The observed
+// Each verb but close is followed by a fresh CEF window-state readback. The observed
 // state never comes from the action's requested value.
 func windowControlHandler(sh *shell.Shell) bridge.WindowControlHandler {
 	return func(wireAction string) (string, error) {
@@ -51,7 +51,8 @@ func windowControlHandler(sh *shell.Shell) bridge.WindowControlHandler {
 		case bridge.WindowActionRestore:
 			actionErr = sh.Restore()
 		case bridge.WindowActionClose:
-			actionErr = sh.Close()
+			// Only accepted: the window may be going, or stay when a page asks. The titlebar keeps the state it has.
+			return "", sh.Close()
 		case bridge.WindowActionBeginMove:
 			// Retained for callers of the old verb. CEF drag regions now own
 			// movement; the shell returns a typed unavailable result here.
@@ -64,9 +65,6 @@ func windowControlHandler(sh *shell.Shell) bridge.WindowControlHandler {
 		}
 
 		observed, readErr := sh.ReadState()
-		if action == bridge.WindowActionClose && actionErr == nil {
-			return string(observed), nil // the quit it asked for may have taken the window already
-		}
 		if actionErr != nil {
 			return string(observed), actionErr
 		}

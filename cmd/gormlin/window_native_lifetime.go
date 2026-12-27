@@ -40,7 +40,9 @@ func retainWindowNativeOwner(sh *shell.Shell, log *slog.Logger) (result error) {
 		log.Error("window native owner retained", "module", "cli", "receipt", true, "cause", err, "effect", "application_resources_retained")
 		if elapsed := time.Since(started); elapsed >= quitBound {
 			logEngineGivenUp(log, host.BeginShutdown("host_shutdown"), "startup-failed", errQuitTooLong, elapsed)
-			host.GiveUp()
+			if host.GiveUp() != nil {
+				noteShutdownIncomplete([]string{"browser-cookies"})
+			}
 			return nil
 		}
 		time.Sleep(100 * time.Millisecond)

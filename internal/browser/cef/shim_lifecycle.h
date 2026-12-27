@@ -71,7 +71,7 @@ void shim_lifecycle_collect(void);
 #define SHIM_LIFECYCLE_CLOSE_SIGN_OUT 4
 int shim_lifecycle_close(uint64_t key, uint64_t attempt, int internal_cleanup);
 #define SHIM_LIFECYCLE_CLOSE_LATER 2 /* nothing was asked yet, the page is still loading: call again */
-void shim_lifecycle_give_up(void);
+int shim_lifecycle_give_up(void);
 int shim_lifecycle_drain(uint64_t attempt);
 int shim_shutdown_checked(uint64_t epoch,uint64_t attempt);
 uint64_t shim_profile_acquire(uint64_t epoch,uint64_t generation,int prepare);

@@ -16,14 +16,16 @@ import (
 var errTakeoverHandled = errors.New("the running Gormlin did not release the profile")
 
 const (
-	takeoverWaitBudget  = 30 * time.Second // owner must release the profile within this
-	takeoverEndGrace    = 10 * time.Second // after the person ends the owner
-	takeoverWaitLogEach = 5 * time.Second
+	takeoverWaitBudget   = 60 * time.Second // owner must release the profile within this; a page's open Leave or Stay is not counted
+	takeoverProbeTimeout = 250 * time.Millisecond
+	takeoverEndGrace     = 10 * time.Second // after the person ends the owner
+	takeoverWaitLogEach  = 5 * time.Second
 )
 
 // takeoverMode: a --restart-running successor forwards one restart request and
 // waits; an ordinary second launch forwards its activation and exits, but when
 // the owner answers shutting_down it waits for the owner to release instead.
+// Either one ends quietly when the person chooses Stay and the owner goes on.
 type takeoverMode struct {
 	prefix     string // log message prefix: app.restart or app.launch
 	restart    bool
@@ -65,6 +67,7 @@ func claimTakeover(ctx context.Context, mode takeoverMode, d takeoverDeps) (*sin
 	waitUntil := started.Add(takeoverWaitBudget)
 	var ownerPID uint32
 	requested, shuttingDown := false, false
+	quitting, asking := false, false // as the owner answers a probe; one of an older version never says so
 	lastWaitLog := started
 	elapsed := func() int64 { return d.now().Sub(started).Milliseconds() }
 	if mode.restart {
@@ -154,6 +157,24 @@ func claimTakeover(ctx context.Context, mode takeoverMode, d takeoverDeps) (*sin
 			}
 			if shuttingDown && !d.now().Before(waitUntil) {
 				return d.giveUp(ctx, mode, started, ownerPID, "owner_still_shutting_down")
+			}
+		}
+		if requested || shuttingDown {
+			_, perr := d.probe(takeoverProbeTimeout)
+			switch {
+			case errors.Is(perr, singleinstance.ErrOwnerAsksLeaveOrStay):
+				waitUntil = d.now().Add(takeoverWaitBudget)
+				if !asking {
+					d.log.Info(mode.prefix+".owner_asks_leave_or_stay", "module", "singleinstance", "receipt", true, "owner_pid", ownerPID,
+						"decision", "wait_for_the_person_without_counting", "elapsed_ms", elapsed())
+				}
+				quitting, asking = true, true
+			case errors.Is(perr, singleinstance.ErrOwnerShuttingDown):
+				quitting, asking = true, false
+			case perr == nil && quitting && mode.restart: // an ordinary launch's next forward is delivered
+				d.log.Info(mode.prefix+".owner_stays", "module", "singleinstance", "receipt", true, "owner_pid", ownerPID,
+					"decision", "exit_quietly", "cause", "the person chose Stay", "elapsed_ms", elapsed())
+				return holder, true, nil
 			}
 		}
 		if (requested || shuttingDown) && d.now().Sub(lastWaitLog) >= takeoverWaitLogEach {

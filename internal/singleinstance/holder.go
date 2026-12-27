@@ -41,16 +41,17 @@ type Holder struct {
 	// shuttingDown is set by the host once it has decided to quit; forwards that
 	// arrive then get the typed shutting_down reply instead of an ack for work
 	// nobody will do. shutdownReplies counts them so only the first is INFO.
-	shuttingDown    atomic.Bool
-	shutdownReplies atomic.Int64
-	closeOnce       sync.Once
-	closeErr        error
-	stopListener    func() error
-	release         func() error
-	prepareRoot     func() error
-	prepareStage    func(string) error
-	stop            chan struct{}
-	stopped         sync.WaitGroup
+	shuttingDown      atomic.Bool
+	leaveQuestionOpen atomic.Bool // a page of the quitting host asks the person Leave or Stay
+	shutdownReplies   atomic.Int64
+	closeOnce         sync.Once
+	closeErr          error
+	stopListener      func() error
+	release           func() error
+	prepareRoot       func() error
+	prepareStage      func(string) error
+	stop              chan struct{}
+	stopped           sync.WaitGroup
 }
 
 // Role reports the observed standing: primary, secondary, or unsupported.
@@ -117,6 +118,27 @@ func (h *Holder) SetShuttingDown(on bool) {
 		h.log.Info("single instance shutdown state changed", "module", "singleinstance", "receipt", true,
 			"root_key", h.names.Key, "shutting_down", on)
 	}
+}
+
+// SetLeaveQuestionOpen records whether the quit waits for the person's Leave or
+// Stay, for probeReply. Nil-safe.
+func (h *Holder) SetLeaveQuestionOpen(on bool) {
+	if h != nil {
+		h.leaveQuestionOpen.Store(on)
+	}
+}
+
+// probeReply answers a probe with what the host is doing. A launch that waits
+// for the root learns from it that the person is still being asked, and that
+// the person chose Stay.
+func (h *Holder) probeReply() string {
+	switch {
+	case !h.shuttingDown.Load():
+		return ackPayload
+	case h.leaveQuestionOpen.Load():
+		return leaveQuestionPayload
+	}
+	return shuttingDownPayload
 }
 
 // shutdownReply reports whether a forward must be refused because the host is

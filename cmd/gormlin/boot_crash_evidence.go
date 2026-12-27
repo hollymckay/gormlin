@@ -141,7 +141,7 @@ func reportStaleInstanceSocket(log *slog.Logger, instance *singleinstance.Holder
 	}
 	log.Info("single instance stale socket removed", "module", "singleinstance", "receipt", true,
 		"pipe", instance.Names().Pipe, "cause", "previous_owner_exited_without_release",
-		"meaning", "the previous Gormlin for this profile crashed, was killed, or was force quit")
+		"meaning", "the previous Gormlin for this profile ended without releasing it: a crash, a kill, a force quit, or a quit that gave the browser engine up; the exit marker says which")
 }
 
 func endedBy(value string) string {

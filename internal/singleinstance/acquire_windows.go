@@ -144,6 +144,9 @@ func ForwardPID(dataRoot, payload string, timeout time.Duration, log *slog.Logge
 	if ack == shuttingDownPayload {
 		return pid, ErrOwnerShuttingDown
 	}
+	if ack == leaveQuestionPayload {
+		return pid, ErrOwnerAsksLeaveOrStay
+	}
 	if ack != ackPayload {
 		return pid, ErrForwardRefused
 	}

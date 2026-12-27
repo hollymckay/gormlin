@@ -8,6 +8,7 @@
 #include "shim_content_close_windows.h"
 #endif
 extern void goCefLifecycleQuit(unsigned long long epoch);
+extern void goCefCookiesWritten(void);
 /* A page that never stops loading is asked all the same: Chromium waits 0.5 s for its answer. */
 #define STOP_LOADING_MS 2000
 static uint64_t native_attempt;
@@ -73,12 +74,21 @@ int shim_lifecycle_close(uint64_t key,uint64_t attempt,int cleanup) {
  host->base.release(&host->base);browser->base.release(&browser->base);
  return rc>0?1:-4;
 }
-/* The engine is not shut down: write the cookies, which it otherwise keeps for up to 30 s, and take the window away. */
-void shim_lifecycle_give_up(void) {
+/* Static, so its references are not counted: the process ends after this one use. */
+static void CEF_CALLBACK written_add(cef_base_ref_counted_t* b){(void)b;}
+static int CEF_CALLBACK written_no(cef_base_ref_counted_t* b){(void)b;return 0;}
+static int CEF_CALLBACK written_yes(cef_base_ref_counted_t* b){(void)b;return 1;}
+static void CEF_CALLBACK written_done(cef_completion_callback_t* c){(void)c;goCefCookiesWritten();}
+static cef_completion_callback_t cookies_written={{sizeof(cef_completion_callback_t),written_add,written_no,written_no,written_yes},written_done};
+/* The engine is not shut down: write the cookies, which it otherwise keeps for up to 30 s, and take the window away.
+ * 1: goCefCookiesWritten follows once they are on disk, as long as the engine's work still runs. */
+int shim_lifecycle_give_up(void) {
  cef_request_context_t* context=shim_context_for_kind(SHIM_CONTEXT_CONTENT);
  cef_cookie_manager_t* cookies=context?context->get_cookie_manager(context,NULL):NULL;
- if(cookies){cookies->flush_store(cookies,NULL);cookies->base.release(&cookies->base);}
+ int asked=cookies && cookies->flush_store(cookies,&cookies_written);
+ if(cookies)cookies->base.release(&cookies->base);
  if(g_window && !g_window->is_closed(g_window))g_window->hide(g_window);
+ return asked;
 }
 int shim_lifecycle_shell_can_close(void) {
 #if defined(_WIN32)

@@ -21,6 +21,8 @@ const (
 	quitTry = hiddenBrowserBound + time.Second
 	// lastSaveBound is for a session that was not saved yet when the engine is given up.
 	lastSaveBound = 2 * time.Second
+	// processEndBound is for all that follows once the engine is down or given up, whichever wait it is that hangs.
+	processEndBound = 150 * time.Second
 )
 
 var (
@@ -48,11 +50,13 @@ func (w *windowStartup) quit(reason string) error {
 		switch {
 		case err == nil:
 			w.log.Info("app.quit.native_closed", "module", "cli", "receipt", true, "reason", reason, "tries", try, "elapsed_ms", elapsed.Milliseconds())
+			limitProcessEnd(w.log)
 			return nil
 		case errors.Is(err, cef.ErrCloseDeclined):
 			return err
 		case limit.Err() != nil:
 			w.giveUpEngine(host, reason, context.Cause(limit), elapsed)
+			limitProcessEnd(w.log)
 			return nil
 		}
 		// The owner that held the close logs its own line (browser close still
@@ -61,6 +65,17 @@ func (w *windowStartup) quit(reason string) error {
 			"elapsed_ms", elapsed.Milliseconds(), "cause", err.Error(), "effect", "application still open; the close is tried again")
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// limitProcessEnd ends a process that still runs processEndBound from now. It writes no exit marker.
+func limitProcessEnd(log *slog.Logger) {
+	time.AfterFunc(processEndBound, func() {
+		// On its own: the log may be the wait that hangs. The file gets a second to take the line.
+		go log.Error("app.quit.process_ended_late", "module", "cli", "receipt", true, "bound_ms", processEndBound.Milliseconds(),
+			"cause", "a wait after the browser engine's end did not finish", "effect", "the process ends now; the next start settles what was left")
+		time.Sleep(time.Second)
+		cef.ExitNow(exitFailure)
+	})
 }
 
 // closeNativeWithin leaves a step behind that is stuck in the engine and does not give way when the quit's time is over.
@@ -85,6 +100,7 @@ func (w *windowStartup) limitQuit(ctx context.Context, end context.CancelCauseFu
 	counted := started
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
+	defer w.d.instance.SetLeaveQuestionOpen(false)
 	for {
 		select {
 		case <-ctx.Done():
@@ -94,7 +110,9 @@ func (w *windowStartup) limitQuit(ctx context.Context, end context.CancelCauseFu
 			return
 		case <-tick.C:
 		}
-		if host.LeaveQuestionOpen() {
+		asked := host.LeaveQuestionOpen()
+		w.d.instance.SetLeaveQuestionOpen(asked) // a new Gormlin that waits for this one does not count this time either
+		if asked {
 			counted = time.Now()
 			continue
 		}
@@ -131,7 +149,9 @@ func (w *windowStartup) giveUpEngine(host *cef.Host, reason string, cause error,
 		}
 	}
 	logEngineGivenUp(w.log, attempt, reason, cause, elapsed, "session_saved", saveErr == nil, "session_error", errorText(saveErr))
-	host.GiveUp()
+	if host.GiveUp() != nil {
+		noteShutdownIncomplete([]string{"browser-cookies"})
+	}
 }
 
 func logEngineGivenUp(log *slog.Logger, attempt *cef.ShutdownAttempt, reason string, cause error, elapsed time.Duration, more ...any) {
@@ -140,5 +160,5 @@ func logEngineGivenUp(log *slog.Logger, attempt *cef.ShutdownAttempt, reason str
 	args := append([]any{"module", "cli", "receipt", true, "reason", reason, "cause", cause.Error(), "elapsed_ms", elapsed.Milliseconds(),
 		"hidden_browser_bound_ms", hiddenBrowserBound.Milliseconds(), "quit_bound_ms", quitBound.Milliseconds(), "waiting_on", waitingOn}, browser...)
 	log.Warn("app.quit.engine_given_up", append(append(args, more...),
-		"effect", "the data owners are stopped and saved as in every quit, then the process ends without the browser engine's own shutdown")...)
+		"effect", "the data owners are stopped and saved as in every quit, then the process ends without the browser engine's own shutdown, which releases the profile")...)
 }
