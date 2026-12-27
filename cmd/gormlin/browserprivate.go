@@ -203,6 +203,12 @@ func (b *browserWiring) beginBrowserAgentAction(ctx context.Context, action, tab
 	if named {
 		tab = b.tabByIDLocked(tabID)
 	}
+	// The tab this action is about, for the person's own click or key in it
+	// (browser_page_input.go): a click in another tab is the person reading
+	// their own and must not refuse this operation's next call.
+	if tab != nil {
+		b.agentTabID = tab.ID
+	}
 	check, err := b.privateReadLocked(ctx, tool, tab)
 	if err == nil && !named {
 		ctx = withBrowserTarget(ctx, browserTargetBinding{handle: b.activeHandle, targetID: b.targetID, generation: b.generation})

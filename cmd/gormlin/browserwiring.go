@@ -170,6 +170,12 @@ type browserWiring struct {
 	nativeVisible       map[cef.Handle]bool // last native readback per handle (browservisibility.go)
 	pageKeyboardAt      time.Time           // last host request to give a page the keyboard (browser_keyboard_return.go)
 
+	// agentTabID is the tab the agent's last action was resolved to act in
+	// (browserprivate.go, beginBrowserAgentAction). Only a click or key in that
+	// tab is a takeover; one in any other tab is the person reading their own
+	// (browser_page_input.go). Guarded by mu.
+	agentTabID string
+
 	privateAgentsDefault    func() (bool, seam.ConfigRevision)
 	privatePopupsBlocked    func() bool
 	privatePopupConfig      seam.ConfigControl
