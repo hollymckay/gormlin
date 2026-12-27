@@ -2,6 +2,7 @@ package message
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -77,7 +78,8 @@ func defaultLevelLogFile(t *testing.T) (log *slog.Logger, read func(msg string) 
 }
 
 // At the default level the log file keeps the first line about an effort left
-// to Gormlin, one per setting and level, and none of its repeats.
+// to Gormlin, one per setting and level, and none of its repeats. A model whose
+// facts arrive only at dispatch gets its line there.
 func TestEffortLeftToGormlinReachesTheLogFileOnce(t *testing.T) {
 	yes := true
 	route := &seam.RouteModelCoordinate{Capabilities: &seam.ModelCapabilities{Effort: &seam.ModelEffortCapability{
@@ -92,9 +94,21 @@ func TestEffortLeftToGormlinReachesTheLogFileOnce(t *testing.T) {
 				routeModel: route, requestSettings: settings, binding: seam.BindingCoordinate{VendorModelID: t.Name()}})
 		}
 	}
+	no := false
+	late := seam.RouteModelCoordinate{Capabilities: &seam.ModelCapabilities{Effort: &seam.ModelEffortCapability{Supported: &no}}}
+	a := &Authority{readRouteModelChoice: func(context.Context, seam.ConfigRevision, seam.RouteModelIntent) (seam.RouteModelCoordinate, seam.UsageBindingMetadata, *seam.TypedError) {
+		return late, seam.UsageBindingMetadata{}, nil
+	}}
+	for range 2 {
+		op := &opState{conversationID: "chat-" + seam.OpaqueID(t.Name()), routeModel: &seam.RouteModelCoordinate{},
+			requestSettings: &seam.ModelRequestSettings{ConfiguredEffort: "dynamic", ConfiguredEffortSource: "admin"},
+			binding:         seam.BindingCoordinate{VendorModelID: t.Name() + "-late"}}
+		logAcceptedModelSettings(log, op)
+		a.resolveEffortFromLateObservation(context.Background(), &dispatchJob{op: op, routeModel: op.routeModel, binding: op.binding}, log)
+	}
 	lines := read("message: configured effort not sent as configured")
-	if len(lines) != 3 {
-		t.Fatalf("want one line per setting and level, got %d:\n%s", len(lines), strings.Join(lines, "\n"))
+	if len(lines) != 4 || !strings.Contains(lines[3], `"decision_point":"provider_request"`) {
+		t.Fatalf("want one line per setting and level, the last from dispatch, got %d:\n%s", len(lines), strings.Join(lines, "\n"))
 	}
 	for _, line := range lines {
 		if !strings.Contains(line, `"level":"INFO"`) || !strings.Contains(line, `"durable":true`) || !strings.Contains(line, reasonEffortLeftToGormlin) {
@@ -105,19 +119,20 @@ func TestEffortLeftToGormlinReachesTheLogFileOnce(t *testing.T) {
 
 // The setting that warned is the pool member's own: another pool with the same
 // level warns too, and so does a level that was changed and set again. The
-// place to change it is in the cause, which Diagnostics shows.
+// place to change it is in the cause, which Diagnostics shows. A level Auto
+// judged is first once per pool and member too.
 func TestUnsentPoolEffortWarnsPerPoolAndAgainAfterAChange(t *testing.T) {
 	yes := true
 	route := &seam.RouteModelCoordinate{Capabilities: &seam.ModelCapabilities{Effort: &seam.ModelEffortCapability{
 		Supported: &yes, Default: "high",
 		Levels: map[string]seam.ModelCapabilitySupport{"low": {Supported: &yes}, "high": {Supported: &yes}},
 	}}}
-	accept := func(pool, configured, source string) string {
+	accept := func(pool string, member int, configured, source string) string {
 		var out bytes.Buffer
 		settings := &seam.ModelRequestSettings{ConfiguredEffort: configured, ConfiguredEffortSource: source}
 		resolveConfiguredEffort(settings, route.Capabilities.Effort)
 		logAcceptedModelSettings(slog.New(slog.NewTextHandler(&out, nil)), &opState{conversationID: "chat-" + seam.OpaqueID(t.Name()),
-			pooled:     &poolPick{pool: routing.Pool{ID: t.Name() + pool, Name: pool}},
+			pooled:     &poolPick{pool: routing.Pool{ID: t.Name() + pool, Name: pool}, member: member},
 			routeModel: route, requestSettings: settings, binding: seam.BindingCoordinate{VendorModelID: "claude-test"}})
 		return out.String()
 	}
@@ -134,12 +149,21 @@ func TestUnsentPoolEffortWarnsPerPoolAndAgainAfterAChange(t *testing.T) {
 		{"Alpha", "xhigh", "pool", false},
 		{"Alpha", "xhigh", "chat", true}, // the chat level was cleared and set again
 	} {
-		got := accept(step.pool, step.configured, step.source)
+		got := accept(step.pool, 0, step.configured, step.source)
 		if strings.Contains(got, "level=WARN") != step.warns {
 			t.Fatalf("step %d %+v:\n%s", i+1, step, got)
 		}
 		if step.warns && step.source == "pool" && !strings.Contains(got, "change it in Admin > Integrations > Route pools > "+step.pool+", the Effort of member 1\" effect=") {
 			t.Fatalf("step %d: the cause must name the place:\n%s", i+1, got)
+		}
+	}
+	for i, step := range []struct {
+		pool   string
+		member int
+		first  bool
+	}{{"Alpha", 0, true}, {"Beta", 0, true}, {"Beta", 1, true}, {"Alpha", 0, false}, {"Beta", 0, false}} {
+		if got := accept(step.pool, step.member, "xhigh", routing.EffortAuto); strings.Contains(got, "durable=true") != step.first {
+			t.Fatalf("judged step %d %+v:\n%s", i+1, step, got)
 		}
 	}
 }

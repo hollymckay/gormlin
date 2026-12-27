@@ -60,8 +60,11 @@ func effortSettingPlace(op *opState, source string) (place string, setting effor
 		return fmt.Sprintf("Admin > Integrations > Route pools > %s, the Effort of member %d", op.pooled.pool.Name, op.pooled.member+1), setting
 	case routing.EffortAuto:
 		// Judged per message: each level is its own entry, so levels that take
-		// turns are not a new line every time.
+		// turns are not a new line every time. Each pool member has its own.
 		setting.owner = op.requestSettings.ConfiguredEffort
+		if op.pooled != nil {
+			setting.owner = fmt.Sprintf("%s:%d:%s", op.pooled.pool.ID, op.pooled.member, setting.owner)
+		}
 	}
 	return "Admin > General, Default thinking level", setting
 }
