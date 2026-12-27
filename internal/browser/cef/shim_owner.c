@@ -43,6 +43,16 @@ int shim_owner_reserve(int handle) {
   return 1;
 }
 
+/* True while an agent holds input on handle (a label is set and the cursor is
+ * up). shim_focus skips taking focus in that case, so an agent's click does
+ * not pull the keyboard out of the chat box. */
+int shim_owner_active(int handle) {
+  shim_slot_t* slot = shim_slot_get(handle);
+  owner_window_t* s = shim_owner_slot(handle);
+  if (!slot || slot->retiring || s == NULL) return 0;
+  return s->active;
+}
+
 static LRESULT CALLBACK owner_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
   owner_window_t* s = (owner_window_t*)GetWindowLongPtrW(hwnd,GWLP_USERDATA);
   if (msg == WM_NCCREATE) {
@@ -294,10 +304,6 @@ int shim_input_ready(int handle) {
   owner_window_t* s = shim_owner_slot(handle);
   HWND browser = (HWND)(ULONG_PTR)shim_get_hwnd(handle);
   if (s == NULL || !IsWindow(browser)) return shim_owner_fail("browser_window_missing");
-  if (!s->active) return 1;
-  if (IsWindowEnabled(browser)) return shim_owner_fail("physical_gate_lost");
-  /* Agent input is routed to CEF directly. The decorative cursor may fail
-   * independently and must not decide whether the physical gate is valid. */
   return 1;
 }
 
@@ -311,9 +317,6 @@ int shim_set_input_owner(int handle, const unsigned short* label, int len) {
     shim_owner_fail("invalid_owner_target"); return 1;
   }
   if (len == 0) {
-    SetLastError(0);
-    EnableWindow(browser,TRUE);
-    if (!IsWindowEnabled(browser)) { shim_owner_fail("physical_input_restore"); return 2; }
     shim_owner_forget(handle);
     return 0;
   }
@@ -328,7 +331,6 @@ int shim_set_input_owner(int handle, const unsigned short* label, int len) {
   }
   memcpy(copy,label,(size_t)len*sizeof(wchar_t));
   copy[len] = 0;
-  int was_active = s->active;
   HWND previous_browser = s->browser;
   s->browser = browser;
   s->handle = handle;
@@ -336,21 +338,11 @@ int shim_set_input_owner(int handle, const unsigned short* label, int len) {
     free(copy); s->browser = previous_browser; return 3;
   }
   s->layout_ready = 0;
-  SetLastError(0);
-  EnableWindow(browser,FALSE);
-  int gated = !IsWindowEnabled(browser);
-  if (!gated) {
-    shim_owner_fail("physical_input_gate");
-    if (!was_active && IsWindow(s->overlay)) { DestroyWindow(s->overlay); s->overlay = NULL; }
-    s->browser = previous_browser;
-    free(copy);
-    return 4;
-  }
   wchar_t* previous_label = s->label;
   s->label = copy; s->label_len = (size_t)len; s->active = 1;
   free(previous_label);
-  /* Cursor presentation is best-effort decoration. The verified Win32 input
-   * gate above remains authoritative when overlay paint/shape refresh fails. */
+  /* Cursor presentation is best-effort decoration: an overlay paint or shape
+   * refresh failure does not undo the owner label. */
   (void)shim_owner_refresh(handle);
   UpdateWindow(s->overlay);
   return 0;
