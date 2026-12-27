@@ -5,12 +5,9 @@ import { splitErrorCode } from '../diagnostics/diagnosticPlainText';
 
 const goalLabel = (goal: JobGoalChoice): string => goal.objective.length > 72 ? `${goal.objective.slice(0, 72)}.` : goal.objective || goal.goal_id;
 const sentence = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
-/** The host's words, without the leading "ERR-NAME:" code ("ERR-JOB-CONFLICT: ..."); a message that is only a code keeps its code. */
-const messageOf = (error: unknown): string => {
-  const text = error instanceof Error ? error.message : typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string' ? error.message : 'The goal request failed.';
-  const { words } = splitErrorCode(text);
-  return words.trim() === '' ? text : words;
-};
+const messageOf = (error: unknown): string => error instanceof Error ? error.message : typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string' ? error.message : 'The goal request failed.';
+/** What the operator reads: the host's words without the leading "ERR-NAME:" code (the log keeps the whole message); a message that is only a code keeps it. */
+const shownOf = (error: unknown): string => { const text = messageOf(error); const { words } = splitErrorCode(text); return words.trim() === '' ? text : words; };
 
 export interface JobGoalTagProps {
   readonly client: HostClient | undefined;
@@ -38,7 +35,7 @@ export function JobGoalTag({ client, jobId, running }: JobGoalTagProps): ReactEl
     const current = () => scopeRef.current.client === scope.client && scopeRef.current.jobId === scope.jobId;
     try { const goals = (await client.jobsGoalChoices()).goals; if (current()) setChoices(goals); } catch (cause: unknown) {
       void client.uiEvent({ level: 'warn', event: 'jobs.goal_choices_failed', surface: 'jobs', cause: messageOf(cause).slice(0, 200), fields: { job_id: scope.jobId } }).catch(() => undefined);
-      if (current()) { setChoices(null); setResult({ text: `Active goals could not be read. ${messageOf(cause)}`, failed: true }); }
+      if (current()) { setChoices(null); setResult({ text: `Active goals could not be read. ${shownOf(cause)}`, failed: true }); }
     }
   }, [client]);
   useEffect(() => { inFlight.current = null; setBusy(false); setOpen(false); setResult(null); setChoices(null); void load(); }, [jobId, load]);
@@ -58,7 +55,7 @@ export function JobGoalTag({ client, jobId, running }: JobGoalTagProps): ReactEl
       if (sameScope()) setResult({ text: `${receipt.outcome === 'tagged' ? 'Added to goal' : 'Already part of goal'} "${goalLabel(goal)}". ${sentence(receipt.effect)}.`, failed: false });
     } catch (cause: unknown) {
       void client.uiEvent({ level: 'warn', event: 'jobs.goal_tag_failed', surface: 'jobs', cause: messageOf(cause).slice(0, 200), fields: { job_id: jobId, goal_id: goal.goal_id } }).catch(() => undefined);
-      if (sameScope()) setResult({ text: messageOf(cause), failed: true });
+      if (sameScope()) setResult({ text: shownOf(cause), failed: true });
     } finally { if (inFlight.current === token) { inFlight.current = null; if (sameScope()) { setBusy(false); void load(); } } }
   };
 
