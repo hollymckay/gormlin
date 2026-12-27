@@ -1,11 +1,9 @@
 package workercontrol
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"strings"
 	"unicode/utf8"
 
@@ -24,82 +22,15 @@ type request struct {
 	Limit          *int          `json:"limit"`
 }
 
-// requestField is one top-level member of the arguments object, kept in wire
-// order so two keys that name the same field can be compared instead of one
-// silently replacing the other.
-type requestField struct {
-	name  string
-	value json.RawMessage
-}
-
-func requestFields(raw []byte) ([]requestField, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, errors.New("worker_control arguments must be an object")
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		return nil, errors.New("worker_control arguments must be an object")
-	}
-	var fields []requestField
-	for dec.More() {
-		if tok, err = dec.Token(); err != nil {
-			return nil, errors.New("invalid worker_control arguments")
-		}
-		name, ok := tok.(string)
-		if !ok {
-			return nil, errors.New("invalid worker_control arguments")
-		}
-		var value json.RawMessage
-		if err = dec.Decode(&value); err != nil {
-			return nil, errors.New("invalid worker_control arguments")
-		}
-		fields = append(fields, requestField{name: name, value: value})
-	}
-	if _, err = dec.Token(); err != nil {
-		return nil, errors.New("invalid worker_control arguments")
-	}
-	if _, err = dec.Token(); err != io.EOF {
-		return nil, errors.New("invalid worker_control arguments")
-	}
-	return fields, nil
-}
-
-// decode matches a field name without regard to letter case and ignores every
-// field the action does not use, including a name this tool does not define.
-// A missing required field, a value of the wrong type, two keys that name the
-// same field with different values, and an unknown action are refused.
+// decode matches field names without regard to letter case and ignores every
+// field the action does not use.
 func decode(raw []byte) (request, error) {
 	var p request
 	if len(raw) > 1<<20 || !utf8.Valid(raw) {
 		return p, errors.New("worker_control arguments exceed 1 MiB or contain invalid UTF-8")
 	}
-	fields, err := requestFields(raw)
-	if err != nil {
-		return p, err
-	}
-	values := make(map[string]json.RawMessage, len(fields))
-	spellings := make(map[string]string, len(fields))
-	for _, field := range fields {
-		name := strings.ToLower(field.name)
-		if prior, seen := values[name]; seen {
-			if !bytes.Equal(bytes.TrimSpace(prior), bytes.TrimSpace(field.value)) {
-				return p, errors.New(`worker_control fields "` + spellings[name] + `" and "` + field.name + `" name the same field with different values`)
-			}
-			continue
-		}
-		values[name] = field.value
-		spellings[name] = field.name
-	}
-	decodeRaw, err := json.Marshal(values)
-	if err != nil {
+	if err := json.Unmarshal(raw, &p); err != nil {
 		return p, errors.New("invalid worker_control arguments")
-	}
-	if err = json.Unmarshal(decodeRaw, &p); err != nil {
-		return p, errors.New("invalid worker_control arguments")
-	}
-	if p.Action == "" {
-		return p, errors.New("worker_control action is required")
 	}
 	switch p.Action {
 	case "query":
@@ -114,7 +45,7 @@ func decode(raw []byte) (request, error) {
 		if strings.TrimSpace(string(p.OperationID)) == "" {
 			return p, errors.New("history requires operation_id")
 		}
-		if _, present := values["limit"]; present && (p.Limit == nil || *p.Limit < 1 || *p.Limit > seam.LiveControlMaxHistory) {
+		if p.Limit != nil && (*p.Limit < 1 || *p.Limit > seam.LiveControlMaxHistory) {
 			return p, errors.New("history limit must be between 1 and 128")
 		}
 	case "stop", "steer", "detach":

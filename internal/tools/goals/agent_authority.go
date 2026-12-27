@@ -142,16 +142,6 @@ func agentReportComplete(exec tools.ExecutionContext, p params) error {
 		slog.Info("goals: agent goal report refused", "receipt", true, "module", "goals", "decision_point", "agent_goal_report",
 			"action", p.Action, "goal_id", p.GoalID, "standing_agent_id", exec.StandingAgentID, "conversation_id", exec.ConversationTarget.ConversationID,
 			"operation_id", exec.OperationID, "decision", "refused", "cause", r.cause)
-		return err
-	}
-	if p.Action == "complete" || p.Action == "block" {
-		// The report is admitted on its one required sentence alone; the log names
-		// what it left out, so a completion without evidence or a block without a
-		// kind or an ask is visible instead of refused.
-		slog.Info("goals: agent goal report admitted", "receipt", true, "module", "goals", "decision_point", "agent_goal_report",
-			"action", p.Action, "goal_id", p.GoalID, "standing_agent_id", exec.StandingAgentID, "conversation_id", exec.ConversationTarget.ConversationID,
-			"operation_id", exec.OperationID, "decision", "admitted", "evidence_refs", len(p.Evidence),
-			"blocker_kind", strings.TrimSpace(p.BlockerKind) != "", "blocker_needs", strings.TrimSpace(p.BlockerNeeds) != "")
 	}
 	return err
 }
