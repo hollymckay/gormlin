@@ -16,6 +16,9 @@ func (h *imageHydrator) block(b *seam.ContentBlock, assistant, inResult bool, to
 	// reference stays for the adapter's explicit text fallback.
 	attachment := inResult && !image && b.Size > 0 && mediaBlockType(b.Type)
 	if !image && !attachment {
+		if h.planning && !inResult && b.Type == seam.ContentBlockDocument {
+			h.tally.documents++
+		}
 		return nil
 	}
 	if b.GeneratedWithoutObject() {
@@ -57,6 +60,9 @@ func (h *imageHydrator) block(b *seam.ContentBlock, assistant, inResult bool, to
 	if pinned && !childImage {
 		h.tally.pinnedImages++
 		h.tally.pinnedBytes += size
+		if h.planning {
+			h.tally.pinnedBlocks = append(h.tally.pinnedBlocks, *b)
+		}
 	}
 	if childImage && !supportedImageMediaType(b.MediaType) {
 		if !h.planning {
@@ -66,15 +72,18 @@ func (h *imageHydrator) block(b *seam.ContentBlock, assistant, inResult bool, to
 	}
 	if h.planning {
 		if !pinned || childImage {
+			if inResult && h.delivery.resultMedia != nil && !h.delivery.resultMedia(*b, h.errorResult) {
+				h.tally.markText(len(h.tally.replayed))
+			}
 			h.tally.replayed = append(h.tally.replayed, size)
+			h.tally.replayedBlocks = append(h.tally.replayedBlocks, *b)
 		}
 		return nil
 	}
 	if (!pinned || childImage) && !h.native {
 		ordinal := h.ordinal
 		h.ordinal++
-		if ordinal < h.keepFrom {
-			h.tally.omit(size, h.current)
+		if h.omits(ordinal, size) {
 			if childImage {
 				h.childImageNote(b, "request_image_budget")
 			} else {

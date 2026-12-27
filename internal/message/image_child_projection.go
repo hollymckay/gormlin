@@ -49,8 +49,7 @@ func (h *imageHydrator) childResultImage(block *seam.ContentBlock, inResult bool
 	}
 	ordinal := h.ordinal
 	h.ordinal++
-	if ordinal < h.keepFrom {
-		h.tally.omit(max(block.Size, 0), h.current)
+	if h.omits(ordinal, max(block.Size, 0)) {
 		h.childImageNote(block, "request_image_budget")
 		return true, nil
 	}

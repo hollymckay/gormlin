@@ -111,7 +111,7 @@ func GeneratedImageBytes(block seam.ContentBlock, maxBytes int) (data, mediaType
 		return payload.Data, block.MediaType, "", true
 	}
 	// imageprep is the composer's own converter: it keeps the aspect ratio
-	// and re-encodes at most 2048 px a side within imageprep.MaxBytes.
+	// and re-encodes at most imageprep.MaxSide px a side within imageprep.MaxBytes.
 	smaller, err := imageprep.Prepare(decoded)
 	if err != nil || !smaller.Converted || len(smaller.Data) > maxBytes {
 		return "", "", ReplayTooLargeNote, false

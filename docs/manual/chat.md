@@ -82,11 +82,11 @@ You can attach files three ways:
 
 What Gormlin accepts is decided by the file's contents, not its name:
 
-- Images: PNG, JPEG, GIF and WebP. Anything else an image viewer opens (BMP, TIFF, ICO, AVIF, HEIC) is re-encoded into one of those. An image over 8000 pixels a side or 5 MB is re-encoded to what a provider takes (2048 pixels on the long side at most); an image is refused only when it cannot be opened, or is over 512 megapixels.
+- Images: PNG, JPEG, GIF and WebP. Anything else an image viewer opens (BMP, TIFF, ICO, AVIF, HEIC) is re-encoded into one of those. An image over 2000 pixels a side or 5 MB is scaled down to 2000 pixels on the long side at most, because Anthropic refuses larger ones in a chat with many pictures; an image is refused only when it cannot be opened, or is over 512 megapixels.
 - PDF files.
 - UTF-8 text files. The extension only labels the type (for example `.md`, `.json`, `.csv`, `.go`); any text file without a known extension is stored as plain text. A file with binary content is refused with a message naming what it looked like.
 
-Limits for one message: at most 8 files, 128 MiB per file, and 256 MiB in total. A photo of any size or shape your phone makes (including 200-megapixel shots and HEIC) is attached: Gormlin scales it down to what the model reads (2048 px on the long side) and keeps it upright. The check is all or nothing: if any file is too large, empty, or would push you past the limits, nothing is attached and the message names the files at fault.
+Limits for one message: at most 8 files, 128 MiB per file, and 256 MiB in total. A photo of any size or shape your phone makes (including 200-megapixel shots and HEIC) is attached: Gormlin scales it down to 2000 px on the long side and keeps it upright. The check is all or nothing: if any file is too large, empty, or would push you past the limits, nothing is attached and the message names the files at fault.
 
 Each attached file shows as a chip under the box with a state: "Uploading N%", "Processing", "Ready", "Failed" or "Aborted", and a **Remove** button. You cannot send while a file is still uploading or if one has failed; remove the failed one to continue. Images show a preview and their size in pixels.
 

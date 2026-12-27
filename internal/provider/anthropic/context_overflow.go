@@ -26,7 +26,8 @@ import (
 //
 // A growing conversation also reaches two per-request limits that are not
 // tokens; both are recovered by the same compaction (the summary replaces the
-// older turns and their media):
+// older turns and their media), except the last, where the large images are
+// left out instead (internal/message/image_size_rejection.go):
 //
 //	413 request_too_large: the body is over 32 MB (Cloudflare may answer
 //	    before the API, so the body is not required to be Anthropic's JSON).
@@ -37,6 +38,7 @@ import (
 // https://platform.claude.com/docs/en/api/errors#request-size-limits
 var (
 	promptTooLong     = regexp.MustCompile(`(?i)prompt is too long:\s*([0-9][0-9,]*) tokens\s*>\s*([0-9][0-9,]*) maximum`)
+	manyImagePixels   = regexp.MustCompile(`(?i)many-image requests:\s*([0-9][0-9,]*) pixels`)
 	inputPlusMaxLimit = regexp.MustCompile(`(?i)exceed context limit:\s*([0-9]+)\s*\+\s*([0-9]+)\s*>\s*([0-9]+)`)
 )
 
@@ -85,7 +87,7 @@ func (e *providerError) contextOverflow() (seam.ContextOverflow, bool) {
 	case strings.Contains(lower, "too much media"):
 		overflow.ProviderCode, overflow.LimitKind = "too_much_media", seam.OverflowKindMediaCount
 	case strings.Contains(lower, "max allowed size for many-image requests"):
-		overflow.ProviderCode, overflow.LimitKind = "many_image_dimensions", seam.OverflowKindMediaCount
+		overflow.ProviderCode, overflow.LimitKind = "many_image_dimensions", seam.OverflowKindImageSize
 	default:
 		return seam.ContextOverflow{}, false
 	}
@@ -116,6 +118,7 @@ func rejectedOutcome(unit *diag.Unit, req seam.DispatchRequest, ev seam.Evidence
 	out.Failure = &typed
 	unit.Set("overflow.provider_code", overflow.ProviderCode)
 	unit.Set("overflow.limit_kind", overflow.LimitKind)
+	unit.Set("overflow.limit_pixels", countValue(provider.StatedTokens(string(perr.bodyPrefix), manyImagePixels)))
 	unit.Set("overflow.limit_tokens", countValue(overflow.LimitTokens))
 	unit.Set("overflow.requested_tokens", countValue(overflow.RequestedTokens))
 	return out, errors.Join(typed, err)

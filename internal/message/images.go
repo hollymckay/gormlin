@@ -77,9 +77,10 @@ func (a *Authority) hydrateRequestImages(ctx context.Context, adapter seam.Provi
 	if err != nil {
 		return req, imageReplayReport{}, err
 	}
+	omitLarge := a.largeImagesToOmit(ctx, &plan.tally, keepFrom, delivery.manyImages)
 	req.HostTools = a.attachImageResultHydration(adapter, req, req.HostTools)
 	h := &imageHydrator{ctx: ctx, reader: a.imageObjects, delivery: delivery, model: model, basis: basis,
-		limit: requestImageLimit, keepFrom: keepFrom, newest: newest,
+		limit: requestImageLimit, keepFrom: keepFrom, omitLarge: omitLarge, newest: newest,
 		toolNames: make(map[seam.OpaqueID]string), computerUsePlan: computerUsePlan}
 	hydrated, err := h.request(req)
 	h.logChildImages(ctx, a.imageLog(req), req.Command.OperationID)
@@ -88,6 +89,7 @@ func (a *Authority) hydrateRequestImages(ctx context.Context, adapter seam.Provi
 	}
 	a.logGeneratedUnread(ctx, a.imageLog(req), req, h.generatedUnread)
 	a.observeImagesNotAccepted(ctx, req, h.tally, basis)
+	a.observeLargeImagesOmitted(ctx, req, h.tally, delivery.manyImages)
 	report := a.observeRequestImages(ctx, req, h.tally, adapterReplaysHistory(adapter, req))
 	report.computerUse = h.computerUseTrim
 	return hydrated, report, nil
@@ -165,6 +167,11 @@ type imageDelivery struct {
 	// generatedWithheld, when set, is the provider reason code put on every
 	// generated image not read for this request (provider.WithheldGeneratedImageData).
 	generatedWithheld string
+	// manyImages is the number of images and documents above which the provider
+	// refuses a request with one large image (image_size.go); 0 is no such limit.
+	manyImages int
+	// resultMedia reports whether an object in a tool result counts to manyImages.
+	resultMedia func(block seam.ContentBlock, isError bool) bool
 }
 
 // sendsGenerated reports whether the adapter sends this model-produced
@@ -194,6 +201,12 @@ func imageDeliveryFor(adapter seam.ProviderAdapter, req seam.DispatchRequest) im
 		DeliversAssistantImage(seam.DispatchRequest, seam.ContentBlock) bool
 	}); ok {
 		d.generated = func(block seam.ContentBlock) bool { return c.DeliversAssistantImage(req, block) }
+	}
+	if c, ok := adapter.(interface {
+		ManyImagesLimit() int
+		SendsToolResultMedia(block seam.ContentBlock, isError bool) bool
+	}); ok {
+		d.manyImages, d.resultMedia = c.ManyImagesLimit(), c.SendsToolResultMedia
 	}
 	return d
 }
