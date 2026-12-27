@@ -40,7 +40,7 @@ const timingKey = (t: HeartbeatTiming): string => 'trigger' in t ? `trigger:${tr
 // own three-way shape). A Pause all that landed meanwhile is not undone, and the saved target and provenance stay saved.
 const changedScheduleFields = (s: HeartbeatSchedule, timing: HeartbeatTiming, prompt: string, enabled: boolean): HeartbeatScheduleUpdate => ({
   command_id: crypto.randomUUID(), schedule_id: s.schedule_id, ...(timingKey(timing) === timingKey(savedTiming(s)) ? {} : timing),
-  ...(prompt === promptText(s) ? {} : { prompt: { blocks: [{ type: 'text', text: prompt }] } }), ...(enabled === s.enabled ? {} : { enabled }) });
+  ...(prompt === promptText(s) ? {} : { prompt: { blocks: [{ type: 'text' as const, text: prompt }] } }), ...(enabled === s.enabled ? {} : { enabled }) });
 const updateFields = (u: HeartbeatScheduleUpdate): string => ['prompt', 'enabled', 'interval_seconds', 'cron', 'trigger'].filter((k) => k in u).join(',');
 const when = (v: string) => new Date(v).toLocaleString();
 const causeText = (cause: string | undefined): string => cause && cause !== 'failed' ? cause.replace(/_/g, ' ') : '';
