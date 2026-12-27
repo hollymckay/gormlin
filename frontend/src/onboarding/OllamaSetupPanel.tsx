@@ -1,5 +1,4 @@
 import { ollamaSetupCauseText, setupCause } from './setupDiagnostics';
-import type { RefObject } from 'react';
 import type { OllamaSetupController } from './useOllamaSetup';
 import { ollamaSetupAction, ollamaSetupConfigurationError, ollamaSetupReady, ollamaSetupRunning } from './ollamaSetupState';
 import { OllamaSetupHistory } from './OllamaSetupHistory';
@@ -9,10 +8,11 @@ import { stateFor } from '../state-vocab';
 const stages: Readonly<Record<string, string>> = { detect: 'Checking Ollama', install_download: 'Downloading Ollama', install_launch: 'Starting Ollama', reconnect: 'Connecting to Ollama', pull: 'Pulling the embedding model', verify: 'Verifying the embedding model' };
 const setupStatuses: Readonly<Record<string, string>> = { queued: 'waiting to start', running: 'running', completed: 'completed', failed: 'failed', cancelled: 'cancelled', interrupted: 'interrupted' };
 
-/** One actual action, permission copy and progress view for both surfaces. It shows what is configured and what Ollama
- * reports; the one button starts the offered setup, or cancels the one that is running. The setup is read again on its
- * own when the host reports a change and when this window regains focus. */
-export function OllamaSetupPanel({ setup, heading }: { readonly setup: OllamaSetupController; readonly heading?: RefObject<HTMLHeadingElement> }) {
+/** Admin's action, permission copy and progress view; first-run setup asks in plain words (OnboardingMemoryQuestion).
+ * It shows what is configured and what Ollama reports; the one button starts the offered setup, or
+ * cancels the one that is running. The setup is read again on its own when the host reports a change and when this
+ * window regains focus. */
+export function OllamaSetupPanel({ setup }: { readonly setup: OllamaSetupController }) {
   const reply = setup.reply; const state = reply?.setup_state; const operation = reply?.operation;
   const action = ollamaSetupAction(state); const running = ollamaSetupRunning(reply); const prepared = ollamaSetupReady(state);
   const remote = String(state?.embedding_state) === 'remote';
@@ -22,7 +22,7 @@ export function OllamaSetupPanel({ setup, heading }: { readonly setup: OllamaSet
   const otherTarget = operation?.kind === 'embedding_setup' && !running && (Boolean(configurationError) || operation.endpoint !== reply?.endpoint || operation.model !== state?.configured_model);
   const startDisabled = setup.starting || Boolean(configurationError) || !canConsent;
   return <section className="setup__question" aria-label="Ollama embedding setup">
-    <h2 ref={heading} tabIndex={heading ? -1 : undefined}>Prepare Ollama embeddings?</h2>
+    <h2>Prepare Ollama embeddings?</h2>
     <p>Vector search needs an embedding-capable model on the configured Ollama server. A model listing does not test that capability.</p>
     {!state && !configurationError && <OnboardingStateRow state={stateFor('loading')} line="Checking Ollama and the configured embedding model" />}
     {configurationError && <OnboardingStateRow state={stateFor('unavailable')} line="Current embedding settings could not be read" cause="Check the embedding settings in Admin, then return to this window." live="alert" />}

@@ -38,15 +38,8 @@ func (s *Store) SendMainMessage(ctx, lifetime context.Context, principal, sender
 		}
 		return item, err
 	}
-	senderDefinition, err := s.verifyAgentDefinition(ctx, revision, sender, nil)
-	if err != nil {
-		return item, err
-	}
-	if sender != seam.StandingAgentID && (senderDefinition == nil || !senderDefinition.Standing) {
-		return item, catalogError(seam.CodeAgentUnavailable, "sender_not_standing", "Only standing agents can send Main messages.")
-	}
 	name := string(sender)
-	if senderDefinition != nil && senderDefinition.DisplayName != "" {
+	if senderDefinition, err := s.verifyAgentDefinition(ctx, revision, sender, nil); err == nil && senderDefinition != nil && senderDefinition.DisplayName != "" {
 		name = senderDefinition.DisplayName
 	} else if sender == seam.StandingAgentID {
 		name = "Prime"

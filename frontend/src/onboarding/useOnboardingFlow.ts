@@ -137,6 +137,9 @@ export function useOnboardingFlow(client: HostClient, topology: ProviderTopology
       ? subscribePushedRead(client, 'config', observe) : undefined;
     return () => { active = false; stop?.(); };
   }, [connected?.accountId, connected?.routeInstanceId, models.inventory?.config_revision, reuse, step, topology.refresh, view?.config_revision, topologyRetry]);
+  const finishOllama = (answer: string) => {
+    reporter.current?.report({ level: 'info', event: 'onboarding.memory_question', surface: 'onboarding', fields: { answer } }); setStep('accessibility');
+  };
   const chosenAccount = connected && reuse ? view?.accounts.find((row) => row.account_id === connected.accountId)?.label : undefined;
   const declineExisting = () => { setDeclined((old) => new Set(old).add(account.route.id)); resetChoice(); };
   return { step, busy, error, retry: () => { setError(''); setTopologyRetry((value) => value + 1); }, connected, route, models, modelId, setModelId, mode, setMode, chosenAccount,
@@ -144,6 +147,6 @@ export function useOnboardingFlow(client: HostClient, topology: ProviderTopology
     account: { ...account, setRoute: (id: Parameters<typeof account.setRoute>[0]) => { resetChoice(); setCompatKind(null); account.setRoute(id); } },
     compat: { controller: compat, kind: compatKind, choose: (kind: CompatHostKind) => { resetChoice(); setCompatKind(kind); compat.choosePreset(kind); } },
     canContinueProvider: !firstRun.unmarked && (Boolean(connected) || (compatKind ? compat.canConnect : account.canConnect)),
-    continueProvider, continueModel, finishOllama: () => setStep('accessibility'), answerAccessibility: () => setStep('done'),
+    continueProvider, continueModel, finishOllama, answerAccessibility: () => setStep('done'),
     back: () => { setError(''); setStep('provider'); }, toModel: () => { setError(''); setStep('model'); } };
 }
