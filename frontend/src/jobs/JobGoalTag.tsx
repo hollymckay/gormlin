@@ -40,9 +40,11 @@ export function JobGoalTag({ client, jobId, running }: JobGoalTagProps): ReactEl
   }, [client]);
   useEffect(() => { inFlight.current = null; setBusy(false); setOpen(false); setResult(null); setChoices(null); void load(); }, [jobId, load]);
 
+  const readFailed = choices === null && result !== null && result.failed;
   const reason = client === undefined ? 'The native host is unavailable.'
     : !running ? 'This job has ended; only a running job can be added to a goal.'
-    : choices === null ? (result !== null && result.failed ? 'Active goals could not be read.' : 'Reading active goals.')
+    : readFailed ? null
+    : choices === null ? 'Reading active goals.'
     : choices.length === 0 ? 'No goal is active. Create or resume a goal first.' : null;
 
   const tag = async (goal: JobGoalChoice): Promise<void> => {
@@ -60,7 +62,7 @@ export function JobGoalTag({ client, jobId, running }: JobGoalTagProps): ReactEl
   };
 
   return <div className="jobs__goal-tag">
-    <button type="button" className="jobs__goal-tag-button" disabled={reason !== null || busy} aria-expanded={open} title={reason ?? 'Make the goal wait for this job and continue on its result'} onClick={() => setOpen((value) => !value)}>Add to goal.</button>
+    <button type="button" className="jobs__goal-tag-button" disabled={reason !== null || busy} aria-expanded={open} title={reason ?? (readFailed ? 'Read the active goals again' : 'Make the goal wait for this job and continue on its result')} onClick={() => { if (readFailed) { setResult(null); void load(); } else setOpen((value) => !value); }}>Add to goal.</button>
     {result !== null ? <span className={result.failed ? 'jobs__goal-tag-error' : 'jobs__muted'} role={result.failed ? 'alert' : 'status'}>{result.text}</span> : null}
     {open && reason === null && !busy && choices !== null ? <ul className="jobs__goal-tag-list" aria-label="Active goals">{choices.map((goal) => <li key={goal.goal_id}><button type="button" className="jobs__goal-tag-choice" onClick={() => void tag(goal)}>{goalLabel(goal)}</button></li>)}</ul> : null}
   </div>;
