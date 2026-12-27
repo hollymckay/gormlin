@@ -2,7 +2,7 @@
 // of that fetch must close all the same, and a restart asked for after it must end the app and bring its tabs back.
 import fs from 'node:fs';
 import http from 'node:http';
-import path from 'node:path';
+import { FIXTURE812_MARKER } from './mock-model.mjs';
 import { sendPrompt, report, untilLine, untilTrue } from './scenarios.mjs';
 
 // The listener makes the browser ask the page before it closes it. The first page is large, so that taking it down
@@ -11,38 +11,13 @@ const page = (title, body = '') => `<!doctype html><title>${title}</title><p>${t
 const LARGE = `<script>for (let i = 0; i < 60000; i++) document.body.append(document.createElement('p'), 'x');
   setTimeout(() => location.replace('/next'), 300);</script><img src="/never">`;
 const FETCHES = 3;
-// Only the document /first replaces itself with carries this text. A fetch that ended on /next must show it in the page
-// text it returned: the title ('next') and the URL it was asked for (/first) cannot prove that.
-const NEXT_MARKER = 'next-document-body-marker-812';
+// Only the document /first replaces itself with carries FIXTURE812_MARKER. The mock model looks for it, and for the exact
+// /next URL line, in each fetch result it is sent (the title and the URL asked for, /first, cannot supply either).
+const NEXT_MARKER = FIXTURE812_MARKER;
 
-// The mock's request rows written since `from` lines. The mock logs the text of each tool result the model was sent.
+// The mock's rows written since `from` lines.
 const mockRowsSince = (ctx, from) => (fs.existsSync(ctx.mockLog) ? fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean).slice(from)
   .map((l) => { try { return JSON.parse(l); } catch { return {}; } }) : []);
-
-// The full text of every tool result the host saved and sent, from its transcripts. The mock log keeps only the first
-// 600 characters of a result, and a fetch reply's URL begins about 682 characters in (the paging line, then the security
-// frame header), so the returned page text itself is read from the transcript of the message that carried it.
-const toolResultTexts = (ctx) => {
-  const root = path.join(ctx.dataRoot, 'transcripts');
-  const files = [];
-  const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (e.name.endsWith('.jsonl')) files.push(f); } };
-  if (fs.existsSync(root)) walk(root);
-  const texts = [];
-  for (const file of files) {
-    for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-      if (!line) continue;
-      let row; try { row = JSON.parse(line); } catch { continue; }
-      const content = row?.message?.content;
-      const blocks = Array.isArray(content) ? content : content?.blocks;
-      if (!Array.isArray(blocks)) continue;
-      for (const block of blocks) {
-        if (block?.type !== 'tool_result') continue;
-        for (const part of block.tool_result?.content?.blocks || []) if (typeof part?.text === 'string') texts.push(part.text);
-      }
-    }
-  }
-  return texts;
-};
 
 export async function quitAfterFetch(ctx) {
   let tabLoads = 0;
@@ -63,24 +38,21 @@ export async function quitAfterFetch(ctx) {
   const seen = (msg) => ctx.log.after(t0).filter((r) => r.msg === msg);
   const opened = seen('cef.fetch.created').length;
   const left = seen('cef.fetch.created').filter((c) => !seen('cef.fetch.retired').some((r) => r.browser_key === c.browser_key)).map((c) => c.browser_key);
-  // Each fetch_page call's own result as the model received it: the mock logs one tool-result row per request whose
-  // last message is a tool result, so the three fetches leave three (the /tab navigate leaves one too). Its content is
-  // cut at 600 characters: it holds the fetch_id but stops before the result's URL and page text.
-  const fetchResults = mockRowsSince(ctx, mockFrom).filter((r) => r.kind === 'tool-result' && /browser\.fetch_page ok: fetch_id=/.test(r.content || ''));
-  const fetchIds = [...new Set(fetchResults.map((r) => (/fetch_id=([0-9a-f-]{36})/.exec(r.content || '') || [])[1]).filter(Boolean))];
-  // The whole result each of those calls gave the model, matched by the same fetch_id in the stored transcript.
-  await untilTrue(() => toolResultTexts(ctx).filter((t) => /browser\.fetch_page ok: fetch_id=/.test(t)).length >= FETCHES, 15000,
-    'the fetch results saved in the transcript').catch(() => {});
-  const fullText = new Map();
-  for (const text of toolResultTexts(ctx)) {
-    const id = (/browser\.fetch_page ok: fetch_id=([0-9a-f-]{36})/.exec(text) || [])[1];
-    if (id && !fullText.has(id)) fullText.set(id, text);
-  }
-  const finalUrl = `${site}/next`;
-  const urlShown = fetchIds.filter((id) => (fullText.get(id) || '').includes(`URL: ${finalUrl}\nTitle:`));
-  const bodyShown = urlShown.filter((id) => { const t = fullText.get(id); return t.indexOf(NEXT_MARKER) > t.indexOf(`URL: ${finalUrl}`); });
+  // What the model was sent for each fetch_page of /first. The mock reads the whole tool message it receives (not the
+  // 600 characters its tool-result row keeps) and logs one 'fixture812-result' row per call: the call id, the fetch id,
+  // and whether the result is a success, names exactly <site>/next on its URL line, and holds the /next body marker after
+  // it. Rows are counted per distinct call id; a result that is not a success has no fetch id and counts for nothing.
+  const rowsNow = () => mockRowsSince(ctx, mockFrom).filter((r) => r.kind === 'fixture812-result');
+  await untilTrue(() => new Set(rowsNow().map((r) => r.for)).size >= FETCHES, 10000, 'the model request after the last fetch').catch(() => {});
+  const byCall = new Map();
+  for (const r of rowsNow()) if (!byCall.has(r.for)) byCall.set(r.for, r);
+  const results = [...byCall.values()];
+  const okRows = results.filter((r) => r.ok);
+  const fetchIds = new Set(okRows.map((r) => r.fetch_id));
+  const urlShown = okRows.filter((r) => r.url_match).length;
+  const bodyShown = okRows.filter((r) => r.body_match).length;
   // Counts only: the returned page text is untrusted, so it is not printed.
-  console.log(`FETCH812 quit-after-fetch: mock_fetch_results=${fetchResults.length} distinct_fetch_ids=${fetchIds.length} transcript_next_url=${urlShown.length} transcript_next_body=${bodyShown.length}`);
+  console.log(`FETCH812 quit-after-fetch: model_fetch_results=${results.length} ok=${okRows.length} distinct_fetch_ids=${fetchIds.size} model_next_url=${urlShown} model_next_body=${bodyShown}`);
   const loadsBefore = tabLoads;
   const t1 = ctx.log.mark();
   const oldGoneMs = await ctx.takeOver(20000);
@@ -89,9 +61,9 @@ export async function quitAfterFetch(ctx) {
   server.closeAllConnections();
   server.close();
   report(ctx, 'quit-after-fetch', t0, { fetches: opened, hidden_browsers_left: left.join(',') || 'none', old_app_gone_ms: oldGoneMs, previous_exit: marker?.decision,
-      fetch_results: fetchResults.length, distinct_fetch_ids: fetchIds.length, fetch_results_with_next_url: urlShown.length, fetch_results_with_next_body: bodyShown.length },
+      fetch_results: results.length, ok_fetch_results: okRows.length, distinct_fetch_ids: fetchIds.size, fetch_results_with_next_url: urlShown, fetch_results_with_next_body: bodyShown },
     { 'every fetch opened a hidden browser': opened === FETCHES, 'no hidden browser left open': left.length === 0, 'the old app ended within 20 s': oldGoneMs !== null,
       'the next start calls the last end clean': marker?.decision === 'marker_clean' && marker.clean === true, 'the tab is back': tabLoads > loadsBefore,
-      'all 3 fetch_page results reached the model': fetchResults.length === FETCHES, 'the 3 fetch results are distinct fetches': fetchIds.length === FETCHES,
-      'every fetch result reports the /next URL': urlShown.length === FETCHES, 'every fetch result carries the /next page text': bodyShown.length === FETCHES });
+      'all 3 fetch_page calls succeeded and reached the model': results.length === FETCHES && okRows.length === FETCHES, 'the 3 fetch results are distinct fetches': fetchIds.size === FETCHES,
+      'every fetch result reports the /next URL': urlShown === FETCHES, 'every fetch result carries the /next page text': bodyShown === FETCHES });
 }
