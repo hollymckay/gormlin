@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import { sendPrompt, untilTrue, recordLine, requireAll } from './scenarios.mjs';
 import { sleep } from './lib.mjs';
 
+// Esc's take-back asks the host first, so the text is not in the message box at once.
+// An Esc pressed before it is there acts on the same queued message again and stops nothing.
+const waitTakenBack = ctx => untilTrue(async () => /queue takeback unique/.test(await ctx.page.getByLabel('Message', {exact:true}).innerText()), 10000, 'the queued message is back in the message box');
 const rows = ctx => fs.existsSync(ctx.mockLog) ? fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x)) : [];
 export async function phase1Queue(ctx) {
   const mark = ctx.log.mark();
@@ -124,6 +127,7 @@ export async function phase1Escape(ctx) {
   await sleep(2000);
   await ctx.page.getByLabel('Message', {exact:true}).focus();
   await ctx.page.keyboard.press('Escape');
+  await waitTakenBack(ctx);
   await ctx.shot('escape-taken-back');
   const takenBack = await ctx.page.getByLabel('Message', {exact:true}).innerText();
   console.log('ESC composer after takeback:', takenBack);
@@ -151,6 +155,7 @@ export async function phase1QueueSibling(ctx) {
   await ctx.shot('queued-held');
   await ctx.page.getByLabel('Message', {exact:true}).focus();
   await ctx.page.keyboard.press('Escape');
+  await waitTakenBack(ctx);
   await ctx.shot('queue-taken-back');
   const takenBack = await ctx.page.getByLabel('Message', {exact:true}).innerText();
   console.log('QUEUE composer:', takenBack);
