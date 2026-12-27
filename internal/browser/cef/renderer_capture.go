@@ -22,8 +22,8 @@ import (
 // platform capture backend. A page that is not on screen is captured where
 // nobody sees it (renderer_capture_hidden.go); what the person sees, the active
 // tab and the focus stay as they are. allowed is asked when it is this capture's
-// turn, before the page is touched. A capture that something came in between of
-// is not repeated here: whoever asked is told to.
+// turn, before the page is touched. An interrupted capture is not repeated here:
+// the agent is told to take it again.
 func (h *Host) CaptureRenderer(ctx context.Context, handle Handle, allowed func() error) (capture.Result, error) {
 	result, err := capture.InTurn(ctx, allowed, func(ctx context.Context) (capture.Result, error) {
 		return h.captureRenderer(ctx, handle)
