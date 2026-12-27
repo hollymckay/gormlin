@@ -82,19 +82,26 @@ static void nav_settle(struct shim_fetch_navigation* nav) {
 }
 
 /* A navigation the checks permitted is the most recently allowed successor;
- * the same address as the committed document is a reload, not a successor. */
+ * the same address as the committed document is a reload, not a successor. An
+ * address that cannot be read (null, empty, over-long) is still a permitted
+ * navigation: it cannot be recorded, so it drops any earlier successor and a
+ * pending displacement fails closed rather than being explained by it. */
 void shim_fetch_allowed(int h, const cef_string_t* url) {
   struct shim_fetch_navigation* nav = nav_begin(h);
-  if (nav == NULL || !nav_known(url)) return;
+  if (nav == NULL) return;
   if (nav->pending) {
-    /* Another permitted navigation before the successor's own document: the
-     * abort can no longer be attributed to one replacement (a chain of
-     * permitted redirects arrives like this), so the failure the model would
-     * have seen is restored once and no new successor is recorded. */
-    if (nav->successor_seen && nav_same(nav->successor, nav->successor_len, url)) return;
+    /* Another permitted navigation before the successor's own document, even
+     * to the same address (an address is not navigation identity): the abort
+     * can no longer be attributed to one replacement (a chain of permitted
+     * redirects arrives like this), so the failure the model would have seen
+     * is restored once and no new successor is recorded. */
     nav_settle(nav);
     /* Last: the host may close this browser from the event. */
     shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, SHIM_FETCH_NAV_ABORTED);
+    return;
+  }
+  if (!nav_known(url)) {
+    nav_settle(nav); /* no successor stays live across an unreadable one */
     return;
   }
   if (nav->current_valid && nav_same(nav->current, nav->current_len, url)) {
@@ -109,7 +116,22 @@ void shim_fetch_allowed(int h, const cef_string_t* url) {
  * confirms a permitted successor actually arrived. */
 void shim_fetch_started(int h, const cef_string_t* url) {
   struct shim_fetch_navigation* nav = nav_begin(h);
-  if (nav == NULL || !nav_known(url)) return;
+  if (nav == NULL) return;
+  if (!nav_known(url)) {
+    /* A document of unknown address is now the committed one: the earlier
+     * baseline and successor describe nothing, so a later abort cannot match
+     * them, and a pending displacement is restored once rather than left to a
+     * later start to erase. */
+    int was_pending = nav->pending;
+    nav_settle(nav);
+    nav->current_valid = 0;
+    nav->current_len = 0;
+    if (was_pending) {
+      /* Last: the host may close this browser from the event. */
+      shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, SHIM_FETCH_NAV_ABORTED);
+    }
+    return;
+  }
   if (nav->pending) {
     if (nav->successor_seen && nav_same(nav->successor, nav->successor_len, url)) {
       /* The replacement is now the committed document and the displacement

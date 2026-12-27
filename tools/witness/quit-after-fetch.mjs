@@ -44,15 +44,19 @@ export async function quitAfterFetch(ctx) {
   // it. Rows are counted per distinct call id; a result that is not a success has no fetch id and counts for nothing.
   const rowsNow = () => mockRowsSince(ctx, mockFrom).filter((r) => r.kind === 'fixture812-result');
   await untilTrue(() => new Set(rowsNow().map((r) => r.for)).size >= FETCHES, 10000, 'the model request after the last fetch').catch(() => {});
+  // A failure is counted over every row, before the first row per call is kept: a call that succeeded once and failed in
+  // a later row is a failure, and so is a row for a call id that was never one of the successes.
+  const allRows = rowsNow();
+  const failedRows = allRows.filter((r) => !r.ok).length;
   const byCall = new Map();
-  for (const r of rowsNow()) if (!byCall.has(r.for)) byCall.set(r.for, r);
+  for (const r of allRows) if (!byCall.has(r.for)) byCall.set(r.for, r);
   const results = [...byCall.values()];
   const okRows = results.filter((r) => r.ok);
   const fetchIds = new Set(okRows.map((r) => r.fetch_id));
   const urlShown = okRows.filter((r) => r.url_match).length;
   const bodyShown = okRows.filter((r) => r.body_match).length;
   // Counts only: the returned page text is untrusted, so it is not printed.
-  console.log(`FETCH812 quit-after-fetch: model_fetch_results=${results.length} ok=${okRows.length} distinct_fetch_ids=${fetchIds.size} model_next_url=${urlShown} model_next_body=${bodyShown}`);
+  console.log(`FETCH812 quit-after-fetch: model_fetch_results=${results.length} ok=${okRows.length} failed_rows=${failedRows} distinct_fetch_ids=${fetchIds.size} model_next_url=${urlShown} model_next_body=${bodyShown}`);
   const loadsBefore = tabLoads;
   const t1 = ctx.log.mark();
   const oldGoneMs = await ctx.takeOver(20000);
@@ -61,9 +65,9 @@ export async function quitAfterFetch(ctx) {
   server.closeAllConnections();
   server.close();
   report(ctx, 'quit-after-fetch', t0, { fetches: opened, hidden_browsers_left: left.join(',') || 'none', old_app_gone_ms: oldGoneMs, previous_exit: marker?.decision,
-      fetch_results: results.length, ok_fetch_results: okRows.length, distinct_fetch_ids: fetchIds.size, fetch_results_with_next_url: urlShown, fetch_results_with_next_body: bodyShown },
+      fetch_results: results.length, ok_fetch_results: okRows.length, failed_fetch_rows: failedRows, distinct_fetch_ids: fetchIds.size, fetch_results_with_next_url: urlShown, fetch_results_with_next_body: bodyShown },
     { 'every fetch opened a hidden browser': opened === FETCHES, 'no hidden browser left open': left.length === 0, 'the old app ended within 20 s': oldGoneMs !== null,
       'the next start calls the last end clean': marker?.decision === 'marker_clean' && marker.clean === true, 'the tab is back': tabLoads > loadsBefore,
-      'all 3 fetch_page calls succeeded and reached the model': results.length === FETCHES && okRows.length === FETCHES, 'no fetch_page result was a failure': results.length - okRows.length === 0, 'the 3 fetch results are distinct fetches': fetchIds.size === FETCHES,
+      'all 3 fetch_page calls succeeded and reached the model': results.length === FETCHES && okRows.length === FETCHES, 'no fetch_page result was a failure': failedRows === 0 && results.length - okRows.length === 0, 'the 3 fetch results are distinct fetches': fetchIds.size === FETCHES,
       'every fetch result reports the /next URL': urlShown === FETCHES, 'every fetch result carries the /next page text': bodyShown === FETCHES });
 }

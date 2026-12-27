@@ -22,11 +22,13 @@ static void shim_fetch_capture_navigation(cef_browser_t* browser, cef_frame_t* f
   if (slot == NULL) return;
   if (slot->context_kind == SHIM_CONTEXT_AGENT) {
     ++slot->document_revision;
-  } else if (allow_fetch && slot->context_kind == SHIM_CONTEXT_FETCH && request != NULL) {
+  } else if (allow_fetch && slot->context_kind == SHIM_CONTEXT_FETCH) {
     /* A permitted navigation of a fetch page: the replacement document the
      * page itself asked for. The shim keeps only this exact URL copy, never
-     * the request. */
-    cef_string_userfree_t url = request->get_url(request);
+     * the request. A request or URL that cannot be read is still forwarded
+     * (as NULL): the shim must learn that an unattributable navigation
+     * happened. */
+    cef_string_userfree_t url = request != NULL ? request->get_url(request) : NULL;
     shim_fetch_allowed(h, url);
     if (url != NULL) p_cef_string_userfree_utf16_free((void*)url);
   }

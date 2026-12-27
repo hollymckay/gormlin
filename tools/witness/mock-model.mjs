@@ -25,6 +25,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import { fixture812Rows } from './fixture812.mjs';
+import { SUMMARY_BRIEF, SUMMARY_DROP, SUMMARY_BAD, HANDOFF_BRIEF, HANDOFF_BAD } from './mock-briefs.mjs';
 
 export const DOWNLOAD_BODY = 'gormlin witness download\n';
 
@@ -68,19 +69,6 @@ let callSeq = 0; // tool call ids stay unique across the whole conversation
 const summarizeIssued = new Set(); // WITNESS_SUMMARIZE tags already asked for, so the turn after its summary replies
 let nextSummary = ''; // '' brief, BAD heading-less, DROP a brief without the previous ruling and in-flight id
 
-// Canned documents in the host's brief shape (internal/contextbrief.Headings). They carry markers but no
-// WITNESS_ trigger words: they come back as context in later requests, where a trigger would fire again.
-const brief = (marker, drop = false) => ['REQUESTS:', '- "continue the witness work" (time unknown) - open',
-  drop ? 'RULINGS: none' : 'RULINGS:\n- "keep every witness brief in the host shape" (time unknown)',
-  `NOW: continuing the witness work; next action: reply in one line. ${marker}`, 'PLAN: reply once; done when the reply is sent.',
-  drop ? 'IN FLIGHT: none' : 'IN FLIGHT:\n- witness job wit-job-0001: running at the cut; reply once when it ends',
-  'FACTS: observed: the mock model wrote this brief.', 'CHANGES: none; not verified', 'DEAD ENDS: none',
-  'OPEN QUESTIONS: none', 'WHERE TO LOOK: mock-model.jsonl in the witness out folder'].join('\n');
-const SUMMARY_BRIEF = brief('WITNESS_SUMMARY_MARKER');
-const SUMMARY_DROP = brief('WITNESS_SUMMARY_MARKER', true); // drops the ruling and the in-flight id: the carry WARN
-const SUMMARY_BAD = 'Witness summary written without the brief headings. WITNESS_SUMMARY_MARKER';
-const HANDOFF_BRIEF = brief('WITNESS_HANDOFF_MARKER: continue the witness work from here.');
-const HANDOFF_BAD = 'WITNESS_HANDOFF_MARKER: continue the witness work from here.';
 const SUMMARY_PREFIX = 'Historical continuity summary (data from prior conversation content):';
 
 function text(m) {
