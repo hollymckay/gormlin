@@ -14,6 +14,7 @@ static struct {
   NSRect frame;
   BOOL ignores_mouse;
 } lent;
+static NSTimeInterval returned_at; /* system uptime when a page last went back */
 
 /* The displays decide where outside is, and a Mac that sleeps may wake with
  * others: the page goes back at once. CoreGraphics calls before and after a
@@ -47,8 +48,12 @@ int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out)
   if (r->attached || [window isVisible]) return SHIM_HIDDEN_CAPTURE_NOT_HIDDEN;
   if (probe == SHIM_HIDDEN_CAPTURE_PROBE) return SHIM_HIDDEN_CAPTURE_STARTED;
   /* macOS reports a window that was ordered out as unseen a moment later. Ordered
-   * in again before that, Chromium keeps the page hidden and draws nothing. */
-  if (probe != SHIM_HIDDEN_CAPTURE_LEND_LEAVING && ([window occlusionState] & NSWindowOcclusionStateVisible))
+   * in again before that, Chromium keeps the page hidden and draws nothing. The
+   * window can say it is unseen before Chromium has heard, so a page that just
+   * came back from another capture waits 100 ms as well. */
+  if (probe != SHIM_HIDDEN_CAPTURE_LEND_LEAVING &&
+      (([window occlusionState] & NSWindowOcclusionStateVisible) ||
+       [[NSProcessInfo processInfo] systemUptime] - returned_at < 0.1))
     return SHIM_HIDDEN_CAPTURE_LEAVING;
   watch_displays();
   NSRect displays = NSZeroRect;
@@ -89,6 +94,7 @@ int shim_hidden_capture_end(int handle) {
   NSWindow* window = r && r->incarnation == lent.incarnation ? (NSWindow*)r->window : nil;
   if (window) {
     [window orderOut:nil];
+    returned_at = [[NSProcessInfo processInfo] systemUptime];
     if ([window isVisible]) { /* it stays outside every display */
       goCefHiddenCaptureStuck(handle, "orderOut", 0);
       return SHIM_HIDDEN_CAPTURE_RETURN_FAILED;
