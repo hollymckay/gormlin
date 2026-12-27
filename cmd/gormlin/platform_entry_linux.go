@@ -16,7 +16,7 @@ func lockCEFMainThread() { runtime.LockOSThread() }
 func runOnPlatform(args []string, stdout, stderr io.Writer, gate Gate, gateErr error) int {
 	code := exitFailure
 	err := cef.RunMainThread(func() error {
-		code = run(args, stdout, stderr, gate, gateErr)
+		code = cef.EndProcess(run(args, stdout, stderr, gate, gateErr))
 		return nil
 	})
 	if err != nil {

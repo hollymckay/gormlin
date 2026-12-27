@@ -31,6 +31,11 @@ static inline int shim_kind_is_page(int kind) {
   return kind == SHIM_CONTEXT_CONTENT || kind == SHIM_CONTEXT_SECURE || kind == SHIM_CONTEXT_PRIVATE;
 }
 
+/* A browser the person never sees: an agent's page fetch or headless browsing. */
+static inline int shim_kind_is_hidden(int kind) {
+  return kind == SHIM_CONTEXT_FETCH || kind == SHIM_CONTEXT_AGENT;
+}
+
 static inline int shim_kind_is_host_readable(int kind) {
   return kind == SHIM_CONTEXT_CONTENT || kind == SHIM_CONTEXT_PRIVATE;
 }

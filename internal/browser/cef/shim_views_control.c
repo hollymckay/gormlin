@@ -107,7 +107,6 @@ int shim_views_window_action(int action) {
     case 2: g_window->maximize(g_window); return 1;
     case 3: g_window->restore(g_window); return 1;
 #endif
-    case 4: g_window->close(g_window); return 1;
     default: return 0;
   }
 }

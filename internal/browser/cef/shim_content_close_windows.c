@@ -204,6 +204,8 @@ void shim_content_close_operator(int entering) {
   if (g_operator_close < 0) g_operator_close = 0;
 }
 
+int shim_content_close_by_operator(void) { return g_operator_close > 0; }
+
 /* Any WM_CLOSE a page already queued at the shell is absorbed by one
  * expectation; a fence posted now arrives after it and retires the rest. */
 static void fence_queued_close(int handle, int origin) {

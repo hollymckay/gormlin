@@ -240,6 +240,9 @@ func (h *Host) run(ready chan<- error) {
 			fired = true
 		case <-h.stopCh:
 			timer.Stop()
+			if engineGivenUp.Load() {
+				select {} // this thread's end would run the engine's teardown (EndProcess)
+			}
 			return
 		}
 		if now := time.Now(); !now.Before(statsAt) {

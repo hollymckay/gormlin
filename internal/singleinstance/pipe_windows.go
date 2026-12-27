@@ -11,10 +11,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// ackPayload is the primary's acknowledgement. A forwarder that does not read
-// it reports ErrForwardRefused rather than claiming the click was delivered.
-const ackPayload = "singleinstance:ok"
-
 const pipeServerExchangeTimeout = 5 * time.Second
 
 // pipeListener owns the one server handle and the single outstanding overlapped
@@ -120,7 +116,7 @@ func (l *pipeListener) serveConnection() {
 		return
 	}
 	if payload == pingPayload {
-		if err := writeMessage(l.handle, ackPayload, "ping_ack_write", deadline, l, observer); err != nil {
+		if err := writeMessage(l.handle, l.holder.probeReply(), "ping_ack_write", deadline, l, observer); err != nil {
 			l.logConnectionFailure("ping_ack", err, "the compatibility ping was not acknowledged", started)
 			return
 		}

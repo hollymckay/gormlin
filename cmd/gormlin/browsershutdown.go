@@ -99,7 +99,7 @@ func (b *browserWiring) Shutdown(ctx context.Context) error {
 			return b.finishClose(ctx)
 		}
 		prepared, _ := preparation.Observe()
-		if observation.NonShellClosed && prepared.Ready {
+		if observation.VisibleClosed && prepared.Ready {
 			join, err = b.JoinWriters(a)
 			if err != nil {
 				return err
@@ -110,7 +110,7 @@ func (b *browserWiring) Shutdown(ctx context.Context) error {
 				b.postCloseBlocked(a, joined.Error)
 				return joined.Error
 			}
-			if joined.Ready && !observation.ShellPermitted {
+			if joined.Ready && observation.NonShellClosed && !observation.ShellPermitted {
 				if err = b.closeOwnership(); err != nil {
 					b.postCloseBlocked(a, err)
 					return err

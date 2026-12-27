@@ -13,6 +13,7 @@ int shim_close_checked(int handle, unsigned int* win32_error);
 /* Shell subclass hooks: operator brackets an SC_CLOSE; absorb_shell is 1 when
  * a bare WM_CLOSE consumed a page teardown's expectation. */
 void shim_content_close_operator(int entering);
+int shim_content_close_by_operator(void);
 int shim_content_close_absorb_shell(HWND shell);
 
 /* 1 when message is the teardown fence (handled); the shell forwards it. */

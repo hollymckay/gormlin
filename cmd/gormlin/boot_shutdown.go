@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	cef "github.com/jeffpierce/gormlin/internal/browser/cef"
 	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/homes"
 )
@@ -141,8 +142,9 @@ func closeBootHomes(log *slog.Logger, l *homes.Homes) error {
 	return nil
 }
 
+// A browser engine that was given up still uses the profile: the end of the process releases it then.
 func mayReleaseProfile(h *homes.Homes) bool {
-	return h == nil || h.ProfileReleaseAllowed()
+	return !cef.EngineGivenUp() && (h == nil || h.ProfileReleaseAllowed())
 }
 
 // Expected cancellation must not conceal a cleanup failure joined to it.

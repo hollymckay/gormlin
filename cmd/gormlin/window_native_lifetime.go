@@ -20,29 +20,16 @@ func retainWindowNativeOwner(sh *shell.Shell, log *slog.Logger) (result error) {
 	// Also covers failures before windowStartup/browser composition exists.
 	// Actual native retirement alone does not join layout/adapter/log tails.
 	defer func() {
-		result = errors.Join(result, host.RetireShellObservers(context.Background()), sh.Stop(context.Background()), host.WaitWindowlessRetired(context.Background()), host.WaitDispatchRetired(context.Background()))
+		ctx, cancel := context.WithTimeout(context.Background(), windowCloseTimeout)
+		defer cancel()
+		result = errors.Join(result, host.RetireShellObservers(ctx), sh.Stop(ctx), host.WaitWindowlessRetired(ctx), host.WaitDispatchRetired(ctx))
 	}()
-	var declined *cef.ShutdownAttempt
+	started := time.Now()
 	for {
 		select {
 		case <-host.Retired():
 			return nil
 		default:
-		}
-		if declined != nil {
-			reopenCtx, stop := context.WithTimeout(context.Background(), windowCloseTimeout)
-			reopenErr := declined.Reopen(reopenCtx)
-			stop()
-			if reopenErr != nil {
-				time.Sleep(100 * time.Millisecond)
-				continue
-			}
-			declined = nil
-			select {
-			case <-host.QuitRequests():
-			case <-host.Retired():
-				return nil
-			}
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), windowCloseTimeout)
 		err := host.Shutdown(ctx)
@@ -51,12 +38,14 @@ func retainWindowNativeOwner(sh *shell.Shell, log *slog.Logger) (result error) {
 			return nil
 		}
 		log.Error("window native owner retained", "module", "cli", "receipt", true, "cause", err, "effect", "application_resources_retained")
-		if errors.Is(err, cef.ErrCloseDeclined) {
-			// Reopen only the exact matching Stay. A later quit starts a fresh attempt.
-			declined = host.BeginShutdown("partial_startup")
-		} else {
-			time.Sleep(100 * time.Millisecond)
+		if elapsed := time.Since(started); elapsed >= quitBound {
+			logEngineGivenUp(log, host.BeginShutdown("host_shutdown"), "startup-failed", errQuitTooLong, elapsed)
+			if host.GiveUp() != nil {
+				noteShutdownIncomplete([]string{"browser-cookies"})
+			}
+			return nil
 		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 func (w *windowStartup) closeNative(ctx context.Context) error {
@@ -109,23 +98,11 @@ func (w *windowStartup) closeNative(ctx context.Context) error {
 	return err
 }
 func (w *windowStartup) shutdown() error {
-	w.announceShutdown(true)
-	// Error/partial-startup callers retain the same graph and continue observing
-	// its attempt. Explicit Stay is the only path that returns to live admission.
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), windowCloseTimeout)
-		err := w.closeNative(ctx)
-		cancel()
-		if err == nil {
-			return w.shutdownOwners()
-		}
-		if errors.Is(err, cef.ErrCloseDeclined) {
-			if host := w.sh.CEFHost(); host != nil {
-				<-host.QuitRequests()
-			}
-		}
-		time.Sleep(50 * time.Millisecond)
+	for w.quit("startup-failed") != nil {
+		// Only an explicit Stay returns here, and it returns to the retained graph.
+		<-w.sh.CEFHost().QuitRequests()
 	}
+	return w.shutdownOwners()
 }
 func (w *windowStartup) runWindowLifetime(requests context.Context, host *cef.Host, exitAfter int, lost, restart <-chan struct{}) (string, error) {
 	// Boot owns the diagnostic deadline. Consume its request once; Stay must
@@ -154,33 +131,13 @@ func (w *windowStartup) runWindowLifetime(requests context.Context, host *cef.Ho
 			reason = "shell-renderer-unrecoverable"
 			lost = nil
 		}
-		w.announceShutdown(true)
-		quitStarted := time.Now()
-		for try := 1; ; try++ {
-			ctx, cancel := context.WithTimeout(context.Background(), windowCloseTimeout)
-			err := w.closeNative(ctx)
-			cancel()
-			if err == nil {
-				w.log.Info("app.quit.native_closed", "module", "cli", "receipt", true, "reason", reason, "tries", try, "elapsed_ms", time.Since(quitStarted).Milliseconds())
-				return reason, w.shutdownOwners()
-			}
-			if !errors.Is(err, cef.ErrCloseDeclined) {
-				// The owner that held the close logs its own line (browser close still
-				// waiting); this one counts the tries whichever step returned.
-				w.log.Warn("app.quit.still_closing", "module", "cli", "receipt", true, "reason", reason, "try", try,
-					"elapsed_ms", time.Since(quitStarted).Milliseconds(), "cause", err.Error(), "effect", "application still open; the close is tried again")
-			}
-			if errors.Is(err, cef.ErrCloseDeclined) {
-				if reason == "restart-requested" {
-					w.log.Info("app.restart.declined", "module", "singleinstance", "receipt", true, "cause", "page_close_declined")
-					recordExitRunning() // the restart did not happen; a later crash must not read as one
-				}
-				w.announceShutdown(false)
-				break
-			}
-			// Observation budgets are not quit decisions. Keep the shell, callbacks,
-			// save retry controls and all outer defers alive while this owner settles.
-			time.Sleep(100 * time.Millisecond)
+		if w.quit(reason) == nil {
+			return reason, w.shutdownOwners()
 		}
+		if reason == "restart-requested" {
+			w.log.Info("app.restart.declined", "module", "singleinstance", "receipt", true, "cause", "page_close_declined")
+			recordExitRunning() // the restart did not happen; a later crash must not read as one
+		}
+		w.announceShutdown(false)
 	}
 }

@@ -14,12 +14,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { startXvfb, startApp, HostLog, sleep, freePort, mac, clockStepMs, backwardSteps } from './lib.mjs';
+import { startXvfb, startApp, HostLog, sleep, freePort, mac, mono, clockStepMs, backwardSteps } from './lib.mjs';
 import { startMockModel } from './mock-model.mjs';
 import { scenarios } from './scenarios.mjs';
 import { phoneResume } from './phone-resume.mjs';
 import { hiddenScreenshot } from './hidden-screenshot.mjs';
 import { agentTyping } from './agent-typing.mjs';
+import { quitAfterFetch } from './quit-after-fetch.mjs';
 import { goalCountClosed } from './goal-count.mjs';
 import { phoneRetry } from './phone-retry.mjs';
 import { goalMoveBackground } from './goal-move-background.mjs';
@@ -39,6 +40,7 @@ scenarios['first-day'] = firstDay;
 scenarios['phone-resume'] = phoneResume;
 scenarios['hidden-screenshot'] = hiddenScreenshot;
 scenarios['agent-typing'] = agentTyping;
+scenarios['quit-after-fetch'] = quitAfterFetch;
 scenarios['goal-count-closed'] = goalCountClosed;
 scenarios['phone-retry'] = phoneRetry;
 scenarios['goal-move-background'] = goalMoveBackground;
@@ -138,7 +140,18 @@ try {
     await composer(page).or(setupShown(page)).first().waitFor({ timeout: 60000 });
     await sleep(2000);
   };
-  const ctx = { page, log: new HostLog(dataRoot), shot, results, mock, mockLog: path.join(outDir, 'mock-model.jsonl'), dataRoot, restartApp };
+  // takeOver starts the build a second time as the restart button does (--restart-running). It answers how long the running
+  // app then took to end, or null when it had not within ms; that app is then killed.
+  const takeOver = async (ms) => {
+    const old = app;
+    const from = mono();
+    app = await startApp({ pkg, dataRoot, port, display: xvfb.display, outDir, extraArgs: [...extraArgs, '--restart-running'] });
+    while (!old.exited() && mono() - from < ms) await sleep(50);
+    if (old.exited()) return Math.round(mono() - from);
+    old.child.kill('SIGKILL');
+    return null;
+  };
+  const ctx = { page, log: new HostLog(dataRoot), takeOver, shot, results, mock, mockLog: path.join(outDir, 'mock-model.jsonl'), dataRoot, restartApp };
   await page.goto(`http://127.0.0.1:${port}/`);
   await connectModel(ctx);
   for (const name of names) {

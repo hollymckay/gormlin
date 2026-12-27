@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 var ErrHostShuttingDown = errors.New("cef: host is shutting down")
@@ -18,6 +19,7 @@ type ShutdownObservation struct {
 	Identity                                      ShutdownIdentity
 	Phase                                         LifecyclePhase
 	Declined, ShellPermitted, NonShellClosed      bool
+	VisibleClosed                                 bool // every tab, popup and window but the shell; hidden browsers may be left
 	NativeCallEntered, NativeReturned             bool
 	PendingCreations, LiveBrowsers, NativeWindows uint32
 	WaitingBrowserID, WaitingHandle, WaitingKind  int
@@ -40,6 +42,7 @@ type hostLifecycle struct {
 	mu               sync.Mutex
 	sequence         uint64
 	attempt          *ShutdownAttempt
+	lastPress        time.Time // the last time the window's close was pressed while closing
 	browsers         map[Handle]BrowserKey
 	creations        map[BrowserKey]CreationObservation
 	windowless       map[*WindowlessCreationTicket]struct{}
@@ -65,6 +68,8 @@ type ShutdownAttempt struct {
 	pending         *DispatchTicket
 	reopen          *DispatchTicket
 	permitRequested bool
+	presses         int // host.life.mu; close presses since the quit began
+	insisted        chan struct{}
 }
 
 func (h *Host) initLifecycle() {
@@ -111,9 +116,10 @@ func (h *Host) BeginShutdown(reason string) *ShutdownAttempt {
 		return h.life.attempt
 	}
 	h.life.sequence++
-	a := &ShutdownAttempt{host: h, id: ShutdownIdentity{h.life.epoch, h.life.sequence}}
+	a := &ShutdownAttempt{host: h, id: ShutdownIdentity{h.life.epoch, h.life.sequence}, insisted: make(chan struct{})}
 	a.state.value = ShutdownObservation{Identity: a.id, Phase: HostClosing}
 	h.life.attempt = a
+	h.life.lastPress = time.Now()
 	h.life.phase.Store(1)
 	h.log.Info("cef.shutdown.requested", "module", moduleBrowser, "receipt", true, "attempt", a.id.String(), "reason", reason)
 	return a

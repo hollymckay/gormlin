@@ -12,6 +12,7 @@ compact-in-place
 browser-download
 hidden-screenshot
 agent-typing
+quit-after-fetch
 image-read
 goal-move
 phone-topbar

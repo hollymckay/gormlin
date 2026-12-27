@@ -16,7 +16,6 @@ import (
 )
 
 const macMessageTerminator = '\n'
-const ackPayload = "singleinstance:ok"
 
 type macListenerState struct {
 	mu       sync.Mutex
@@ -91,7 +90,7 @@ func serveMacConnection(holder *Holder, conn net.Conn) {
 		return
 	}
 	if payload == pingPayload {
-		_ = writeMacMessage(conn, ackPayload)
+		_ = writeMacMessage(conn, holder.probeReply())
 		return
 	}
 	if len(payload) == 0 {
@@ -181,6 +180,9 @@ func ForwardPID(dataRoot, payload string, timeout time.Duration, log *slog.Logge
 	}
 	if ack == shuttingDownPayload {
 		return pid, ErrOwnerShuttingDown
+	}
+	if ack == leaveQuestionPayload {
+		return pid, ErrOwnerAsksLeaveOrStay
 	}
 	if ack != ackPayload {
 		return pid, ErrForwardRefused

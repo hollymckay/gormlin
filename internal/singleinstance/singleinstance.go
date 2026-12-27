@@ -15,6 +15,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"strconv"
@@ -50,6 +51,10 @@ var ErrForwardRefused = errors.New("singleinstance: the running host did not ack
 // ErrNoWindowOwner names a live writer that cannot deliver window activations.
 var ErrNoWindowOwner = errors.New("singleinstance: this data is owned by a writer without a window; stop that writer before opening a window")
 
+// ackPayload is the primary's acknowledgement. A forwarder that does not read
+// it reports ErrForwardRefused rather than claiming the click was delivered.
+const ackPayload = "singleinstance:ok"
+
 const noWindowPayload = "singleinstance:no_window"
 
 // shuttingDownPayload is the primary's typed answer to a forward that arrives
@@ -61,6 +66,14 @@ const shuttingDownPayload = "singleinstance:shutting_down"
 // shutting_down reply. It is not a failure of the pipe: the owner is quitting
 // and will release the root; the activation was not delivered to it.
 var ErrOwnerShuttingDown = errors.New("singleinstance: the running host is shutting down and did not take the activation")
+
+// leaveQuestionPayload answers a probe instead of shuttingDownPayload while a
+// page of the quitting primary asks the person Leave or Stay. Only a probe gets
+// it: a forwarder of an older version knows no answer but the ones above.
+const leaveQuestionPayload = "singleinstance:leave_question"
+
+// ErrOwnerAsksLeaveOrStay is ErrOwnerShuttingDown while the person has yet to say whether the owner may leave.
+var ErrOwnerAsksLeaveOrStay = fmt.Errorf("%w: a page asks the person Leave or Stay", ErrOwnerShuttingDown)
 
 const greetingPrefix = "singleinstance:primary_pid="
 
@@ -90,7 +103,10 @@ func Forward(dataRoot, payload string, timeout time.Duration, log *slog.Logger) 
 }
 
 // Probe asks the running primary for its process id without delivering any
-// activation. pid is 0 when the owner did not answer within timeout.
+// activation. pid is 0 when the owner did not answer within timeout. The error
+// is nil for an owner that is not quitting, ErrOwnerShuttingDown or
+// ErrOwnerAsksLeaveOrStay for one that is. An owner of an older version answers
+// nil in every state.
 func Probe(dataRoot string, timeout time.Duration, log *slog.Logger) (uint32, error) {
 	return ForwardPID(dataRoot, pingPayload, timeout, log)
 }
@@ -100,8 +116,8 @@ func Probe(dataRoot string, timeout time.Duration, log *slog.Logger) (uint32, er
 // so anything larger is rejected at the edge rather than read into the host.
 const maxPayloadBytes = 4096
 
-// pingPayload is a legacy liveness/compatibility probe. The listener
-// acknowledges it and delivers nothing; shutdown cancels and drains the exact
+// pingPayload is a liveness probe. The listener answers it with what the host
+// is doing (probeReply) and delivers nothing; shutdown cancels and drains the exact
 // outstanding pipe operation instead of self-connecting.
 const pingPayload = "singleinstance:ping"
 

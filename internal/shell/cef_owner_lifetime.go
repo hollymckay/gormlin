@@ -4,6 +4,8 @@ package shell
 
 import (
 	"context"
+	"errors"
+
 	cef "github.com/jeffpierce/gormlin/internal/browser/cef"
 )
 
@@ -12,6 +14,18 @@ func (s *Shell) CEFHost() *cef.Host {
 		return nil
 	}
 	return s.cefOwner.Load()
+}
+
+// Close is the window's own close button and the tray's Quit: it asks the application to quit, as Alt+F4 does, and
+// does not wait for it. While the quit is under way it is a further press (cef.Host.RequestQuit), never an error.
+func (s *Shell) Close() error {
+	host := s.CEFHost()
+	if host == nil {
+		return &WindowStateError{Operation: "close", Observed: WindowStateUnavailable, Cause: errors.New("CEF shell window is not attached")}
+	}
+	host.RequestQuit()
+	s.logReceipt("shell.window.close_requested")
+	return nil
 }
 func (s *Shell) watchCEFWindow(host *cef.Host) {
 	// WindowClosed alone is not native retirement and never unwinds the host.

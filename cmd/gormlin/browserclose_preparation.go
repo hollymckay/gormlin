@@ -99,6 +99,45 @@ func (b *browserWiring) PrepareClose(attempt *cef.ShutdownAttempt) (*browserClos
 	return p, err
 }
 
+// closeSaved reports that this quit's session is on disk and its writers have ended.
+func (b *browserWiring) closeSaved() bool {
+	b.persistence.mu.Lock()
+	p := b.persistence.preparation
+	b.persistence.mu.Unlock()
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	join := p.join
+	p.mu.Unlock()
+	if join == nil {
+		return false
+	}
+	o, _ := join.Observe()
+	return o.Ready
+}
+
+// saveSessionNow writes this quit's session, captured now if the quit had not come that far, within lastSaveBound.
+func (b *browserWiring) saveSessionNow(attempt *cef.ShutdownAttempt) error {
+	ctx, cancel := context.WithTimeout(context.Background(), lastSaveBound)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		p, err := b.PrepareClose(attempt)
+		if err == nil {
+			o, _ := p.Observe()
+			_, err = b.libraryStore.FlushSession(ctx, o.SessionRevision)
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // Caller serializes through librarySaveMu. Retry reuses this exact immutable
 // restart intent and attempt, never a fresh capture of already-closed tabs.
 func (b *browserWiring) retryPreparedSession(p *browserClosePreparation) error {
