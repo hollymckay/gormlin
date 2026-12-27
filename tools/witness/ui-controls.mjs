@@ -19,6 +19,7 @@ import { startMockModel } from './mock-model.mjs';
 import { scenarios } from './scenarios.mjs';
 import { phoneResume } from './phone-resume.mjs';
 import { hiddenScreenshot } from './hidden-screenshot.mjs';
+import { agentTyping } from './agent-typing.mjs';
 import { goalCountClosed } from './goal-count.mjs';
 import { phoneRetry } from './phone-retry.mjs';
 import { goalMoveBackground } from './goal-move-background.mjs';
@@ -37,6 +38,7 @@ import { phase1Queue, phase1Stop, phase1Fetch, phase1Checkpoint, phase1Stall, ph
 scenarios['first-day'] = firstDay;
 scenarios['phone-resume'] = phoneResume;
 scenarios['hidden-screenshot'] = hiddenScreenshot;
+scenarios['agent-typing'] = agentTyping;
 scenarios['goal-count-closed'] = goalCountClosed;
 scenarios['phone-retry'] = phoneRetry;
 scenarios['goal-move-background'] = goalMoveBackground;

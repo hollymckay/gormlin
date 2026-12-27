@@ -4,6 +4,16 @@
 #include "shim_read_render_private.h"
 #include <math.h>
 
+/* An event stamped before the arm is an older one. Not on macOS: there CEF
+ * stamps a click with the time of the app's last AppKit event (currentEventTimestamp
+ * in browser_platform_delegate_native_mac.mm), which is before the arm unless
+ * the person happens to move the mouse. */
+#if defined(__APPLE__)
+#define INPUT_SKIP_OLDER ""
+#else
+#define INPUT_SKIP_OLDER "   if (stamp(event) < armed.since) return;"
+#endif
+
 /* The arm function lives only in the native context slot, and the native ACK
  * callback lives only in the listener closure. Capture built-in accessors
  * before scripts run so a page cannot rewrite the matching fields. Blink's
@@ -23,7 +33,7 @@ static const unsigned short* input_observer_factory = SHIM_UTF16_LITERAL(
     " function observe(event, type) {"
     "   if (!armed || !own(event, 'isTrusted') || event.isTrusted !== true) return;"
     "   if (now() - armed.since > 1000) { armed = undefined; return; }"
-    "   if (stamp(event) < armed.since) return;"
+    INPUT_SKIP_OLDER
     "   const {id, a, b, c, zoom} = armed;"
     /* Blink can quantize client coordinates to whole CSS pixels. */
     "   if (type !== (c === 0 ? 1 : 2) || button(event) !== c ||"
