@@ -34,6 +34,12 @@ export function RemotePaneRecoveryProvider({ readyForEpoch, children }: {
   const required = surface === 'admin' && section === 'diagnostics' ? ['admin.recent-problems']
     : surface === 'admin' && section === 'general' ? ['admin.general'] : [];
   const rootRequired = surface === 'board' || surface === 'jobs' ? ['control-plane'] : [];
+  // The Admin scope outlives its panels. Clear its selection when the surface leaves
+  // Admin: on return the new reader registers while this provider still renders the
+  // previous surface, and that stale select([]) would invalidate the read it just began.
+  useLayoutEffect(() => {
+    if (surface !== 'admin') adminScope.select([]);
+  }, [adminScope, surface]);
   const views = useMemo<HostViewRecovery>(() => {
     const refresh = (pane: RecoveryView): HostViewRecovery['refresh'][RecoveryView] => async (epoch, context) => {
       try {
