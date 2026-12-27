@@ -8,7 +8,8 @@
 #include <stdio.h>
 
 static unsigned short raw_url[] = { 'h','t','t','p','s',':','/','/','t','e','s','t',0 };
-static cef_string_t url;
+static unsigned short other_raw[] = { 'h','t','t','p','s',':','/','/','o','t','h','e','r',0 };
+static cef_string_t url, other_url;
 static cef_browser_t browser;
 static cef_browser_host_t host;
 static cef_request_context_t actual, ordinary, shell, private_profile;
@@ -50,7 +51,7 @@ static void CEF_CALLBACK continuation(cef_before_download_callback_t* self,
 static void CEF_CALLBACK cancel(cef_download_item_callback_t* self) { (void)self; cancelled++; }
 static unsigned int CEF_CALLBACK get_id(cef_download_item_t* it) { (void)it; return item_id; }
 static cef_string_userfree_t CEF_CALLBACK original_url(cef_download_item_t* it) {
-  (void)it; return &url;
+  return item_id == 20 ? &other_url : &url;
 }
 static int CEF_CALLBACK valid(cef_download_item_t* it) { (void)it; return 1; }
 static cef_string_userfree_t CEF_CALLBACK source_url(cef_context_menu_params_t* p) {
@@ -111,6 +112,7 @@ void goCefDownloadEvent(int handle, unsigned int id, long long received, long lo
 
 int main(void) {
   shim_set_str(&url, raw_url, 12);
+  shim_set_str(&other_url, other_raw, 13);
   cached_name = url;
   browser.base.release = drop;
   browser.get_identifier = identify;
@@ -208,6 +210,7 @@ int main(void) {
   check(hooks.on_before_download(&hooks, &browser, &item, &url, &before) == 1 && last_dialog == 0,
       "a closed browser leaves no Save As mark");
   target_len = 0; item_id = 16;
+  continued = targets = 1; starts = 0; /* the checks below count from the ordinary download above */
   shim_context_menu_add_gormlin_items(&params, &model, SHIM_CONTEXT_CONTENT, &menu);
   check(save_menu_items == 1, "ordinary menu still has Save image");
 #ifdef CEF_SHIM_DOWNLOAD_POLICY_H
