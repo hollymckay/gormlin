@@ -95,7 +95,7 @@ type Executor struct {
 	parked       map[string]bool // origins whose parent conversation is not active; true once logged
 	published    map[string]struct{}
 	enrollHolds  map[string]*enrollHold
-	settled      map[string]int // origins whose outcome is terminal and delivered, by invocation count at settle
+	settled      map[string]int // origins whose outcome is terminal and delivered, by turn count at settle
 	reconcileMu  sync.Mutex
 }
 
