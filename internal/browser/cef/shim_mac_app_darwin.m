@@ -128,7 +128,6 @@ static BOOL cefWindowIsKey(NSApplication* app) {
   [self requestApplicationQuit];
 }
 - (void)sendEvent:(NSEvent*)event {
-  if (shim_mac_content_blocks_event(event)) return;
   BOOL prior = handlingSendEvent_;
   handlingSendEvent_ = YES;
   if (!shim_mac_key_is_quit(event))
