@@ -70,6 +70,32 @@ function compactFailedMessages<T>(messages: readonly TranscriptMessage<T>[]): re
   });
 }
 
+/** A row whose whole content is a job's own completion payload. The host declares
+ * that origin (`InboxOrigin: "job"`, internal/conversation/job_result_wake_publish.go):
+ * it is never inferred from text, and nothing here parses it. An item the
+ * operator edited, and a child-result card the host declared, are that row's
+ * content too, so both stay verbatim. */
+function jobPayloadSegment<T>(segment: TranscriptSegment<T>): boolean {
+  if (segment.kind !== 'inbox' && segment.kind !== 'input-item') return false;
+  return segment.origin === 'job' && segment.childResult === undefined
+    && (segment.editedBy === undefined || segment.editedBy === '');
+}
+
+/** Keep the turn, its siblings, its chronology and its outcome label; drop only
+ * the machine payload, and only where it is delivered. A delivery the host has
+ * not confirmed keeps its row so the label still shows, without the payload.
+ * A row this empties goes with it so no empty shell is drawn. */
+function omitJobPayloads<T>(messages: readonly TranscriptMessage<T>[]): readonly TranscriptMessage<T>[] {
+  return messages.flatMap((message): TranscriptMessage<T>[] => {
+    if (!message.segments.some(jobPayloadSegment)) return [message];
+    const segments = message.segments.flatMap((segment): TranscriptSegment<T>[] => {
+      if (!jobPayloadSegment(segment)) return [segment];
+      return segment.kind === 'inbox' && segment.deliveryState !== 'delivered' ? [{ ...segment, text: '' }] : [];
+    });
+    return segments.length > 0 ? [{ ...message, segments }] : [];
+  });
+}
+
 /** Join a stopped or interrupted turn's terminal outcome to its message heading
  * as one word. The saved transcript remains unchanged: only that outcome's row
  * and the exact host note for it are omitted, and only for an operation whose
@@ -78,7 +104,7 @@ export function compactStoppedMessages<T>(messages: readonly TranscriptMessage<T
   messages: readonly TranscriptMessage<T>[]; stoppedMessageIDs: ReadonlySet<string>;
   interruptedMessageIDs: ReadonlySet<string>; outcomeLabels: ReadonlyMap<string, TurnOutcomeLabel>;
 } {
-  const visibleMessages = compactFailedMessages(messages);
+  const visibleMessages = compactFailedMessages(omitJobPayloads(messages));
   const latestOutcomes = new Map<string, { outcome: string; cause?: string }>();
   for (const message of visibleMessages) for (const segment of message.segments) {
     const outcome = outcomeValue(segment);
