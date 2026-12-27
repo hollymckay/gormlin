@@ -205,6 +205,8 @@ func (e *Executor) reconcileOne(ctx context.Context, enrollment seam.WorkExecuti
 	if producer == nil {
 		return false, protocol("producer_factory_empty")
 	}
+	// A turn that ends during this pass must not count as already read.
+	turns := e.store.WorkTurnCount(enrollment.Command.WorkOriginID)
 	snapshot, err := e.store.ReadWorkExecution(ctx, producer, enrollment.Command.WorkOriginID)
 	if err != nil {
 		var pending *seam.WorkAdmissionUnsettledError
@@ -226,7 +228,7 @@ func (e *Executor) reconcileOne(ctx context.Context, enrollment seam.WorkExecuti
 	if snapshot.RolloverPending {
 		return false, nil
 	}
-	if e.settleTerminal(enrollment.Command.WorkOriginID, snapshot) {
+	if e.settleTerminal(enrollment.Command.WorkOriginID, snapshot, turns) {
 		return false, nil
 	}
 	if snapshot.Stop != nil || snapshot.OperatorStop != nil || !allowSend {

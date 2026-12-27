@@ -43,7 +43,7 @@ func (e *Executor) abandonIfExhausted(origin seam.OpaqueID, err error) bool {
 }
 
 // skipSettled reports whether an origin was settled (its outcome terminal and delivered) and nothing new has
-// happened to it. A new invocation revives it for one full reconcile.
+// happened to it. A new turn revives it for one full reconcile.
 func (e *Executor) skipSettled(origin seam.OpaqueID) bool {
 	e.mu.Lock()
 	count, ok := e.settled[string(origin)]
@@ -51,20 +51,21 @@ func (e *Executor) skipSettled(origin seam.OpaqueID) bool {
 	if !ok {
 		return false
 	}
-	if now := e.store.WorkInvocationCount(origin); now != count {
+	if now := e.store.WorkTurnCount(origin); now != count {
 		e.mu.Lock()
 		delete(e.settled, string(origin))
 		e.mu.Unlock()
-		e.log.Debug("settled enrollment revived", "work_origin_id", safeID(origin), "invocations_at_settle", count, "invocations_now", now)
+		e.log.Debug("settled enrollment revived", "work_origin_id", safeID(origin), "turns_at_settle", count, "turns_now", now)
 		return false
 	}
 	return true
 }
 
 // settleTerminal takes a child origin out of the sweep once its outcome is terminal and everything it owed
-// the parent has been delivered: a result with no rollover to continue in that did not leave a Jobs task open, or a stop with no invocation still
-// open, and nothing waiting (no running job, no undelivered result).
-func (e *Executor) settleTerminal(origin seam.OpaqueID, snapshot seam.WorkExecutionSnapshot) bool {
+// the parent has been delivered: a result with no rollover to continue in that did not leave a Jobs task open, or a stop with no turn still
+// open, and nothing waiting (no running job, no undelivered result). turns is the count read before this pass
+// decided anything.
+func (e *Executor) settleTerminal(origin seam.OpaqueID, snapshot seam.WorkExecutionSnapshot, turns int) bool {
 	stopped := snapshot.Stop != nil || snapshot.OperatorStop != nil
 	finished := snapshot.Invocation != nil && snapshot.Invocation.Result != nil
 	if !(stopped || finished) || (snapshot.Invocation != nil && snapshot.Invocation.Result == nil) || snapshot.RolloverCommandID != "" || snapshot.RolloverPending || (snapshot.OpenTurn != nil && !stopped) {
@@ -76,17 +77,16 @@ func (e *Executor) settleTerminal(origin seam.OpaqueID, snapshot seam.WorkExecut
 	if e.store.ChildOriginWaiting(origin) != 0 {
 		return false
 	}
-	count := e.store.WorkInvocationCount(origin)
 	e.mu.Lock()
 	if !already && len(e.settled) >= maxCacheEntries {
 		e.settled = make(map[string]int)
 	}
-	e.settled[string(origin)] = count
+	e.settled[string(origin)] = turns
 	e.mu.Unlock()
 	if !already {
-		e.log.Info("enrollment settled", "receipt", true, "work_origin_id", safeID(origin), "stopped", stopped, "result_recorded", finished, "invocations", count,
+		e.log.Info("enrollment settled", "receipt", true, "work_origin_id", safeID(origin), "stopped", stopped, "result_recorded", finished, "turns", turns,
 			"cause", "outcome is terminal and its result reached the parent",
-			"effect", "left the enrolled-work sweep; a new invocation puts it back")
+			"effect", "left the enrolled-work sweep; a new turn puts it back")
 	}
 	return true
 }
