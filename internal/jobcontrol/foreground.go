@@ -112,7 +112,8 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 			case <-e.transferred:
 				break wait
 			case <-poll.C:
-				// Root gone, descendants alive past the grace: move, don't block.
+				// Move, don't block: root gone with descendants alive past the
+				// grace, a message waits, or the other calls of the batch are done.
 				if !moveTried && (a.moveRootExited(ctx, actor, waiter, e) ||
 					a.moveForInput(ctx, actor, waiter, e) || a.moveForBatch(ctx, actor, waiter, e, &batch)) {
 					moveTried = true

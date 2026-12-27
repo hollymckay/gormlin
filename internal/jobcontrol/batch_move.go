@@ -43,14 +43,15 @@ func (a *Authority) moveForBatch(ctx context.Context, actor seam.JobControlActor
 	if time.Since(b.since) < batchGrace {
 		return false
 	}
-	_, err := a.Detach(ctx, seam.JobDetachCommand{CommandID: seam.NewOpaqueID(), Target: waiter.JobWaiterTarget, Actor: actor})
+	admission, err := a.Detach(ctx, seam.JobDetachCommand{CommandID: seam.NewOpaqueID(), Target: waiter.JobWaiterTarget, Actor: actor})
 	fields := []any{"receipt", true, "job_id", e.job.JobID, "operation_id", e.job.Producer.OperationID, "waiter_id", waiter.WaiterID,
 		"batch_done_at", b.since, "grace_ms", batchGrace.Milliseconds()}
 	if err != nil {
 		a.Logger.Warn("foreground move for a done batch failed", append(fields, "cause", err.Error(),
 			"effect", "the batch waits for the command to end")...)
 	} else {
-		a.Logger.Info("foreground moved to background: the other calls of its batch are done", fields...)
+		a.Logger.Info("foreground moved to background: the other calls of its batch are done",
+			append(fields, "action_state", admission.Action.State, "refusal", admission.Refusal)...)
 	}
 	return true
 }
