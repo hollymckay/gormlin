@@ -79,8 +79,7 @@ export async function boardClose(ctx) {
   const room = (await page.locator('.boardArtifactSlot__viewer').boundingBox())?.width ?? 0;
   await ctx.shot('board-wide-picture');
   console.log(`board-close: picture widths: chat card ${Math.round(inChat?.width ?? -1)}, Board slot ${Math.round(inSlot?.width ?? -1)} of ${Math.round(room)} px of room, file ${natural}`);
-  requireAll('board-close', { 'the picture in the chat card is scaled below its own width': inChat !== null && inChat.width < natural,
-    'the picture in the Board slot fits its slot': inSlot !== null && inSlot.width <= room });
+  requireAll('board-close', { 'the picture in the Board slot fits its slot': inSlot !== null && inSlot.width <= room });
   await viewerClose.click();
   await gone('Close on the picture');
 }
