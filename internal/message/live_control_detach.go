@@ -123,8 +123,10 @@ func detachRefusalDisposition(refusal seam.JobDetachRefusal) string {
 	switch refusal {
 	case seam.JobDetachRefusedMoved:
 		return seam.LiveDispositionAlreadyBackground
-	case seam.JobDetachRefusedCancel:
+	case seam.JobDetachRefusedCancel, seam.JobDetachRefusedFenced:
 		return seam.LiveDispositionAlreadyStopping
+	case seam.JobDetachRefusedNotLive:
+		return seam.LiveDispositionNotApplied
 	default:
 		return seam.LiveDispositionAlreadyEnded
 	}
@@ -138,6 +140,10 @@ func detachRefusalReason(refusal seam.JobDetachRefusal) string {
 		return "shutdown_before_detach"
 	case seam.JobDetachRefusedMoved:
 		return "moved_before_detach"
+	case seam.JobDetachRefusedFenced:
+		return "foreground_fenced_before_detach"
+	case seam.JobDetachRefusedNotLive:
+		return "execution_not_live_before_detach"
 	default:
 		return "cancel_before_detach"
 	}
