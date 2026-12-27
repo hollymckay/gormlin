@@ -25,7 +25,10 @@ package message
 //   - a panic in one call is that call's error result, never the batch's;
 //   - each call's tool.completed frame and its "message: tool call completed"
 //     receipt are emitted when THAT call finishes, which is what makes the fix
-//     visible in gormlin.log.jsonl.
+//     visible in gormlin.log.jsonl;
+//   - when the first call is done, a foreground command that still runs moves
+//     to the background (seam.BatchFirstDone, internal/jobcontrol/batch_move.go),
+//     so the batch does not wait for it.
 
 import (
 	"context"
@@ -172,6 +175,12 @@ func (p ToolLoopParams) runToolBatchParallel(ctx context.Context, calls []tools.
 			return toolBatchOutcome{err: fmt.Errorf("tool.started retention: %w", err)}
 		}
 	}
+	// firstDone tells every call of the batch that one of them has finished,
+	// so a foreground command still running in another call can move to the
+	// background instead of holding the finished results back.
+	firstDone := make(chan struct{})
+	var firstDoneOnce sync.Once
+	batchCtx := seam.WithBatchFirstDone(ctx, firstDone)
 	executions := make([]toolCallExecution, len(calls))
 	var wg sync.WaitGroup
 	for index, call := range calls {
@@ -179,7 +188,8 @@ func (p ToolLoopParams) runToolBatchParallel(ctx context.Context, calls []tools.
 		go func(index int, call tools.ToolCall) {
 			defer wg.Done()
 			var callFailures toolFailureRun
-			result, _, _, err := p.runToolCall(ctx, call, iteration, 0, *outcome, &callFailures, log, true)
+			result, _, _, err := p.runToolCall(batchCtx, call, iteration, 0, *outcome, &callFailures, log, true)
+			firstDoneOnce.Do(func() { close(firstDone) })
 			executions[index] = toolCallExecution{call: call, result: result, retentionErr: err}
 		}(index, call)
 	}

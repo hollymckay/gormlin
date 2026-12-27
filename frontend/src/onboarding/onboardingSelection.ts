@@ -41,6 +41,13 @@ export function onboardingProviderRoute(type: string): ProviderRouteId | undefin
   }
 }
 
+/** The route an interrupted first run had connected: the saved default's when there is one, otherwise the first enabled one.
+ * Its availability does not count: right after a start it is not known yet, and the model page says what is wrong with it. */
+export function connectedRoute(view: ProviderTopology, preferredRoute?: string): ProviderTopologyRoute | undefined {
+  const enabled = view.routes.filter((route) => route.enabled && view.accounts.some((account) => account.account_id === route.account_id && account.enabled));
+  return enabled.find((route) => route.route_instance_id === preferredRoute) ?? enabled[0];
+}
+
 export interface ExistingAccount { readonly accountId: string; readonly routeInstanceId: string; readonly label: string;
   readonly mode: RouteModelChoice['execution_mode']; readonly count: number }
 

@@ -8,7 +8,7 @@ import { useAddAccount } from '../admin/useAddAccount';
 import { useCompatConnect } from '../admin/useCompatConnect';
 import type { CompatHostKind } from '../bridge/compatConnect';
 import { createUIEventReporter } from '../diagnostic/uiEvent';
-import { onboardingModelSelection, onboardingProviderRoute, desiredDefaultPresent, existingAccountFor } from './onboardingSelection';
+import { onboardingModelSelection, onboardingProviderRoute, desiredDefaultPresent, connectedRoute, existingAccountFor } from './onboardingSelection';
 import { setupCause } from './setupDiagnostics';
 import { causeWords } from './onboardingCauseWords';
 import { useRouteModels } from './useRouteModels';
@@ -17,7 +17,7 @@ import type { ModelDefaultController } from './useModelDefaultPreference';
 export type OnboardingStep = 'provider' | 'model' | 'ollama' | 'accessibility' | 'done';
 interface Connected { readonly accountId: string; readonly routeInstanceId: string }
 export function useOnboardingFlow(client: HostClient, topology: ProviderTopologyObservation, ready: HostReady | null | undefined,
-  modelDefault: ModelDefaultController) {
+  modelDefault: ModelDefaultController, firstRun: { readonly inProgress: boolean; readonly unmarked: boolean }) {
   const [step, setStep] = useState<OnboardingStep>('provider');
   const [connected, setConnected] = useState<Connected | null>(null);
   const [ownTopology, setOwnTopology] = useState<ProviderTopology | null>(null);
@@ -46,19 +46,27 @@ export function useOnboardingFlow(client: HostClient, topology: ProviderTopology
     return () => { alive.current = false; reporter.current?.dispose(); reporter.current = undefined; };
   }, [client]);
   useEffect(() => {
-    reporter.current?.report({ level: 'info', event: 'onboarding.step', surface: 'onboarding', fields: { step, route: compatKind ? `compat:${compatKind}` : account.route.id } });
-  }, [step, account.route.id, compatKind]);
+    reporter.current?.report({ level: 'info', event: 'onboarding.step', surface: 'onboarding', fields: { step, route: compatKind ? `compat:${compatKind}` : account.chosen ? account.route.id : null } });
+  }, [step, account.route.id, account.chosen, compatKind]);
   useEffect(() => {
-    if (initialized.current || !modelDefault.loaded || !view) return;
+    // The add-account session starts over when the host becomes ready, which would drop a choice made before that.
+    if (initialized.current || !modelDefault.loaded || !view || !ready) return;
     initialized.current = true; const saved = modelDefault.current?.route_model ?? null;
-    if (!saved || !desiredDefaultPresent(saved, view)) return;
-    const id = onboardingProviderRoute(saved.route_type_id); if (!id) return;
-    account.setRoute(id); setConnected({ accountId: saved.account_id, routeInstanceId: saved.route_instance_id }); defaultApplied.current = true;
-    setReuse(true); setModelId(saved.vendor_model_id); setMode(saved.execution_mode);
-  }, [account, modelDefault.current, modelDefault.loaded, view]);
+    const kept = saved && desiredDefaultPresent(saved, view) ? saved : undefined;
+    // First run goes on after a restart: what it had connected is the choice, with or without a saved model.
+    const going = firstRun.inProgress ? connectedRoute(view, kept?.route_instance_id) : undefined;
+    const chosen = kept ?? going; if (!chosen) return;
+    const id = onboardingProviderRoute(chosen.route_type_id); const host = going?.compat?.host_kind;
+    if (id) account.setRoute(id); else if (host) setCompatKind(host); else return;
+    setConnected({ accountId: chosen.account_id, routeInstanceId: chosen.route_instance_id }); setReuse(true);
+    if (kept) { defaultApplied.current = true; setModelId(kept.vendor_model_id); setMode(kept.execution_mode); }
+    else setMode(going?.execution_modes[0] ?? 'ordinary');
+    if (going) reporter.current?.report({ level: 'info', event: 'onboarding.first_run_resumed', surface: 'onboarding',
+      fields: { account_id: chosen.account_id, route_instance_id: chosen.route_instance_id, saved_model: kept !== undefined } });
+  }, [account, firstRun.inProgress, modelDefault.current, modelDefault.loaded, ready, view]);
   // A healthy account the graph already holds for the chosen provider is the selection: Continue goes on to the
   // model step instead of the duplicate-sign-in dead end (project lead, 2026-11-05 20:48). It waits for the saved default.
-  const existing = !compatKind && view && !declined.has(account.route.id)
+  const existing = !compatKind && account.chosen && view && !declined.has(account.route.id)
     ? existingAccountFor(view, account.route.id, modelDefault.current?.route_model?.route_instance_id) : undefined;
   useEffect(() => {
     if (!modelDefault.loaded || !initialized.current || defaultApplied.current || connected || !existing) return;
@@ -129,13 +137,16 @@ export function useOnboardingFlow(client: HostClient, topology: ProviderTopology
       ? subscribePushedRead(client, 'config', observe) : undefined;
     return () => { active = false; stop?.(); };
   }, [connected?.accountId, connected?.routeInstanceId, models.inventory?.config_revision, reuse, step, topology.refresh, view?.config_revision, topologyRetry]);
+  const finishOllama = (answer: string) => {
+    reporter.current?.report({ level: 'info', event: 'onboarding.memory_question', surface: 'onboarding', fields: { answer } }); setStep('accessibility');
+  };
   const chosenAccount = connected && reuse ? view?.accounts.find((row) => row.account_id === connected.accountId)?.label : undefined;
   const declineExisting = () => { setDeclined((old) => new Set(old).add(account.route.id)); resetChoice(); };
   return { step, busy, error, retry: () => { setError(''); setTopologyRetry((value) => value + 1); }, connected, route, models, modelId, setModelId, mode, setMode, chosenAccount,
     declineExisting, existingAccounts: existing?.count ?? 0,
     account: { ...account, setRoute: (id: Parameters<typeof account.setRoute>[0]) => { resetChoice(); setCompatKind(null); account.setRoute(id); } },
     compat: { controller: compat, kind: compatKind, choose: (kind: CompatHostKind) => { resetChoice(); setCompatKind(kind); compat.choosePreset(kind); } },
-    canContinueProvider: Boolean(connected) || (compatKind ? compat.canConnect : account.canConnect),
-    continueProvider, continueModel, finishOllama: () => setStep('accessibility'), answerAccessibility: () => setStep('done'),
+    canContinueProvider: !firstRun.unmarked && (Boolean(connected) || (compatKind ? compat.canConnect : account.canConnect)),
+    continueProvider, continueModel, finishOllama, answerAccessibility: () => setStep('done'),
     back: () => { setError(''); setStep('provider'); }, toModel: () => { setError(''); setStep('model'); } };
 }

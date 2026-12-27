@@ -3,9 +3,10 @@ import { StatusIndicator } from '../primitives/status-indicator/StatusIndicator'
 import { stateFor } from '../state-vocab';
 import type { AddAccountController } from '../admin/useAddAccount';
 import type { OllamaSetupController } from './useOllamaSetup';
+import { memoryFailure, memoryPage, type MemoryChoice } from './OnboardingMemoryQuestion';
 import type { StartingModelController } from './useStartingModelPresence';
 
-interface ReviewRow { readonly ok: boolean; readonly what: string; readonly note: string; readonly action?: ReactNode }
+interface ReviewRow { readonly ok: boolean; readonly what: string; readonly note?: string; readonly action?: ReactNode }
 
 const percent = (completed: number, total: number): string => total > 0 ? ` ${Math.min(100, Math.round((completed / total) * 100))}%` : '';
 
@@ -27,18 +28,23 @@ function startingModelRow(starting: StartingModelController): ReviewRow | null {
       : <button type="button" onClick={starting.pull.start}>Pull now</button> };
 }
 
+/** Finding by meaning: what the person chose, or what is there. Nothing they declined is reported as a fault. */
+function memoryRow(ollama: OllamaSetupController, choice: MemoryChoice): ReviewRow | null {
+  const page = memoryPage(ollama);
+  if (page === 'running') return { ok: false, what: 'Ollama is being set up for finding things by meaning.' };
+  if (page === 'ready') return { ok: true, what: 'Gormlin finds things in its memory by exact words. Ollama and the model for finding them by meaning are in place.' };
+  const failure = memoryFailure(ollama, choice);
+  if (failure) return { ok: false, what: 'The search setup did not finish. You can try again later in Admin.', note: failure };
+  const state = ollama.reply?.setup_state;
+  if (choice === undefined && (!state || state.embedding_state === 'remote')) return null;
+  return { ok: true, what: `${choice === 'later' ? 'You chose not now: ' : ''}Gormlin finds things in its memory by exact words. You can add finding by meaning later in Admin.` };
+}
+
 /** A row exists only for something a read in this flow observed. Nothing is assumed about what was not read. */
-function reviewRows(ollama: OllamaSetupController, account: AddAccountController, starting: StartingModelController): ReviewRow[] {
+function reviewRows(ollama: OllamaSetupController, memoryChoice: MemoryChoice, account: AddAccountController, starting: StartingModelController): ReviewRow[] {
   const rows: ReviewRow[] = [];
-  const reply = ollama.reply; const state = reply?.setup_state;
-  if (reply && state) {
-    if (state.daemon_state === 'reachable') rows.push({ ok: true, what: `Ollama answered at ${reply.endpoint}`,
-      note: 'This says the daemon responded, not that any particular model is pulled.' });
-    else if (state.daemon_state === 'unreachable') rows.push({ ok: false, what: 'Ollama did not answer', note: 'Gormlin could not get an answer from the configured server, so nothing about its models is known.' });
-    if (state.embedding_state === 'present') rows.push({ ok: true, what: `${state.configured_model} is present`,
-      note: 'Found in the local model list, so the memory palace has something to embed with.' });
-    else if (state.embedding_state === 'missing') rows.push({ ok: false, what: `${state.configured_model} was not found`, note: 'The configured server did not list this model as present.' });
-  }
+  const memory = memoryRow(ollama, memoryChoice);
+  if (memory) rows.push(memory);
   const model = startingModelRow(starting);
   if (model) rows.push(model);
   if (account.route.id === 'openai-codex' && account.screen.source && account.screen.state.kind === 'healthy') rows.push({ ok: true, what: 'Codex CLI found',
@@ -48,19 +54,20 @@ function reviewRows(ollama: OllamaSetupController, account: AddAccountController
 
 export interface OnboardingReviewProps {
   readonly ollama: OllamaSetupController;
+  readonly memoryChoice: MemoryChoice;
   readonly account: AddAccountController;
   readonly starting: StartingModelController;
 }
 
 /** The Review card: one row per observed fact, with the note saying what that observation does and does not show. */
-export function OnboardingReview({ ollama, account, starting }: OnboardingReviewProps) {
-  const rows = reviewRows(ollama, account, starting);
+export function OnboardingReview({ ollama, memoryChoice, account, starting }: OnboardingReviewProps) {
+  const rows = reviewRows(ollama, memoryChoice, account, starting);
   // With no observed fact there is nothing to review: no card is drawn rather than one that says so.
   if (rows.length === 0) return null;
   return <div className="onboarding__checks">
     {rows.map((row) => <div key={row.what} className={`onboarding__checkRow onboarding__checkRow--${row.ok ? 'ok' : 'warn'}`}>
       <StatusIndicator state={stateFor(row.ok ? 'completed' : 'pending')} showWord={false} inheritColor />
-      <div className="onboarding__checkCopy"><strong>{row.what}</strong><p role={row.action ? 'status' : undefined}>{row.note}</p></div>
+      <div className="onboarding__checkCopy"><strong>{row.what}</strong>{row.note && <p role={row.action ? 'status' : undefined}>{row.note}</p>}</div>
       {row.action}
     </div>)}
   </div>;

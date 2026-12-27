@@ -69,6 +69,9 @@ export interface ComposerProps {
   readonly manualRoutes?: readonly ComposerManualRoute[];
   readonly onManualModelChoice?: (routeId: string, modelId: string, mode: 'ordinary' | 'native_agent') => boolean;
   readonly onModelPickerFocus?: () => void;
+  /** What a send without a model offers; without it the notice has no button. Each new modelMenuRequest opens the model menu. */
+  readonly modelStep?: import('./ModelNeeded').ModelStep;
+  readonly modelMenuRequest?: number;
   readonly modelPickerBusy?: boolean;
   readonly modelPickerLoading?: boolean;
   readonly onOpenProviderAdmin?: () => void;
