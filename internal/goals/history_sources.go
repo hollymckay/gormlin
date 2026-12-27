@@ -96,7 +96,7 @@ var goalHistorySources = []goalHistorySource{
 	{seam.GoalHistoryAccounting, func(g *goal) []historyEntry {
 		out := make([]historyEntry, 0, len(g.body.Accounting))
 		for _, a := range g.body.Accounting {
-			out = append(out, historyEntry{string(a.SnapshotID), stamp(a.CreatedAt), a.GoalRevision, a})
+			out = append(out, historyEntry{string(a.SnapshotID), stamp(a.CreatedAt), a.GoalRevision, accountingPayload(a)})
 		}
 		return out
 	}},

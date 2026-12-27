@@ -167,33 +167,40 @@ func (e *cachedHistory) loadSidecar(hs *historyStore, committed int64) error {
 	if err != nil {
 		return err
 	}
-	lines, size, err := readSidecar(path)
-	if err != nil {
-		return err
-	}
 	var h goalHistory
 	var tail []byte
-	end, lastEnd, dropped, kept := int64(0), int64(0), 0, 0
-	for _, ln := range lines {
-		lastEnd = ln.end
+	end, lastEnd, dropped, kept, replaced := int64(0), int64(0), 0, 0, 0
+	size, err := readSidecar(path, func(ln histLine, at int64) error {
+		lastEnd = at
 		l, ok := histListNamed(ln.List)
 		if !ok {
 			return fmt.Errorf("goals: history of goal %s names an unknown list %q", e.id, ln.List)
 		}
-		if ln.end > committed && !l.fact {
+		if at > committed && !l.fact {
 			dropped++
-			continue
+			return nil
 		}
-		if err = applyLine(&h, ln.histLine); err != nil {
+		if err := applyLine(&h, ln); err != nil {
 			return fmt.Errorf("goals: history of goal %s: %w", e.id, err)
 		}
-		if ln.end <= committed {
-			end = ln.end
-			continue
+		if ln.List == accountingList {
+			replaced += h.dropReplacedRequests()
 		}
-		raw, _ := json.Marshal(ln.histLine)
+		if at <= committed {
+			end = at
+			return nil
+		}
+		raw, _ := json.Marshal(ln)
 		tail = append(tail, append(raw, '\n')...)
 		kept++
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if replaced > 0 {
+		hs.log.Info("goal usage records loaded without their requests", "module", "goals", "goal_id", e.id, "cause", "a newer record of the same completion",
+			"records", replaced, "of", len(h.Accounting), "history_bytes", size, "effect", "the full records stay in the history file")
 	}
 	if end < committed {
 		hs.log.Warn("goal history is shorter than the goal file records", "module", "goals", "goal_id", e.id, "file_records_bytes", committed,
