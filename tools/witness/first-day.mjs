@@ -1,6 +1,7 @@
 // What a person sees on the first day. setupWalk goes through first-run setup, page by page, with the scripted model;
 // every scenario starts with it. first-day then checks that setup stays away from a profile that has an account, that a
-// setup the app was closed in goes on, and what a chat without a model says and offers.
+// setup the app was closed in goes on, and what a chat without a model says and offers. On Linux it also has the agent
+// capture the whole app window with harness_screenshot (gormlin_bugs:806) and checks the picture it got.
 import fs from 'node:fs';
 import path from 'node:path';
 import { sleep } from './lib.mjs';
@@ -61,6 +62,64 @@ export async function setupWalk(ctx, label = 'setup', { start = connectMock, rev
   await chosenModel(page).waitFor({ timeout: 30000 });
 }
 
+// The picture the agent's harness_screenshot returns (gormlin_bugs:806): one this run made (after t0), answered to the
+// model as the result of the tool call the host receipt names, of the size that receipt says, and showing a window
+// rather than a blank or one flat colour. The stored object is decoded here as hidden-screenshot.mjs does; a picture of
+// the harness page (ctx.shot) would say nothing about what the app captured. The capture must be of the shell's own
+// native window: the capture worker's child_hwnd is compared with the window shell.cef.attached logged, where both are logged.
+const objectURI = /gormlin-objects:\/\/sha256\/([0-9a-f]{2})\/([0-9a-f]{2})\/([0-9a-f]{64})/;
+const mockRows = (ctx) => fs.existsSync(ctx.mockLog) ? fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } }) : [];
+
+async function wholeAppShot(ctx, t0) {
+  await sendPrompt(ctx, `WITNESS_CALLS ${JSON.stringify([{ name: 'harness_screenshot', args: {} }])}`);
+  let row;
+  await untilTrue(() => (row = mockRows(ctx).reverse().find((r) => r.kind === 'tool-result' && /^call_wit_harness_screenshot_/.test(r.for || ''))) !== undefined, 60000, 'the harness_screenshot result reached the model');
+  let receipt;
+  await untilTrue(() => (receipt = ctx.log.after(t0).find((r) => r.msg === 'harness screenshot completed' && r.tool_call_id === row.for)) !== undefined, 30000, `a fresh 'harness screenshot completed' receipt for ${row.for}`);
+  const uri = objectURI.exec(String(row.content || ''));
+  if (!uri) throw new Error(`the model was given no picture for ${row.for}: ${String(row.content || '').slice(0, 200)}`);
+  const digest = uri[3];
+  const file = path.join(ctx.dataRoot, 'objects', 'sha256', digest.slice(0, 2), digest.slice(2, 4), digest);
+  if (!fs.existsSync(file)) throw new Error(`the picture ${row.for} names (${digest}) is not in the object store`);
+  const bytes = fs.readFileSync(file);
+  const mime = bytes[0] === 0x89 && bytes.toString('latin1', 1, 4) === 'PNG' ? 'image/png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'image/jpeg' : '';
+  if (!mime) throw new Error(`the stored picture ${digest} is neither PNG nor JPEG`);
+  const saved = path.join(path.dirname(ctx.mockLog), `harness-screenshot-${row.for}.${mime.slice(6)}`);
+  fs.writeFileSync(saved, bytes);
+  const got = await ctx.page.evaluate(async ({ data, type }) => {
+    const image = await createImageBitmap(await (await fetch(`data:${type};base64,${data}`)).blob());
+    const w = Math.min(image.width, 96), h = Math.min(image.height, 60);
+    const small = new OffscreenCanvas(w, h).getContext('2d');
+    small.drawImage(image, 0, 0, w, h); // the window at a glance: every pixel of it, not a few points
+    const pixels = small.getImageData(0, 0, w, h).data;
+    const colours = new Set();
+    let brightest = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      colours.add(((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3));
+      brightest = Math.max(brightest, r, g, b);
+    }
+    return { width: image.width, height: image.height, colours: colours.size, pixels: w * h, brightest };
+  }, { data: bytes.toString('base64'), type: mime }).catch((e) => { throw new Error(`the stored picture could not be decoded: ${e.message}`); });
+  const size = `${got.width}x${got.height}`;
+  if (got.width !== receipt.width || got.height !== receipt.height) throw new Error(`the picture is ${size} but the receipt says ${receipt.width}x${receipt.height}`);
+  if (got.colours < 8) throw new Error(`the picture is one flat colour: ${got.colours} distinct of ${got.pixels} sampled`);
+  if (got.brightest < 32) throw new Error(`the picture is blank: its brightest sampled channel is ${got.brightest}`);
+  const settled = ctx.log.after(t0).find((r) => r.msg === 'browser capture worker settled' && Number.isFinite(Number(r.child_hwnd)));
+  const shell = ctx.log.all().reverse().find((r) => r.msg === 'shell.cef.attached' && r.native_window);
+  let sameWindow = null;
+  let windows = 'shell native_window and capture child_hwnd not both logged';
+  if (settled && shell) {
+    const shellWindow = parseInt(String(shell.native_window), 16);
+    sameWindow = shellWindow === Number(settled.child_hwnd);
+    windows = `shell native_window ${shell.native_window}, capture child_hwnd ${Number(settled.child_hwnd)} (${Number(settled.child_hwnd).toString(16)} in hex)`;
+    if (!sameWindow) throw new Error(`the capture was of another window: ${windows}`);
+  }
+  // The turn is over before the app is asked to restart: a turn cut in the middle is noise in the next boot's log.
+  await ctx.page.getByText('calls-done').last().waitFor({ timeout: 30000 });
+  return { size, saved, colours: got.colours, brightest: got.brightest, windows, captured: receipt.captured_width ? `${receipt.captured_width}x${receipt.captured_height}` : '', elapsed_ms: receipt.elapsed_ms };
+}
+
 const DESKTOP = { width: 1440, height: 900 };
 const PHONE = { width: 390, height: 844 };
 const settingsOf = (root) => JSON.parse(fs.readFileSync(path.join(root, 'settings.json'), 'utf8')).config;
@@ -94,6 +153,17 @@ export async function firstDay(ctx) {
   await sendPrompt(ctx, 'witness hello after setup');
   await see('a message sent after setup is answered', page.getByText('mock reply').last(), 30000);
   await shot('after-setup-reply');
+
+  // The agent asks for the whole app window (gormlin_bugs:806): before the first restart, so it is this boot's shell.
+  if (process.platform === 'linux') {
+    const picture = await wholeAppShot(ctx, ctx.log.mark());
+    seen['the agent gets the whole app window as a picture'] = true;
+    if (picture.windows.startsWith('shell native_window')) seen['the picture is of the shell window'] = true;
+    console.log(`first-day: whole app window ${picture.size} (${picture.colours} colours, brightest ${picture.brightest}) ${picture.windows}; saved ${picture.saved}`);
+    ctx.results.push({ name: 'first-day-screenshot', ...picture });
+  } else {
+    console.log('first-day: the whole app window picture is checked on the Linux build only');
+  }
 
   // A profile from before the setup marker: an account, no marker.
   await restartApp((root) => {
