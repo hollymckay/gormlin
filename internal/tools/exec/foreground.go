@@ -101,7 +101,7 @@ func runForeground(ctx context.Context, service seam.CommandJobs, policyService 
 	preview, outputErr := readForegroundOutput(ctx, service, actor, admission.Job.JobTarget, observation)
 	latest, quota := preview.coverage.latest, preview.coverage.quota
 	result := compactForeground(admission.Job, observation, quota)
-	if preview.coverage.canPreview(observation.Status) {
+	if outputErr != nil || preview.coverage.canPreview(observation.Status) {
 		if outputErr != nil {
 			result.OutputState = "unavailable"
 			result.OutputError = outputErr.Error()
