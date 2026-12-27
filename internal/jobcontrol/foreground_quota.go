@@ -3,6 +3,7 @@ package jobcontrol
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -26,10 +27,12 @@ const jobOutputQuotaReason = "job_quota"
 // nil capture (no output was opened) is never a quota. It returns
 // attempted=true when a move was attempted, whatever its result, so the caller
 // tries it only once; err is a real failure to read coverage or to settle the
-// move, carrying the job and waiter ids.
+// move, carrying the job and waiter ids. The caller rereads the durable waiter
+// before it acts on err: a failed write can still have committed, and a job that
+// moved or ended meanwhile owes the model no error.
 func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor, waiter seam.JobWaiter, e *execution) (attempted bool, err error) {
 	coverage, ok, err := liveOutputCoverage(ctx, e)
-	if err != nil || !ok || !hasLossReason(coverage.LossReasons, jobOutputQuotaReason) {
+	if err != nil || !ok || !slices.Contains(coverage.LossReasons, jobOutputQuotaReason) {
 		return false, err
 	}
 	admission, err := a.Detach(ctx, seam.JobDetachCommand{CommandID: seam.NewOpaqueID(), Target: waiter.JobWaiterTarget, Actor: actor})
@@ -37,13 +40,17 @@ func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor
 		"waiter_id", waiter.WaiterID, "dropped_bytes", coverage.DroppedBytes,
 		"retained_bytes", coverage.RetainedBytes, "reserved_bytes", coverage.ReservedBytes}
 	if err != nil {
-		// The quota loss already recorded stands; only say the move did not
-		// settle, so nothing here reads as a transfer that happened.
+		// Only a refusal before the writer proves nothing was written. Any
+		// other error may follow a committed transfer, so the log says the
+		// outcome is unknown and the waiter wait rereads the durable state.
+		effect := "the move may or may not have been recorded; the durable waiter is reread before the wait decides"
+		if errorCode(err) == seam.CodeJobDetachNotApplied {
+			effect = "the move was refused before any write; the call stays attached"
+		}
 		a.Logger.Warn("foreground move for output quota failed",
-			append(fields, "cause", err.Error(),
-				"effect", "the call was not moved; the wait keeps the outcome it had")...)
-		return true, fmt.Errorf("move foreground job %s (waiter %s) to the background after output quota loss: %w",
-			e.job.JobID, waiter.WaiterID, err)
+			append(fields, "cause", err.Error(), "effect", effect)...)
+		return true, fmt.Errorf("move foreground job %s (attempt %s, waiter %s) to the background after output quota loss (%d bytes dropped): %s: %w",
+			e.job.JobID, e.job.JobAttemptID, waiter.WaiterID, coverage.DroppedBytes, effect, err)
 	}
 	// Only the disposition that actually put the call in the background may
 	// claim it was moved. A repeat move, a job that ended first or a typed
@@ -82,16 +89,4 @@ func liveOutputCoverage(ctx context.Context, e *execution) (coverage seam.JobOut
 		return seam.JobOutputCoverage{}, false, fmt.Errorf("read live output coverage for job %s: %w", e.job.JobID, err)
 	}
 	return coverage, true, nil
-}
-
-// hasLossReason reports whether reasons contains exactly reason: a prefix, a
-// near miss or a different loss (unobserved_tail, publisher_stalled) is not the
-// quota.
-func hasLossReason(reasons []string, reason string) bool {
-	for _, got := range reasons {
-		if got == reason {
-			return true
-		}
-	}
-	return false
 }
