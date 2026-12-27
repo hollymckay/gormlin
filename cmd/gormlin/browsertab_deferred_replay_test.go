@@ -174,3 +174,19 @@ func TestReplayTabUsesObservedAddressAfterDeferredCleared(t *testing.T) {
 		t.Fatalf("replay rewrote the observed tab: %q/%q", tab.URL, tab.Title)
 	}
 }
+
+// A saved tuple with no basis (a row saved before the field existed) is named
+// current when frozen, so the closed row still carries the saved title into
+// replay instead of the observed blank page's.
+func TestFreezeCloseReplayNamesLegacyEmptyBasis(t *testing.T) {
+	b := replayTestWiring()
+	src, _ := deferredTestTab("")
+	frozen := freezeCloseReplayLocked(src)
+	if frozen.frozenBasis != replayCurrent {
+		t.Fatalf("frozen basis %q, want %q", frozen.frozenBasis, replayCurrent)
+	}
+	snap := b.replayTab(&frozen, replayTestHomepage, seam.BrowserTab{ID: frozen.ID, Title: frozen.Title})
+	if snap.URL != "https://saved.example/target" || snap.Title != "Saved target" || snap.RestoreBasis != replayCurrent {
+		t.Fatalf("frozen legacy replay tuple %q/%q basis %q, want the saved tuple", snap.URL, snap.Title, snap.RestoreBasis)
+	}
+}

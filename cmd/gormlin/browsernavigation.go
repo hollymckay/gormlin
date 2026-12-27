@@ -126,8 +126,6 @@ func (b *browserWiring) issueBrowserNavigation(ctx context.Context, action, url 
 			// removal is persisted here rather than waited for.
 			b.queueLibraryEventSave()
 		}
-		b.log.Debug("browser navigation superseded tab intents", "module", "browser",
-			"action", action, "browser_key", key.String(), "deferred_retired", retiredDeferred)
 		// Native queue admission is bounded even when a browser callback wedges.
 		dispatchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		refused, stop := b.siteBlocks.awaitRefusal(execution.OperationID, tabID)

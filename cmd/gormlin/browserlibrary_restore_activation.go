@@ -62,15 +62,15 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 			b.presentationMu.Unlock()
 			return nil
 		}
-		// A tab already shown needs no presentation unless it still owes a
-		// deferred close-replay navigation or this is a prompt presentation.
-		if target.Handle == b.activeHandle && attached && target.deferred == nil && s.promptScope == 0 {
+		// A tab already shown needs no presentation unless it still holds its
+		// saved page unloaded; a prompt presentation never loads it.
+		if target.Handle == b.activeHandle && attached && (target.deferred == nil || s.promptScope != 0) {
 			b.mu.Unlock()
 			b.presentationMu.Unlock()
 			return nil
 		}
 		if target.deferred != nil && s != &b.tabRestore && target.selection != s {
-			// A pending deferred navigation already has a presentation owner;
+			// A tab holding its saved page already has a presentation owner;
 			// a later switch must not claim the tab out from under it.
 			b.mu.Unlock()
 			b.presentationMu.Unlock()

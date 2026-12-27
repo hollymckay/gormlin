@@ -40,33 +40,30 @@ func (b *browserWiring) switchTab(ctx context.Context, tabID string) error {
 		b.mu.Unlock()
 		return fmt.Errorf("browser tab not found")
 	}
+	// An agent switch prepared against one tab must still find that exact tab,
+	// including when it committed or was replaced since, before any shortcut.
+	if err := b.checkDeferredSwitchLocked(ctx, target); err != nil {
+		b.mu.Unlock()
+		return err
+	}
 	if err := b.secureHiddenLocked(target.Handle, target.Key); err != nil {
 		b.mu.Unlock()
 		return err
 	}
 	old := b.activeHandle
-	// Already attached is not the same as settled: a pending close replay or a
-	// close prompt's own activation still has work this selection must drive.
-	pending := target.deferred != nil || (target.selection != nil && target.selection.promptScope != 0)
-	if old == target.Handle && b.attached && !pending {
+	// Already attached is settled unless the tab still holds its saved page
+	// unloaded; a prompt selection never loads it.
+	if old == target.Handle && b.attached && (target.deferred == nil || scope.id != 0) {
 		b.mu.Unlock()
 		return nil
 	}
 	state := target.selection
 	if target.deferred != nil && scope.id == 0 {
-		// The pending replay's dispatch ticket belongs to the tab, not to a
-		// selection state, so an ordinary selection always claims it with a
-		// fresh owner; its guard compares that owner, not an older one. A
-		// tool-bound destination must still name this tab before the claim.
-		if err := b.checkDeferredSwitchLocked(ctx, target); err != nil {
-			b.mu.Unlock()
-			return err
-		}
+		// An ordinary selection of a tab holding its saved page always claims it
+		// with a fresh owner: the load's ticket belongs to the tab's saved page,
+		// not to a selection state, and a quick reselection takes it over.
 		state = &browserTabRestoreState{host: b.adapter.host, activeID: target.ID, promptScope: scope.id, nativeGuard: scope.guard}
 		target.selection = state
-		b.log.Info("browser tab switch claims deferred replay", "module", string(seam.ModuleBrowser), "receipt", true,
-			"tab_id", target.ID, "browser_key", target.Key.String(), "active_before", old == target.Handle,
-			"reason", "pending_replay_owns_ticket")
 	} else if old != target.Handle || state == nil || state.promptScope != scope.id {
 		if old == target.Handle && target.adoption != nil && scope.id == 0 {
 			state = &target.adoption.activation
@@ -122,8 +119,8 @@ func (b *browserWiring) closeTab(ctx context.Context, tabID string) (*seam.Brows
 		snapshot := freezeCloseReplayLocked(target)
 		// The tab stays (it navigates Home); its prior page enters the
 		// recently closed list with this close's cause. The snapshot is frozen
-		// now, so a live deferred replay is owned by the closed row, not by the
-		// tab that stays open.
+		// now, so a saved page this tab never loaded is carried by the closed
+		// row, not by the tab that stays open.
 		snapshot.closeCause = operationCause(ctx, "operator_close")
 		intent := b.prepareFinalHomeLocked(target, snapshot)
 		n := intent.navigation

@@ -41,8 +41,8 @@ type browserTabState struct {
 	lastGetURL                                                          string
 	initialReplayURL                                                    string
 	initialReplayAccepted, initialReplayObserved, initialReplayCanceled bool
-	// deferred is the live address a close-replay intends, while its native
-	// dispatch is still pending; nil once it lands or the tab is frozen.
+	// deferred is the saved page a hidden startup-restored tab intends but has
+	// not loaded; nil once it commits, is superseded or the tab is frozen.
 	// frozenBasis is the saved restore basis carried by a frozen close snapshot.
 	deferred    *deferredTabNavigation
 	frozenBasis string
@@ -75,8 +75,8 @@ type browserTabState struct {
 	bookmark         tabBookmark   // the address-bar star, read from the bookmarks store (browserbookmark.go)
 }
 
-// deferredTabNavigation is one pending close-replay dispatch: the saved tuple
-// chosen for the tab and the ticket that owns it. The pointer identity is the
+// deferredTabNavigation is one saved page a tab holds unloaded: the saved tuple
+// chosen for the tab and the ticket that owns its load. The pointer identity is the
 // authority; the tuple fields are never mutated after publication. Only ticket
 // is assigned later, under browserWiring.mu, by activateDeferredTab when it
 // queues the load or replaces a dispatch the host proved never began.

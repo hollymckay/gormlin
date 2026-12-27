@@ -9,8 +9,8 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// activateDeferredTab issues the native load for the saved tuple a deferred
-// close-replay registered on this tab, under the same selection authority the
+// activateDeferredTab issues the native load for the saved page a deferred
+// startup restore registered on this tab, under the same selection authority the
 // presentation that follows it uses. It is the only place that turns a
 // deferredTabNavigation into a load: the queued ticket is retained on the
 // deferred tuple, so a reentry observes that dispatch instead of issuing a
@@ -35,16 +35,20 @@ func (b *browserWiring) activateDeferredTab(ctx context.Context, host *cef.Host,
 		return observed.Settled && observed.Error != nil && (!observed.EffectStarted || errors.As(observed.Error, &notStarted))
 	}
 	// lockedCheck is shared by the enqueue decision and the native guard, so the
-	// page cannot change between them: exact key, still the active tab, still
-	// this selection, the same saved key, an ordinary (never secure or private)
-	// page, no close replay canceled underneath it, no hidden secure page, and
-	// ordinary work admitted. The caller holds b.mu.
-	lockedCheck := func(d *deferredTabNavigation) error {
+	// page cannot change between them: exact key, still the active tab, the same
+	// saved key, an ordinary (never secure or private) page, no replay canceled
+	// underneath it, no hidden secure page, and ordinary work admitted. Enqueue
+	// requires this selection (owned). The guard instead accepts whichever
+	// ordinary selection holds the tab now, so a quick reselection that waits on
+	// this ticket is not orphaned by a guard bound to the selection it replaced.
+	// The caller holds b.mu.
+	lockedCheck := func(d *deferredTabNavigation, owned bool) error {
 		tab := b.tabs[key.Handle()]
 		if tab == nil || tab.Key != key {
 			return fmt.Errorf("deferred restore activation target retired: %w", errRestoreSelectionSuperseded)
 		}
-		if b.activeHandle != key.Handle() || tab.selection != s {
+		if b.activeHandle != key.Handle() || (owned && tab.selection != s) ||
+			(!owned && (tab.selection == nil || tab.selection.promptScope != 0)) {
 			return fmt.Errorf("deferred restore activation selection changed: %w", errRestoreSelectionSuperseded)
 		}
 		if d.key != key {
@@ -77,7 +81,7 @@ func (b *browserWiring) activateDeferredTab(ctx context.Context, host *cef.Host,
 		b.mu.Unlock()
 		return fmt.Errorf("deferred restore activation has no pending navigation: %w", errRestoreSelectionSuperseded)
 	}
-	if err := lockedCheck(d); err != nil {
+	if err := lockedCheck(d, true); err != nil {
 		b.mu.Unlock()
 		return err
 	}
@@ -88,22 +92,25 @@ func (b *browserWiring) activateDeferredTab(ctx context.Context, host *cef.Host,
 		b.mu.Lock()
 		current := b.tabs[key.Handle()]
 		var err error
+		var owner *browserTabRestoreState
 		switch {
 		case current == nil || current.Key != key:
 			err = fmt.Errorf("deferred restore activation target retired: %w", errRestoreSelectionSuperseded)
 		case current.deferred != d:
 			err = fmt.Errorf("deferred restore activation tuple superseded: %w", errRestoreSelectionSuperseded)
 		default:
-			err = lockedCheck(d)
+			if err = lockedCheck(d, false); err == nil {
+				owner = current.selection
+			}
 		}
 		b.mu.Unlock()
 		if err != nil {
 			return err
 		}
-		if s.nativeGuard != nil {
-			// The selection's own authority runs outside b.mu: it is the caller's
-			// guard, not browser state.
-			return s.nativeGuard()
+		if owner.nativeGuard != nil {
+			// The current selection's own authority runs outside b.mu: it is
+			// the caller's guard, not browser state.
+			return owner.nativeGuard()
 		}
 		return nil
 	}

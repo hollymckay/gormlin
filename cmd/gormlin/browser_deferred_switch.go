@@ -1,10 +1,10 @@
 package main
 
 // browser_deferred_switch.go -- the agent's switch_tab on a tab whose saved
-// close-replay page has not committed yet.
+// saved page has not loaded yet.
 //
-// A Home navigation can own a tab's live child while a deferred replay holds
-// the page the person saw (deferredTabNavigation). Selecting that tab makes the
+// A tab restored hidden at startup keeps its saved page as intent only
+// (deferredTabNavigation) and shows about:blank. Selecting that tab makes the
 // saved page the agent's destination, so the agent's own egress and site rules
 // must hold for it first -- exactly as they would for a navigate. The tab seen
 // here is stamped by value in the action's context, never on the tab: selection
@@ -62,8 +62,6 @@ func (b *browserWiring) prepareDeferredSwitch(ctx context.Context, id string) (c
 	if err := b.driveSiteTabExact(ctx, key, "switch_tab"); err != nil {
 		return ctx, err
 	}
-	b.log.Info("browser deferred tab switch prepared", "module", "browser", "receipt", true,
-		"action", "switch_tab", "tab_id", id, "page_key", key.String())
 	return context.WithValue(ctx, browserDeferredSwitchKey{}, browserDeferredSwitchStamp{key: key, deferred: d}), nil
 }
 
