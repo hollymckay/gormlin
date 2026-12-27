@@ -111,21 +111,10 @@ func (b *browserWiring) issueBrowserNavigation(ctx context.Context, action, url 
 	} else {
 		// Admitted, configured, egress-checked and attached: this command now
 		// owns the supersession of the intents bound to its snapshotted key. An
-		// unknown action dispatches nothing and must not consume them.
-		var retiredDeferred bool
-		if browserActionNavigates(action) {
-			b.mu.Lock()
-			retiredDeferred = b.supersedeInitialTabNavigationLocked(key)
-			if retained == nil && navigationCause(ctx) != "final_tab_home" {
-				b.supersedeFinalHomeLocked(key)
-			}
-			b.mu.Unlock()
-		}
-		if retiredDeferred {
-			// No later callback reports a removed deferred navigation, so its
-			// removal is persisted here rather than waited for.
-			b.queueLibraryEventSave()
-		}
+		// unknown action dispatches nothing and must not consume them. A tab
+		// still holding its saved page keeps that record until the host answers
+		// (claimNavigationIntents), so a refusal costs it nothing.
+		explicit := b.claimNavigationIntents(ctx, action, key, retained)
 		// Native queue admission is bounded even when a browser callback wedges.
 		dispatchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		refused, stop := b.siteBlocks.awaitRefusal(execution.OperationID, tabID)
@@ -172,6 +161,9 @@ func (b *browserWiring) issueBrowserNavigation(ctx context.Context, action, url 
 				r.ErrorCode, r.Outcome, r.EffectStarted = "native_dispatch_failed", "effect_interrupted", true
 			}
 		}
+		// A refusal proven to have started nothing must not cost the tab the
+		// saved page it still owns; anything else supersedes it for good.
+		b.settleNavigationIntents(explicit, r.ErrorCode != "" && !r.EffectStarted)
 	}
 	// An operator navigation hands keyboard focus to the page (the active tab's
 	// view); the focus receipt names the caller's cause. focusNativeTab itself
