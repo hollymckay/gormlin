@@ -33,14 +33,14 @@ const once = async <T,>(request: () => Promise<T>, onUnconfirmed?: () => void): 
 const createIntentKey = (agentID: string, timing: object, prompt: string, enabled: boolean): string => JSON.stringify([agentID, timing, prompt, enabled]);
 const promptText = (s: HeartbeatSchedule): string => s.prompt.blocks.map((b) => b.text ?? '').join('\n');
 const savedTiming = (s: HeartbeatSchedule): HeartbeatTiming => s.trigger ? { trigger: s.trigger } : s.cron ? { cron: s.cron } : { interval_seconds: s.interval_seconds ?? 1800 };
-// The host saves a cron, and a trigger's fields, as typed and compares a cron by its fields as Go's strings.Fields splits them (Unicode White_Space, so U+0085 separates and U+FEFF does not), so both sides are compared that way.
-const timingKey = (t: HeartbeatTiming): string => 'trigger' in t ? `trigger:${[t.trigger.kind, t.trigger.server, t.trigger.uri, t.trigger.selector ?? '', t.trigger.min_gap_seconds, t.trigger.while_busy ?? 'drop'].join('\u001f')}` : 'cron' in t ? `cron:${t.cron.split(/[\p{White_Space}]+/u).filter(Boolean).join(' ')}` : `interval:${t.interval_seconds}`;
+// Match Go's strings.Fields for cron equality (U+0085 separates; U+FEFF does not). Keep trigger URIs verbatim.
+const timingKey = (t: HeartbeatTiming): string => 'trigger' in t ? JSON.stringify([t.trigger.kind, t.trigger.server, t.trigger.uri, t.trigger.selector ?? '', t.trigger.min_gap_seconds, t.trigger.while_busy ?? 'drop']) : 'cron' in t ? `cron:${t.cron.split(/[\p{White_Space}]+/u).filter(Boolean).join(' ')}` : `interval:${t.interval_seconds}`;
 // An edit compares its timing draft as the form holds it (the active choice only) before timingFromForm: a tool-saved 62 seconds reads back as 1.0333… minutes, a trigger URI may end in a space, so an untouched draft is never parsed or sent.
 const draftOf = (s: HeartbeatSchedule) => ({ kind: timingKindOf(s), interval: String((s.interval_seconds ?? 1800) / 60), cron: s.cron ?? '', trigger: triggerDraftOf(s) });
-const draftKey = (d: ReturnType<typeof draftOf>): string => d.kind === 'trigger' ? [d.kind, d.trigger.kind, d.trigger.server, d.trigger.uri, d.trigger.selector, d.trigger.minGap, d.trigger.whileBusy].join('\u001f') : [d.kind, d.kind === 'cron' ? d.cron : d.interval].join('\u001f');
+const draftKey = (d: ReturnType<typeof draftOf>): string => JSON.stringify(d.kind === 'trigger' ? [d.kind, d.trigger.kind, d.trigger.server, d.trigger.uri, d.trigger.selector, d.trigger.minGap, d.trigger.whileBusy] : [d.kind, d.kind === 'cron' ? d.cron : d.interval]);
 // Only the fields the operator changed, compared with the schedule this form was opened on (timing in the form's own three-way shape). A Pause all that landed meanwhile is not undone, and the saved target and provenance stay saved.
-const changedScheduleFields = (s: HeartbeatSchedule, timing: HeartbeatTiming, prompt: string, enabled: boolean): HeartbeatScheduleUpdate => ({
-  command_id: crypto.randomUUID(), schedule_id: s.schedule_id, ...(timingKey(timing) === timingKey(savedTiming(s)) ? {} : timing),
+const changedScheduleFields = (s: HeartbeatSchedule, timing: HeartbeatTiming | null, prompt: string, enabled: boolean): HeartbeatScheduleUpdate => ({
+  command_id: crypto.randomUUID(), schedule_id: s.schedule_id, ...(timing && timingKey(timing) !== timingKey(savedTiming(s)) ? timing : {}),
   ...(prompt === promptText(s) ? {} : { prompt: { blocks: [{ type: 'text' as const, text: prompt }] } }), ...(enabled === s.enabled ? {} : { enabled }) });
 const updateFields = (u: HeartbeatScheduleUpdate): string => ['prompt', 'enabled', 'interval_seconds', 'cron', 'trigger'].filter((k) => k in u).join(',');
 const when = (v: string) => new Date(v).toLocaleString();
@@ -197,16 +197,19 @@ export function HeartbeatPanel({ client, agentID }: { readonly client: HostClien
     const ownerClient = client;
     const ownerAgent = agentID;
     const current = () => viewMatches(ownerClient, ownerAgent);
-    const timing = editing && draftKey(draftOf(editing)) === draftKey({ kind: timingKind, interval, cron: cronExpr, trigger }) ? savedTiming(editing) : timingFromForm(timingKind, interval, cronExpr, trigger);
-    if (typeof timing === 'string') { setError(timing); return; }
+    const readTiming = () => timingFromForm(timingKind, interval, cronExpr, trigger);
     if (!prompt.trim()) { setError('Enter instructions for this heartbeat.'); return; }
     if (editing) {
+      const timing = draftKey(draftOf(editing)) === draftKey({ kind: timingKind, interval, cron: cronExpr, trigger }) ? null : readTiming();
+      if (typeof timing === 'string') { setError(timing); return; }
       const update = changedScheduleFields(editing, timing, prompt, enabled); const fields = updateFields(update);
       if (!fields) { setError(null); setStatus('No changes to save.'); return; }
       void client.uiEvent({ level: 'info', event: 'heartbeat.update.fields', surface: 'admin', cause: fields }).catch(() => undefined);
       await submit({ action: 'update', command: update });
       return;
     }
+    const timing = readTiming();
+    if (typeof timing === 'string') { setError(timing); return; }
     const unresolved = unansweredCreate.current;
     const intentKey = createIntentKey(ownerAgent, timing, prompt, enabled);
     if (unresolved && unresolved.client === ownerClient && unresolved.agentID === ownerAgent) {
@@ -231,10 +234,7 @@ export function HeartbeatPanel({ client, agentID }: { readonly client: HostClien
     } catch (e) { if (current()) setError(message(e)); }
     finally { if (current()) setBusy(false); }
   };
-  // Pause names the schedule and turns it off; no other saved setting is sent back over it.
-  const pause = (s: HeartbeatSchedule) => {
-    void submit({ action: 'update', command: { command_id: crypto.randomUUID(), schedule_id: s.schedule_id, enabled: false } });
-  };
+  const pause = (s: HeartbeatSchedule) => void submit({ action: 'update', command: { command_id: crypto.randomUUID(), schedule_id: s.schedule_id, enabled: false } });
   const edit = (s: HeartbeatSchedule) => { readGeneration.current += 1; const draft = draftOf(s); setEditing(s); setPrompt(promptText(s)); setTimingKind(draft.kind); setCronExpr(draft.cron); setTrigger(draft.trigger); setIntervalMinutes(draft.interval); setEnabled(s.enabled); setStatus('Editing this heartbeat.'); };
   const release = (s: HeartbeatSchedule, o: HeartbeatOccurrence) => {
     if (pendingRelease) {

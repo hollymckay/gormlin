@@ -3,7 +3,7 @@ package heartbeat
 import (
 	"context"
 	"errors"
-	"reflect"
+	"strings"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -161,9 +161,12 @@ func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 	if cmd.Enabled != nil {
 		enabled = *cmd.Enabled
 	}
-	timing, due, dueCause := Timing{}, item.NextDueAt, "kept"
+	// The live timing was validated at creation, load or retime. Don't ask
+	// for a new fire time on an unrelated edit: even a valid leap-day cron
+	// can now lie outside the search horizon.
+	isTrigger, due, dueCause := item.Trigger != nil, item.NextDueAt, "kept"
 	if timingGiven {
-		timing = edited
+		isTrigger = edited.IsTrigger()
 		if !sameTiming(item, edited) {
 			// The timing changed: the old due time no longer means anything.
 			if due, err = edited.First(time.Now()); err != nil {
@@ -171,15 +174,6 @@ func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 			}
 			due, dueCause = due.UTC(), "first_after_retime"
 		}
-	} else if timing, err = savedTiming(item); err != nil {
-		// An edit that names no timing keeps the saved timing and its due
-		// time exactly as they are; it does not re-derive them. A saved choice
-		// that no longer resolves on its own (a leap-day cron whose next fire
-		// has moved past the search horizon) still has a live schedule, so the
-		// edit must not fail over it. Only a schedule saved with no readable
-		// timing at all is refused, and it says so.
-		s.log.Error("heartbeat.schedule_update_refused", "schedule_id", cmd.ScheduleID, "fields", fields, "cause", err.Error(), "effect", "saved timing unreadable; edit not applied")
-		return out, err
 	}
 	if PauseOnly(cmd) {
 		// A lone pause qualified nothing, so it has no revision of its own to
@@ -187,7 +181,7 @@ func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 		// after the caller read the schedule.
 		configRevision = item.ExpectedConfigRevision
 	}
-	if err = validateScheduleInput(item.StandingAgentID, item.Destination, item.Binding, item.RouteModel, configRevision, timing, prompt, due); err != nil {
+	if err = validateScheduleFields(item.StandingAgentID, item.Destination, item.Binding, item.RouteModel, configRevision, isTrigger, prompt, due); err != nil {
 		return out, err
 	}
 	previous := *item
@@ -202,7 +196,7 @@ func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 		}
 	}
 	if timingGiven {
-		applyTiming(item, timing)
+		applyTiming(item, edited)
 	}
 	item.ExpectedConfigRevision = configRevision
 	item.NextDueAt, item.UpdatedAt = due, time.Now().UTC()
@@ -225,28 +219,6 @@ func PauseOnly(cmd seam.HeartbeatScheduleUpdate) bool {
 	return cmd.Enabled != nil && !*cmd.Enabled && cmd.Prompt == nil && cmd.IntervalSeconds == nil && cmd.Cron == nil && cmd.Trigger == nil
 }
 
-// savedTiming is a schedule's timing as it is saved, built without asking what
-// its next fire time is: a prompt-only edit keeps the live timing and due time
-// untouched even when a saved cron's next fire now lies outside the search
-// horizon (Cron.Next refuses that, and that refusal is not this edit's
-// question). The expression itself is still parsed, so the choice handed on is
-// a real one.
-func savedTiming(item *seam.HeartbeatSchedule) (Timing, error) {
-	switch {
-	case item.Trigger != nil:
-		return Timing{trigger: cloneTrigger(item.Trigger)}, nil
-	case item.Cron != "":
-		cron, err := ParseCron(item.Cron)
-		if err != nil {
-			return Timing{}, err
-		}
-		return Timing{cron: cron}, nil
-	case item.IntervalSeconds != 0:
-		return Timing{interval: time.Duration(item.IntervalSeconds) * time.Second}, nil
-	}
-	return Timing{}, errors.New("heartbeat: the saved schedule has no timing to keep")
-}
-
 // applyTiming writes t's one whole choice onto a schedule, saved in the form
 // NewTiming normalized it to.
 func applyTiming(item *seam.HeartbeatSchedule, t Timing) {
@@ -261,15 +233,13 @@ func applyTiming(item *seam.HeartbeatSchedule, t Timing) {
 // normalized form. A retime that names the same choice keeps the due time, so a
 // trigger's waiting notice survives an edit that repeats its timing.
 func sameTiming(item *seam.HeartbeatSchedule, t Timing) bool {
-	saved, err := NewTiming(item.IntervalSeconds, item.Cron, item.Trigger)
-	if err != nil {
-		return false
+	switch {
+	case t.trigger != nil:
+		return item.Trigger != nil && *item.Trigger == *t.trigger
+	case t.cron != nil:
+		// Create retains the original spacing; ParseCron joins the fields.
+		return strings.Join(strings.Fields(item.Cron), " ") == t.cron.expr
+	default:
+		return item.IntervalSeconds == int64(t.interval/time.Second)
 	}
-	if saved.interval != t.interval || (saved.cron == nil) != (t.cron == nil) {
-		return false
-	}
-	if saved.cron != nil && saved.cron.expr != t.cron.expr {
-		return false
-	}
-	return reflect.DeepEqual(saved.Trigger(), t.Trigger())
 }

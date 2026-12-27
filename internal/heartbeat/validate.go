@@ -41,7 +41,15 @@ func validSelection(binding seam.WorkBindingIntent, choice *seam.RouteModelCoord
 // always has a due time; a trigger schedule's due is the zero time until a
 // notice fires it.
 func validateScheduleInput(agent seam.OpaqueID, destination seam.ConversationCoordinate, binding seam.WorkBindingIntent, route *seam.RouteModelCoordinate, revision uint64, timing Timing, prompt seam.Content, due time.Time) error {
-	if !validID(agent) || !validCoordinate(destination, agent) || !validSelection(binding, route) || revision == 0 || (timing == Timing{}) || (due.IsZero() && !timing.IsTrigger()) {
+	if timing == (Timing{}) {
+		return errors.New("heartbeat: schedule coordinates are invalid")
+	}
+	return validateScheduleFields(agent, destination, binding, route, revision, timing.IsTrigger(), prompt, due)
+}
+
+// A patch that keeps the saved timing needs only its kind to check the due time.
+func validateScheduleFields(agent seam.OpaqueID, destination seam.ConversationCoordinate, binding seam.WorkBindingIntent, route *seam.RouteModelCoordinate, revision uint64, isTrigger bool, prompt seam.Content, due time.Time) error {
+	if !validID(agent) || !validCoordinate(destination, agent) || !validSelection(binding, route) || revision == 0 || (due.IsZero() && !isTrigger) {
 		return errors.New("heartbeat: schedule coordinates are invalid")
 	}
 	raw, err := json.Marshal(prompt)
