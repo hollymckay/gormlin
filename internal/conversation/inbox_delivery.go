@@ -78,7 +78,7 @@ func (s *Store) PrepareInboxTurnScoped(ctx context.Context, target seam.LiveCont
 		turn.Content.Blocks = append(turn.Content.Blocks, digest)
 	}
 	for _, item := range items {
-		expanded := seam.InboxContent([]seam.InboxItem{item})
+		expanded := seam.InboxPart([]seam.InboxItem{item}, len(items) > 1, len(turn.Content.Blocks) > 0)
 		start := len(turn.Content.Blocks) + len(expanded.Blocks) - len(item.Content.Blocks)
 		turn.Content.Blocks = append(turn.Content.Blocks, expanded.Blocks...)
 		turn.ControlLinks = append(turn.ControlLinks, seam.WorkingTurnControlLink{InboxItemID: item.ItemID, InboxEditedBy: item.EditedBy, InboxProvenance: item.Provenance, Boundary: "tool_round", InboxOrigin: item.Origin, InboxSourceRef: item.SourceRef, InboxChildResult: item.ChildResult, InboxTransport: item.Transport, InboxBlockStart: start, InboxBlockCount: len(item.Content.Blocks)})

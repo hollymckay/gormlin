@@ -4,49 +4,48 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// labelInboxItems prefixes each inbox item that came from another party or
-// carries a source reference with a provenance line. The item's own content is
-// passed through unchanged; Gormlin treats its own platform content as the
-// operator's, so nothing is quoted or framed. The labels are the same ones
-// seam.InboxContent wrote into the delivered input, including the digest that
-// opens a batch of two or more child results.
-func labelInboxItems(req seam.DispatchRequest) seam.DispatchRequest {
-	projectItems := func(content seam.Content, items []seam.InboxItem) seam.Content {
-		if len(items) == 0 {
-			return content
+// labelInputs names the author above every input the operator did not write.
+// An input that came as inbox items is written again from its items, with the
+// lines seam.InboxContent wrote into the delivered input; host text without
+// an item (a worker's brief, the turn after a compaction) gets the line its
+// provenance gives it. The words themselves pass through unchanged, and the
+// current turn reads as it will in the history.
+func labelInputs(req seam.DispatchRequest) seam.DispatchRequest {
+	label := func(content seam.Content, items []seam.InboxItem, by *seam.TranscriptProvenance) seam.Content {
+		if len(items) > 0 {
+			return seam.InboxContent(items)
 		}
-		return seam.InboxContent(items)
+		if line := seam.HostInputLabel(by); line != "" {
+			return seam.Content{Blocks: append(seam.TextContent(line).Blocks, content.Blocks...)}
+		}
+		return content
+	}
+	sequence := func(working *seam.WorkingTurnSequence, items []seam.InboxItem, by *seam.TranscriptProvenance) *seam.WorkingTurnSequence {
+		if working == nil {
+			return nil
+		}
+		out := *working
+		out.Turns = append([]seam.WorkingTurn(nil), out.Turns...)
+		for i := range out.Turns {
+			if out.Turns[i].Sequence == 0 {
+				out.Turns[i].Content = label(out.Turns[i].Content, items, by)
+			}
+		}
+		return &out
 	}
 
-	if len(req.Command.InboxBatch) > 0 {
-		req.Command.Input = projectItems(req.Command.Input, req.Command.InboxBatch)
+	if req.Purpose == "" { // a summary or sampling request has an input of its own
+		by := seam.ProvenanceOf(req.Command.Origin)
+		req.Command.Input = label(req.Command.Input, req.Command.InboxBatch, by)
+		req.WorkingTurns = sequence(req.WorkingTurns, req.Command.InboxBatch, by)
 	}
 	req.History.Entries = append([]seam.TranscriptEntry(nil), req.History.Entries...)
 	for i := range req.History.Entries {
 		entry := &req.History.Entries[i]
-		if entry.WorkingTurns == nil && len(entry.InboxItems) > 0 {
-			entry.Input = projectItems(entry.Input, entry.InboxItems)
+		if entry.WorkingTurns == nil {
+			entry.Input = label(entry.Input, entry.InboxItems, entry.Provenance)
 		}
-		if entry.WorkingTurns != nil && len(entry.InboxItems) > 0 {
-			working := *entry.WorkingTurns
-			working.Turns = append([]seam.WorkingTurn(nil), working.Turns...)
-			for j := range working.Turns {
-				if working.Turns[j].Sequence == 0 {
-					working.Turns[j].Content = projectItems(working.Turns[j].Content, entry.InboxItems)
-				}
-			}
-			entry.WorkingTurns = &working
-		}
-	}
-	if req.WorkingTurns != nil && len(req.Command.InboxBatch) > 0 {
-		seq := *req.WorkingTurns
-		seq.Turns = append([]seam.WorkingTurn(nil), seq.Turns...)
-		for i := range seq.Turns {
-			if seq.Turns[i].Sequence == 0 {
-				seq.Turns[i].Content = projectItems(seq.Turns[i].Content, req.Command.InboxBatch)
-			}
-		}
-		req.WorkingTurns = &seq
+		entry.WorkingTurns = sequence(entry.WorkingTurns, entry.InboxItems, entry.Provenance)
 	}
 	return req
 }

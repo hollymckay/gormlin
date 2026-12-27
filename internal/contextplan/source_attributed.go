@@ -115,7 +115,7 @@ func inboxBlockAuthors(items []seam.InboxItem, fallback string) func(int) string
 		if item.Origin != "" {
 			author = originAuthor(item.Origin)
 		}
-		if item.AgentMessage != nil || item.Origin != seam.InboxOriginOperator || item.SourceRef != "" {
+		if item.AgentMessage != nil || item.Origin != seam.InboxOriginOperator || item.SourceRef != "" || len(items) > 1 {
 			authors = append(authors, author)
 		}
 		for range item.Content.Blocks {

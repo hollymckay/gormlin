@@ -45,7 +45,7 @@ func Project(req seam.DispatchRequest, cp *seam.ContextCheckpoint) (seam.Dispatc
 // ProjectWithCompatibility reports why a checkpoint was usable or skipped.
 // An unusable checkpoint never removes any source covered by that record.
 func ProjectWithCompatibility(req seam.DispatchRequest, cp *seam.ContextCheckpoint) (seam.DispatchRequest, contextsummary.Result, error) {
-	out := labelInboxItems(projectChildContent(req))
+	out := labelInputs(projectChildContent(req))
 	if cp == nil {
 		if !HistoryFloorCovered(req.History, nil) {
 			return seam.DispatchRequest{}, contextsummary.Result{}, historyFloorError(req.History, nil)

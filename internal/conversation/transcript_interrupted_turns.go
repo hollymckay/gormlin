@@ -110,7 +110,7 @@ func interruptedPair(conversationID string, admission transcriptFileLine, replie
 		userID = digestID(op + "\x00interrupted_input")
 	}
 	user := &TranscriptFileMessage{MessageID: userID, ConversationID: conversationID, Generation: generation, Role: "user",
-		OperationID: op, CreatedAt: at, Content: input, InboxItems: accepted.InboxItems, AgentDefinition: accepted.AgentDefinition}
+		OperationID: op, CreatedAt: at, Content: input, InboxItems: accepted.InboxItems, Provenance: accepted.Provenance, AgentDefinition: accepted.AgentDefinition}
 	assistant := &TranscriptFileMessage{MessageID: digestID(op + "\x00interrupted_reply"), ConversationID: conversationID,
 		Generation: generation, Role: "assistant", OperationID: op, Outcome: seam.OutcomeInterrupted, CreatedAt: at, Content: reply}
 	line := func(m *TranscriptFileMessage) transcriptFileLine {
