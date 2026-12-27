@@ -17,36 +17,35 @@ enum {
   SHIM_HIDDEN_CAPTURE_NOT_HIDDEN = 2, /* on screen: the ordinary capture reads it */
   SHIM_HIDDEN_CAPTURE_SECURE = 3,
   SHIM_HIDDEN_CAPTURE_UNAVAILABLE = 4,
-  SHIM_HIDDEN_CAPTURE_BUSY = 5,
-  SHIM_HIDDEN_CAPTURE_LEAVING = 6 /* just taken off screen: ask again */
+  SHIM_HIDDEN_CAPTURE_LEAVING = 5 /* just taken off screen: ask again */
 };
 
 typedef struct {
-  unsigned long long page, stage; /* native windows; stage 0 where there is none */
+  unsigned long long stage; /* native window, 0 where there is none */
   int width, height;
   unsigned int native_error;
   const char* step; /* the call that failed */
 } shim_hidden_capture_t;
 
-/* probe: only answers whether the page would be lent, and touches nothing. */
+/* probe: only answers whether the page would be lent, and touches nothing.
+ * One page is lent at a time; the caller holds the capture slot until it is back. */
 enum { SHIM_HIDDEN_CAPTURE_LEND = 0, SHIM_HIDDEN_CAPTURE_PROBE = 1, SHIM_HIDDEN_CAPTURE_LEND_LEAVING = 2 };
 int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out);
 /* Puts handle's page back when it is lent. Every native call that places, shows,
  * hides or closes a page makes this call first, so what the shell asks for is
- * applied to the page where it belongs; so do quitting and coming back to the
- * window. Handle 0 means whichever page is lent.
+ * applied to the page where it belongs, and is refused when the page is not back;
+ * so do quitting and coming back to the window. Handle 0 means whichever is lent.
  * A picture counts only when its own capture gets RETURNED here: then the page
  * was lent from its first to its last pixel. */
 enum {
   SHIM_HIDDEN_CAPTURE_ALREADY_BACK = 0,
   SHIM_HIDDEN_CAPTURE_RETURNED = 1,
-  SHIM_HIDDEN_CAPTURE_RETURN_FAILED = 2 /* reported by goCefHiddenCaptureStuck */
+  SHIM_HIDDEN_CAPTURE_RETURN_FAILED = 2 /* still lent, hidden, all saved: call again */
 };
 int shim_hidden_capture_end(int handle);
 int shim_hidden_capture_active(int handle);
 
-/* A page could not be put back. It stays hidden; while it is lent, the next end or
- * the next capture tries again. */
-extern void goCefHiddenCaptureStuck(int handle, char* step, unsigned int native_error);
+/* Names the step of a failed return. */
+extern void goCefHiddenCaptureStuck(char* step, unsigned int native_error);
 
 #endif

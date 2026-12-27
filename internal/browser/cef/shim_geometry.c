@@ -46,8 +46,8 @@ int shim_window_readback(int handle, shim_window_readback_t* out) {
 
 int shim_set_window_occlusions(int handle, const shim_occlusion_rect_t* rects,
                                int count) {
-  if (count < 0 || (count > 0 && rects == NULL)) return 0;
-  shim_hidden_capture_end(handle);
+  if (count < 0 || (count > 0 && rects == NULL) ||
+      shim_hidden_capture_end(handle) == SHIM_HIDDEN_CAPTURE_RETURN_FAILED) return 0;
   cef_browser_t* browser = shim_table_get(handle);
   if (browser == NULL) return 0;
   cef_browser_host_t* host = browser->get_host(browser);

@@ -24,21 +24,18 @@ static void displays_change(CGDirectDisplayID display, CGDisplayChangeSummaryFla
   shim_hidden_capture_end(0);
 }
 
-static void watch_displays(void) {
+static BOOL watch_displays(void) {
   static BOOL watching;
-  if (watching) return;
-  watching = YES;
-  CGDisplayRegisterReconfigurationCallback(displays_change, NULL);
+  if (watching || CGDisplayRegisterReconfigurationCallback(displays_change, NULL) != kCGErrorSuccess) return watching;
   [[[NSWorkspace sharedWorkspace] notificationCenter]
       addObserverForName:NSWorkspaceWillSleepNotification object:nil queue:nil
               usingBlock:^(NSNotification* note) { (void)note; shim_hidden_capture_end(0); }];
+  return watching = YES;
 }
 
 int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out) {
   memset(out, 0, sizeof(*out));
   if (shim_secure_capture_handle(handle)) return SHIM_HIDDEN_CAPTURE_SECURE;
-  if (lent.handle != 0 && (probe == SHIM_HIDDEN_CAPTURE_PROBE ||
-      shim_hidden_capture_end(0) == SHIM_HIDDEN_CAPTURE_RETURN_FAILED)) return SHIM_HIDDEN_CAPTURE_BUSY;
   shim_mac_content_t* r = shim_mac_content_get(handle);
   shim_slot_t* slot = shim_slot_get(handle);
   out->step = "page_window";
@@ -55,7 +52,8 @@ int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out)
       (([window occlusionState] & NSWindowOcclusionStateVisible) ||
        [[NSProcessInfo processInfo] systemUptime] - returned_at < 0.1))
     return SHIM_HIDDEN_CAPTURE_LEAVING;
-  watch_displays();
+  out->step = "display_change_callback";
+  if (!watch_displays()) return SHIM_HIDDEN_CAPTURE_UNAVAILABLE;
   NSRect displays = NSZeroRect;
   for (NSScreen* screen in [NSScreen screens]) displays = NSUnionRect(displays, [screen frame]);
   lent.handle = handle;
@@ -77,7 +75,6 @@ int shim_hidden_capture_begin(int handle, int probe, shim_hidden_capture_t* out)
   }
   shim_mac_page_window_fill((shim_mac_page_window_t*)r->pw, window);
   [window orderFront:nil];
-  out->page = (unsigned long long)(uintptr_t)window;
   out->width = (int)NSWidth(lent.frame);
   out->height = (int)NSHeight(lent.frame);
   return SHIM_HIDDEN_CAPTURE_STARTED;
@@ -96,7 +93,7 @@ int shim_hidden_capture_end(int handle) {
     [window orderOut:nil];
     returned_at = [[NSProcessInfo processInfo] systemUptime];
     if ([window isVisible]) { /* it stays outside every display */
-      goCefHiddenCaptureStuck(handle, "orderOut", 0);
+      goCefHiddenCaptureStuck("orderOut", 0);
       return SHIM_HIDDEN_CAPTURE_RETURN_FAILED;
     }
     [window setFrame:lent.frame display:NO];

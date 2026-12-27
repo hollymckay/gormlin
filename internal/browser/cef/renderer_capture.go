@@ -21,44 +21,33 @@ import (
 // CaptureRenderer captures the exact live CEF surface through the native
 // platform capture backend. A page that is not on screen is captured where
 // nobody sees it (renderer_capture_hidden.go); what the person sees, the active
-// tab and the focus stay as they are. allowed, when set, is asked again before
-// the page is touched: a capture may have waited its turn. It must not block.
+// tab and the focus stay as they are. allowed is asked when it is this capture's
+// turn, before the page is touched. A capture that something came in between of
+// is not repeated here: whoever asked is told to.
 func (h *Host) CaptureRenderer(ctx context.Context, handle Handle, allowed func() error) (capture.Result, error) {
-	if ctx == nil {
-		ctx = context.Background()
+	result, err := capture.InTurn(ctx, allowed, func(ctx context.Context) (capture.Result, error) {
+		return h.captureRenderer(ctx, handle)
+	})
+	var typed *capture.Error
+	if errors.As(err, &typed) && (typed.Code == "target_changed" || typed.Code == "geometry_changed") {
+		err = fmt.Errorf("the page was shown, hidden or moved while its picture was taken; take the screenshot again (%w)", err)
 	}
-	if allowed == nil {
-		allowed = func() error { return nil }
-	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	result, again, err := h.captureRenderer(ctx, handle, allowed)
-	if !again {
-		return result, err
-	}
-	h.log.Info("cef.capture.again", "module", moduleBrowser, "receipt", true, "handle", handle, "effect", "taken_once_more", "cause", err)
-	if result, _, err = h.captureRenderer(ctx, handle, allowed); err != nil {
-		return result, fmt.Errorf("taking the picture was interrupted; take the screenshot again (%w)", err)
-	}
-	return result, nil
+	return result, err
 }
 
-// again says that this picture is worth one more try: the page was shown, hidden,
-// moved or taken back during its capture, or the capture process died.
-func (h *Host) captureRenderer(ctx context.Context, handle Handle, allowed func() error) (_ capture.Result, again bool, _ error) {
+func (h *Host) captureRenderer(ctx context.Context, handle Handle) (capture.Result, error) {
 	started := time.Now().UTC()
-	if err := allowed(); err != nil {
-		return capture.Result{}, false, err
-	}
 	before, err := h.rendererCaptureTarget(ctx, handle)
 	if err != nil {
-		return capture.Result{}, false, h.captureTargetRefused(handle, "cef_target_before", err)
+		return capture.Result{}, h.captureTargetRefused(handle, "cef_target_before", err)
 	}
-	result, hidden, again, err := h.captureHidden(ctx, handle, before.view, allowed)
+	result, hidden, err := h.captureHidden(ctx, handle, before.view)
 	if !hidden && err == nil {
 		result, err = capture.CaptureWithDispatcher(ctx, uintptr(before.view), uint32(os.Getpid()), h.DoContext)
-		if err != nil { // the shell may have hidden the page meanwhile
-			again = h.nowHidden(ctx, handle)
+		if err != nil {
+			if gone, _ := h.pageHidden(ctx, handle); gone {
+				err = &capture.Error{Code: "target_changed", Stage: "page_hidden_meanwhile", ProcessError: err.Error()}
+			}
 		}
 	}
 	if err != nil {
@@ -78,19 +67,18 @@ func (h *Host) captureRenderer(ctx context.Context, handle Handle, allowed func(
 			"stage", captureErrorStage(err), "cause", cause,
 			"worker_process_error", captureWorkerProcessError(err),
 			"worker_stderr_tail", captureWorkerStderrTail(err))
-		return capture.Result{}, again, err
+		return capture.Result{}, err
 	}
 	after, err := h.rendererCaptureTarget(ctx, handle)
 	if err != nil {
-		return capture.Result{}, false, h.captureTargetRefused(handle, "cef_target_after", err)
+		return capture.Result{}, h.captureTargetRefused(handle, "cef_target_after", err)
 	}
 	if after != before {
 		err := &capture.Error{Code: "target_changed", Stage: "cef_target_validation"}
 		h.log.Warn("cef.capture.refused", "module", moduleBrowser, "receipt", true, "handle", handle,
 			"browser_id", before.browserID, "source", "platform_capture", "stage", err.Stage,
 			"cause", "native browser lifetime or geometry changed during capture")
-		// Hiding or showing a page moves it; that is no reason to refuse it.
-		return capture.Result{}, hidden || h.nowHidden(ctx, handle), err
+		return capture.Result{}, err
 	}
 	result.Metadata.BrowserID = int64(before.browserID)
 	result.Metadata.RendererViewHandle = before.view
@@ -104,7 +92,7 @@ func (h *Host) captureRenderer(ctx context.Context, handle Handle, allowed func(
 		"view", before.view, "native_child", before.nativeChild, "geometry_revision", before.geometryRevision,
 		"target_bounds", before.bounds, "source", result.Metadata.Source, "width", result.Width,
 		"height", result.Height, "png_bytes", len(result.PNG), "elapsed_ms", time.Since(started).Milliseconds())
-	return result, false, nil
+	return result, nil
 }
 
 func captureWorkerProcessError(err error) string {

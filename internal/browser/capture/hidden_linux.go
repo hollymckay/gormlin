@@ -47,7 +47,7 @@ func HoldHidden(ctx context.Context, window uintptr) (*HiddenHold, error) {
 				got.hold.Close()
 			}
 		}()
-		return nil, linuxContextError(ctx, "x11_connection")
+		return nil, contextError(ctx, "x11_connection")
 	}
 }
 
@@ -100,7 +100,7 @@ func (h *HiddenHold) Settle(ctx context.Context) error {
 	select {
 	case <-h.frames:
 	case <-ctx.Done():
-		return linuxContextError(ctx, "hidden_page_not_drawn")
+		return contextError(ctx, "hidden_page_not_drawn")
 	}
 	moving := time.NewTimer(500 * time.Millisecond)
 	defer moving.Stop()
@@ -112,7 +112,7 @@ func (h *HiddenHold) Settle(ctx context.Context) error {
 		case <-moving.C:
 			return nil
 		case <-ctx.Done():
-			return linuxContextError(ctx, "hidden_page_settle")
+			return contextError(ctx, "hidden_page_settle")
 		}
 	}
 }

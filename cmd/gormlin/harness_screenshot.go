@@ -64,19 +64,6 @@ func registerHarnessScreenshot(registry *tools.Registry, host *cef.Host, shellHa
 		if err != nil {
 			return tools.ToolResult{}, fmt.Errorf("harness_screenshot: shell handle: %w", err)
 		}
-		result, err := capture.CaptureWithDispatcher(ctx, nativeView, uint32(os.Getpid()), host.DoContext)
-		if err != nil {
-			attrs := []any{"tool_call_id", call.ID, "native_target", nativeView, "cause_type", fmt.Sprintf("%T", err), "cause", err,
-				"elapsed_ms", time.Since(started).Milliseconds()}
-			attrs = append(attrs, harnessCaptureWorkerAttrs(err)...)
-			reportHarnessCaptureFailure(log, "harness screenshot failed", fmt.Sprintf("%T:%v", err, err), attrs...)
-			return tools.ToolResult{}, fmt.Errorf("harness_screenshot: capture: %w", err)
-		}
-		reportHarnessCaptureSuccess(log, "harness_screenshot", call.ID)
-		current, err := host.WindowHandleContext(ctx, shellHandle)
-		if err != nil || current != nativeView {
-			return tools.ToolResult{}, fmt.Errorf("harness_screenshot: shell window changed during capture")
-		}
 		checkCapture := func() error {
 			if !captureStillAllowed() {
 				log.WarnContext(ctx, "harness screenshot discarded", "module", "shell", "receipt", true,
@@ -89,6 +76,25 @@ func registerHarnessScreenshot(registry *tools.Registry, host *cef.Host, shellHa
 				}
 			}
 			return nil
+		}
+		result, err := capture.InTurn(ctx, checkCapture, func(ctx context.Context) (capture.Result, error) {
+			return capture.CaptureWithDispatcher(ctx, nativeView, uint32(os.Getpid()), host.DoContext)
+		})
+		var refused *browsertools.Error
+		if errors.As(err, &refused) {
+			return tools.ToolResult{}, refused
+		}
+		if err != nil {
+			attrs := []any{"tool_call_id", call.ID, "native_target", nativeView, "cause_type", fmt.Sprintf("%T", err), "cause", err,
+				"elapsed_ms", time.Since(started).Milliseconds()}
+			attrs = append(attrs, harnessCaptureWorkerAttrs(err)...)
+			reportHarnessCaptureFailure(log, "harness screenshot failed", fmt.Sprintf("%T:%v", err, err), attrs...)
+			return tools.ToolResult{}, fmt.Errorf("harness_screenshot: capture: %w", err)
+		}
+		reportHarnessCaptureSuccess(log, "harness_screenshot", call.ID)
+		current, err := host.WindowHandleContext(ctx, shellHandle)
+		if err != nil || current != nativeView {
+			return tools.ToolResult{}, fmt.Errorf("harness_screenshot: shell window changed during capture")
 		}
 		sent, err := imageprep.Prepare(result.PNG)
 		if err != nil {
@@ -118,7 +124,6 @@ func registerHarnessScreenshot(registry *tools.Registry, host *cef.Host, shellHa
 			return checkCapture()
 		})
 		if err != nil {
-			var refused *browsertools.Error
 			if errors.As(err, &refused) {
 				var cleanup *objects.Error
 				if errors.As(err, &cleanup) && cleanup.Op == "cleanup" {
