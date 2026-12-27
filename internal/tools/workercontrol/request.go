@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"log/slog"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -26,97 +24,109 @@ type request struct {
 	Limit          *int          `json:"limit"`
 }
 
+// requestField is one top-level member of the arguments object, kept in wire
+// order so two keys that name the same field can be compared instead of one
+// silently replacing the other.
+type requestField struct {
+	name  string
+	value json.RawMessage
+}
+
+func requestFields(raw []byte) ([]requestField, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, errors.New("worker_control arguments must be an object")
+	}
+	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
+		return nil, errors.New("worker_control arguments must be an object")
+	}
+	var fields []requestField
+	for dec.More() {
+		if tok, err = dec.Token(); err != nil {
+			return nil, errors.New("invalid worker_control arguments")
+		}
+		name, ok := tok.(string)
+		if !ok {
+			return nil, errors.New("invalid worker_control arguments")
+		}
+		var value json.RawMessage
+		if err = dec.Decode(&value); err != nil {
+			return nil, errors.New("invalid worker_control arguments")
+		}
+		fields = append(fields, requestField{name: name, value: value})
+	}
+	if _, err = dec.Token(); err != nil {
+		return nil, errors.New("invalid worker_control arguments")
+	}
+	if _, err = dec.Token(); err != io.EOF {
+		return nil, errors.New("invalid worker_control arguments")
+	}
+	return fields, nil
+}
+
+// decode matches a field name without regard to letter case and ignores every
+// field the action does not use, including a name this tool does not define.
+// A missing required field, a value of the wrong type, two keys that name the
+// same field with different values, and an unknown action are refused.
 func decode(raw []byte) (request, error) {
 	var p request
 	if len(raw) > 1<<20 || !utf8.Valid(raw) {
 		return p, errors.New("worker_control arguments exceed 1 MiB or contain invalid UTF-8")
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil || fields == nil {
-		return p, errors.New("worker_control arguments must be an object")
+	fields, err := requestFields(raw)
+	if err != nil {
+		return p, err
 	}
-	var action string
-	if _, present := fields["action"]; !present {
-		for field := range fields {
-			if strings.EqualFold(field, "action") {
-				return p, errors.New(`worker_control field "` + field + `" has incorrect casing; use action`)
+	values := make(map[string]json.RawMessage, len(fields))
+	spellings := make(map[string]string, len(fields))
+	for _, field := range fields {
+		name := strings.ToLower(field.name)
+		if prior, seen := values[name]; seen {
+			if !bytes.Equal(bytes.TrimSpace(prior), bytes.TrimSpace(field.value)) {
+				return p, errors.New(`worker_control fields "` + spellings[name] + `" and "` + field.name + `" name the same field with different values`)
 			}
-		}
-	}
-	if err := json.Unmarshal(fields["action"], &action); err != nil {
-		return p, errors.New("invalid worker_control arguments")
-	}
-	for _, key := range []string{"target", "waiter"} {
-		for field := range fields {
-			if strings.EqualFold(field, key) {
-				return p, errors.New("worker_control no longer takes " + key + ": pass operation_id (detach also job_id or waiter_id)")
-			}
-		}
-	}
-	used := workerActionFields(action)
-	filtered := make(map[string]json.RawMessage, len(fields))
-	var ignored []string
-	for key, value := range fields {
-		if key != strings.ToLower(key) {
-			return p, errors.New(`worker_control field "` + key + `" has incorrect casing; use ` + strings.ToLower(key))
-		}
-		if used[key] {
-			filtered[key] = value
 			continue
 		}
-		if harmlessUnusedField(key) {
-			ignored = append(ignored, key)
-			continue
-		}
-		return p, errors.New("worker_control field is not valid for " + action + ": " + key)
+		values[name] = field.value
+		spellings[name] = field.name
 	}
-	fields = filtered
-	if len(ignored) > 0 {
-		sort.Strings(ignored)
-		slog.Debug("worker_control ignored unused arguments", "module", "worker_control", "action", action, "ignored_fields", ignored, "cause", "field_not_used_by_action", "receipt", true)
-	}
-	decodeRaw, err := json.Marshal(filtered)
+	decodeRaw, err := json.Marshal(values)
 	if err != nil {
 		return p, errors.New("invalid worker_control arguments")
 	}
-	d := json.NewDecoder(bytes.NewReader(decodeRaw))
-	d.DisallowUnknownFields()
-	if d.Decode(&p) != nil || d.Decode(&struct{}{}) != io.EOF {
+	if err = json.Unmarshal(decodeRaw, &p); err != nil {
 		return p, errors.New("invalid worker_control arguments")
 	}
-	allowed := map[string]bool{"action": true}
+	if p.Action == "" {
+		return p, errors.New("worker_control action is required")
+	}
 	switch p.Action {
 	case "query":
-		allowed["operation_id"] = true
 		if strings.TrimSpace(string(p.OperationID)) == "" {
 			return p, errors.New("query requires operation_id")
 		}
 	case "read":
-		allowed["command_id"] = true
 		if strings.TrimSpace(string(p.CommandID)) == "" {
 			return p, errors.New("read requires command_id")
 		}
 	case "history":
-		allowed["operation_id"], allowed["usage_attempt_id"], allowed["limit"] = true, true, true
 		if strings.TrimSpace(string(p.OperationID)) == "" {
 			return p, errors.New("history requires operation_id")
 		}
-		if _, present := fields["limit"]; present && (p.Limit == nil || *p.Limit < 1 || *p.Limit > seam.LiveControlMaxHistory) {
+		if _, present := values["limit"]; present && (p.Limit == nil || *p.Limit < 1 || *p.Limit > seam.LiveControlMaxHistory) {
 			return p, errors.New("history limit must be between 1 and 128")
 		}
 	case "stop", "steer", "detach":
-		allowed["operation_id"] = true
 		if strings.TrimSpace(string(p.OperationID)) == "" {
 			return p, errors.New(p.Action + " requires operation_id")
 		}
 		if p.Action == "steer" {
-			allowed["text"] = true
 			if strings.TrimSpace(p.Text) == "" || !utf8.ValidString(p.Text) {
 				return p, errors.New("steer text must be nonblank UTF-8")
 			}
 		}
 		if p.Action == "detach" {
-			allowed["job_id"], allowed["waiter_id"] = true, true
 			if strings.TrimSpace(string(p.JobID)) == "" && strings.TrimSpace(string(p.WaiterID)) == "" {
 				return p, errors.New("detach requires job_id (the exec result's job_id) or waiter_id")
 			}
@@ -124,50 +134,7 @@ func decode(raw []byte) (request, error) {
 	default:
 		return p, errors.New("unknown worker_control action")
 	}
-	for _, key := range []string{"operation_id", "usage_attempt_id", "job_id", "waiter_id", "text", "command_id", "limit"} {
-		if _, present := fields[key]; present && !allowed[key] {
-			return p, errors.New("worker_control field is not valid for " + p.Action + ": " + key)
-		}
-	}
-	for key := range fields {
-		if !allowed[key] {
-			return p, errors.New("worker_control field is not valid for " + p.Action + ": " + key)
-		}
-	}
 	return p, nil
-}
-
-func workerActionFields(action string) map[string]bool {
-	fields := map[string]bool{"action": true}
-	add := func(names ...string) {
-		for _, name := range names {
-			fields[name] = true
-		}
-	}
-	switch action {
-	case "query":
-		add("operation_id")
-	case "read":
-		add("command_id")
-	case "history":
-		add("operation_id", "usage_attempt_id", "limit")
-	case "stop":
-		add("operation_id")
-	case "steer":
-		add("operation_id", "text")
-	case "detach":
-		add("operation_id", "job_id", "waiter_id")
-	}
-	return fields
-}
-
-func harmlessUnusedField(field string) bool {
-	switch field {
-	case "text", "detail", "limit", "before_sequence", "decision", "title", "intent", "reason":
-		return true
-	default:
-		return false
-	}
 }
 
 func actorFrom(ctx context.Context, call tools.ToolCall) (seam.LiveControlActor, error) {
