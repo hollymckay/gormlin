@@ -1,5 +1,6 @@
-// Four small fixes seen in the app: the Board's review area (gormlin_bugs:617), a file name with letters outside
-// ASCII (520), a command in a folder that is not there (450) and the 8-character run id (551, 299).
+// Four small fixes seen in the app: the Board's review area (gormlin_bugs:617) and Admin finishing its load when the
+// same section opens again from Board (811), a file name with letters outside ASCII (520), a command in a folder that
+// is not there (450) and the 8-character run id (551, 299).
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -33,9 +34,84 @@ function png(width, height) {
 
 const markdown = (title) => ['artifact', { action: 'create', title, filename: `${title}.md`, content: `# ${title}\n\nA note the Board opens.\n` }];
 
+// 811: what Admin › General says about its own settings read. The footer names the state a person can act on, and the
+// fields stay empty until the read lands, so this pair is the panel's own report of "loading finished".
+// The reads are bounded so a panel that is still mounting answers "not there" instead of holding the wait.
+const generalState = async (page) => ({
+  footer: (await page.locator('.generalPanel__footerText').first().innerText({ timeout: 1000 }).catch(() => '')).trim(),
+  homepage: (await page.locator('#general-browser-homepage').first().inputValue({ timeout: 1000 }).catch(() => '')).trim(),
+});
+const generalLoaded = (state) => state.footer !== '' && state.footer !== 'Configuration not loaded.' && state.homepage !== '';
+
+// 811: Admin › Diagnostics draws the session id and the build rows only from a reply it has. Before one arrives the
+// problems panel says it is reading and every build row says 'not reported'.
+const diagnosticsState = async (page) => {
+  const row = page.locator('section[aria-labelledby="diagnostics-build-heading"] dl.diagnostics__build > div').first();
+  const session = page.locator('section[aria-labelledby="diagnostics-problems-heading"] .diagnostics__provenance code');
+  return {
+    label: (await row.locator('dt').innerText({ timeout: 1000 }).catch(() => '')).trim(),
+    version: (await row.locator('dd').innerText({ timeout: 1000 }).catch(() => '')).trim(),
+    // The footer and its session id exist only once a reply arrived; the log-path code comes first.
+    session: (await session.count()) > 1 ? (await session.last().innerText({ timeout: 1000 }).catch(() => '')).trim() : '',
+  };
+};
+const diagnosticsLoaded = (state) => state.label === 'Version' && state.version !== '' && state.version !== 'not reported'
+  && state.session !== '' && state.session !== 'not reported';
+const shortId = (id) => (id.length > 8 ? `${id.slice(0, 8)}…` : id);
+
 // 617: with nothing chosen the Board has no review area; an artifact opens in it; Close and Escape close it again.
+// 811: before that, Admin must finish loading again after Board — its provider exists only on the Admin stage, so
+// the round trip is a real unmount of the panel, and the chosen section survives it in the workspace.
 export async function boardClose(ctx) {
   const { page } = ctx;
+
+  // 811: the same section must be loaded on the way back with nothing clicked but the Admin tab: no second click on
+  // the section, no reload and no injected push, because the panel's own read is all the app has to finish with.
+  const checks = {};
+  const waitHeld = async (what, ms, fn) => {
+    try { await untilTrue(fn, ms, what); checks[what] = true; } catch (error) { checks[what] = error.message; }
+  };
+  const adminTab = page.getByRole('tab', { name: 'Admin', exact: true }).first();
+  const boardTab = page.getByRole('tab', { name: /^Board/ }).first();
+  const unmounted = async () => (await page.locator('#admin-section-panel').count()) === 0;
+
+  await adminTab.click();
+  await page.locator('#admin-section-general').click();
+  await waitHeld('General loaded on its first open', 20000, async () => generalLoaded(await generalState(page)));
+  const firstGeneral = await generalState(page);
+  await ctx.shot('admin-return-general');
+
+  await boardTab.click();
+  await waitHeld('the Admin panel unmounted for Board', 10000, unmounted);
+
+  await adminTab.click();
+  await waitHeld('General loaded after Board, with no reselect', 20000, async () => generalLoaded(await generalState(page)));
+  const backGeneral = await generalState(page);
+  await ctx.shot('admin-return-general-back');
+
+  await page.locator('#admin-section-diagnostics').click();
+  await waitHeld('Diagnostics loaded on its first open', 20000, async () => diagnosticsLoaded(await diagnosticsState(page)));
+  const firstDiagnostics = await diagnosticsState(page);
+  await ctx.shot('admin-return-diagnostics');
+
+  await boardTab.click();
+  await waitHeld('the Admin panel unmounted for Board from Diagnostics', 10000, unmounted);
+
+  await adminTab.click();
+  await waitHeld('Diagnostics loaded after Board, with no reselect', 20000, async () => diagnosticsLoaded(await diagnosticsState(page)));
+  const backDiagnostics = await diagnosticsState(page);
+
+  const generalText = (state) => `footer=${JSON.stringify(state.footer)} homepage=${state.homepage !== '' ? 'filled' : 'empty'}`;
+  console.log(`admin-return: General first open ${generalText(firstGeneral)}; after Board ${generalText(backGeneral)}`);
+  console.log(`admin-return: Diagnostics first open session=${shortId(firstDiagnostics.session)} version=${JSON.stringify(firstDiagnostics.version)}; after Board session=${shortId(backDiagnostics.session)} version=${JSON.stringify(backDiagnostics.version)}; no section reselected, no reload, no push`);
+  console.log(`admin-return: ${Object.keys(checks).map((what) => `${what}=${checks[what] === true ? 'held' : 'NOT HELD'}`).join('; ')}`);
+  const failed = Object.entries(checks).filter(([, held]) => held !== true);
+  if (failed.length) throw new Error(`admin-return: ${failed.map(([what, why]) => `${what} (${why})`).join('; ')}`);
+
+  // Put back the chat this scenario starts from, so the checks below see the screen they saw before this one.
+  await page.getByRole('tab', { name: 'Chat', exact: true }).first().click();
+  await page.getByLabel('Message', { exact: true }).waitFor({ state: 'visible', timeout: 15000 });
+
   await page.getByRole('tab', { name: /^Board/ }).first().click();
   const area = page.locator('.boardReviewLayout__review');
   const splitter = page.locator('.boardReviewLayout__splitter');
