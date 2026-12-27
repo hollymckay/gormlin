@@ -5,10 +5,11 @@
 // InEdges replace the locked memories/outEdges/inEdges maps, and the View's
 // own borrowed []Edge slices replace *Edge pointer walks. The earlier implementation's
 // semanticClaimAdjacency (citation_isolation.go, owned elsewhere per the
-// ownership note for similarity and graph-query)
-// is reimplemented locally as crosslinkSemanticEdges, scoped to this file
-// under a crosslink-only name so it never collides with that leaf's own
-// symbol when it lands. GraphContext and GraphEdge are declared here rather
+// ownership note for similarity and graph-query) is not ported here: the
+// context walk reads every stored class ("no edges means no graph"), and the
+// node summary's connection count and type list now include citation rows
+// too; only similarity rows, projected from vectors, stay out of both
+// [bug:725]. GraphContext and GraphEdge are declared here rather
 // than in types.go: the earlier code has them in types.go, but that file is one of the
 // Store owner's shared files, so they are declared in the
 // one file that produces them instead.
@@ -167,19 +168,4 @@ func BuildGraphContextScoped(ctx context.Context, view View, seedIDs []int64, de
 		return nil, err
 	}
 	return gctx, nil
-}
-
-// crosslinkSemanticEdges filters a View's borrowed edge slice down to
-// semantic-class rows only, before a caller can count, traverse, cap or
-// render the graph. Citation and similarity rows are derived projections,
-// not authored claims, and never enter a context walk.
-func crosslinkSemanticEdges(edges []Edge) []Edge {
-	filtered := make([]Edge, 0, len(edges))
-	for _, edge := range edges {
-		if edge.Class != EdgeClassSemantic {
-			continue
-		}
-		filtered = append(filtered, edge)
-	}
-	return filtered
 }
