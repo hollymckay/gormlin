@@ -15,7 +15,7 @@ const readMock = (ctx) => fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filte
 const chats = (ctx, parent) => readMock(ctx).filter((r) => r.kind === 'chat' && r[parent]);
 // report() from scenarios.mjs also prints every control-looking line of the log (hundreds here); these scenarios print their own.
 function finish(ctx, name, extra, required) {
-  for (const [k, v] of Object.entries(extra)) console.log(`: ${k}=${v}`);
+  for (const [k, v] of Object.entries(extra)) console.log(`${name}: ${k}=${v}`);
   ctx.results.push({ name, ...extra });
   requireAll(name, required);
 }

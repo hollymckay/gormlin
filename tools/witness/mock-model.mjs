@@ -247,7 +247,7 @@ function chat(body, res, log) {
       if (!tools.some((t) => t.function?.name === 'spawn_agent')) return callTool('tool_search', { query: 'select:spawn_agent' });
       return callTool('spawn_agent', { standing_agent_id: agent, title: 'witness jobs later subagent', input: 'witness jobs later subagent WITNESS_SLOW 6' });
     }
-    if (asked('task_complete')) { log({ kind: 'jobs-later-turn' }); return sayText('AFTERDONE the worker took another turn after task_complete.'); }
+    if (asked('task_complete') && last.role === 'user') { log({ kind: 'jobs-later-turn' }); return sayText('AFTERDONE the worker took another turn after task_complete.'); }
   }
   // WITNESS_CHILD: spawn one subagent (its own turn gets the plain 'mock reply'); its result comes back as a card.
   if (/WITNESS_CHILD/.test(prompt) && !thisTurn.some((m) => m.tool_calls?.some((c) => c.function?.name === 'spawn_agent'))) {
