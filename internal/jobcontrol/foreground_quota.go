@@ -27,18 +27,18 @@ const jobOutputQuotaReason = "job_quota"
 // ready closes and never replaced, so the pointer is safe to read here, and a
 // nil capture (no output was opened) is never a quota.
 //
-// A nil result means no move was attempted (no quota loss yet). Any non-nil
-// result means the move was attempted or could not be: it names what happened,
+// Return the snapshot only for observed quota loss. A nil error means no
+// move was needed. Otherwise the error names what happened,
 // with the job, attempt and waiter ids, and it is not a verdict. The caller
 // tries the move once, rereads the durable waiter, and returns the status if
 // the waiter settled (moved, ended or fenced). Only a waiter still attached
 // ends the wait, with this error: after an attempted move the call never goes
 // back to waiting, because a typed refusal (a cancel already requested, a fast
 // fence) guarantees no later settlement.
-func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor, waiter seam.JobWaiter, e *execution) error {
+func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor, waiter seam.JobWaiter, e *execution) (*seam.JobOutputCoverage, error) {
 	coverage, ok, err := liveOutputCoverage(ctx, e)
 	if err != nil || !ok || !slices.Contains(coverage.LossReasons, jobOutputQuotaReason) {
-		return err
+		return nil, err
 	}
 	fields := []any{"receipt", true, "job_id", e.job.JobID, "job_attempt_id", e.job.JobAttemptID,
 		"waiter_id", waiter.WaiterID, "dropped_bytes", coverage.DroppedBytes,
@@ -49,7 +49,7 @@ func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor
 	if err := ctx.Err(); err != nil {
 		a.Logger.Warn("foreground move for output quota not attempted", append(fields, "cause", err.Error(),
 			"effect", "the call's context ended first; no transfer was claimed")...)
-		return fmt.Errorf("move foreground job %s (attempt %s, waiter %s) after output quota loss (%d bytes dropped): not attempted, context ended: %w",
+		return &coverage, fmt.Errorf("move foreground job %s (attempt %s, waiter %s) after output quota loss (%d bytes dropped): not attempted, context ended: %w",
 			e.job.JobID, e.job.JobAttemptID, waiter.WaiterID, coverage.DroppedBytes, err)
 	}
 	admission, err := a.Detach(ctx, seam.JobDetachCommand{CommandID: seam.NewOpaqueID(), Target: waiter.JobWaiterTarget, Actor: actor})
@@ -62,7 +62,7 @@ func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor
 			effect = "this request wrote nothing; the durable waiter is reread before the wait decides"
 		}
 		a.Logger.Warn("foreground move for output quota failed", append(fields, "cause", err.Error(), "effect", effect)...)
-		return fmt.Errorf("move foreground job %s (attempt %s, waiter %s) to the background after output quota loss (%d bytes dropped): %s: %w",
+		return &coverage, fmt.Errorf("move foreground job %s (attempt %s, waiter %s) to the background after output quota loss (%d bytes dropped): %s: %w",
 			e.job.JobID, e.job.JobAttemptID, waiter.WaiterID, coverage.DroppedBytes, effect, err)
 	}
 	// Only the disposition that actually put the call in the background may
@@ -82,9 +82,9 @@ func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor
 		e.job.JobID, e.job.JobAttemptID, waiter.WaiterID, coverage.DroppedBytes, disposition, admission.Action.State, admission.Refusal)
 	if admission.Refusal == seam.JobDetachRefusedDeadline {
 		// This includes a deadline claimed but not yet recorded.
-		return errors.Join(answer, context.DeadlineExceeded)
+		return &coverage, errors.Join(answer, context.DeadlineExceeded)
 	}
-	return withQuotaFence(answer, admission.Waiter.FenceReason)
+	return &coverage, withQuotaFence(answer, admission.Waiter.FenceReason)
 }
 
 // A move can fail even before it reaches the gate. If the reread failed or

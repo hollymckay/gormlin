@@ -128,7 +128,7 @@ export function useFakeHost(log: (line: string) => void) {
         // The deadline was recorded first: the job is stopped and nothing is moved.
         command.state = 'stopped'; replaceSegment(command, exec(command, 'error', undefined, 'Stopped at its time limit.')); changed();
         receipt('already_done', 'execution_deadline_before_detach');
-        return { command: { state: 'already_done', result: { reason: 'execution_deadline_before_detach', disposition: 'already_ended', no_effect: true } } };
+        return { command: { state: 'already_done', result: { reason: 'execution_deadline_before_detach', disposition: 'already_stopping', no_effect: true } } };
       }
       move(command);
       receipt('detached', 'transfer_receipt_observed');

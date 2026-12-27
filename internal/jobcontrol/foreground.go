@@ -99,6 +99,7 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 	// execution through the reread: its fast fence may not be durable yet.
 	ownerDone, moveTried := false, false
 	var quotaExecution *execution
+	var observedQuota *seam.JobOutputCoverage
 	var quotaErr error
 	batch := batchMove{done: seam.BatchFirstDone(ctx)}
 	poll := time.NewTicker(rootExitPoll)
@@ -118,7 +119,9 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 				quotaErr = withQuotaFence(quotaErr, waiter.FenceReason)
 				err = a.quotaRereadFailed(ctx, target, "status", quotaErr, err)
 			}
-			return seam.JobForegroundResult{Status: status, Waiter: waiter}, err
+			// Inspect can fail independently of the waiter. Keep the loss we
+			// observed separate from this status and its output availability.
+			return seam.JobForegroundResult{Status: status, Waiter: waiter, ObservedQuota: observedQuota}, err
 		}
 		if quotaExecution != nil {
 			// After an attempted move the call never goes back to waiting, even
@@ -159,8 +162,8 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 				// the durable waiter is reread above before anything else is
 				// decided: settled (moved, ended, fenced) returns that status,
 				// still attached ends the wait with the move's answer.
-				if err := a.moveForQuota(ctx, actor, waiter, e); err != nil {
-					quotaExecution, quotaErr = e, err
+				if coverage, err := a.moveForQuota(ctx, actor, waiter, e); err != nil {
+					quotaExecution, observedQuota, quotaErr = e, coverage, err
 					break wait
 				}
 				// Move, don't block: root gone with descendants alive past the
