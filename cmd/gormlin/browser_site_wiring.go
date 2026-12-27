@@ -38,19 +38,38 @@ func (b *browserWiring) startSiteGate(host *cef.Host, g *siteGate) {
 }
 
 // driveSiteTab puts the tab at handle under the calling operation's site rules
-// before the agent's action reaches it.
+// before the agent's action reaches it. It snapshots the tab's exact key and
+// leaves the rest to driveSiteTabExact.
 func (b *browserWiring) driveSiteTab(ctx context.Context, handle cef.Handle, action string) error {
+	b.mu.Lock()
+	var key cef.BrowserKey
+	if tab := b.tabs[handle]; tab != nil {
+		key = tab.Key
+	}
+	b.mu.Unlock()
+	return b.driveSiteTabExact(ctx, key, action)
+}
+
+// driveSiteTabExact does driveSiteTab's work for the tab at exactly key, so the
+// site rules reach the tab the caller chose and never a tab that replaced it.
+// A key that closed or no longer names its tab is refused before any driver
+// exists, and the exact key is kept through the gate and the frame read.
+func (b *browserWiring) driveSiteTabExact(ctx context.Context, key cef.BrowserKey, action string) error {
 	execution := tools.ExecutionContextFrom(ctx)
 	if b.siteGate == nil {
 		return errSiteGateMissing
 	}
 	b.mu.Lock()
-	tab := b.tabs[handle]
+	tab := b.tabs[key.Handle()]
 	if tab == nil {
 		b.mu.Unlock()
 		return errors.New("browser: the tab closed before its site rules applied")
 	}
-	d := &siteDriver{key: tab.Key, tabID: tab.ID, agent: browserEgressAgent(ctx), operation: execution.OperationID,
+	if !key.Valid() || tab.Key != key {
+		b.mu.Unlock()
+		return errors.New("browser: the tab was replaced before its site rules applied")
+	}
+	d := &siteDriver{key: key, tabID: tab.ID, agent: browserEgressAgent(ctx), operation: execution.OperationID,
 		done: execution.OperationDone, private: tab.Private, sink: &b.siteBlocks, origins: &sync.Map{}, needsRelay: true}
 	b.mu.Unlock()
 	id, ok := cef.SiteBrowserID(d.key)

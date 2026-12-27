@@ -162,7 +162,36 @@ func (b *browserWiring) privateReadLocked(ctx context.Context, tool string, tab 
 func (b *browserWiring) beginPrivateRead(ctx context.Context, tool string, handle cef.Handle) (func() error, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.privateReadLocked(ctx, tool, b.tabs[handle])
+	tab := b.tabs[handle]
+	check, err := b.privateReadLocked(ctx, tool, tab)
+	if err == nil {
+		// An adapter read sees the same document a tool read would.
+		err = pendingSavedPage(tab)
+	}
+	return check, err
+}
+
+// pendingSavedPage refuses an agent action on a tab whose saved navigation has
+// not committed yet: its native page still shows the blank document it was
+// restored as, so a read or an input would describe or move a page the person
+// never saw. Selecting the tab and waiting for its address retires it.
+func pendingSavedPage(tab *browserTabState) error {
+	if tab == nil || tab.deferred == nil {
+		return nil
+	}
+	return errors.New("Saved page has not committed yet; select the tab and wait for its address.")
+}
+
+// savedPagePendingAction reports whether a tool action needs the document the
+// tab shows. The actions awaitSiteCommit lets through, plus reload, drive the
+// tab or its next navigation instead of the page a pending restore replaced.
+func savedPagePendingAction(action string) bool {
+	switch action {
+	case "navigate", "home", "back", "forward", "stop", "reload", "reload_hard",
+		"list_tabs", "new_tab", "switch_tab", "close_tab", "handle_dialog":
+		return false
+	}
+	return true
 }
 
 // Projected tab lists are read under b.mu. Invalidate an in-flight list if
@@ -204,6 +233,9 @@ func (b *browserWiring) beginBrowserAgentAction(ctx context.Context, action, tab
 		tab = b.tabByIDLocked(tabID)
 	}
 	check, err := b.privateReadLocked(ctx, tool, tab)
+	if err == nil && savedPagePendingAction(action) {
+		err = pendingSavedPage(tab)
+	}
 	if err == nil && !named {
 		ctx = withBrowserTarget(ctx, browserTargetBinding{handle: b.activeHandle, targetID: b.targetID, generation: b.generation})
 		if tab != nil && tab.Private {
