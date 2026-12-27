@@ -14,8 +14,8 @@ import (
 // timeout: the deadline can expire inside a read (the session then answers
 // Page{} plus an error), so the last complete observation is kept apart from
 // the read that overran.
-// interactive: the load event never fired (loadWait); an interactive
-// document with text is then as rendered as the page gets.
+// interactive: the load event never fired and loadWait decided to read the
+// page as it is; one with text is then as rendered as the page gets.
 func readRenderedPage(ctx context.Context, s Session, bound, interval time.Duration, interactive bool) (Page, int64, int64, *failure) {
 	started := time.Now()
 	deadline := started.Add(bound)
@@ -62,7 +62,7 @@ func readRenderedPage(ctx context.Context, s Session, bound, interval time.Durat
 		return settle(failed)
 	}
 	note(page)
-	if renderComplete(page) || interactive && readableDocument(page) {
+	if renderComplete(page, interactive) {
 		return page, readMS, time.Since(started).Milliseconds(), nil
 	}
 	remaining := time.Until(deadline)
@@ -85,7 +85,7 @@ func readRenderedPage(ctx context.Context, s Session, bound, interval time.Durat
 				return settle(failed)
 			}
 			note(page)
-			if renderComplete(page) || interactive && readableDocument(page) {
+			if renderComplete(page, interactive) {
 				return page, readMS, time.Since(started).Milliseconds(), nil
 			}
 		}
@@ -96,6 +96,6 @@ func renderTimeout(bound time.Duration) *failure {
 	return &failure{code: "ERR-WEB-FETCH-RENDER-TIMEOUT", message: fmt.Sprintf("the page did not reach document_ready_state=complete and render text within %s; retry the fetch", bound)}
 }
 
-func renderComplete(page Page) bool {
-	return page.DocumentReadyState == "complete" && (strings.TrimSpace(page.Text) != "" || mediaType(page.ContentType) == pdfMIME)
+func renderComplete(page Page, interactive bool) bool {
+	return (interactive || page.DocumentReadyState == "complete") && (strings.TrimSpace(page.Text) != "" || mediaType(page.ContentType) == pdfMIME)
 }

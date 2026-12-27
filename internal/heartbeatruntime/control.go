@@ -72,7 +72,7 @@ func (s *Service) ResumeAll(ctx context.Context, endpoint seam.SurfaceEndpoint) 
 }
 
 func sameScheduleTarget(existing seam.HeartbeatSchedule, cmd seam.HeartbeatScheduleUpdate) bool {
-	return existing.StandingAgentID == cmd.StandingAgentID && sameCoordinate(existing.Destination, cmd.Destination) && sameBinding(existing.Binding, cmd.Binding) && sameRouteModel(existing.RouteModel, cmd.RouteModel)
+	return existing.StandingAgentID == cmd.StandingAgentID && sameBinding(existing.Binding, cmd.Binding) && sameRouteModel(existing.RouteModel, cmd.RouteModel)
 }
 
 func sameRouteModel(a, b *seam.RouteModelCoordinate) bool {
@@ -92,13 +92,17 @@ func (s *Service) List(ctx context.Context, endpoint seam.SurfaceEndpoint, curso
 		return page, err
 	}
 	for i := range page.Schedules {
-		page.Schedules[i] = s.withListening(page.Schedules[i])
+		page.Schedules[i] = s.withListening(s.withMain(ctx, page.Schedules[i]))
 	}
 	return page, nil
 }
 
 func (s *Service) Read(ctx context.Context, endpoint seam.SurfaceEndpoint, scheduleID seam.OpaqueID) (seam.HeartbeatSchedule, error) {
-	return s.returned(s.Store.Read(ctx, endpoint.PrincipalID, scheduleID))
+	schedule, err := s.Store.Read(ctx, endpoint.PrincipalID, scheduleID)
+	if err != nil {
+		return schedule, err
+	}
+	return s.withListening(s.withMain(ctx, schedule)), nil
 }
 
 func (s *Service) Occurrences(ctx context.Context, endpoint seam.SurfaceEndpoint, scheduleID seam.OpaqueID, cursor string, limit int) (seam.HeartbeatOccurrencePage, error) {

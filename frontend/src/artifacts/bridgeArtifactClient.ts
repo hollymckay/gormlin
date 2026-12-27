@@ -44,9 +44,10 @@ function toPreview(reply: ArtifactsPreviewReply): ArtifactPreview {
   }
 }
 
-/** The object route accepts only ASCII letters, digits, space, dot, dash and underscore in a download name. */
+/** The object route accepts any name of at most 120 bytes without a control character, '/' or '\\'. */
 export function downloadFileName(name: string): string {
-  const cleaned = name.replace(/[^A-Za-z0-9 ._-]/g, '_').replace(/^ +/, '').replace(/[. ]+$/, '').slice(0, 120).replace(/[. ]+$/, '');
+  const bytes = new TextEncoder().encode(name.replace(/[\p{Cc}/\\]/gu, '_').replace(/^ +/, '').replace(/[. ]+$/, '')).slice(0, 120);
+  const cleaned = new TextDecoder().decode(bytes).replace(/\uFFFD+$/, '').replace(/[. ]+$/, '');
   const base = cleaned === '' || cleaned === '.' || cleaned === '..' ? 'artifact' : cleaned;
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(base) ? `_${base}` : base;
 }

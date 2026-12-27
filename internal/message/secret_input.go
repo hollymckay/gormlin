@@ -19,6 +19,12 @@ func (a *Authority) nativeHostTools(ctx context.Context, job *dispatchJob, attem
 			"usage_attempt_id", string(attemptID), "deferred_total", len(host.Deferral.Deferred),
 			"loaded", strings.Join(job.toolLoad.Loaded(), ","), "search_tool", toolload.SearchToolName)
 	}
+	if host != nil {
+		host.MoveCommands = func(callID seam.OpaqueID) {
+			actor := seam.LiveControlActor{OperationID: job.op.operationID, ToolCallID: string(callID), StandingAgentID: job.op.standingAgentID}
+			a.moveCommands(ctx, actor, job.op.operationID, a.waitingCommands(ctx, actor, job.op.operationID))
+		}
+	}
 	a.attachSecretInput(ctx, job.op, host)
 	a.attachNativeApproval(ctx, job.op, host)
 	return host

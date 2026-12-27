@@ -47,9 +47,6 @@ func (e *Executor) captureAndPublish(ctx context.Context, producer *conversation
 		if obs.Source.Kind == "native_local_abandon" || obs.Source.Kind == "ordinary_local_abandon" {
 			continue
 		}
-		if enrollment.Command.ParentBinding == nil && enrollment.Command.ParentRouteModel == nil {
-			continue
-		}
 		e.mu.Lock()
 		_, done := e.published[cacheKey]
 		e.mu.Unlock()

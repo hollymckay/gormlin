@@ -171,6 +171,9 @@ func (s *Service) conversationBusy(ctx context.Context, dest seam.ConversationCo
 	if s.Activity == nil {
 		return true, "activity_unavailable"
 	}
+	if main, err := s.currentMain(ctx, dest.StandingAgentID); err == nil {
+		dest = main // the saved conversation is not where this schedule's runs go
+	}
 	snap, err := s.Activity.ReadActiveWork(ctx, dest.StandingAgentID, dest.ConversationID)
 	switch {
 	case err != nil:

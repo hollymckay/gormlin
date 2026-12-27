@@ -62,7 +62,8 @@ type turnRig struct {
 	workspace     *rigWorkspace         // the runs' git repository, when a test gives one
 	folder        string                // the general workspace folder; the data root unless a test names another
 
-	goals seam.GoalExecutionSnapshotAuthority // holds a child conversation's automatic work, when a test gives one
+	sweep func(context.Context, seam.OpaqueID) error // stops the commands a stopped worker left running
+	goals seam.GoalExecutionSnapshotAuthority        // holds a child conversation's automatic work, when a test gives one
 }
 
 type rigOption func(*turnRig)
@@ -140,7 +141,7 @@ func openTurnRig(t testing.TB, root string, script map[string][]reply, options .
 	}
 	r.startMessages(revision, desc)
 	r.service, err = dagcontrol.New(r.ctx, dagcontrol.Config{Store: r.store, Conversations: r.conversations, Messages: r.messages, Logger: r.log,
-		MessageRegistryReady: func() bool { return true }, RunChanges: r.homes.Jobs.ObserveChanges})
+		CancelCommands: r.sweep, MessageRegistryReady: func() bool { return true }, RunChanges: r.homes.Jobs.ObserveChanges})
 	fatal(err)
 	t.Cleanup(r.service.Close)
 	if r.early != nil {

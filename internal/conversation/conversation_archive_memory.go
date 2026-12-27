@@ -1,8 +1,6 @@
 package conversation
 
 import (
-	"log/slog"
-
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -73,9 +71,8 @@ func dropFlightMemory(id seam.OpaqueID, forever bool) (int, []seam.InboxItem, []
 	var archived []inboxQueueLine
 	for k, r := range f.inbox {
 		if r.item.ConversationID == id {
-			if meta := r.item.AgentMessage; meta != nil && r.item.State == seam.InboxStatePending {
-				slog.Warn("conversation.inbox.agent_message_refused", "module", "conversation", "receipt", true,
-					"conversation_id", id, "item_id", k, "sender_id", meta.SenderID, "target_id", meta.TargetID, "cause", "agent_main_conversation_removed")
+			if r.item.AgentMessage != nil && r.item.State == seam.InboxStatePending {
+				continue // returnDAGNotices moves it to the agent's Main
 			}
 			if f.takeUnreadNoticeLocked(r.item, cause) {
 				delete(f.inbox, k)

@@ -15,10 +15,6 @@ const qualifyTimeout = 900 * time.Millisecond
 // pausedBeforeQueue ends a run that Pause stopped before it was queued.
 const pausedBeforeQueue = "paused_before_queue"
 
-// destinationChanged ends a run whose schedule now writes to another
-// conversation, or whose conversation now belongs to another agent.
-const destinationChanged = "destination_changed"
-
 // claimSchedule settles the schedule's last run from its result, or goes on
 // queueing it, then claims a due run and queues its wake. Every step is a
 // separate in-process call; a claimed run that could not be queued stays
@@ -87,26 +83,20 @@ func (s *Service) qualify(schedule seam.HeartbeatSchedule) (uint64, seam.Convers
 }
 
 // resumeQueueing goes on with a run that was claimed and not queued, in this
-// process or before a restart, until the schedule's next run is due or the
-// schedule writes to another conversation: the run keeps the one it was claimed
-// for, so it ends instead of going there.
+// process or before a restart, until the schedule's next run is due. The
+// run keeps the conversation it was claimed for, even if Main has moved since.
 func (s *Service) resumeQueueing(schedule seam.HeartbeatSchedule, o seam.HeartbeatOccurrence, now time.Time) {
-	moved := o.Destination.ConversationID != schedule.Destination.ConversationID || o.Destination.StandingAgentID != schedule.Destination.StandingAgentID
 	due := !schedule.NextDueAt.IsZero() && !schedule.NextDueAt.After(now)
 	watch := schedule.Trigger != nil
 	// No failed try is noted, so an earlier process claimed this run. It may
 	// have queued it, and a turn may have taken it, without saving the link. A
 	// failed try may have queued it too: a run that is in the inbox is not
 	// ended as never queued.
-	if (o.HoldReason == "" || moved || watch && due) && s.recoverWake(o) {
+	if (o.HoldReason == "" || watch && due) && s.recoverWake(o) {
 		return
 	}
 	if !schedule.Enabled {
 		s.endUnqueued(o, pausedBeforeQueue)
-		return
-	}
-	if moved {
-		s.endUnqueued(o, destinationChanged)
 		return
 	}
 	if due {

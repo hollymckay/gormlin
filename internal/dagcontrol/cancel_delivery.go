@@ -17,11 +17,15 @@ import (
 func (s *Service) deliverStop(w dag.CancelWork, via string) (response string, err error) {
 	started := time.Now()
 	var operation seam.OpaqueID
-	var deliveryCause string
 	childCommand := stopCommandID(w.AttemptID)
 	ctx, cancel := context.WithTimeout(s.ctx, deliverBudget)
 	defer cancel()
 	defer func() {
+		if err == nil && response != stopDeliveryPending && s.cfg.CancelCommands != nil {
+			if err = s.cfg.CancelCommands(ctx, w.AttemptID); err != nil {
+				response = "" // the repeat stops what is left
+			}
+		}
 		settledResponse := response
 		if response == stopDeliveryPending {
 			settledResponse = ""
@@ -30,9 +34,6 @@ func (s *Service) deliverStop(w dag.CancelWork, via string) (response string, er
 		attrs := []any{"module", "dag", "receipt", true, "run_id", w.RunID, "task_id", w.TaskID, "attempt_id", w.AttemptID, "work_origin_id", w.WorkOriginID,
 			"command_id", w.CommandID, "child_stop_command_id", childCommand, "operation_id", operation,
 			"via", via, "response", response, "elapsed_ms", time.Since(started).Milliseconds(), causeAttr(err)}
-		if deliveryCause != "" {
-			attrs = append(attrs, "cause", deliveryCause)
-		}
 		key := "cancel:" + string(w.AttemptID)
 		if err != nil {
 			s.cancelRecoverFailing.Fail(s.cfg.Logger, slog.LevelWarn, key, errCause(err), "DAG stop not delivered to attempt",
@@ -80,29 +81,9 @@ func (s *Service) deliverStop(w dag.CancelWork, via string) (response string, er
 		}
 		return "stopped_before_admission", nil
 	case "already_finished":
-		if reply.Invocation == nil || reply.Invocation.Accepted.OperationID == "" || reply.Invocation.Result == nil {
-			return "", errors.New("the child stop returned no qualified terminal invocation")
-		}
-		if reply.Invocation.WorkOriginID != w.WorkOriginID {
-			deliveryCause = "foreign_work_origin"
-			return "", errors.New("the child stop returned a foreign work origin")
-		}
-		if reply.Invocation.Result.OperationID != reply.Invocation.Accepted.OperationID {
-			deliveryCause = "host_reply_records_disagreed"
-		}
 		operation = reply.Invocation.Accepted.OperationID
 		return string(seam.CompletedBeforeCancel), nil
 	case "cancel_requested":
-		if reply.Invocation == nil || reply.WorkStop == nil || reply.WorkStop.LatestOperationID == "" || reply.Invocation.Accepted.OperationID == "" {
-			return "", errors.New("the child stop returned no matching latest operation to cancel")
-		}
-		if reply.Invocation.WorkOriginID != w.WorkOriginID || reply.WorkStop.WorkOriginID != w.WorkOriginID {
-			deliveryCause = "foreign_work_origin"
-			return "", errors.New("the child stop returned a foreign work origin")
-		}
-		if reply.WorkStop.LatestOperationID != reply.Invocation.Accepted.OperationID || reply.WorkStop.InvocationSequence != reply.Invocation.Sequence {
-			deliveryCause = "host_reply_records_disagreed"
-		}
 		operation = reply.Invocation.Accepted.OperationID
 		// The child's turn records the DAG run that stopped it, never "the operator" (gormlin_bugs:349).
 		outcome, cancelErr := s.cfg.Messages.Cancel(seam.WithCancelActor(ctx, "dag_run:"+string(w.RunID), "dag.stop_delivery."+via), operation)
@@ -110,10 +91,9 @@ func (s *Service) deliverStop(w dag.CancelWork, via string) (response string, er
 			return "", cancelErr
 		}
 		if outcome == seam.CancelNotFound {
-			if result := reply.Invocation.Result; result != nil && result.OperationID == operation {
+			if reply.Invocation.Result != nil {
 				return string(seam.CompletedBeforeCancel), nil
 			}
-			deliveryCause = "child_operation_not_found"
 			return "", errors.New("the message authority did not find the exact child operation")
 		}
 		return string(outcome), nil

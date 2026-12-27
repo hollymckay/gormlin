@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/jeffpierce/gormlin/internal/onboardingkey"
-	"github.com/jeffpierce/gormlin/internal/provider/compatdialect"
 	"github.com/jeffpierce/gormlin/internal/providerconfig"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -77,10 +76,6 @@ func buildModel(row listedModel, settings providerconfig.CompatSettings, host st
 	if secs := positiveInt(row.Created); secs != nil && *secs < 1<<40 {
 		t := time.Unix(*secs, 0).UTC()
 		m.CreatedAt = &t
-	}
-	if settings.HostKind != compatdialect.KindOpenRouter {
-		// Only OpenRouter documents richer listing fields; elsewhere they stay unknown.
-		return m
 	}
 	m.InputTokenLimit = positiveInt(row.ContextLength)
 	caps := &seam.ModelCapabilities{}

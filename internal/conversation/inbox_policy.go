@@ -16,12 +16,14 @@ func (s *Store) pendingInbox(ctx context.Context, conversationID seam.OpaqueID) 
 }
 
 // qualifyPendingInbox also returns held: goal wakes the policy withdraws whose
-// withdrawal could not be written, and run notices for a former Main that could
-// not be handed back to their run. They stay pending and out of this batch,
-// the batch does not count as changed, and the next gather tries again.
+// withdrawal could not be written. They stay pending and out of this batch, the
+// batch does not count as changed, and the next gather tries again.
 func (s *Store) qualifyPendingInbox(ctx context.Context, conversationID seam.OpaqueID) ([]seam.InboxItem, bool, map[seam.OpaqueID]bool, error) {
 	ctx, flushNotifications := stateNotificationScope(ctx)
 	defer flushNotifications()
+	if err := s.followMain(ctx, conversationID); err != nil {
+		return nil, false, nil, err
+	}
 	f := s.flight()
 	for {
 		changed := quietChanged()
@@ -49,25 +51,6 @@ func (s *Store) qualifyPendingInbox(ctx context.Context, conversationID seam.Opa
 	changed := false
 	var held map[seam.OpaqueID]bool
 	for _, item := range items {
-		if owner := mainOwner(item); owner != "" {
-			if err := checkAgentMain(owner, item.ConversationID); err != nil {
-				var failure seam.TypedError
-				if !errors.As(err, &failure) || failure.UnderlyingCause.Type != agentMainChanged {
-					return nil, changed, nil, err
-				}
-				if !s.dagNoticeUnread(ctx, item) {
-					if held == nil {
-						held = map[seam.OpaqueID]bool{}
-					}
-					held[item.ItemID] = true
-					continue
-				}
-				if err := s.FinishInbox(ctx, []seam.OpaqueID{item.ItemID}, "", seam.InboxStateFailed, agentMainChanged); err != nil {
-					return nil, changed, nil, err
-				}
-				continue
-			}
-		}
 		if s.inboxSourcePolicy == nil || item.Origin != "goal" || item.EditedBy != "" {
 			s.withdrawalSettled(item, "no_longer_withdrawn")
 			retained = append(retained, item)

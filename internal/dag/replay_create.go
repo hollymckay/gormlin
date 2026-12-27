@@ -14,17 +14,6 @@ func (s *Store) createDAGReplay(ctx context.Context, cmd seam.DAGCreateCommand) 
 	if !boundedDAGText(string(cmd.Endpoint.PrincipalID), 512) || cmd.Endpoint.PrincipalID == "" || !boundedDAGText(string(cmd.CommandID), 512) || cmd.CommandID == "" {
 		return seam.DAGMutation{}, invalid("replay_identity", "The original DAG caller and command are required.")
 	}
-	if s.conversations == nil {
-		return seam.DAGMutation{}, held("replay_caller_unavailable", "The DAG caller cannot be qualified.")
-	}
-	if err := s.conversations.ValidateDAGReplayEndpoint(ctx, cmd.Endpoint); err != nil {
-		return seam.DAGMutation{}, err
-	}
-	if cmd.Agent != nil {
-		if err := s.conversations.ValidateDAGReplayActor(ctx, cmd.Agent.Actor, cmd.Endpoint); err != nil {
-			return seam.DAGMutation{}, err
-		}
-	}
 	request, err := canonicalDAGCreateRequest(cmd)
 	if err != nil {
 		return seam.DAGMutation{}, err

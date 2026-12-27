@@ -218,9 +218,6 @@ func spawn(ctx context.Context, cfg Config, call tools.ToolCall, p params, execu
 			if !found {
 				return errors.New("accepted parent goal no longer resolves for child admission")
 			}
-			if linked.GoalID != goal.GoalID || linked.StandingAgentID != goal.StandingAgentID {
-				return errors.New("child goal inheritance differs from the accepted parent snapshot")
-			}
 			if linked.GoalRevision != goal.GoalRevision {
 				slog.Info("child goal admission continued after parent edit", "module", "tools.child", "receipt", true,
 					"operation_id", goal.OperationID, "goal_id", goal.GoalID,

@@ -54,6 +54,7 @@ type Store struct {
 	captureOperatorGrant  func(context.Context, seam.OperatorGrantSnapshot) (*seam.OperatorGrantSnapshot, error)
 	checkOperatorGrant    func(context.Context, *seam.OperatorGrantSnapshot) error
 	savedReviewPools      PoolReader
+	ownWake               sync.Map                                                                                             // work origin -> armed timer of ownCommandWait
 	checkMember           func(context.Context, config.Snapshot, seam.RouteModelCoordinate) (seam.RouteModelCoordinate, error) // test seam
 	mu                    sync.Mutex                                                                                           // guards reg, goalExecutions and goalStates; held only for in-memory work, never across a run file write
 	runLocks              sync.Map                                                                                             // run id -> *runLocks: physical writes and final enrollment have separate gates

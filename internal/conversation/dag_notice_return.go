@@ -28,11 +28,15 @@ func (f *flightMemory) takeUnreadNoticeLocked(item seam.InboxItem, cause string)
 	return true
 }
 
-// returnDAGNotices hands the unread notices back to their runs, which owe them
+// returnDAGNotices moves the agent messages that waited there to the agent's
+// new Main, and hands the unread notices back to their runs, which owe them
 // to the agent's new Main. The queue log keeps a notice until its run has it:
 // one that could not be handed back is tried again whenever the inbox is next
 // activated, and after a restart. The caller holds no catalog or inbox lock.
 func (s *Store) returnDAGNotices(ctx context.Context) {
+	if err := s.followMain(ctx, ""); err != nil {
+		s.log.Warn("conversation.inbox.agent_message_refused", "module", "conversation", "cause", err.Error(), "effect", "it stays queued; the next inbox pass moves it to the agent's Main")
+	}
 	f := s.flight()
 	f.mu.Lock()
 	unread := f.unreadNotices
