@@ -204,6 +204,14 @@ mac_image_t mac_capture_screenshotkit_window(mac_snapshot_t snapshot, uint32_t t
   if (snapshot.error != NULL || snapshot.window_id == 0 || snapshot.frame_w <= 0 || snapshot.frame_h <= 0 || timeout_ms == 0) {
     out.error = "snapshot_invalid"; return out;
   }
+  // includeChildWindows, set below, came with macOS 14.2. Without it a page's
+  // picture would be the main window's.
+  if (@available(macOS 14.2, *)) {
+  } else if (snapshot.is_child) {
+    out.error = "macos_version";
+    snprintf(out.detail, sizeof(out.detail), "a page screenshot needs macOS 14.2 or newer; the whole-app screenshot (harness_screenshot) stays available");
+    return out;
+  }
   @autoreleasepool {
     GormlinSCKCapture *state = [[GormlinSCKCapture alloc] init];
     dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)timeout_ms * NSEC_PER_MSEC);
