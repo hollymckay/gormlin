@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"errors"
+
 	cef "github.com/jeffpierce/gormlin/internal/browser/cef"
 )
 
@@ -25,6 +28,9 @@ func waitingBrowser(native cef.ShutdownObservation) (waitingOn string, args []an
 // tries again; without this line a close that never finishes leaves no record
 // of which owner held it (gormlin_bugs:389: eight silent 5 s attempts).
 func (b *browserWiring) logCloseWaiting(a *cef.ShutdownAttempt, native cef.ShutdownObservation, preparation *browserClosePreparation, join *browserWriterJoin, cause error) {
+	if errors.Is(cause, context.Canceled) {
+		return // the quit is over: app.quit.engine_given_up says what it waited for
+	}
 	waitingOn := "native_shutdown"
 	args := []any{"module", "browser", "receipt", true, "attempt", a.Identity().String(),
 		"native_phase", string(native.Phase), "non_shell_closed", native.NonShellClosed, "shell_permitted", native.ShellPermitted,

@@ -17,6 +17,8 @@ const (
 	// quitBound is for everything else a quit waits for, the save of the browser session included. A restarted Gormlin
 	// waits takeoverWaitBudget for this one: the owners' shutdown after this bound fits into that too.
 	quitBound = 15 * time.Second
+	// quitTry is how often a quit that waits says for what. Longer than hiddenBrowserBound, which has its own line.
+	quitTry = hiddenBrowserBound + time.Second
 	// lastSaveBound is for a session that was not saved yet when the engine is given up.
 	lastSaveBound = 2 * time.Second
 )
@@ -39,7 +41,7 @@ func (w *windowStartup) quit(reason string) error {
 		go w.limitQuit(limit, end, host, host.BeginShutdown("application_quit"), started)
 	}
 	for try := 1; ; try++ {
-		ctx, cancel := context.WithTimeout(limit, windowCloseTimeout)
+		ctx, cancel := context.WithTimeout(limit, quitTry)
 		err := w.closeNativeWithin(ctx, limit)
 		cancel()
 		elapsed := time.Since(started)

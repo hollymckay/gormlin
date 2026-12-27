@@ -8,7 +8,7 @@
 #include "shim_content_close_windows.h"
 #endif
 extern void goCefLifecycleQuit(unsigned long long epoch);
-/* A page that never stops loading is asked all the same: Chromium waits 1 s for its answer. */
+/* A page that never stops loading is asked all the same: Chromium waits 0.5 s for its answer. */
 #define STOP_LOADING_MS 2000
 static uint64_t native_attempt;
 
