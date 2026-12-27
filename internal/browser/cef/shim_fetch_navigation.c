@@ -29,11 +29,6 @@
 #define SHIM_FETCH_NAV_URL_UNITS 8192
 #define SHIM_FETCH_NAV_ABORTED (-3) /* cef_errorcode_t ERR_ABORTED */
 
-/* Implemented by shim_read_browser.c (the read side): it drops the in-flight
- * read origins of this exact native browser, UI thread only. The join moves
- * this prototype into shim_fetch_navigation.h. */
-extern void shim_read_invalidate_fetch(int h);
-
 struct shim_fetch_navigation {
   int current_valid; /* the committed document's address is known */
   int current_len;
