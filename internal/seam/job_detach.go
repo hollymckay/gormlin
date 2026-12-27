@@ -93,6 +93,11 @@ const (
 	JobDetachRefusedCancel   JobDetachRefusal = "cancel_requested"
 	JobDetachRefusedShutdown JobDetachRefusal = "host_shutdown"
 	JobDetachRefusedMoved    JobDetachRefusal = "already_moved"
+	// Refused by the host before any write, so nothing was recorded and nothing
+	// moved: a parent-cancel or deadline fence owns the execution (Fenced), or the
+	// waiter is attached but no live execution of it exists to move (NotLive).
+	JobDetachRefusedFenced  JobDetachRefusal = "foreground_fenced"
+	JobDetachRefusedNotLive JobDetachRefusal = "execution_not_live"
 )
 
 // StartForeground retains job+waiter+deadline before launch. parentLifetime is

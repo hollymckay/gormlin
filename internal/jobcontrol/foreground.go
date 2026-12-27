@@ -167,16 +167,20 @@ func (a *Authority) Detach(ctx context.Context, command seam.JobDetachCommand) (
 		return seam.JobDetachAdmission{}, problem(seam.CodeJobDenied, "command-job owner is shutting down")
 	}
 	// No lock and no scan: the move is one write of the waiter's own job file. The
-	// flag tells a parent-cancel fence arriving now to let that write decide first.
-	e := a.lookup(command.Target.JobTarget)
-	if e != nil {
-		e.moving.Store(true)
+	// claim tells a parent-cancel fence arriving now to let that write decide first.
+	// Once a fast fence owns the execution, or no live execution exists to claim for
+	// an attached waiter, the move is refused before any write with a typed refusal
+	// (detachGate): the claim never goes back, so nothing undoes the winner.
+	e, refusal := a.detachGate(ctx, repo, command)
+	if refusal != "" {
+		admission := seam.JobDetachAdmission{Refusal: refusal}
+		if e != nil {
+			admission.Job = e.job
+		}
+		return admission, nil
 	}
 	admission, err := repo.TransferWaiter(ctx, command, a.Owner)
 	if err != nil {
-		if e != nil {
-			e.moving.Store(false)
-		}
 		return admission, err
 	}
 	if admission.Waiter.TransferReceiptID != "" {
@@ -184,8 +188,6 @@ func (a *Authority) Detach(ctx context.Context, command seam.JobDetachCommand) (
 			e.transferOnce.Do(func() { close(e.transferred) })
 		}
 		a.linkMoved(ctx, admission.Job)
-	} else if e != nil && admission.Waiter.State != seam.JobWaiterTransferred {
-		e.moving.Store(false)
 	}
 	a.Logger.Info("foreground transfer observed", "receipt", true, "job_id", admission.Job.JobID,
 		"job_attempt_id", admission.Job.JobAttemptID, "waiter_id", admission.Waiter.WaiterID,
