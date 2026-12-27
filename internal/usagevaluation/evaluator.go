@@ -133,8 +133,8 @@ func (e *Evaluator) valueOne(ctx context.Context, view seam.UsageAttemptView, pr
 	if old, ok := prior[estimateKey{request.AttemptID, fingerprint, request.Kind}]; ok {
 		// An estimate without an amount is valued again against the vendor's current
 		// snapshot when that is another one; RecalculateIfAbsent keeps this to one
-		// stored result per (estimate, snapshot). An estimate with an amount is never repriced.
-		if old.Amount == nil {
+		// stored result per (estimate, snapshot). An estimate with any known money (amount, subtotal or priced component) is never repriced.
+		if hasNoKnownMoney(old) {
 			status, statusErr := e.pricing.Status(ctx)
 			if statusErr == nil {
 				for _, source := range status.Sources {
@@ -246,4 +246,16 @@ func validateUsageAttempt(view seam.UsageAttemptView) error {
 		return fmt.Errorf("usage valuation: canonical attempt has no attempt ID")
 	}
 	return nil
+}
+
+func hasNoKnownMoney(e seam.PricingEstimate) bool {
+	if e.Amount != nil || e.ValuedSubtotal != nil {
+		return false
+	}
+	for _, c := range e.Components {
+		if c.Amount != nil {
+			return false
+		}
+	}
+	return true
 }
