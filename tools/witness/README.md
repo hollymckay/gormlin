@@ -67,7 +67,7 @@ logged-in desktop. Not checked there: where exactly the page sits in its pane, t
 
 | name | control pressed | proves |
 | --- | --- | --- |
-| `first-day` | first-run setup to its last page, "Skip setup", Send without a model, "Choose a model" | setup stays open after its first page connects an account, and a message is then answered; a profile that has an account gets no setup; without a model the empty chat and the message box say what to do, the text stays, and the button opens setup or the model menu |
+| `first-day` | first-run setup to its last page, "Skip setup", Send without a model, "Choose a model" | setup stays open after its first page connects an account, and a message is then answered; the app closed after page 1 goes on with setup at the next start, with the account chosen, and a message is then answered (at phone width); **Open Gormlin** waits for the model's save, which the harness holds and refuses once, until **Try again**; the footer's buttons are never cut off; Escape in the model menu returns to its button; a profile that has an account gets no setup; without a model the empty chat and the message box say what to do, the text stays, and the button opens setup or the model menu |
 | `stop` | composer Stop | exec child killed, composer idle |
 | `background` | row "Run in background" | process keeps running, turn continues |
 | `send-now` | composer "Send now" | running turn interrupted, follow-up delivered |

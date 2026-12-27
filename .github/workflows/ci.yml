@@ -170,6 +170,11 @@ jobs:
           path: |
             ~/gormlin-witness-out/failed
             ~/gormlin-witness-out/witness-ci-*/logs
+      - name: Keep the pictures of the first day
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-first-day
+          path: ~/gormlin-witness-out/ci/first-day/*.png
 
   app-macos:
     name: app (macOS)
@@ -213,3 +218,8 @@ jobs:
           path: |
             ~/gormlin-witness-out/ci/mac-window
             ~/gormlin-witness-out/witness-ci-mac-window/logs
+      - name: Keep the pictures of the first day
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-macos-first-day
+          path: ~/gormlin-witness-out/ci/first-day/*.png
