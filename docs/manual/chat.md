@@ -31,7 +31,7 @@ The message box says "Message…" until you type. It grows as you type, up to a 
 
 While an input method (Japanese, Chinese, Korean and so on) is still composing text, the Enter that accepts its candidate sends nothing, and the Escape that cancels the composition takes back or stops nothing. See [Keyboard shortcuts](keyboard.md#typing-through-an-input-method).
 
-The send button changes with the state of the conversation. It reads "Send message", then "Send message to the running agent" while a reply is running. When the box and attachments are empty during a running reply it becomes "Stop current chat". If Send is greyed out, hover it: the tooltip names the reason, for example "Send unavailable: choose a provider model." or "Send unavailable: enter a message or attach a file."
+The send button changes with the state of the conversation. It reads "Send message", then "Send message to the running agent" while a reply is running. When the box and attachments are empty during a running reply it becomes "Stop current chat". If Send is greyed out, hover it: the tooltip names the reason, for example "Send unavailable: enter a message or attach a file." Without a chosen model, sending keeps your text and says under the box what to do first, with a button that opens the model menu, or setup if no AI service is connected yet.
 
 ### Queued messages
 
@@ -50,7 +50,7 @@ The agent gets it at its next tool call, together with everything else that is w
 
 A row labeled "Composer settings" sits under the message box. From left to right:
 
-- **Model chip.** Shows the account and the model, such as the account name, a dot, then the model name. Click it to open the model menu (next section). If no model is set it says "Choose model". A saved model that the route's current list does not confirm is marked "not in current model list". The choice is still sent exactly as shown; the mark is only advice.
+- **Model chip.** Shows the account and the model, such as the account name, a dot, then the model name. Click it to open the model menu (next section). If no model is set it says "Choose model", and an empty chat says the same with a button. A saved model that the route's current list does not confirm is marked "not in current model list". The choice is still sent exactly as shown; the mark is only advice.
 - **Effort chip.** A drop-down for how hard the model should think. Hover it to see the effective level and where it came from: "chat override", "agent default", "model default", "model fallback" or "Admin default". Choosing a level sets an override for this chat only. Some models publish their own thinking control, in which case the chip offers that model's own levels (On or Off, or the values the model lists). A model with no effort control shows "No effort control" and the tooltip says why.
 - **Access chip.** The permission tier for the next turn: **Plan**, **Project** or **Full access**. The first option, "Default (...)", clears this conversation's own setting and goes back to the agent's default, then the Admin default. Full access is drawn as elevated. If the host cannot tell, it says "Access unavailable".
 - **Images off.** Appears only when the selected model can generate images but the account has not allowed it. Its tooltip reads "Image generation is off for this account — enable it in Admin → Providers." Click it to open Admin.

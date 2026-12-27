@@ -1,4 +1,5 @@
 # The scenarios CI runs (tools/witness/ci.sh), one per line.
+first-day
 stop
 background
 send-now
