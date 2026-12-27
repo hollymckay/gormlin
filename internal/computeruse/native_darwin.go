@@ -16,6 +16,13 @@ import (
 
 func NativeAvailable() bool { return true }
 
+// permissionPlace maps a missing-permission cause to the System Settings list that holds it.
+var permissionPlace = map[string]string{
+	"accessibility_permission_required":    "Accessibility",
+	"screen_recording_permission_required": "Screen Recording",
+	"post_event_permission_required":       "Accessibility",
+}
+
 func ExecuteNative(req Request) Response {
 	if req.Action == "inspect_stable" {
 		req.Action = "inspect"
@@ -39,6 +46,9 @@ func executeNativeMac(req Request) Response {
 	var response Response
 	if err := json.Unmarshal([]byte(C.GoString(output)), &response); err != nil {
 		return Response{Cause: "native_response_invalid", Message: "macOS native helper returned a response Gormlin could not decode: " + err.Error()}
+	}
+	if where := permissionPlace[response.Cause]; where != "" && response.Message == "" {
+		response.Message = "Gormlin needs " + where + ". The person turns it on in System Settings > Privacy & Security > " + where + ", then the action can be tried again."
 	}
 	if isWindowManagement(req.Action) {
 		return FinishWindowAction(req, response)

@@ -23,7 +23,6 @@ void cu_mac_permission_window_update(int granted);
 void cu_mac_permission_window_close(void);
 int cu_mac_permission_window_open(void);
 // Whether the person put the window away, and whether they opened the Screen Recording list from it.
-int cu_mac_permission_later(void);
 int cu_mac_permission_screen_asked(void);
 
 #endif

@@ -12,4 +12,4 @@ func OSPermissions(bool) int { return permAll }
 func ResetStaleOSPermissions(*slog.Logger) {}
 
 // RequestOSPermissions does nothing here, for the same reason.
-func RequestOSPermissions(*slog.Logger, PermissionAnswer) {}
+func RequestOSPermissions(*slog.Logger) {}

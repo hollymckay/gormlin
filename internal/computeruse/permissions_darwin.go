@@ -44,25 +44,18 @@ func ResetStaleOSPermissions(log *slog.Logger) {
 }
 
 // RequestOSPermissions runs when computer use is first needed. When a permission it needs is
-// missing and the person has not said "Not now" before, it opens Gormlin's permissions window and
+// missing, it opens Gormlin's permissions window and
 // keeps the rows current until every one is granted, the person closes the window, or the poll
 // limit is reached.
-func RequestOSPermissions(log *slog.Logger, answer PermissionAnswer) {
+func RequestOSPermissions(log *slog.Logger) {
 	exe, granted, ok := readPermissions(log, "computer use needed")
 	if !ok || granted == permAll {
-		return
-	}
-	if answer.Declined() {
-		log.Info("computer use permissions window not shown", "module", "computer", "receipt", true, "cause", "the person chose Not now before")
 		return
 	}
 	log.Info("computer use permissions window shown", "module", "computer", "receipt", true)
 	C.cu_mac_permission_window_show(C.int(granted))
 	for poll := 0; poll < permissionPollLimit; poll++ {
 		if !permissionWindowStays(permissionPollEvery) {
-			if C.cu_mac_permission_later() != 0 {
-				answer.Decline()
-			}
 			log.Info("computer use permissions window closed by the operator", "module", "computer", "receipt", true)
 			return
 		}
@@ -92,7 +85,7 @@ func RequestOSPermissions(log *slog.Logger, answer PermissionAnswer) {
 }
 
 // permissionWindowStays waits for one poll and reports whether the window is still open. A
-// closed window ends the wait at once, so "Not now" is saved even when the app is quit next.
+// closed window ends the wait at once.
 func permissionWindowStays(wait time.Duration) bool {
 	for end := time.Now().Add(wait); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
 		if C.cu_mac_permission_window_open() == 0 {

@@ -65,7 +65,7 @@ func runWindow(ctx context.Context, d windowDeps, exitAfterSeconds int) (reason 
 		return "", preSurfaceFailure("window-tools", err)
 	}
 	registry.MustMountFamily(tools.IntrospectFamily, tools.Member{Rename: map[string]string{"list": "recent_actions", "detail": "recent_action_detail"}, Def: actionlog.Definition(), Handler: actionlog.Handler()})
-	computer, err := newComputerUse(d.cfg.DataRoot, d.homes.Settings, log)
+	computer, err := newComputerUse(d.cfg.DataRoot, log)
 	if err != nil {
 		return "", preSurfaceFailure("window-computer-use", err)
 	}

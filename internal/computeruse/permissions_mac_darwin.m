@@ -27,7 +27,6 @@ static NSButton *cuPermGrant[CU_PERM_ROWS];
 static NSTextField *cuPermFooter = nil;
 static id cuPermTarget = nil;
 static volatile int cuPermOpen = 0;
-static volatile int cuPermLater = 0;       // the person closed the window or chose "Not now"
 static volatile int cuPermScreenAsked = 0; // the person opened the Screen Recording list
 
 int cu_mac_permissions(int list_screen_recording) {
@@ -75,11 +74,10 @@ char *cu_mac_bundle_identifier(void) {
 }
 - (void)later:(id)sender {
   (void)sender;
-  cuPermLater = 1;
   [cuPermWindow.parentWindow removeChildWindow:cuPermWindow];
   [cuPermWindow close];
 }
-- (BOOL)windowShouldClose:(NSWindow *)sender { (void)sender; cuPermLater = 1; return YES; } // the close button; not -close
+- (BOOL)windowShouldClose:(NSWindow *)sender { (void)sender; return YES; } // the close button; not -close
 - (void)windowWillClose:(NSNotification *)notification { (void)notification; cuPermOpen = 0; }
 @end
 
@@ -190,5 +188,4 @@ void cu_mac_permission_window_close(void) {
 }
 
 int cu_mac_permission_window_open(void) { return cuPermOpen; }
-int cu_mac_permission_later(void) { return cuPermLater; }
 int cu_mac_permission_screen_asked(void) { return cuPermScreenAsked; }
