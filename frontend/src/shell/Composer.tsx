@@ -26,6 +26,7 @@ import { inputMethodOwnsKey } from '../primitives/keyboard/inputMethodKey';
 export type { ComposerProps, ComposerFocusObservation } from './composerInterface';
 import { DEFAULT_PLACEHOLDER, imageInputNotes, type ComposerProps, type ComposerFocusObservation } from './composerInterface';
 import { ComposerQueueJump } from './ComposerQueueJump';
+import { ComposerStopNote } from './ComposerStopNote';
 import { ComposerField } from './composer/ComposerField';
 import { pasteImages } from './composer/composerPaste';
 import type { FieldStructure } from './composer/composerFieldTypes';
@@ -261,8 +262,7 @@ export const Composer = memo(function Composer({
         </div>
 
         {hintText !== '' ? <p className="gormlinComposer__hint" id={hintId}>{hintText}</p> : null}
-        {/* Always here, so a screen reader hears each line, and only from a chat that is on screen. */}
-        <div role="status">{inbox?.stopNote ? <p key={inbox.stopNote.pressedAt} className="gormlinComposer__imageNote gormlinComposer__stopNote">{inbox.stopNote.text}</p> : null}</div>
+        <ComposerStopNote note={inbox?.stopNote} />
         {fieldNote}
         <ComposerImageChips images={images} onRemove={onRemoveImage ?? (() => undefined)} />
         {hasBlockedImage && hasFailedImage && !stopAction ? <p className="gormlinComposer__imageNote" id={sendReasonId} role="status">{sendReason}</p> : null}
