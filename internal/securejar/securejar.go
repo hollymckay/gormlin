@@ -71,6 +71,11 @@ func Open(dataRoot string) (*Jar, error) {
 	return &Jar{file: f, log: log}, nil
 }
 
+// With is the jar over an already opened sealed file.
+func With(file *sealedfile.File) *Jar {
+	return &Jar{file: file, log: slog.Default().With("module", "securejar")}
+}
+
 // Load returns the persisted cookies that have not expired at now; empty when
 // no file exists.
 func (j *Jar) Load(now time.Time) ([]Cookie, error) {
