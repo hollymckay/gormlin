@@ -39,9 +39,11 @@ first move.
   actions `goal_create`, `goal_read`, `goal_progress`, `goal_block`, `goal_complete`,
   `goal_pause`, `goal_stop`, `goal_resume`, `goal_revise`, `goal_tag`, `goal_move`. A goal
   grants no new tools; its turns run with the agent's role and access mode. `goal_progress`
-  carries a summary and optional `step_updates`; `goal_complete` needs at least one
-  `evidence_refs` entry. `goal_tag (goal_id, job_id)` attaches an already-running command
-  job or DAG run, and the goal continues on its result; stopping the goal cancels it.
+  carries a summary and optional `step_updates`; `goal_complete` needs a result summary
+  (`evidence_refs` is optional), and `goal_block` needs a concrete `blocker_cause`
+  (`blocker_kind` and `blocker_needs` are optional). `goal_tag (goal_id, job_id)` attaches
+  an already-running command job or DAG run, and the goal continues on its result;
+  stopping the goal cancels it.
 - **Plan mode.** In the `plan` tier the `plan` tool submits objective, markdown plan and the
   ordered steps for the operator to approve, edit or reject, and ends your turn. Approval is
   what creates the goal. `dag spec_submit` is refused at the plan tier outright, and at the
