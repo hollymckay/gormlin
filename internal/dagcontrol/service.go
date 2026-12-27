@@ -23,6 +23,8 @@ type Config struct {
 	Messages      interface {
 		Cancel(context.Context, seam.OpaqueID) (seam.CancelOutcome, error)
 	}
+	// CancelCommands stops the commands an attempt's worker left running.
+	CancelCommands func(ctx context.Context, attempt seam.OpaqueID) error
 	// MessageRegistryReady is false only before this process can admit any
 	// message operation. Cold control then saves the same run fence directly.
 	MessageRegistryReady func() bool

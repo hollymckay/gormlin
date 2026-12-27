@@ -14,6 +14,20 @@ func shortLoadWait(t *testing.T) {
 	t.Cleanup(func() { loadProbeInterval, interactiveAfter = interval, after })
 }
 
+// gormlin_bugs:667: a page that shows text but never leaves readyState loading
+// is read once the wait for text is over, not refused for that readyState.
+func TestFetchReadsAPageThatStaysLoading(t *testing.T) {
+	shortLoadWait(t)
+	limit := noTextLimit
+	noTextLimit = 60 * time.Millisecond
+	t.Cleanup(func() { noTextLimit = limit })
+	s := &fakeSession{events: make(chan Event), page: Page{URL: "https://news.example/story", Text: "The article text is here.", DocumentReadyState: "loading"}}
+	out, f := run(context.Background(), s, "", "fetch-test", s.page.URL)
+	if f != nil || !out.unfinished || out.extract.Text != s.page.Text {
+		t.Fatalf("failure %v, unfinished %v, text %q", f, out.unfinished, out.extract.Text)
+	}
+}
+
 // What this shows (gormlin_bugs:362): a page whose load event never fires,
 // but whose document is interactive with text, is read instead of hanging
 // until someone stops the call. A page that has not committed a document

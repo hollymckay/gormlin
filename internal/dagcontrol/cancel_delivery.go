@@ -22,6 +22,11 @@ func (s *Service) deliverStop(w dag.CancelWork, via string) (response string, er
 	ctx, cancel := context.WithTimeout(s.ctx, deliverBudget)
 	defer cancel()
 	defer func() {
+		if err == nil && response != stopDeliveryPending && s.cfg.CancelCommands != nil {
+			if err = s.cfg.CancelCommands(ctx, w.AttemptID); err != nil {
+				response = "" // the repeat stops what is left
+			}
+		}
 		settledResponse := response
 		if response == stopDeliveryPending {
 			settledResponse = ""

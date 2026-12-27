@@ -1,6 +1,11 @@
 package conversation
 
-import "github.com/jeffpierce/gormlin/internal/seam"
+import (
+	"context"
+	"slices"
+
+	"github.com/jeffpierce/gormlin/internal/seam"
+)
 
 // A Stop that arrives between two turns of a Jobs task has no running
 // operation to cancel, but the task is not over: the stop is recorded, so no
@@ -23,6 +28,26 @@ func (s *Store) stopReachesNextTurn(p *WorkProducer, origin, operation seam.Opaq
 		}
 	}
 	return true, nil // the turn that just ended is not captured yet
+}
+
+// TaskStopped reports whether the Jobs task this conversation worked on was
+// stopped. A stop of this process counts before its result is captured; the
+// saved result says so after a restart.
+func (s *Store) TaskStopped(ctx context.Context, conversation seam.OpaqueID) bool {
+	admissions, _, err := s.ReadGoalChildAdmissions(ctx, conversation)
+	if err != nil {
+		return false
+	}
+	st, err := s.children()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(admissions, func(a seam.ChildAdmission) bool {
+		return a.Producer.Kind == seam.DAGRunWorkProducerKind && (requireNoWorkOperatorStop(ctx, a.WorkOriginID) != nil ||
+			slices.ContainsFunc(st.originResults(a.WorkOriginID), func(r seam.ChildResultObservation) bool {
+				return r.Outcome == seam.OutcomeCancelled && r.Source.Kind != childSourceConversation
+			}))
+	})
 }
 
 // OpenTaskLostItsStop reports an open Jobs task of an earlier process that runs
