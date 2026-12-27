@@ -22,6 +22,7 @@ func (s *Store) reviewTarget(ctx context.Context, endpoint seam.SurfaceEndpoint,
 		row, _, e := s.reviewTargetLocked(endpoint, command, retry)
 		if e == nil {
 			target = *row
+			target.Proposal, e = s.book.wholeProposal(row)
 		}
 		return e
 	})

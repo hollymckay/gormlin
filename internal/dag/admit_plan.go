@@ -74,16 +74,6 @@ func (s *Store) planTaskAdmission(ctx context.Context, producer *conversation.Wo
 	if err != nil {
 		return plan, err
 	}
-	if current.StandingAgentID != run.Parent.StandingAgentID {
-		// Kept: a child started now would run as a different standing agent than the one
-		// that owns this run (its account, routes and rules), and the conversation layer
-		// refuses that exact mismatch too. The coordinate of the parent is not compared
-		// here; only who the parent is.
-		s.admissionLogger(ctx).Warn("DAG admission refused: the parent conversation belongs to a different agent than the run", "module", "dag", "run_id", run.RunID, "task_id", taskID,
-			"parent_conversation_id", run.Parent.ConversationID, "run_standing_agent_id", run.Parent.StandingAgentID, "current_standing_agent_id", current.StandingAgentID,
-			"cause", "parent_standing_changed", "effect", "the task is not started; no child was created")
-		return plan, held("parent_standing_changed", "This run belongs to a different agent than the one now in its conversation, so its tasks were not started.")
-	}
 	parent := current
 	task := run.task(taskID)
 	if task == nil {

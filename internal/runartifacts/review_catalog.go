@@ -36,7 +36,20 @@ func (s *Store) resolveRunReviewSet(ctx context.Context, endpoint seam.SurfaceEn
 	if err != nil {
 		return out, err
 	}
-	principal := string(snap.Principal)
+	// Every digest is in the review book's file list, read once for the run;
+	// no file contents are read.
+	rows, err := s.sources.ReviewProposals(ctx, string(snap.Principal), ref.RunID)
+	if err != nil {
+		return out, err
+	}
+	proposals := make(map[seam.OpaqueID]catalogProposal, len(rows))
+	for _, row := range rows {
+		var proposal catalogProposal
+		if json.Unmarshal([]byte(row.SnapshotJSON), &proposal) != nil {
+			return out, artifactError("review_source_corrupt", "A retained worker proposal source is invalid.")
+		}
+		proposals[row.ID] = proposal
+	}
 	out.Parent = seam.ConversationCoordinate{ConversationID: seam.OpaqueID(run.ParentConversationID), StandingAgentID: seam.OpaqueID(run.ParentStandingAgentID), HeadID: seam.OpaqueID(run.ParentHeadID), Generation: int(run.ParentGeneration)}
 	if out.Binding, out.RouteModel, err = dag.DecodeRunSelection(run.ParentBindingJSON); err != nil {
 		return out, artifactError("review_set_binding", "The retained run parent binding is malformed.")
@@ -54,7 +67,7 @@ func (s *Store) resolveRunReviewSet(ctx context.Context, endpoint seam.SurfaceEn
 		}
 		entry := seam.RunReviewFileSource{ArtifactID: file.ArtifactID, Path: file.Path, Sources: []seam.RunReviewSourceReference{}}
 		for _, source := range file.Sources {
-			digest, digestErr := s.reviewSourceDigest(ctx, principal, ref.RunID, file.Repository, file.LocationID, file.Path, source)
+			digest, digestErr := s.reviewSourceDigest(ctx, proposals, ref.RunID, file.Repository, file.LocationID, file.Path, source)
 			if digestErr != nil {
 				if errors.Is(digestErr, errUnretained) {
 					continue
@@ -101,36 +114,9 @@ func hasSourceSet(c catalogSnapshot) bool {
 	return c.UncommittedCount != nil && *c.UncommittedCount > 0 && c.SourceSetID != "" && c.SourceSetDigest != ""
 }
 
-func (s *Store) reviewSourceDigest(ctx context.Context, principal string, run seam.OpaqueID, repository, location, path string, source seam.RunArtifactSourceRef) (string, error) {
+func (s *Store) reviewSourceDigest(ctx context.Context, proposals map[seam.OpaqueID]catalogProposal, run seam.OpaqueID, repository, location, path string, source seam.RunArtifactSourceRef) (string, error) {
 	if source.SourceKind == "review_proposal" {
-		row, err := s.sources.ReviewProposalFile(ctx, source.SourceID, principal, run, path)
-		if err != nil {
-			return "", err
-		}
-		raw := row.SnapshotJSON
-		var proposal struct {
-			Snapshot struct {
-				Repository string `json:"repository"`
-				Files      []struct {
-					Path  string `json:"path"`
-					After struct {
-						SHA256 string `json:"sha256"`
-					} `json:"after"`
-				} `json:"files"`
-			} `json:"snapshot"`
-			RunSet *struct {
-				Repositories []struct {
-					LocationID string `json:"location_id"`
-					Snapshot   struct {
-						Repository string `json:"repository"`
-					} `json:"snapshot"`
-					Files []seam.RunReviewFileSource `json:"files"`
-				} `json:"repositories"`
-			} `json:"run_set"`
-		}
-		if json.Unmarshal([]byte(raw), &proposal) != nil {
-			return "", artifactError("review_source_corrupt", "A retained worker proposal source is invalid.")
-		}
+		proposal := proposals[source.SourceID]
 		if proposal.RunSet != nil {
 			for _, repo := range proposal.RunSet.Repositories {
 				if repo.LocationID != location || repo.Snapshot.Repository != repository || canonicalLocationID(repository, "workspace", path) != location {
@@ -153,7 +139,7 @@ func (s *Store) reviewSourceDigest(ctx context.Context, principal string, run se
 			return "", artifactError("review_source_missing", "The exact retained proposal repository is unavailable.")
 		}
 		for _, f := range proposal.Snapshot.Files {
-			if f.Path == path && len(f.After.SHA256) == 64 {
+			if f.Path == path && f.After != nil && len(f.After.SHA256) == 64 {
 				return f.After.SHA256, nil
 			}
 		}

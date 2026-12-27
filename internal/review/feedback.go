@@ -76,8 +76,10 @@ func (a *FeedbackAuthority) RequestChanges(ctx context.Context, endpoint seam.Su
 		if e != nil {
 			return e
 		}
-		row = *found
-		return nil
+		if row = *found; row.Proposal.Worktree != nil {
+			row.Proposal, e = a.store.book.wholeProposal(found)
+		}
+		return e
 	})
 	if replayed || err != nil {
 		return replay, err

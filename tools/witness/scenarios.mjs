@@ -74,6 +74,7 @@ export const scenarios = {
     const gone = await untilTrue(() => alive(91) === 0, 20000, 'sleep 91 killed after Stop');
     await rowBackground(ctx).waitFor({ state: 'detached', timeout: 20000 });
     const ui = mono();
+    await ctx.page.getByText('Stopped.', { exact: true }).and(ctx.page.locator('.gormlinComposer__stopNote')).waitFor({ state: 'visible', timeout: 5000 }); // the press is answered in words
     await ctx.shot('stop-after');
     await sleep(500);
     report(ctx, 'stop', t0, { click_to_process_gone_ms: Math.round(gone - t0.mono), click_to_ui_idle_ms: Math.round(ui - t0.mono), process_alive_after: alive(91) });

@@ -41,8 +41,8 @@ host summary request with its canned brief.
 * **The Linux CEF build** with `--data-root`, `--remote-listen 127.0.0.1:<port>`; the harness
   waits for the `host-ready` window receipt and `remote listener serving` in the jsonl log.
 * **mock-model.mjs**: an OpenAI-compatible server on a free loopback port. The harness adds it
-  through first-run setup (Custom host, "No price: runs on this computer") and picks
-  `witness-model`, so a turn needs no provider credentials. The prompt picks the behaviour:
+  by walking through all of first-run setup (`first-day.mjs`: Custom host, "No price: runs on this
+  computer", `witness-model`), so a turn needs no provider credentials. The prompt picks the behaviour:
   `WITNESS_EXEC n` (an exec tool call running `sleep n`), `WITNESS_DAG n` (loads the `dag` tool,
   submits a one-task run whose worker sleeps n), `WITNESS_GOAL n` (in a goal objective),
   `WITNESS_SLOW n` (a slowly streamed text reply, not used by a scenario yet).
@@ -67,6 +67,7 @@ logged-in desktop. Not checked there: where exactly the page sits in its pane, t
 
 | name | control pressed | proves |
 | --- | --- | --- |
+| `first-day` | first-run setup to its last page, "Skip setup", Send without a model, "Choose a model" | setup stays open after its first page connects an account, and a message is then answered; the app closed after page 1 goes on with setup at the next start, with the account chosen, and a message is then answered (at phone width); **Open Gormlin** waits for the model's save, which the harness holds and refuses once, until **Try again**; the footer's buttons are never cut off; Escape in the model menu returns to its button; a profile that has an account gets no setup; without a model the empty chat and the message box say what to do, the text stays, and the button opens setup or the model menu |
 | `stop` | composer Stop | exec child killed, composer idle |
 | `background` | row "Run in background" | process keeps running, turn continues |
 | `send-now` | composer "Send now" | running turn interrupted, follow-up delivered |
@@ -84,6 +85,8 @@ logged-in desktop. Not checked there: where exactly the page sits in its pane, t
 | `goal-pause-job` | A message redirects a running goal turn, the goal is paused (by the agent, then by the Pause button), and the same turn starts a background command | the command runs, and the log says it started outside the paused goal; Stop goal still ends the command that ran before the pause |
 | `goal-stop-worker` | Stop goal with a Jobs worker running, then Pause, restart and Stop goal | the worker stops, no Stop reports a failure, and the next goal shows no error |
 | `command-sweep` | Admin > Storage "Run now" after three finished commands, one moved to the background and one still running (the app is restarted with the jobs aged two days and two of them moved into `jobs/archive/command`) | finished commands are deleted, not archived, and the archived ones too; the running one stays; receipt `storage sweep: finished commands deleted` counts it (`deleted`, `kept_running`, `kept_undelivered`, `kept_resources`, `failed`, `elapsed_ms`) and `jobs/archive/command` is empty |
+| `subagent-report` | the agent spawns a subagent (mock `WITNESS_SUBREPORT_PARENT`) that starts a worker, says it is waiting and ends its turn; the worker finishes and wakes it; it calls `message_main` to the agent that started it and ends with a final text | the parent holds the first text, the message and the later final text, each once (the mock logs how often each is in a request). Not in `ci-scenarios.txt`: it fails on a build that has gormlin_bugs:802 |
+| `jobs-later-turn` | a Jobs worker starts a slow subagent and calls `task_complete`; the subagent's result wakes the worker again | the worker takes a later turn and the host log shows no `conversation_result` captured from it: its parent gets no second result |
 
 `node tools/witness/permissions.mjs <absolute package dir>` is a separate run for permission rules: it adds Ask
 and Deny rules in Admin, answers the Ask card (Always allow, Allow once, Deny, and Always allow after a second

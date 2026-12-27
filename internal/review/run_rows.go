@@ -10,7 +10,7 @@ import (
 )
 
 // RunProposalRow is one review proposal of a run as run artifacts read it;
-// SnapshotJSON is the whole proposal document.
+// SnapshotJSON is the proposal document without what the read left out.
 type RunProposalRow struct {
 	ID           seam.OpaqueID
 	SnapshotJSON string
@@ -23,40 +23,6 @@ type RunProposalRow struct {
 type RunActionRow struct {
 	TaskID, Action, State, ReceiptJSON string
 	CreatedAt                          time.Time
-}
-
-func runProposalRow(p *proposalRow) (RunProposalRow, error) {
-	raw, err := json.Marshal(p.Proposal)
-	if err != nil {
-		return RunProposalRow{}, err
-	}
-	return RunProposalRow{ID: p.Proposal.ID, SnapshotJSON: string(raw), State: p.Proposal.State,
-		Revision: p.Proposal.Revision, CreatedAt: p.Proposal.CreatedAt}, nil
-}
-
-// RunProposals lists a principal's proposals of a run in publication order.
-func (s *Store) RunProposals(ctx context.Context, principal string, run seam.OpaqueID) ([]RunProposalRow, error) {
-	if s == nil || s.book == nil {
-		return nil, errors.New("review: proposal book unavailable")
-	}
-	if err := s.ready(ctx, "Store.RunProposals"); err != nil {
-		return nil, err
-	}
-	var out []RunProposalRow
-	err := s.book.with(func() error {
-		for _, p := range s.book.proposals {
-			if p.Proposal.RunID != run {
-				continue
-			}
-			row, err := runProposalRow(p)
-			if err != nil {
-				return err
-			}
-			out = append(out, row)
-		}
-		return nil
-	})
-	return out, err
 }
 
 // RunProposalFile returns one proposal of a principal's run carrying only the
@@ -82,7 +48,11 @@ func (s *Store) RunProposalFile(ctx context.Context, proposal seam.OpaqueID, pri
 		if p.Proposal.RunID != run {
 			return errNotFound
 		}
-		raw, err := json.Marshal(fileOnly(p.Proposal, path))
+		full, err := s.book.wholeProposal(p)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(fileOnly(full, path))
 		if err != nil {
 			return err
 		}

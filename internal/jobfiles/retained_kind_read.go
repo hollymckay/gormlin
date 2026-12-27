@@ -22,8 +22,8 @@ import (
 // waited (filestore replaceRetry), so this read can delay a write of the same job by a few milliseconds but not
 // fail it. Nothing is remembered here: the callers keep what they decode (the command jobs' archived records, a
 // child's status), so a body cache here only held a second copy. Each call logs lock_wait_us (waiting for the mutex)
-// and lock_held_us (holding it) separately: Debug when the call took 5 ms or more (lockNoted), Warn only when the
-// wait passed 50 ms (then the holder's own "jobs home lock held long" line names who made it wait).
+// and lock_held_us (holding it) separately: Debug when the call took 5 ms or more (lockNoted), the wait passed
+// 50 ms (lockSlow), or it failed.
 func (s *Store) ReadRetainedKind(id, kind string) (job Job, archived, hasBody bool, err error) {
 	finish, err := s.beginUse()
 	if err != nil {
@@ -37,12 +37,7 @@ func (s *Store) ReadRetainedKind(id, kind string) (job Job, archived, hasBody bo
 	var wait, held time.Duration
 	defer func() {
 		elapsed := time.Since(started)
-		switch {
-		case wait > lockSlow:
-			s.log.Warn("retained job read", "module", "jobs", "job_id", id, "kind", kind, "archived", archived,
-				"lock_wait_us", wait.Microseconds(), "lock_held_us", held.Microseconds(), "elapsed_us", elapsed.Microseconds(), "ok", err == nil,
-				"effect", "this read waited for another holder of the jobs-home mutex")
-		case elapsed >= lockNoted || err != nil:
+		if wait > lockSlow || elapsed >= lockNoted || err != nil {
 			s.log.Debug("retained job read", "module", "jobs", "job_id", id, "kind", kind, "archived", archived,
 				"lock_wait_us", wait.Microseconds(), "lock_held_us", held.Microseconds(), "elapsed_us", elapsed.Microseconds(), "ok", err == nil)
 		}

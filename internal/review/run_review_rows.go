@@ -71,8 +71,8 @@ func (s *Store) ReviewChanges() uint64 {
 	return s.book.changes.Load()
 }
 
-// manifestOnly is a proposal without its captured file bytes and diff lines:
-// what a listing needs, not what a diff or an Open reads.
+// manifestOnly is a proposal without its captured file bytes and diff lines,
+// with each file's size: what a listing needs, not what a diff or an Open reads.
 func manifestOnly(p Proposal) Proposal {
 	p.Snapshot = manifestSnapshot(p.Snapshot)
 	if p.RunSet != nil {
@@ -90,7 +90,9 @@ func manifestOnly(p Proposal) Proposal {
 func manifestSnapshot(s Snapshot) Snapshot {
 	files := make([]FileChange, len(s.Files))
 	for i, file := range s.Files {
-		file.Before.Content, file.After.Content, file.Index.Content = nil, nil, nil
+		for _, image := range []*FileImage{&file.Before, &file.After, &file.Index} {
+			image.Size, image.Content = image.size(), nil
+		}
 		file.Diff.Lines = nil
 		files[i] = file
 	}

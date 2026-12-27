@@ -44,7 +44,7 @@ func (r *Runtime) ObserveGoalAccountingChange(ctx context.Context, principal, go
 	if r == nil || r.store == nil || goal == "" {
 		return fmt.Errorf("goal accounting observer requires a goal")
 	}
-	receipts, err := r.store.CompletionAccountingReceiptsForGoal(ctx, principal, goal)
+	receipts, err := r.store.CompletionAccountingReceiptsForGoal(ctx, goal, false)
 	if err != nil {
 		return err
 	}
@@ -67,7 +67,7 @@ func (r *Runtime) ReconcileCompletionAccountingPage(ctx context.Context, cursor 
 	}
 	var failures []error
 	for _, target := range page.Goals {
-		receipts, readErr := r.store.CompletionAccountingReceiptsForGoal(ctx, target.PrincipalID, target.GoalID)
+		receipts, readErr := r.store.CompletionAccountingReceiptsForGoal(ctx, target.GoalID, true)
 		if readErr != nil {
 			failures = append(failures, readErr)
 			continue

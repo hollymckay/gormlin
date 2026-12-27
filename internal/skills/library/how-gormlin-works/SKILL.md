@@ -9,6 +9,21 @@ the tools, the accounting and the logs, and it exposes all of them back to you a
 Diagnose from what the running product recorded; reading source is the last resort, not the
 first move.
 
+## When to end your turn
+
+This is for a conversation that dispatched work; a Jobs worker's task ends by the
+rules in the jobs-dag skill. A result, message or DAG notice that arrives while you are
+idle wakes you (see "Child results and inbox items" below). An operator message sent
+during your turn can reach it mid-turn or at a tool boundary; otherwise it waits for the
+next turn.
+
+After dispatch, keep the work IDs and do any independent work. When only waiting
+remains, end your turn: polling spends model tokens while nothing has changed. Don't
+sleep, loop on status or set a heartbeat to wait for a result.
+
+An active goal parked on unreported work gets a check-in turn after 10 minutes idle. Check the outstanding work once; if it is still running, end your turn
+again.
+
 ## The parts, quickly
 
 - **A conversation, a turn, an operation.** A conversation is a saved chat with a transcript.
@@ -39,18 +54,20 @@ first move.
   actions `goal_create`, `goal_read`, `goal_progress`, `goal_block`, `goal_complete`,
   `goal_pause`, `goal_stop`, `goal_resume`, `goal_revise`, `goal_tag`, `goal_move`. A goal
   grants no new tools; its turns run with the agent's role and access mode. `goal_progress`
-  carries a summary and optional `step_updates`; `goal_complete` needs at least one
-  `evidence_refs` entry. `goal_tag (goal_id, job_id)` attaches an already-running command
-  job or DAG run, and the goal continues on its result; stopping the goal cancels it.
+  carries a summary and optional `step_updates`; `goal_complete` needs a result summary
+  (`evidence_refs` is optional), and `goal_block` needs a concrete `blocker_cause`
+  (`blocker_kind` and `blocker_needs` are optional). `goal_tag (goal_id, job_id)` attaches
+  an already-running command job or DAG run, and the goal continues on its result;
+  stopping the goal cancels it.
 - **Plan mode.** In the `plan` tier the `plan` tool submits objective, markdown plan and the
   ordered steps for the operator to approve, edit or reject, and ends your turn. Approval is
   what creates the goal. `dag spec_submit` is refused at the plan tier outright, and at the
   project tier unless the caller inherited accepted parent authority.
 - **Background commands.** `exec background:true` starts a retained command job and returns
   `job_id` and `job_attempt_id` at once. Background jobs ignore `timeout_seconds` and outlive
-  the turn: nothing tells you they finished, so poll `jobs action=status` and read
-  `jobs action=output` (byte `cursor`, `max_bytes`; gaps are marked, never treat a gap as
-  empty). This is not a DAG run.
+  the turn. Gormlin queues the job's result in your inbox when it finishes; to look
+  sooner, use `jobs action=status` and read `jobs action=output` (byte `cursor`,
+  `max_bytes`; gaps are marked, never treat a gap as empty). This is not a DAG run.
 - **DAG runs.** `dag spec_submit` fans work out; roots run in parallel and a dependent starts
   after all its predecessors succeed and receives their results. A worker that cannot decide
   calls `task_hold` and waits for a ruling instead of guessing. `reviews=<key>` turns a task
