@@ -38,12 +38,18 @@ func (a *Authority) moveForInput(ctx context.Context, actor seam.JobControlActor
 	if waiting == nil || !(*waiting)(e.job.Producer.OperationID) {
 		return false
 	}
-	_, err := a.Detach(ctx, seam.JobDetachCommand{CommandID: seam.NewOpaqueID(), Target: waiter.JobWaiterTarget, Actor: actor})
+	admission, err := a.Detach(ctx, seam.JobDetachCommand{CommandID: seam.NewOpaqueID(), Target: waiter.JobWaiterTarget, Actor: actor})
 	fields := []any{"receipt", true, "job_id", e.job.JobID, "operation_id", e.job.Producer.OperationID, "waiter_id", waiter.WaiterID}
+	disposition := moveDisposition(admission)
 	if err != nil {
 		a.Logger.Warn("foreground move for a waiting message failed", append(fields, "cause", err.Error(), "effect", "the message waits for the command to end")...)
-	} else {
+	} else if disposition == "moved_to_background" {
 		a.Logger.Info("foreground moved to background: a message waits for the agent", fields...)
+	} else {
+		// A nil error is not a move: the job was already in the background, had
+		// ended, or a fast fence owns it. The job stays a foreground job.
+		a.Logger.Info("foreground move for a waiting message did not move the job",
+			append(fields, "disposition", disposition, "effect", "the job stays a foreground job")...)
 	}
 	return true
 }
