@@ -58,6 +58,37 @@ static NSView* shell_view(void) {
   return (NSView*)g_window->get_window_handle(g_window);
 }
 
+/* CEF 158 keeps its titled frame view (CefThemeFrame) when the title is taken
+ * off: the page sat 27 points too low under a 28 point title bar, its last
+ * lines cut off, and every screenshot was refused (view_geometry). AppKit's
+ * full-size content style does not move the page either: CEF's frame view lays
+ * it out the same way (seen on macOS 15). So the leftover bar, and nothing
+ * else, is hidden and the page is given the whole window. Anything else found
+ * there, or a page that still does not cover the window, is logged once. */
+static void page_window_fill(shim_mac_page_window_t* pw, NSWindow* nw) {
+  NSView* content = [nw contentView];
+  NSView* frame = [content superview];
+  NSString* other = @"none";
+  for (NSView* view in [frame subviews]) {
+    if (view == content || [view isHidden]) continue;
+    NSString* name = NSStringFromClass([view class]);
+    if ([name isEqualToString:@"NSTitlebarContainerView"]) [view setHidden:YES];
+    else other = name;
+  }
+  if (frame && !NSEqualRects([content frame], [frame bounds])) [content setFrame:[frame bounds]];
+  int filled = frame && NSEqualRects([content frame], [frame bounds]) &&
+      NSEqualSizes([frame bounds].size, [nw frame].size);
+  if (!pw || pw->fill_reported || (filled && [other isEqualToString:@"none"])) return;
+  pw->fill_reported = 1;
+  char detail[200];
+  snprintf(detail, sizeof(detail), "filled=%d other_view=%s frame_view=%s frame=%.0fx%.0f window=%.0fx%.0f",
+           filled, [other UTF8String], frame ? [NSStringFromClass([frame class]) UTF8String] : "missing",
+           NSWidth([frame bounds]), NSHeight([frame bounds]), NSWidth([nw frame]), NSHeight([nw frame]));
+  NSRect at = [content frame];
+  shim_mac_page_receipt("page_fill_unexpected", pw->handle, 0, (long)[nw windowNumber], (int)NSMinX(at),
+                        (int)NSMinY(at), (int)NSWidth(at), (int)NSHeight(at), detail);
+}
+
 /* Takes the borrowed NSWindow of a freshly created Views window and makes it
  * a transparent, shadowless, non-activating page surface. Idempotent. */
 void shim_mac_page_window_bind(shim_mac_page_window_t* pw, cef_window_t* window) {
@@ -73,6 +104,7 @@ void shim_mac_page_window_bind(shim_mac_page_window_t* pw, cef_window_t* window)
   /* CEF titles Chrome-style Views windows whatever is_frameless says. */
   unsigned long mask_before = (unsigned long)[nw styleMask];
   [nw setStyleMask:NSWindowStyleMaskBorderless];
+  page_window_fill(NULL, nw); /* not reported yet: AppKit still has its titled backdrop here */
   [nw setOpaque:NO];
   [nw setBackgroundColor:[NSColor clearColor]];
   [nw setHasShadow:NO];
@@ -141,6 +173,7 @@ int shim_mac_page_window_sync(shim_mac_content_t* r) {
   if (!NSEqualRects([nw frame], screen)) [nw setFrame:screen display:NO];
   if (!NSEqualRects([nw frame], screen)) { r->failure = "content_frame_not_stage_rect"; return 0; }
   shim_mac_page_cef_bounds_sync(r, screen);
+  page_window_fill((shim_mac_page_window_t*)r->pw, nw);
   if ([nw isOpaque]) [nw setOpaque:NO];
   if (![[nw backgroundColor] isEqual:[NSColor clearColor]])
     [nw setBackgroundColor:[NSColor clearColor]];

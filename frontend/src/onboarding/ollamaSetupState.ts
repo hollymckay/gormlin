@@ -5,7 +5,7 @@ import type { UIEventInput } from '../bridge/uiEventClient';
 import { subscribeStateTopic } from '../bridge/stateTopic';
 import { ollamaSetupCauseText, setupCause } from './setupDiagnostics';
 import { definiteStartRefusal, ollamaSetupConfigurationError, ollamaSetupRunning, setupJobNeedsReview, setupJobPersistencePending } from './ollamaSetupFacts';
-export { ollamaSetupAction, ollamaSetupConfigurationError, ollamaSetupContinueLabel, ollamaSetupReady, ollamaSetupRunning, setupJobNeedsReview, setupJobPersistencePending } from './ollamaSetupFacts';
+export { ollamaSetupAction, ollamaSetupConfigurationError, ollamaSetupReady, ollamaSetupRunning, setupJobNeedsReview, setupJobPersistencePending } from './ollamaSetupFacts';
 
 type Client = Pick<HostClient, 'readOllamaEmbeddingSetup' | 'startOllamaEmbeddingSetup' | 'cancelOllamaEmbeddingSetup' | 'listOllamaSetupJobs' | 'acknowledgeOllamaSetupJob' | 'retryOllamaSetupPersistence' | 'recoverOllamaSetupProcess' | 'subscribeEvents' | 'uiEvent' | 'lastReady' | 'hostState' | 'subscribeHostReady'>;
 export interface OllamaSetupView {

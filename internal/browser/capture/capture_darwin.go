@@ -102,13 +102,15 @@ func snapshot(ctx context.Context, view uintptr, pid uint32, dispatch MainDispat
 	return observed, nil
 }
 
+// cover_h is left to crop_view, which checks it against the picture: in full screen a capture itself can change it.
 func sameSnapshot(a, b C.mac_snapshot_t) bool {
 	return a.window_id == b.window_id && a.frame_x == b.frame_x && a.frame_y == b.frame_y &&
 		a.server_x == b.server_x && a.server_y == b.server_y &&
 		a.server_w == b.server_w && a.server_h == b.server_h &&
 		a.frame_w == b.frame_w && a.frame_h == b.frame_h && a.view_x == b.view_x &&
 		a.view_y == b.view_y && a.view_w == b.view_w && a.view_h == b.view_h &&
-		a.backing_scale == b.backing_scale
+		a.backing_scale == b.backing_scale && a.is_child == b.is_child &&
+		a.cover_x == b.cover_x && a.cover_y == b.cover_y && a.cover_w == b.cover_w
 }
 
 func captureMac(ctx context.Context, view uintptr, pid uint32, dispatch MainDispatch) (Result, error) {
