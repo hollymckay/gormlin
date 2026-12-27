@@ -27,32 +27,17 @@ func WorkExecutionAbandonedOf(origin seam.OpaqueID) (seam.WorkExecutionAbandoned
 	return rec, ok
 }
 
-// WorkTurnCount counts the turns of an origin: its invocations, and for a child that is not a Jobs attempt,
-// the frames each invocation's conversation added after that invocation was accepted. A settled origin is
-// revived when it grows, because it changes when the child runs again; a Jobs worker's attempt has one
-// result, so its later turns do not count.
-func (s *Store) WorkTurnCount(origin seam.OpaqueID) int {
+// WorkSequence adds up an origin's invocations and the newest frame sequence of the chat each ran in. It
+// changes when the child runs again, by an invocation or by a later turn in its chat, and then a settled
+// origin is read again.
+func (s *Store) WorkSequence(origin seam.OpaqueID) int64 {
 	work.mu.Lock()
-	ops := invocationOperationsLocked(origin)
-	kind := work.origins[origin].producer.Kind
-	work.mu.Unlock()
-	if kind == seam.DAGRunWorkProducerKind {
-		return len(ops)
+	defer work.mu.Unlock()
+	var sum int64
+	for _, inv := range work.invocations[origin] {
+		sum += 1 + journalLatestSequence(string(inv.Invocation.Accepted.ConversationID))
 	}
-	turns := len(ops)
-	// Frames are read without work.mu: only the operation list comes from the registry.
-	for _, op := range ops {
-		accepted, ok := operationFrame(op, "accepted")
-		if !ok {
-			continue
-		}
-		for _, frame := range journalFramesAfter(string(accepted.ConversationID), accepted.ConversationSequence) {
-			if frame.EventKey == "accepted" || frame.EventKey == "result" {
-				turns++
-			}
-		}
-	}
-	return turns
+	return sum
 }
 
 // applyRosterAbandoned marks a roster row whose enrollment was abandoned. The row keeps the child's own state

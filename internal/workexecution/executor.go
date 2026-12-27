@@ -19,7 +19,6 @@ import (
 
 const (
 	pageSize        = 25
-	sourcePageSize  = 100 // the most a page of outcome sources may hold
 	maxSendsPerTick = 2
 	maxBackoff      = time.Minute
 	maxCacheEntries = 4096
@@ -95,7 +94,7 @@ type Executor struct {
 	parked       map[string]bool // origins whose parent conversation is not active; true once logged
 	published    map[string]struct{}
 	enrollHolds  map[string]*enrollHold
-	settled      map[string]int // origins whose outcome is terminal and delivered, by turn count at settle
+	settled      map[string]int64 // origins whose outcome is terminal and delivered, by WorkSequence at settle
 	reconcileMu  sync.Mutex
 }
 
@@ -132,7 +131,7 @@ func New(ctx context.Context, cfg Config) (*Executor, error) {
 		readConfig: cfg.ReadConfig, openProducer: cfg.OpenProducer, goalChildren: cfg.GoalChildren, taskTurns: cfg.TaskTurns, log: cfg.Logger.With("module", string(seam.ModuleConversation), "component", "workexecution"),
 		ctx: serviceCtx, cancel: cancel, done: make(chan struct{}), ready: cfg.Ready, restartDone: make(chan struct{}),
 		backoff:   make(map[string]retryState),
-		published: make(map[string]struct{}), parked: make(map[string]bool), enrollHolds: make(map[string]*enrollHold), settled: make(map[string]int)}
+		published: make(map[string]struct{}), parked: make(map[string]bool), enrollHolds: make(map[string]*enrollHold), settled: make(map[string]int64)}
 	e.wake.init()
 	sources := e.subscribe(cfg)
 	e.log.Info("work executor started", "receipt", true, "endpoint_id", cfg.Endpoint.EndpointID, "page_size", pageSize, "max_sends_per_tick", maxSendsPerTick,

@@ -22,7 +22,7 @@ function finish(ctx, name, extra, required) {
 const captured = (ctx, t0) => ctx.log.after(t0).filter((r) => r.msg === 'conversation.child.result_captured');
 const show = (ctx, t0, msgs) => {
   for (const r of ctx.log.after(t0).filter((x) => msgs.includes(x.msg))) {
-    const keys = ['sender_id', 'target_id', 'code', 'cause', 'child_origin_id', 'source_kind', 'source_operation_id', 'outcome', 'item_id', 'conversation_id', 'turns', 'turns_now', 'turns_at_settle', 'work_origin_id'];
+    const keys = ['sender_id', 'target_id', 'code', 'cause', 'child_origin_id', 'source_kind', 'source_operation_id', 'outcome', 'item_id', 'conversation_id', 'sequence', 'sequence_now', 'sequence_at_settle', 'work_origin_id'];
     console.log(`${r.time.slice(11, 23)} ${r.level} ${JSON.stringify(r.msg)} ${keys.filter((k) => k in r).map((k) => `${k}=${JSON.stringify(r[k])}`).join(' ')}`);
   }
 };

@@ -9,13 +9,10 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// turnsOf is the count the work executor keeps for a settled child: it skips the child until the count changes.
-func turnsOf(s *Store, origin seam.OpaqueID) int { return s.WorkTurnCount(origin) }
-
 // A child of an agent's turn finishes a turn and its result reaches the parent. It then runs another turn in its
 // own chat (a worker it started finished and woke it). That later result must reach the parent once, and the
-// child must not stay settled: the executor skips a settled child while its count is unchanged, so a later turn
-// has to change it. gormlin_bugs:802.
+// child must not stay settled: the executor skips a settled child while WorkSequence is unchanged, so a later
+// turn has to change it. gormlin_bugs:802.
 func TestChildLaterTurnResultReachesTheParentOnce(t *testing.T) {
 	ctx := context.Background()
 	p := newRestartProfile(t, ctx)
@@ -65,12 +62,12 @@ func TestChildLaterTurnResultReachesTheParentOnce(t *testing.T) {
 			ReceiptID: a.ReceiptID, Outcome: seam.OutcomeCompleted, Response: &response}
 	}
 
-	// The first turn ends "waiting" and its result is delivered; the executor settles the child at this count.
+	// The first turn ends "waiting" and its result is delivered; the executor settles the child at this sequence.
 	frame(c.accepted.OperationID, "accepted", seam.SchemaAccepted, c.accepted)
 	frame(c.accepted.OperationID, "result", seam.SchemaResult, result(c.accepted, "waiting for my worker"))
 	p.deliver(t, ctx, &c)
 	_, delivered := p.parentEvidence(t)
-	settled := turnsOf(p.s, origin)
+	settled := p.s.WorkSequence(origin)
 
 	// The later turn: another operation in the child's chat, not an invocation of the origin.
 	later := seam.Accepted{Envelope: seam.Envelope{SchemaVersion: seam.SchemaAccepted, OperationID: seam.NewOpaqueID(), CreatedAt: time.Now().UTC()},
@@ -81,27 +78,27 @@ func TestChildLaterTurnResultReachesTheParentOnce(t *testing.T) {
 	journal.intents[string(later.OperationID)] = &dispatchIntent{OperationID: string(later.OperationID), ConversationID: string(child.ConversationID), CommandJSON: "{}", State: "completed", Accepted: later}
 	journal.mu.Unlock()
 	frame(later.OperationID, "accepted", seam.SchemaAccepted, later)
-	if turnsOf(p.s, origin) == settled {
-		t.Fatalf("the child ran a later turn and its turn count is still %d: a settled child is skipped while the count is unchanged", settled)
+	if p.s.WorkSequence(origin) == settled {
+		t.Fatalf("the child ran a later turn and its sequence is still %d: a settled child is skipped while that is unchanged", settled)
 	}
 	frame(later.OperationID, "result", seam.SchemaResult, result(later, "the worker is done"))
 
-	// What the executor reads and publishes when the count woke it.
+	// What the executor reads and publishes when the sequence woke it.
 	producer := p.producer(t, ctx, identity)
 	publishLater := func() {
 		t.Helper()
-		page, err := p.s.ReadChildOutcomeSources(ctx, producer, origin, "", 100)
+		sources, err := p.s.ReadChildOutcomeSources(ctx, producer, origin)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var source *seam.ChildResultSource
-		for i := range page.Sources {
-			if s := page.Sources[i].Source; s.Kind == childSourceConversation && s.OperationID == later.OperationID {
+		for i := range sources {
+			if s := sources[i].Source; s.Kind == childSourceConversation && s.OperationID == later.OperationID {
 				source = &s
 			}
 		}
 		if source == nil {
-			t.Fatalf("the later turn's result is not among the child's outcome sources: %+v", page.Sources)
+			t.Fatalf("the later turn's result is not among the child's outcome sources: %+v", sources)
 		}
 		obs, err := p.s.CaptureChildResult(ctx, producer, seam.ChildResultCaptureCommand{CommandID: seam.OpaqueID("capture-later"), ProducerRevision: 1, ChildWorkOriginID: origin, Source: *source})
 		if err != nil {

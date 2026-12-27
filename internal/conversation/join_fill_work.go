@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"slices"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -34,17 +35,17 @@ func registerChildWorkOrigin(rec childOriginRecord) {
 }
 
 // joinChildOutcomeCandidates returns the retained outcome sources of a child
-// origin after a cursor key: admission decisions, provider results of its
-// invocations, conversation results that follow an invocation in the same
-// conversation, and an operator stop that is its own result.
-func joinChildOutcomeCandidates(_ context.Context, origin seam.OpaqueID, afterKey string, limit int) ([]seam.ChildOutcomeSource, error) {
+// origin: admission decisions, then in the order the turns ran the provider
+// results of its invocations and the conversation results that follow one in
+// the same conversation, then an operator stop that is its own result. A Jobs
+// attempt has one result, so other turns in its worker's chat are left out.
+func joinChildOutcomeCandidates(_ context.Context, origin seam.OpaqueID) ([]seam.ChildOutcomeSource, error) {
 	var out []seam.ChildOutcomeSource
 	add := func(kind string, op, receipt, decision seam.OpaqueID) {
-		key := kind + ":" + string(receipt)
-		if key <= afterKey || receipt == "" {
+		if receipt == "" {
 			return
 		}
-		out = append(out, seam.ChildOutcomeSource{Key: key, Source: seam.ChildResultSource{Kind: kind, OperationID: op, ReceiptID: receipt, DecisionCommandID: decision}})
+		out = append(out, seam.ChildOutcomeSource{Key: kind + ":" + string(receipt), Source: seam.ChildResultSource{Kind: kind, OperationID: op, ReceiptID: receipt, DecisionCommandID: decision}})
 	}
 	work.mu.Lock()
 	for k, d := range work.decisions {
@@ -55,17 +56,21 @@ func joinChildOutcomeCandidates(_ context.Context, origin seam.OpaqueID, afterKe
 	stop, stopped := work.stops[origin]
 	ops := invocationOperationsLocked(origin)
 	registered := registeredOperationsLocked()
+	jobsWorker := work.origins[origin].producer.Kind == seam.DAGRunWorkProducerKind
 	work.mu.Unlock()
-	if stopped && operatorStopOwnsResult(stop) {
-		add(childSourceOperatorStop, stop.receipt.LatestOperationID, stop.receipt.StopID, "")
-	}
 	for _, op := range ops {
 		if receipt, ok := resultReceipt(op); ok {
 			add(childSourceProvider, op, receipt, "")
 		} else if source, ok := localAbandonmentSource(op); ok {
 			add(source.Kind, source.OperationID, source.ReceiptID, "")
 		}
+		if jobsWorker {
+			continue
+		}
 		for _, later := range laterAccepted(op) {
+			if slices.Contains(ops, later) {
+				break // the turns after it are read with it
+			}
 			if registered[later] {
 				continue
 			}
@@ -74,7 +79,10 @@ func joinChildOutcomeCandidates(_ context.Context, origin seam.OpaqueID, afterKe
 			}
 		}
 	}
-	slog.Debug("child outcome candidates", "module", "conversation", "work_origin_id", origin, "after_key", afterKey, "candidates", len(out), "limit", limit)
+	if stopped && operatorStopOwnsResult(stop) {
+		add(childSourceOperatorStop, stop.receipt.LatestOperationID, stop.receipt.StopID, "")
+	}
+	slog.Debug("child outcome candidates", "module", "conversation", "work_origin_id", origin, "candidates", len(out))
 	return out, nil
 }
 
@@ -139,16 +147,7 @@ func invocationOperationsLocked(origin seam.OpaqueID) []seam.OpaqueID {
 // from the dispatch journal, where AppendFrame keeps accepted, stream and
 // result frames.
 func operationFrame(op seam.OpaqueID, event string) (seam.ConversationFrame, bool) {
-	intent, ok := dispatchIntentFor(string(op))
-	if !ok {
-		return seam.ConversationFrame{}, false
-	}
-	for _, frame := range journalFramesAfter(intent.ConversationID, 0) {
-		if frame.OperationID == op && frame.EventKey == event {
-			return frame, true
-		}
-	}
-	return seam.ConversationFrame{}, false
+	return journalFrameFor(op, event)
 }
 
 // resultReceipt returns the receipt id named by an operation's result frame.
