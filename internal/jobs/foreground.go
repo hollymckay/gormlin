@@ -128,14 +128,7 @@ func (s *Store) ListWaiters(_ context.Context, principal, operation seam.OpaqueI
 		if err != nil {
 			return nil, err
 		}
-		// Principal before waiter state: a job with a recorded producer
-		// principal belongs to that principal alone, in every waiter state.
-		if b.Record.Producer.PrincipalID != "" && b.Record.Producer.PrincipalID != principal {
-			if w := b.Waiter; w != nil && w.Parent.OperationID == operation {
-				s.log.Info("foreground waiter not listed: another principal", "receipt", true, "job_id", b.Record.JobID, "waiter_id", w.WaiterID,
-					"producer_principal_id", b.Record.Producer.PrincipalID, "requested_principal_id", principal, "operation_id", operation,
-					"effect", "the waiter is not exposed to this principal")
-			}
+		if p := b.Record.Producer.PrincipalID; p != "" && p != principal {
 			continue
 		}
 		w := b.Waiter

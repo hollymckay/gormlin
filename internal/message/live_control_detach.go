@@ -96,8 +96,8 @@ func (a *Authority) detachLive(ctx context.Context, req seam.LiveControlBegin, a
 	admission, detachErr := a.live.foreground.Detach(ctx, seam.JobDetachCommand{CommandID: req.CommandID, Target: *selected, Actor: jobActor(req.Actor)})
 	job = admission.Job
 	if detachErr != nil {
-		// A preflight refusal never reached the writer. Leave no command
-		// record so a retry with the same ID can still make the move.
+		// The Jobs gate could not authorize or establish the move. No
+		// writer ran; leave the command ID available for a safe retry.
 		if detachNotApplied(detachErr) {
 			return seam.LiveControlCommand{}, detachErr
 		}
@@ -110,8 +110,8 @@ func (a *Authority) detachLive(ctx context.Context, req seam.LiveControlBegin, a
 	result := seam.LiveControlResult{Target: command.Target, Detach: &admission}
 	switch {
 	case admission.Refusal != "":
-		// A fast fence can refuse before the writer checks the principal.
-		// Do not put the selected waiter's coordinates back in that reply.
+		// A fast fence can win after authorization but before a write.
+		// Keep that refusal free of job and waiter details.
 		if job.JobID == "" {
 			command.Waiter = nil
 		}
