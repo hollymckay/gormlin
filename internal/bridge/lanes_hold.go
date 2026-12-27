@@ -9,12 +9,8 @@ import (
 
 // A keyed job holds every request queued behind its key for as long as it
 // runs; an immediate job holds nobody. Either one that runs this long is
-// reported without any debug module, and as a warning once it is long enough
-// to cost the page a visible wait.
-const (
-	laneHoldReceipt = 500 * time.Millisecond
-	laneHoldWarn    = 2 * time.Second
-)
+// reported without any debug module.
+const laneHoldReceipt = 500 * time.Millisecond
 
 // reportHold is the one receipt of a job that ran laneHoldReceipt or longer,
 // keyed or immediate: which request (schema, key, correlation id), how long it
@@ -57,21 +53,5 @@ func (l *Lanes) reportHold(j laneJob, startedAt time.Time, waits *depwait.Record
 	if blockedAt != "" && blockedAt != waitedOn {
 		attrs = append(attrs, "blocked_at", blockedAt)
 	}
-	// An immediate page read that waits for a running reply is long by design;
-	// only a keyed job (it blocks others) or a control press is a warning.
-	if held >= laneHoldWarn && (!j.immediate || controlSchema(schema)) {
-		l.log.Warn("bridge: lane held", attrs...)
-		return
-	}
 	l.log.Info("bridge: lane held", attrs...)
-}
-
-// controlSchema is a request through which the operator takes control.
-func controlSchema(schema string) bool {
-	switch schema {
-	case SchemaConversationStop, SchemaInboxSubmit, SchemaJobsCancel, SchemaJobsHeldResultResolve, SchemaMessageCancel,
-		seam.DAGControlSchema, seam.DAGHoldRulingSchema, seam.SchemaLiveControlCommand, SchemaGoalsApply:
-		return true
-	}
-	return false
 }
