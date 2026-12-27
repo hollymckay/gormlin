@@ -18,24 +18,22 @@ import (
 // requested keeps its level and names its cause.
 func TestProviderAttemptCancelClass(t *testing.T) {
 	// An unrequested cancel keeps the levels it had: the adapter attempt is
-	// cancelled with its send unknown (WARN) and the owner fails on it (ERROR,
-	// folded into the attempt's row, so it pages once). Both now name the
-	// cause that cancelled the context.
+	// cancelled with its send unknown (WARN) and the owner fails on it (ERROR).
+	// Both now name the cause that cancelled the context.
 	for _, c := range []struct {
 		name         string
 		cause        error
 		child, owner [2]string // outcome, level
 		mustAppear   string
-		pagesWanted  int
 	}{
 		{"requested_by_operator", seam.CancelRequest{Actor: seam.CancelActorOperator, Via: "message.cancel", Reason: string(CancellationCauseOperatorStop)},
-			[2]string{"cancelled", "INFO"}, [2]string{"cancelled", "INFO"}, "cancel_requested_by:operator", 0},
+			[2]string{"cancelled", "INFO"}, [2]string{"cancelled", "INFO"}, "cancel_requested_by:operator"},
 		{"unrequested_parent_failed", errors.New("parent operation failed: journal unavailable"),
-			[2]string{"cancelled", "WARN"}, [2]string{"failed", "ERROR"}, "nobody requested it: parent operation failed", 1},
+			[2]string{"cancelled", "WARN"}, [2]string{"failed", "ERROR"}, "nobody requested it: parent operation failed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			log, ring := pagedLog(&logs)
+			log := pagedLog(&logs)
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
 			adapter := instrumented(log, func(_ context.Context, unit *diag.Unit, _ seam.StreamSink) (seam.DispatchOutcome, error) {
@@ -54,9 +52,6 @@ func TestProviderAttemptCancelClass(t *testing.T) {
 					t.Fatalf("%v = %v at %v; want %v naming %q:\n%v", rec["unit_kind"], rec["outcome"], rec["level"], want, c.mustAppear, rec)
 				}
 			}
-			if n := pages(ring); n != c.pagesWanted {
-				t.Fatalf("Recent problems rows = %d, want %d", n, c.pagesWanted)
-			}
 		})
 	}
 }
@@ -68,7 +63,7 @@ func TestProviderAttemptCancelClass(t *testing.T) {
 func TestCancelledTerminalIsACancelOnlyWhenRequested(t *testing.T) {
 	for _, requested := range []bool{true, false} {
 		var logs bytes.Buffer
-		log, _ := pagedLog(&logs)
+		log := pagedLog(&logs)
 		ctx, cancel := context.WithCancelCause(context.Background())
 		adapter := instrumented(log, func(_ context.Context, unit *diag.Unit, _ seam.StreamSink) (seam.DispatchOutcome, error) {
 			if requested {

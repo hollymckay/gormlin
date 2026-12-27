@@ -69,8 +69,7 @@ func (unsavedNoticeStore) RecordConversationNotice(_ context.Context, _ seam.Att
 // which Diagnostics shows; the trimming itself stays INFO.
 func TestUnsavedImageNoticeWarns(t *testing.T) {
 	var out bytes.Buffer
-	ring := diag.NewRing()
-	log := slog.New(diag.New(slog.NewTextHandler(&out, nil), diag.NewRingHandler(ring))).With("module", "message")
+	log := slog.New(diag.New(slog.NewTextHandler(&out, nil))).With("module", "message")
 	authority := New(Config{Store: unsavedNoticeStore{newFakeStore()}, Classifier: fakeClassifier{}, Logger: log})
 	t.Cleanup(authority.Close)
 	req := seam.DispatchRequest{Command: seam.SendCommand{ConversationID: "chat", Origin: &seam.AcceptedOrigin{}}}
@@ -78,8 +77,5 @@ func TestUnsavedImageNoticeWarns(t *testing.T) {
 	if got := out.String(); strings.Count(got, "level=WARN") != 1 || !strings.Contains(got, "cause=\"disk full\"") ||
 		!strings.Contains(got, "level=INFO msg=\"message: earlier images omitted from request\"") {
 		t.Fatalf("an unsaved notice must warn beside the INFO trimming line:\n%s", got)
-	}
-	if rows, _, _, _, _ := ring.Snapshot(0, 10); len(rows) != 1 || rows[0].Cause != "disk full" {
-		t.Fatalf("Diagnostics must show why: %+v", rows)
 	}
 }

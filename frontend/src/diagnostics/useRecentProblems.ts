@@ -29,7 +29,8 @@ export interface RecentProblemsRecoveryOptions {
 
 /**
  * Shared session-keyed acknowledgment cursor for Diagnostics, the Admin rail
- * and the host-problem chip. Warnings are listed, never counted as problems.
+ * and the host-problem chip. Every retained row needs the person, so the count
+ * after the cursor is what the badge shows.
  * The ring sequence belongs to reply.session_id (diaghost.Service), not the
  * transport epoch. A reconnect must not erase the operator's seen history.
  */

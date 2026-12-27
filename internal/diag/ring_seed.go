@@ -13,7 +13,8 @@ import (
 const PreviousLogReadLimit = 4 << 20
 
 // SeedPrevious reads the newest bounded tail from retained segments followed
-// by path, before the new file sink appends. It imports only WARN/ERROR records.
+// by path, before the new file sink appends. It imports only WARN/ERROR records
+// that carry a person_can sentence.
 func (r *Ring) SeedPrevious(path string, maxBytes int64) error {
 	return r.SeedPreviousFormatBefore(path, maxBytes, "json", time.Time{})
 }
@@ -46,13 +47,6 @@ func (r *Ring) seedPreviousBytes(data []byte, format string, cutoff time.Time) e
 		}
 		rows = kept
 	}
-	folded := rows[:0]
-	for _, row := range rows {
-		if ok, _ := foldRow(folded, row); !ok {
-			folded = append(folded, row)
-		}
-	}
-	rows = folded
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.previousLost = 0
@@ -117,7 +111,10 @@ func parsePreviousText(data []byte) []Entry {
 				}
 			}
 		}
-		rows = append(rows, previousEntry(when, fields["level"], fields["msg"], attrs))
+		row, keep := previousEntry(when, fields["level"], fields["msg"], attrs)
+		if keep {
+			rows = append(rows, row)
+		}
 	}
 	return rows
 }
@@ -180,15 +177,20 @@ func parseTextFields(line string) (map[string]string, bool) {
 	return fields, true
 }
 
-func previousEntry(when time.Time, level, message string, attrs map[string]string) Entry {
-	entry := Entry{Time: when, Level: level, Message: bound(message, MaxDiagnosticValue), Attrs: attrs, PreviousSession: true}
+func previousEntry(when time.Time, level, message string, attrs map[string]string) (Entry, bool) {
+	personCan := attrs[PersonCan]
+	if personCan == "" {
+		return Entry{}, false
+	}
+	delete(attrs, PersonCan)
+	entry := Entry{Time: when, Level: level, Message: bound(message, MaxDiagnosticValue), Attrs: attrs,
+		PersonCan: bound(personCan, MaxDiagnosticValue), PreviousSession: true}
 	entry.Module = attrs["module"]
 	entry.OperationID = firstAttr(attrs, "operation_id", "op_id", "command_id")
 	entry.TraceID = attrs["trace_id"]
 	entry.ErrorType = firstAttr(attrs, "error_type", "cause_type")
 	entry.Cause = firstAttr(attrs, "cause", "error", "reason")
-	projectUnitRow(&entry)
-	return entry
+	return entry, true
 }
 
 func parsePrevious(data []byte) []Entry {
@@ -208,7 +210,7 @@ func parsePrevious(data []byte) []Entry {
 		}
 		var when time.Time
 		_ = json.Unmarshal(raw["time"], &when)
-		entry := Entry{Time: when, Level: level, Message: bound(message, MaxDiagnosticValue), Attrs: map[string]string{}, PreviousSession: true}
+		attrs := make(map[string]string)
 		for key, value := range raw {
 			if !importedKey(key) {
 				continue
@@ -216,31 +218,28 @@ func parsePrevious(data []byte) []Entry {
 			var text string
 			if json.Unmarshal(value, &text) != nil {
 				if key == "cause" {
-					nestedCauseAttrs(entry.Attrs, value)
+					nestedCauseAttrs(attrs, value)
 				}
 				continue
 			}
-			if len(entry.Attrs) < MaxDiagnosticAttrs || priorityAttr(key) {
-				entry.Attrs[key] = importedValue(key, text)
+			if len(attrs) < MaxDiagnosticAttrs || priorityAttr(key) {
+				attrs[key] = importedValue(key, text)
 			}
 		}
-		if len(entry.Attrs) > MaxDiagnosticAttrs {
-			for key := range entry.Attrs {
+		if len(attrs) > MaxDiagnosticAttrs {
+			for key := range attrs {
 				if !priorityAttr(key) {
-					delete(entry.Attrs, key)
-					if len(entry.Attrs) <= MaxDiagnosticAttrs {
+					delete(attrs, key)
+					if len(attrs) <= MaxDiagnosticAttrs {
 						break
 					}
 				}
 			}
 		}
-		entry.Module = entry.Attrs["module"]
-		entry.OperationID = firstAttr(entry.Attrs, "operation_id", "op_id", "command_id")
-		entry.TraceID = entry.Attrs["trace_id"]
-		entry.ErrorType = firstAttr(entry.Attrs, "error_type", "cause_type")
-		entry.Cause = firstAttr(entry.Attrs, "cause", "error", "reason")
-		projectUnitRow(&entry)
-		rows = append(rows, entry)
+		row, keep := previousEntry(when, level, message, attrs)
+		if keep {
+			rows = append(rows, row)
+		}
 	}
 	_ = scanner.Err()
 	return rows

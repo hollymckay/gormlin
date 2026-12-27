@@ -1,6 +1,7 @@
 // Package diag owns Gormlin's diagnostic surface: the log/slog handler that
 // filters records by registered module name and the live `--debug` selection,
-// plus the bounded recent WARN/ERROR ring used by host diagnostics. Its contract is
+// plus the bounded recent problem ring used by host diagnostics, which keeps a
+// WARN or ERROR record only when it carries a person_can sentence. Its contract is
 // that needing to read source to diagnose an
 // ordinary issue is a smell, that a diagnostic is answerable from host-owned
 // state while an executor is wedged, and that logging follows the standard
