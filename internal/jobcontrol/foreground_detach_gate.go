@@ -50,6 +50,11 @@ func (a *Authority) detachGate(ctx context.Context, repo seam.ForegroundJobRepos
 	if e.waiter != target {
 		return a.detachRefusedBeforeWrite(command, "waiter_mismatch", "the live execution is not the named foreground waiter")
 	}
+	// Directly before the one-way claim: a context that already ended cannot
+	// write, and claiming first would cost a waiting fast fence its kill-first path.
+	if err := ctx.Err(); err != nil {
+		return a.detachRefusedBeforeWrite(command, "context_ended", err.Error())
+	}
 	if !e.allowTransfer() {
 		// The claim does not distinguish a deadline from a parent cancellation.
 		// Correlate by the request alone, without disclosing the job.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -100,13 +99,7 @@ func runForeground(ctx context.Context, service seam.CommandJobs, policyService 
 		return tools.ToolResult{}, tools.WithUncertainEffect(err)
 	}
 	result := compactForeground(admission.Job, observation)
-	quotaLive := observation.Status.Output != nil && slices.Contains(observation.Status.Output.LossReasons, "job_quota") && observation.Waiter.State == seam.JobWaiterTransferred && observation.Status.Job.State != seam.JobTerminal
-	if quotaLive {
-		result.Truncated, result.OutputState, result.OutputTailUnobserved = true, "lost", true
-		result.OutputLossReasons, result.OutputReadAction = append([]string(nil), observation.Status.Output.LossReasons...), outputRoute{Cursor: 0}.readAction(admission.Job.JobTarget)
-		result.Notice = strings.TrimSpace(result.Notice + " This job reached its output limit and dropped output (job_quota); the result above does not include its output. " + result.OutputReadAction + " If you did not intend to leave it running in the background, cancel it with the jobs tool, action cancel, using this job_id.")
-		slog.InfoContext(ctx, "exec foreground live quota output routed", "module", "tools.exec", "operation_id", string(tools.ExecutionContextFrom(ctx).OperationID), "job_id", admission.Job.JobID, "job_attempt_id", admission.Job.JobAttemptID, "waiter_id", observation.Waiter.WaiterID, "decision", "job_quota_bypass_preview", "dropped_bytes", observation.Status.Output.DroppedBytes, "loss_reasons", strings.Join(observation.Status.Output.LossReasons, ","), "receipt", true)
-	}
+	quotaLive := noteQuotaLoss(ctx, &result, admission.Job.JobTarget, observation)
 	if !quotaLive && observation.Status.Output != nil && !observation.Status.OutputUnavailable {
 		preview, outputErr := readForegroundOutput(ctx, service, actor, admission.Job.JobTarget)
 		if outputErr != nil {
@@ -170,6 +163,7 @@ func runForeground(ctx context.Context, service seam.CommandJobs, policyService 
 			}
 		}
 	}
+	keepQuotaLoss(&result, observation.Status.Output, admission.Job.JobTarget)
 	encoded, err := tools.JSONResult(result)
 	if err != nil {
 		return tools.ToolResult{}, err
@@ -188,7 +182,7 @@ func compactForeground(job seam.JobRecord, observation seam.JobForegroundResult)
 	result := ForegroundResult{JobID: job.JobID, JobAttemptID: job.JobAttemptID,
 		JobState: status.Job.State, WaiterState: observation.Waiter.State,
 		Runtime: runtimeID, CWD: job.Command.ResolvedWorkdir, OutputState: "unavailable"}
-	result.Notice = backgroundNotice(job, observation.Waiter, status.Job.State)
+	result.Notice = backgroundNotice(job, observation.Waiter, status.Job.State, hasQuotaLoss(status.Output))
 	if notice := status.RootExited; notice != nil && status.Job.State != seam.JobTerminal {
 		result.Condition, result.Descendants = seam.JobRootExitedDescendantsRunning, notice.Descendants
 		code := notice.RootExitCode

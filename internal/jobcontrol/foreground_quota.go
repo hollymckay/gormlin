@@ -24,32 +24,44 @@ const jobOutputQuotaReason = "job_quota"
 // The decision reads the live capture's in-memory coverage: it waits for the
 // execution's ready signal and reads no store. The capture is published before
 // ready closes and never replaced, so the pointer is safe to read here, and a
-// nil capture (no output was opened) is never a quota. It returns
-// attempted=true when a move was attempted, whatever its result, so the caller
-// tries it only once; err is a real failure to read coverage or to settle the
-// move, carrying the job and waiter ids. The caller rereads the durable waiter
-// before it acts on err: a failed write can still have committed, and a job that
-// moved or ended meanwhile owes the model no error.
-func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor, waiter seam.JobWaiter, e *execution) (attempted bool, err error) {
+// nil capture (no output was opened) is never a quota.
+//
+// A nil result means no move was attempted (no quota loss yet). Any non-nil
+// result means the move was attempted or could not be: it names what happened,
+// with the job, attempt and waiter ids, and it is not a verdict. The caller
+// tries the move once, rereads the durable waiter, and returns the status if
+// the waiter settled (moved, ended or fenced). Only a waiter still attached
+// ends the wait, with this error: after an attempted move the call never goes
+// back to waiting, because a typed refusal (a cancel already requested, a fast
+// fence) guarantees no later settlement.
+func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor, waiter seam.JobWaiter, e *execution) error {
 	coverage, ok, err := liveOutputCoverage(ctx, e)
 	if err != nil || !ok || !slices.Contains(coverage.LossReasons, jobOutputQuotaReason) {
-		return false, err
+		return err
 	}
-	admission, err := a.Detach(ctx, seam.JobDetachCommand{CommandID: seam.NewOpaqueID(), Target: waiter.JobWaiterTarget, Actor: actor})
 	fields := []any{"receipt", true, "job_id", e.job.JobID, "job_attempt_id", e.job.JobAttemptID,
 		"waiter_id", waiter.WaiterID, "dropped_bytes", coverage.DroppedBytes,
 		"retained_bytes", coverage.RetainedBytes, "reserved_bytes", coverage.ReservedBytes}
+	// Checked directly before the move claims the execution: once Detach claims
+	// it, a fast fence can no longer kill before it writes, so a call whose
+	// parent is already cancelled must not claim.
+	if err := ctx.Err(); err != nil {
+		a.Logger.Warn("foreground move for output quota not attempted", append(fields, "cause", err.Error(),
+			"effect", "the call's context ended first; no transfer was claimed")...)
+		return fmt.Errorf("move foreground job %s (attempt %s, waiter %s) after output quota loss (%d bytes dropped): not attempted, context ended: %w",
+			e.job.JobID, e.job.JobAttemptID, waiter.WaiterID, coverage.DroppedBytes, err)
+	}
+	admission, err := a.Detach(ctx, seam.JobDetachCommand{CommandID: seam.NewOpaqueID(), Target: waiter.JobWaiterTarget, Actor: actor})
 	if err != nil {
-		// Only a refusal before the writer proves nothing was written. Any
-		// other error may follow a committed transfer, so the log says the
-		// outcome is unknown and the waiter wait rereads the durable state.
+		// Only a refusal before the writer proves this request wrote nothing.
+		// Any other error may follow a committed transfer, so the outcome is
+		// unknown until the durable waiter is reread.
 		effect := "the move may or may not have been recorded; the durable waiter is reread before the wait decides"
 		if errorCode(err) == seam.CodeJobDetachNotApplied {
-			effect = "the move was refused before any write; the call stays attached"
+			effect = "this request wrote nothing; the durable waiter is reread before the wait decides"
 		}
-		a.Logger.Warn("foreground move for output quota failed",
-			append(fields, "cause", err.Error(), "effect", effect)...)
-		return true, fmt.Errorf("move foreground job %s (attempt %s, waiter %s) to the background after output quota loss (%d bytes dropped): %s: %w",
+		a.Logger.Warn("foreground move for output quota failed", append(fields, "cause", err.Error(), "effect", effect)...)
+		return fmt.Errorf("move foreground job %s (attempt %s, waiter %s) to the background after output quota loss (%d bytes dropped): %s: %w",
 			e.job.JobID, e.job.JobAttemptID, waiter.WaiterID, coverage.DroppedBytes, effect, err)
 	}
 	// Only the disposition that actually put the call in the background may
@@ -63,9 +75,31 @@ func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor
 	} else {
 		a.Logger.Info("foreground quota move not applied",
 			append(fields, "disposition", disposition, "action_state", admission.Action.State, "refusal", admission.Refusal,
-				"effect", "nothing was moved; the call keeps the outcome the job already had")...)
+				"effect", "nothing was moved by this request; the durable waiter is reread before the wait decides")...)
 	}
-	return true, nil
+	return fmt.Errorf("move foreground job %s (attempt %s, waiter %s) after output quota loss (%d bytes dropped): the move was answered %q (action state %q, refusal %q)",
+		e.job.JobID, e.job.JobAttemptID, waiter.WaiterID, coverage.DroppedBytes, disposition, admission.Action.State, admission.Refusal)
+}
+
+// quotaRereadFailed is the error when the durable waiter cannot be reread after
+// an attempted quota move: both the move's answer and the reread failure
+// survive, with the ids, because nothing now says where the call stands.
+func (a *Authority) quotaRereadFailed(target seam.JobWaiterIdentity, moveErr, readErr error) error {
+	a.Logger.Warn("foreground wait ends: the waiter could not be reread after the output quota move", "receipt", true, "job_id", target.JobID,
+		"job_attempt_id", target.JobAttemptID, "waiter_id", target.WaiterID, "move_cause", moveErr.Error(), "reread_cause", readErr.Error(),
+		"effect", "whether the call was moved is unknown; the job keeps running")
+	return fmt.Errorf("foreground job %s (attempt %s, waiter %s): reread after the output quota move failed (%w); the move: %w",
+		target.JobID, target.JobAttemptID, target.WaiterID, readErr, moveErr)
+}
+
+// quotaMoveUnsettled is the error when the reread after an attempted quota
+// move still shows the waiter attached: the wait ends rather than resume.
+func (a *Authority) quotaMoveUnsettled(target seam.JobWaiterIdentity, waiter seam.JobWaiter, moveErr error) error {
+	a.Logger.Warn("foreground wait ends: the output quota move did not settle", "receipt", true, "job_id", target.JobID,
+		"job_attempt_id", target.JobAttemptID, "waiter_id", target.WaiterID, "waiter_state", waiter.State, "cause", moveErr.Error(),
+		"effect", "the waiter reread attached after the move; the job is still running and its output beyond the quota was dropped")
+	return fmt.Errorf("foreground job %s (attempt %s, waiter %s) is still attached after the output quota move (reread waiter state %q): %w",
+		target.JobID, target.JobAttemptID, target.WaiterID, waiter.State, moveErr)
 }
 
 // liveOutputCoverage reads a live execution's in-memory output coverage without

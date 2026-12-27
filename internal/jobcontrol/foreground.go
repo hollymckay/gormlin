@@ -96,7 +96,7 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 		return seam.JobForegroundResult{}, problem(seam.CodeJobMissing, "job target was not found")
 	}
 	// quotaTried is independent of moveTried: the output quota move is its own
-	// single attempt, and quotaErr is its unsettled failure, if any.
+	// single attempt, and quotaErr is what it answered (never nil once tried).
 	ownerDone, moveTried, quotaTried := false, false, false
 	var quotaErr error
 	batch := batchMove{done: seam.BatchFirstDone(ctx)}
@@ -105,22 +105,19 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 	for {
 		waiter, err := repo.ReadWaiter(ctx, target)
 		if err != nil {
+			if quotaTried {
+				err = a.quotaRereadFailed(target, quotaErr, err)
+			}
 			return seam.JobForegroundResult{}, err
 		}
 		if waiter.State != seam.JobWaiterAttached || job.State == seam.JobTerminal {
 			status, err := a.Status(ctx, actor, target.JobTarget)
 			return seam.JobForegroundResult{Status: status, Waiter: waiter}, err
 		}
-		if quotaErr != nil {
-			// Reread after the attempt shows the waiter still attached, so the
-			// move did not take: say so with the ids rather than wait on.
-			if err := ctx.Err(); err != nil {
-				return seam.JobForegroundResult{}, err
-			}
-			a.Logger.Warn("foreground wait ends: the output quota move did not settle", "receipt", true, "job_id", target.JobID,
-				"job_attempt_id", target.JobAttemptID, "waiter_id", target.WaiterID, "waiter_state", waiter.State, "cause", quotaErr.Error(),
-				"effect", "the job is still running attached to this call; its output beyond the quota was dropped")
-			return seam.JobForegroundResult{}, quotaErr
+		if quotaTried {
+			// After an attempted move the call never goes back to waiting, even
+			// on a typed refusal: nothing is promised to settle the waiter.
+			return seam.JobForegroundResult{}, a.quotaMoveUnsettled(target, waiter, quotaErr)
 		}
 		e := a.lookup(target.JobTarget)
 		if e == nil || ownerDone {
@@ -137,13 +134,17 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 			case <-e.transferred:
 				break wait
 			case <-poll.C:
+				// select may pick a ready tick over a ready Done: a cancelled
+				// call must not claim a move, or its fence loses kill-first.
+				if err := ctx.Err(); err != nil {
+					return seam.JobForegroundResult{}, err
+				}
 				// The job's own output quota dropped bytes: one move attempt, then
 				// the durable waiter is reread above before anything else is
-				// decided. A refusal by a fast fence, a job that ended first or a
-				// repeat move needs no error: the fence or the end settles the
-				// waiter, and the reread returns the status of that outcome.
+				// decided: settled (moved, ended, fenced) returns that status,
+				// still attached ends the wait with the move's answer.
 				if !quotaTried {
-					if attempted, err := a.moveForQuota(ctx, actor, waiter, e); attempted || err != nil {
+					if err := a.moveForQuota(ctx, actor, waiter, e); err != nil {
 						quotaTried, quotaErr = true, err
 						break wait
 					}
