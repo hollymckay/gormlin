@@ -100,8 +100,12 @@ func (t *browserTabState) replayTarget(homepage string) (url, basis, skipped str
 func freezeCloseReplayLocked(t *browserTabState) browserTabState {
 	closed := *t
 	if d := t.deferred; d != nil {
-		closed.URL, closed.Title, closed.frozenBasis = d.url, d.title, d.basis
 		closed.deferred = nil
+		if d.url == "" {
+			// Nothing saved to freeze (savedReplay ignores it too): keep the observed document.
+			return closed
+		}
+		closed.URL, closed.Title, closed.frozenBasis = d.url, d.title, d.basis
 		closed.initialReplayURL = ""
 		closed.initialReplayAccepted, closed.initialReplayObserved, closed.initialReplayCanceled = false, false, false
 		closed.postReached, closed.lastGetURL = false, ""
