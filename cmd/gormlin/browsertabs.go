@@ -45,12 +45,29 @@ func (b *browserWiring) switchTab(ctx context.Context, tabID string) error {
 		return err
 	}
 	old := b.activeHandle
-	if old == target.Handle && b.attached {
+	// Already attached is not the same as settled: a pending close replay or a
+	// close prompt's own activation still has work this selection must drive.
+	pending := target.deferred != nil || (target.selection != nil && target.selection.promptScope != 0)
+	if old == target.Handle && b.attached && !pending {
 		b.mu.Unlock()
 		return nil
 	}
 	state := target.selection
-	if old != target.Handle || state == nil || state.promptScope != scope.id {
+	if target.deferred != nil && scope.id == 0 {
+		// The pending replay's dispatch ticket belongs to the tab, not to a
+		// selection state, so an ordinary selection always claims it with a
+		// fresh owner; its guard compares that owner, not an older one. A
+		// tool-bound destination must still name this tab before the claim.
+		if err := b.checkDeferredSwitchLocked(ctx, target); err != nil {
+			b.mu.Unlock()
+			return err
+		}
+		state = &browserTabRestoreState{host: b.adapter.host, activeID: target.ID, promptScope: scope.id, nativeGuard: scope.guard}
+		target.selection = state
+		b.log.Info("browser tab switch claims deferred replay", "module", string(seam.ModuleBrowser), "receipt", true,
+			"tab_id", target.ID, "browser_key", target.Key.String(), "active_before", old == target.Handle,
+			"reason", "pending_replay_owns_ticket")
+	} else if old != target.Handle || state == nil || state.promptScope != scope.id {
 		if old == target.Handle && target.adoption != nil && scope.id == 0 {
 			state = &target.adoption.activation
 		} else {
