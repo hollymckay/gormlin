@@ -9,6 +9,21 @@ the tools, the accounting and the logs, and it exposes all of them back to you a
 Diagnose from what the running product recorded; reading source is the last resort, not the
 first move.
 
+## When to end your turn
+
+This is for a conversation that dispatched work; a Jobs worker's task ends by the
+rules in the jobs-dag skill. A result, message or DAG notice that arrives while you are
+idle wakes you (see "Child results and inbox items" below). An operator message sent
+during your turn can reach it mid-turn or at a tool boundary; otherwise it waits for the
+next turn.
+
+After dispatch, keep the work IDs and do any independent work. When only waiting
+remains, end your turn: polling spends model tokens while nothing has changed. Don't
+sleep, loop on status or set a heartbeat to wait for a result.
+
+An active goal parked on unreported work gets a check-in turn after 10 minutes idle. Check the outstanding work once; if it is still running, end your turn
+again.
+
 ## The parts, quickly
 
 - **A conversation, a turn, an operation.** A conversation is a saved chat with a transcript.
@@ -48,9 +63,9 @@ first move.
   project tier unless the caller inherited accepted parent authority.
 - **Background commands.** `exec background:true` starts a retained command job and returns
   `job_id` and `job_attempt_id` at once. Background jobs ignore `timeout_seconds` and outlive
-  the turn: nothing tells you they finished, so poll `jobs action=status` and read
-  `jobs action=output` (byte `cursor`, `max_bytes`; gaps are marked, never treat a gap as
-  empty). This is not a DAG run.
+  the turn. Gormlin queues the job's result in your inbox when it finishes; to look
+  sooner, use `jobs action=status` and read `jobs action=output` (byte `cursor`,
+  `max_bytes`; gaps are marked, never treat a gap as empty). This is not a DAG run.
 - **DAG runs.** `dag spec_submit` fans work out; roots run in parallel and a dependent starts
   after all its predecessors succeed and receives their results. A worker that cannot decide
   calls `task_hold` and waits for a ruling instead of guessing. `reviews=<key>` turns a task
