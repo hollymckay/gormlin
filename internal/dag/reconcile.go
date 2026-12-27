@@ -142,6 +142,9 @@ func settleHolds(r *runDoc, seen []observed) bool {
 			continue
 		}
 		_, asked := r.attempt(h.AttemptID)
+		if asked == nil {
+			continue
+		}
 		for _, o := range seen {
 			if o.attempt == h.AttemptID && o.open != nil && !o.live && h.State == holdRuled && h.Operation == asked.lastOwnTurn(*o.open) {
 				// The turn that asked ended before it read the ruling. The next
