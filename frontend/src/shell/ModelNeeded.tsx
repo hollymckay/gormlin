@@ -12,14 +12,17 @@ export interface ModelStep {
   readonly run: () => void;
 }
 
-/** The model step of the open chat and the request that opens its model menu. */
-export function useModelStep(host: Pick<ReturnType<typeof useConversationControllers>, 'providerTopology'>, openSetup: () => void) {
+/** The model step of the open chat, the request that opens its model menu, and the empty chat's line while no model is chosen. */
+export function useModelStep(host: Pick<ReturnType<typeof useConversationControllers>, 'active' | 'providerTopology'>, openSetup: () => void) {
   const [openRequest, setOpenRequest] = useState(0);
-  const { view } = host.providerTopology;
+  const { view, error } = host.providerTopology;
   const connectFirst = view?.accounts.length === 0;
   const step = useMemo((): ModelStep => connectFirst ? { todo: 'Connect an AI service', button: 'Open setup', run: openSetup }
     : { todo: 'Choose a model', button: 'Choose a model', run: () => setOpenRequest((value) => value + 1) }, [connectFirst, openSetup]);
-  return { step, openRequest };
+  const missing = host.active?.hydrated === true && host.active.modelChoiceInitialized && !host.active.selectedRouteModel && (view !== null || error !== null);
+  const emptyLine = useMemo(() => missing ? <>{step.todo} to start chatting.{' '}
+    <button type="button" className="gormlinTranscript__emptyAction target-size" onClick={step.run}>{step.button}</button></> : undefined, [missing, step]);
+  return { step, openRequest, emptyLine };
 }
 
 /** A send that had no model: ask() shows the notice at the message box, and it goes once a model is chosen. */

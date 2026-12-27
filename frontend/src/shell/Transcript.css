@@ -90,6 +90,17 @@
   padding: var(--space-xl) var(--space-lg);
   text-align: center;
 }
+.gormlinTranscript__emptyAction {
+  min-height: var(--target-min);
+  margin-inline-start: var(--space-sm);
+  padding: 0 var(--space-md);
+  border: var(--space-hairline) solid var(--color-border-default);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+  color: var(--color-text-primary);
+  font: inherit;
+  cursor: pointer;
+}
 
 .layout[data-shell-mode='compact'] .gormlinTranscript__measure {
   max-width: 940px;

@@ -136,7 +136,7 @@ export interface TranscriptProps<TToolCall = unknown> {
   readonly onOpenChildResult?: (request: ChildResultOpenRequest) => void;
   readonly onOpenLink?: (url: string) => void;
   readonly localNotices?: ReactNode;
-  readonly emptyMessage?: string | null;
+  readonly emptyMessage?: ReactNode;
   readonly thinkingDefaultOpen?: boolean;
   readonly pendingInbox?: InboxComposerControl;
   /** Which account/payer and model answered each turn, keyed by operation id (useTurnRoutes). */
