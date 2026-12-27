@@ -77,7 +77,7 @@ func (a *Authority) settleControl(command seam.LiveControlCommand, result seam.L
 // whose disposition says what the host found.
 func noOpResult(disposition, reason string) seam.LiveControlResult {
 	state := seam.LiveControlAlreadyDone
-	if disposition == seam.LiveDispositionNotFound {
+	if disposition == seam.LiveDispositionNotFound || disposition == seam.LiveDispositionNotApplied {
 		state = seam.LiveControlRefused
 	}
 	return seam.LiveControlResult{State: state, Disposition: disposition, NoEffect: true, Reason: reason}
