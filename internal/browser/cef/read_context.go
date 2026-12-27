@@ -2,9 +2,7 @@
 
 package cef
 
-/*
-#include "shim.h"
-*/
+// #include "shim.h"
 import "C"
 
 import (
@@ -182,6 +180,8 @@ func (h *Host) readContextEval(ctx context.Context, handle Handle,
 			return &ReadError{Code: "invalid_request"}
 		case 4:
 			return &ReadError{Code: "busy"}
+		case 5:
+			return &ReadError{Code: "fetch_replacing"}
 		default:
 			return &ReadError{Code: "unavailable"}
 		}

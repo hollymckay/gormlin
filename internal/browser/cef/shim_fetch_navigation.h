@@ -23,13 +23,11 @@ int shim_fetch_defer_error(int h, int code, const cef_string_t* failed_url);
 int shim_fetch_skip_end(int h, int status);
 /* The browser stopped loading (before the host is told). */
 void shim_fetch_loading_ended(int h);
-/* 1 when a read of this web_fetch slot must not run or deliver: a navigation
- * is pending, a distinct successor is permitted over a committed document, or
- * a fail-closed restore latched the slot. Nonallocating; 0 without a record
- * (shim_fetch_navigation.c, gormlin_bugs:812). */
+/* Read gate: 0 open, 1 latched load failure, 2 replacing a committed
+ * document (only this case may be polled). Nonallocating; no record = 0. */
 int shim_fetch_read_blocked(int h);
-/* Drops the in-flight read origins of this slot's native browser so the
- * displaced document's results are rejected (shim_read_browser.c). */
+/* Detach this native browser's in-flight read origins and answer the
+ * waiters with the gate's refusal (shim_read_origins.h). */
 void shim_read_invalidate_fetch(int h);
 
 #endif

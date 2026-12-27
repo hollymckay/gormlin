@@ -1,5 +1,6 @@
 // quit-after-fetch (bug 812): /first replaces itself with /next, whose body alone carries this text.
 export const FIXTURE812_MARKER = 'next-document-body-marker-812';
+export const FIXTURE812_SLOW_MARKER = 'first-held-response-812';
 
 // For that fixture only: facts about the fetch_page results of the round just returned, read from the tool messages
 // the model is actually sent, so the 600-character cut of the tool-result row does not hide the URL line or body.
@@ -19,7 +20,8 @@ export function fixture812Rows(msgs, text) {
     const fetchId = /fetch_page ok: fetch_id=(\S+)/.exec(body)?.[1] || '';
     const at = body.indexOf(`URL: ${site}/next\nTitle:`);
     rows.push({ kind: 'fixture812-result', for: t.tool_call_id, fetch_id: fetchId, ok: fetchId !== '', url_match: at >= 0,
-      body_match: at >= 0 && body.indexOf(FIXTURE812_MARKER, at) > at, chars: body.length });
+      body_match: at >= 0 && body.indexOf(FIXTURE812_MARKER, at) > at,
+      slow_match: at >= 0 && body.indexOf(FIXTURE812_SLOW_MARKER, at) > at, chars: body.length });
   }
   return rows;
 }

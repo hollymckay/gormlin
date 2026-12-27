@@ -57,12 +57,12 @@ int shim_read_context_eval(int handle, const unsigned short* operation_id,
       operation_len > READ_TOKEN_CAP || expression == NULL || expression_len <= 0 ||
       expression_len > (bundled_script ? READ_BUNDLED_SCRIPT_CAP : READ_EXPRESSION_CAP) ||
       (bundled_script && expected_browser_id <= 0)) return 3;
-  /* A web_fetch page whose document is displaced, or whose earlier reads are
-   * being invalidated for that displacement, is not read here (gormlin_bugs:812):
-   * the fetch must not evaluate against the document it is moving away from.
-   * The existing unavailable answer makes the caller retry on the document
-   * that is there now; no frame is acquired and no origin is reserved. */
-  if (shim_fetch_read_blocked(handle)) return 1;
+  /* Only a replacement in progress can be retried by the render poll.
+   * A failed fetch stays unavailable. Neither gets a frame or origin. */
+  switch (shim_fetch_read_blocked(handle)) {
+    case 2: return 5; /* fetch_replacing */
+    case 1: return 1;
+  }
   frame = browser->get_main_frame != NULL ? browser->get_main_frame(browser) : NULL;
   if (frame == NULL) return 1;
   browser_id = browser->get_identifier != NULL ? browser->get_identifier(browser) : -1;
@@ -169,10 +169,8 @@ static void browser_read_callback(int handle, int native_browser_id,
     free(op); free(frame); free(renderer); free(context); free(value); free(error);
     return;
   }
-  /* The origin is consumed: this result was legitimately asked for. If the page
-   * has been displaced since, its value belongs to the old document and is not
-   * delivered (gormlin_bugs:812) - the caller sees the same rejection a stale
-   * origin gets and retries on the document now in place. */
+  /* Neither a permanent failure nor a pending replacement can deliver a
+   * value from the displaced document, even with a matching origin. */
   if (shim_fetch_read_blocked(handle)) {
     goCefReadRejected(native_browser_id, op, op_len);
     free(op); free(frame); free(renderer); free(context); free(value); free(error);

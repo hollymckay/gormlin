@@ -38,7 +38,10 @@ struct shim_fetch_navigation {
   unsigned short successor[SHIM_FETCH_NAV_URL_UNITS];
   int pending;      /* the displaced document's abort was suppressed */
   int end_skipped;  /* its paired aborted end was suppressed too */
-  int read_blocked; /* a suppressed failure was restored: reads stay shut */
+  /* The read fence outlives URL evidence: another permission can erase
+   * the exact successor address, but it does not commit a new document. */
+  enum { FETCH_NAV_NONE, FETCH_NAV_REPLACING, FETCH_NAV_COMMITTED } replacement;
+  int read_blocked; /* a failed fetch stays shut even during render polling */
 };
 
 /* An address is evidence only when it is exactly known: a null, empty or
@@ -132,7 +135,10 @@ void shim_fetch_allowed(int h, const cef_string_t* url) {
    * page still shows that document until the replacement commits, so a read
    * in flight now belongs to it and must not come back as this fetch's
    * document (a slow responder also delays the abort that would say so). */
-  if (nav->current_valid) shim_read_invalidate_fetch(h);
+  if (nav->current_valid) {
+    nav->replacement = FETCH_NAV_REPLACING;
+    shim_read_invalidate_fetch(h);
+  }
 }
 
 /* A document starts loading in the main frame: the only observation that
@@ -140,6 +146,7 @@ void shim_fetch_allowed(int h, const cef_string_t* url) {
 void shim_fetch_started(int h, const cef_string_t* url) {
   struct shim_fetch_navigation* nav = nav_begin(h);
   if (nav == NULL) return;
+  if (nav->replacement == FETCH_NAV_REPLACING) nav->replacement = FETCH_NAV_COMMITTED;
   if (!nav_known(url)) {
     /* A document of unknown address is now the committed one: the earlier
      * baseline and successor describe nothing, so a later abort cannot match
@@ -180,11 +187,10 @@ void shim_fetch_started(int h, const cef_string_t* url) {
  * displacement rather than a real failure. */
 int shim_fetch_defer_error(int h, int code, const cef_string_t* failed_url) {
   struct shim_fetch_navigation* nav = nav_find(h);
-  if (nav == NULL) return 0;
+  if (nav == NULL || nav->read_blocked) return 0;
   if (code == SHIM_FETCH_NAV_ABORTED && nav_known(failed_url) && nav->current_valid &&
-      nav_same(nav->current, nav->current_len, failed_url)) {
+      nav->successor_seen && nav_same(nav->current, nav->current_len, failed_url)) {
     if (nav->pending) return 1; /* the same displaced abort reported twice */
-    if (!nav->successor_seen) return 0;
     nav->pending = 1;
     nav->end_skipped = 0;
     /* The displaced document is aborting: a read already in flight belongs to
@@ -200,6 +206,14 @@ int shim_fetch_defer_error(int h, int code, const cef_string_t* failed_url) {
      * behind by an error. */
     nav_settle(nav);
     nav_restore_failure(h, nav);
+  } else if (nav->replacement != FETCH_NAV_NONE) {
+    /* A completed before B started, so there need not be a displaced
+     * abort. B's real load error can arrive during the render poll, after
+     * the caller stopped consuming load events. Never reopen reads on A
+     * or on an error document, even when loading later goes false. */
+    nav_settle(nav);
+    nav->read_blocked = 1;
+    shim_read_invalidate_fetch(h);
   }
   return 0;
 }
@@ -242,26 +256,19 @@ void shim_fetch_loading_ended(int h) {
     nav_restore_failure(h, nav);
     return;
   }
-  nav->successor_seen = 0;
-  nav->successor_len = 0;
+  /* A replacement that stopped without committing (e.g. no document)
+   * cannot make the displaced page readable again. */
+  if (nav->replacement == FETCH_NAV_REPLACING) nav->read_blocked = 1;
+  nav->replacement = FETCH_NAV_NONE;
+  nav_settle(nav);
 }
 
-/* Returns 1 while a read of this browser would not see the document the fetch
- * asked for, so the read bridge must refuse it: shim_read_context_eval answers
- * unavailable before it acquires a frame, and a result already on its way is
- * rejected instead of delivered. Three states block:
- *   - the displaced document's abort is suppressed: the replacement has not
- *     committed, so the page still shows the document that failed;
- *   - a distinct permitted successor is known over a committed document: the
- *     replacement is on its way even before its abort, and a slow responder
- *     shows the old document for longer than the 8 s interactive fallback
- *     waits;
- *   - the suppressed failure has been restored: the fetch already reported a
- *     failure to the model, so nothing read afterwards may look like its page.
- * Read only and nonallocating: a fetch that recorded nothing gets 0. */
+/* A failure is permanent and takes precedence. Only reads waiting for a
+ * successor to commit, including before the abort, are retryable. */
 int shim_fetch_read_blocked(int h) {
   struct shim_fetch_navigation* nav = nav_find(h);
   if (nav == NULL) return 0;
-  if (nav->read_blocked || nav->pending) return 1;
-  return nav->successor_seen && nav->current_valid;
+  if (nav->read_blocked) return 1;
+  if (nav->pending || nav->replacement == FETCH_NAV_REPLACING) return 2;
+  return 0;
 }

@@ -55,6 +55,8 @@ export async function quitAfterFetch(ctx) {
   let firstRequests = 0; // /first requests in arrival order: the script's three fetch_page calls, one reply apart
   let nextRequests = 0; // /next requests in arrival order: one per fetch that replaced itself
   let slowDelayMs = null; // the hold actually applied before the first /next answer, in mono() ms
+  let slowSentAt = null;
+  let rowsBeforeSlow = null;
   let secondDelayMs = null; // the hold actually applied before the second /next answer
   // A fetch may close its browser while an answer is still held: that is the failure this witness must show, not a
   // crash of the witness itself.
@@ -75,8 +77,12 @@ export async function quitAfterFetch(ctx) {
     const hold = nth === 1 ? SLOW_NEXT_MS : SECOND_NEXT_MS;
     setTimeout(() => {
       const delay = Math.round(mono() - held);
-      if (nth === 1) slowDelayMs = delay; else secondDelayMs = delay;
-      send(res, 'next', body);
+      if (nth === 1) rowsBeforeSlow = rowsThisTurn().length;
+      if (!send(res, 'next', body)) return;
+      if (nth === 1) {
+        slowDelayMs = delay;
+        slowSentAt = mono();
+      } else secondDelayMs = delay;
     }, hold);
     return undefined;
   };
@@ -91,6 +97,7 @@ export async function quitAfterFetch(ctx) {
   await new Promise((up) => server.listen(0, '127.0.0.1', up));
   const site = `http://127.0.0.1:${server.address().port}`;
   const mockFrom = fs.existsSync(ctx.mockLog) ? fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean).length : 0;
+  const rowsThisTurn = () => mockRowsSince(ctx, mockFrom).filter((r) => r.kind === 'fixture812-result');
   const t0 = ctx.log.mark();
   const calls = [{ name: 'browser', args: { action: 'navigate', url: `${site}/tab` } },
     ...Array.from({ length: FETCHES }, () => ({ name: 'browser', args: { action: 'fetch_page', url: `${site}/first` } }))];
@@ -98,9 +105,8 @@ export async function quitAfterFetch(ctx) {
   // What the model was sent for each fetch_page of /first. The mock reads the whole tool message it receives (not the
   // 600 characters its tool-result row keeps) and logs one 'fixture812-result' row per call: the call id, the fetch id,
   // whether the result is a success, names exactly <site>/next on its URL line, holds the /next body marker after it,
-  // and (join adds it) carries the slow marker that only the first held /next body has. Rows are counted per distinct
+  // and carries the slow marker that only the first held /next body has. Rows are counted per distinct
   // call id; a result that is not a success has no fetch id and counts for nothing.
-  const rowsThisTurn = () => mockRowsSince(ctx, mockFrom).filter((r) => r.kind === 'fixture812-result');
   // The turn is over when its own send's end-of-turn record says completed and saved, joined by chat and time exactly
   // as scenarios.mjs does it (sentTo/committedTurnOf). The rows the model had been sent at that moment are kept: a
   // held answer that reached the model before completion is in them, one delivered after it cannot be.
@@ -134,11 +140,12 @@ export async function quitAfterFetch(ctx) {
   // sent when the turn's own record appeared, so the fetch that waited for it ended before completion.
   const slowHeld = slowDelayMs !== null && slowDelayMs >= SLOW_NEXT_MS && slowDelayMs < SLOW_NEXT_MS + 10000;
   const secondHeld = secondDelayMs !== null && secondDelayMs >= SETTLE_AFTER_LOAD_MS && secondDelayMs < SECOND_NEXT_MS + 5000;
-  const slowCalls = new Set(okRows.filter((r) => r.slow_match).map((r) => r.for));
-  const slowAtCompletion = (rowsAtCompletion || []).filter((r) => r.ok && r.slow_match);
-  const slowBeforeCompletion = slowHeld && slowCalls.size === 1 && slowAtCompletion.length > 0;
+  const slowCalls = new Set(allRows.filter((r) => r.ok && r.slow_match).map((r) => r.for));
+  const slowAtCompletion = (rowsAtCompletion || []).slice(rowsBeforeSlow ?? 0).filter((r) => r.ok && r.slow_match && r.for === results[0]?.for);
+  const slowBeforeCompletion = slowHeld && slowSentAt !== null && completedAt !== null && slowSentAt <= completedAt &&
+    rowsBeforeSlow === 0 && slowCalls.size === 1 && slowAtCompletion.length > 0;
   // Counts, the holds and their order only: the returned page text is untrusted, so it is not printed.
-  console.log(`FETCH812 quit-after-fetch: next_first_delay_ms=${slowDelayMs ?? 'none'} next_second_delay_ms=${secondDelayMs ?? 'none'} turn_completed=${completion !== null} turn_end_ms=${completedAt === null ? 'none' : Math.round(completedAt - t0.mono)} slow_calls=${slowCalls.size} slow_at_completion=${slowAtCompletion.length} first_requests=${firstRequests} next_requests=${nextRequests} model_fetch_results=${results.length} ok=${okRows.length} failed_rows=${failedRows} distinct_fetch_ids=${fetchIds.size} model_next_url=${urlShown} model_next_body=${bodyShown}`);
+  console.log(`FETCH812 quit-after-fetch: next_first_delay_ms=${slowDelayMs ?? 'none'} next_second_delay_ms=${secondDelayMs ?? 'none'} turn_completed=${completion !== null} turn_end_ms=${completedAt === null ? 'none' : Math.round(completedAt - t0.mono)} slow_sent_before_completion=${slowBeforeCompletion} slow_calls=${slowCalls.size} slow_at_completion=${slowAtCompletion.length} first_requests=${firstRequests} next_requests=${nextRequests} model_fetch_results=${results.length} ok=${okRows.length} failed_rows=${failedRows} distinct_fetch_ids=${fetchIds.size} model_next_url=${urlShown} model_next_body=${bodyShown}`);
   const loadsBefore = tabLoads;
   const t1 = ctx.log.mark();
   const oldGoneMs = await ctx.takeOver(20000);
@@ -149,10 +156,11 @@ export async function quitAfterFetch(ctx) {
   report(ctx, 'quit-after-fetch', t0, { fetches: opened, hidden_browsers_left: left.join(',') || 'none', old_app_gone_ms: oldGoneMs, previous_exit: marker?.decision,
       fetch_results: results.length, ok_fetch_results: okRows.length, failed_fetch_rows: failedRows, distinct_fetch_ids: fetchIds.size, fetch_results_with_next_url: urlShown, fetch_results_with_next_body: bodyShown,
       next_first_delay_ms: slowDelayMs ?? 'none', next_second_delay_ms: secondDelayMs ?? 'none', slow_marked_calls: slowCalls.size, slow_marked_results_at_completion: slowAtCompletion.length,
-      turn_completed: completion !== null, first_requests: firstRequests, next_requests: nextRequests },
+      turn_completed: completion !== null, slow_next_sent_before_completion: slowBeforeCompletion, first_requests: firstRequests, next_requests: nextRequests },
     { 'every fetch opened a hidden browser': opened === FETCHES, 'no hidden browser left open': left.length === 0, 'the old app ended within 20 s': oldGoneMs !== null,
       'the next start calls the last end clean': marker?.decision === 'marker_clean' && marker.clean === true, 'the tab is back': tabLoads > loadsBefore,
       'the fetch turn completed and was saved': completion !== null,
+      'each case requested /first and its own /next': firstRequests === FETCHES && nextRequests === FETCHES,
       'all 3 fetch_page calls succeeded and reached the model': results.length === FETCHES && okRows.length === FETCHES, 'no fetch_page result was a failure': failedRows === 0 && results.length - okRows.length === 0, 'the 3 fetch results are distinct fetches': fetchIds.size === FETCHES,
       'every fetch result reports the /next URL': urlShown === FETCHES, 'every fetch result carries the /next page text': bodyShown === FETCHES,
       'the first /next answer was held 11 s before its headers': slowHeld, 'the second /next answer was held past the 1.5 s settle': secondHeld,

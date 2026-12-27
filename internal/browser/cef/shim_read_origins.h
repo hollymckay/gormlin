@@ -83,23 +83,35 @@ static int read_origin_match_and_drop(const unsigned short* operation,
   return 0;
 }
 
-/* gormlin_bugs:812: a web_fetch document that is being displaced still has
- * reads in flight, and their results would deliver the document the fetch is
- * moving away from. The navigation record calls this before it lets the
- * replacement proceed, so those origins are gone when the stale results
- * arrive and the existing rejected path answers them. Only the exact native
- * browser's origins are dropped (a bounded scan of the fixed table, no
- * allocation, no slot pointer kept); every other browser's reads are kept as
- * they are. UI thread only, like the rest of this origin table. */
+/* A rejected renderer callback only logs; it cannot wake the Go waiter.
+ * Detach the exact browser's origins first, then answer those operations
+ * from their saved identifiers, never from a late renderer message. No
+ * callback during table mutation, no slot access afterwards. UI thread. */
 void shim_read_invalidate_fetch(int handle) {
+  static const unsigned short replacing[] = {
+    'f','e','t','c','h','_','r','e','p','l','a','c','i','n','g'
+  };
+  read_origin_t detached[READ_ORIGIN_SLOTS];
   shim_slot_t* slot = shim_slot_get(handle);
-  int browser_id, i;
-  if (slot == NULL || slot->retiring) return;
+  int blocked = shim_fetch_read_blocked(handle);
+  int browser_id, i, count = 0;
+  ULONGLONG now = GetTickCount64();
+  if (!blocked || slot == NULL || slot->retiring) return;
   browser_id = slot->browser_id;
-  if (browser_id < 0) return;
+  if (browser_id <= 0) return;
   for (i = 0; i < READ_ORIGIN_SLOTS; i++) {
-    if (g_read_origins[i].used && g_read_origins[i].browser_id == browser_id)
-      memset(&g_read_origins[i], 0, sizeof(g_read_origins[i]));
+    read_origin_t* origin = &g_read_origins[i];
+    if (!origin->used || origin->browser_id != browser_id) continue;
+    if (now < origin->expires_at) detached[count++] = *origin;
+    memset(origin, 0, sizeof(*origin));
+  }
+  for (i = 0; i < count; i++) {
+    const read_origin_t* origin = &detached[i];
+    /* A nonzero status without an error string means unavailable. */
+    goCefReadResult(handle, browser_id, origin->operation, origin->operation_len,
+                    1, origin->frame, origin->frame_len, NULL, 0, NULL, 0, NULL, 0,
+                    blocked == 2 ? replacing : NULL,
+                    blocked == 2 ? (int)(sizeof(replacing) / sizeof(replacing[0])) : 0);
   }
 }
 
