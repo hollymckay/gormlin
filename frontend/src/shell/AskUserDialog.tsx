@@ -1,5 +1,7 @@
 import { CodedMessage } from './CodedMessage';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { isObject, stringValue } from '../bridge/clientTypes';
+import { Schema } from '../bridge/schemas';
 import { createPushedReadController, type PushedReadController } from '../bridge/stateTopic';
 import type { HostClient } from '../bridge/client';
 import type { AskUserAnswer, AskUserQuestion } from '../bridge/askUserClient';
@@ -8,9 +10,10 @@ import { initialMcpDraft, McpFormFields, mcpDraftValues, type McpDraft } from '.
 import './AskUserDialog.css';
 
 type Mode = 'options' | 'typed';
-type Dictation = { start(): void; lang: string; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onerror: (() => void) | null };
+type Dictation = { start(): void; abort(): void; lang: string; onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onerror: (() => void) | null };
 type SpeechWindow = Window & { SpeechRecognition?: new () => Dictation; webkitSpeechRecognition?: new () => Dictation };
-const messageOf = (error: unknown): string => error instanceof Error ? error.message : 'The question host could not be reached.';
+const messageOf = (error: unknown): string =>
+  stringValue(isObject(error) ? error.message : undefined) ?? 'The question host could not be reached.';
 
 // A question's first paragraph is the heading; the rest keeps its lines and indents below it.
 const splitQuestion = (question: string): readonly [string, string] => {
@@ -33,6 +36,16 @@ export function AskUserDialog({ client, enabled, onOpenLink }: { readonly client
   const intro = useRef<HTMLParagraphElement>(null);
   const textInput = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null);
   const active = questions[0];
+  const dictation = useRef<{ questionId: string; recognition: Dictation | null } | null>(null);
+  useLayoutEffect(() => {
+    if (!active) return;
+    dictation.current = { questionId: active.question_id, recognition: null };
+    return () => {
+      const recognition = dictation.current?.recognition;
+      dictation.current = null;
+      recognition?.abort();
+    };
+  }, [active?.question_id]);
   const server = active?.mcp_server;
   const exact = active?.exact_effect;
   const reader = useRef<PushedReadController | null>(null);
@@ -68,7 +81,13 @@ export function AskUserDialog({ client, enabled, onOpenLink }: { readonly client
       if (active.secret) setText('');
       await refresh();
       return true;
-    } catch (cause) { setError(messageOf(cause)); return false; }
+    } catch (cause) {
+      if (isObject(cause) && cause.schema_version === Schema.BridgeError && stringValue(cause.code) && cause.code !== 'malformed-reply') {
+        setRetained(null);
+      }
+      setError(messageOf(cause));
+      return false;
+    }
     finally { setBusy(false); }
   }, [active, busy, client, refresh]);
   const submit = (outcome: AskUserAnswer['outcome'], exactChoice?: 0 | 1) => {
@@ -92,8 +111,13 @@ export function AskUserDialog({ client, enabled, onOpenLink }: { readonly client
         .then((sent) => { if (sent && link) onOpenLink?.(link); });
       return;
     }
+    const sentText = active.secret ? text : text.trim();
+    if (outcome === 'typed' && new TextEncoder().encode(sentText).byteLength > 8192) {
+      setError('Your answer is too long to send: at most 8192 bytes, and some characters take more than one. Shorten it and send again.');
+      return;
+    }
     const answer: AskUserAnswer = { question_id: active.question_id, command_id: crypto.randomUUID(), outcome,
-      ...(outcome === 'selected' ? { selected } : {}), ...(outcome === 'typed' ? { text: active.secret ? text : text.trim() } : {}) };
+      ...(outcome === 'selected' ? { selected } : {}), ...(outcome === 'typed' ? { text: sentText } : {}) };
     void send(answer);
   };
   const stop = async () => {
@@ -106,16 +130,25 @@ export function AskUserDialog({ client, enabled, onOpenLink }: { readonly client
   const dictate = () => {
     const speech = window as SpeechWindow;
     const Constructor = speech.SpeechRecognition || speech.webkitSpeechRecognition;
-    if (!Constructor) return;
+    const session = dictation.current;
+    if (!Constructor || !session || session.questionId !== active?.question_id) return;
+    const questionId = session.questionId;
     const recognition = new Constructor();
+    const previous = session.recognition;
+    session.recognition = recognition;
+    previous?.abort();
+    const current = () => dictation.current?.questionId === questionId && dictation.current.recognition === recognition;
     recognition.lang = navigator.language;
     recognition.onresult = (event) => {
+      if (!current()) return;
       const spoken = event.results[0]?.[0]?.transcript?.trim();
       if (spoken) setText((current) => current ? `${current} ${spoken}` : spoken);
       textInput.current?.focus();
     };
-    recognition.onerror = () => setError('Voice input could not start. You can type or use device dictation.');
-    try { recognition.start(); } catch { setError('Voice input could not start. You can type or use device dictation.'); }
+    recognition.onerror = () => {
+      if (current()) setError('Voice input could not start. You can type or use device dictation.');
+    };
+    try { recognition.start(); } catch { recognition.onerror(); }
   };
   if (!active) return null;
   const locked = busy || retained !== null;

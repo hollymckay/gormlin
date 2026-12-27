@@ -17,27 +17,31 @@ export interface DAGTaskActions {
   readonly issue: (command: DAGTaskCommand) => Promise<void>;
 }
 
-/** Task controls go out the moment they are pressed, however many are already in flight. A control that failed, or
- * whose reply never came, locks nothing: the person sees why once and every control stays available; what the
- * earlier one did is seen in the task itself. pending only says that one is waiting for its reply. */
+type TaskFeedback = Pick<DAGTaskActions, 'receipt' | 'error' | 'scope'> & { readonly command_id: string };
+
+/** Only the latest command owns feedback, but every outstanding control counts as pending without blocking another. */
 export function useDAGTaskActions(client: HostClient, refresh: () => Promise<void>): DAGTaskActions {
   const [inFlight, setInFlight] = useState(0);
-  const [receipt, setReceipt] = useState<DAGMutation | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [scope, setScope] = useState<Pick<DAGTaskCommand, 'run_id' | 'task_id'> | null>(null);
+  const [feedback, setFeedback] = useState<TaskFeedback | null>(null);
   const issue = useCallback(async (command: DAGTaskCommand) => {
-    setScope({ run_id: command.run_id, task_id: command.task_id });
-    setInFlight((count) => count + 1); setReceipt(null); setError(null);
+    const { command_id, run_id, task_id } = command;
+    setFeedback({ command_id, scope: { run_id, task_id }, receipt: null, error: null });
+    setInFlight((count) => count + 1);
     let settled = false;
-    try { const result = await client.controlDAG(command); setReceipt(result); settled = true; }
-    catch (cause) {
-      setError(text(cause));
-      reportActiveUIEvent({ level: 'warn', event: 'jobs.task_control.failed', surface: 'jobs', cause: text(cause),
-        fields: { run_id: command.run_id, task_id: command.task_id, command_id: command.command_id } });
+    try {
+      const receipt = await client.controlDAG(command);
+      setFeedback((current) => current?.command_id === command_id ? { ...current, receipt } : current);
+      settled = true;
+    } catch (cause) {
+      const error = text(cause);
+      setFeedback((current) => current?.command_id === command_id ? { ...current, error } : current);
+      reportActiveUIEvent({ level: 'warn', event: 'jobs.task_control.failed', surface: 'jobs', cause: error,
+        fields: { run_id, task_id, command_id } });
     }
     finally { setInFlight((count) => count - 1); }
     // The control went through; a failed read after it is the host's own, logged and read again on the next push.
     if (settled) { try { await refresh(); } catch (cause) { reportActiveUIEvent({ level: 'warn', event: 'jobs.task_control.read_failed', surface: 'jobs', cause: text(cause), fields: { run_id: command.run_id } }); } }
   }, [client, refresh]);
-  return { pending: inFlight > 0, receipt, error, scope, issue };
+  return { pending: inFlight > 0, receipt: feedback?.receipt ?? null, error: feedback?.error ?? null,
+    scope: feedback?.scope ?? null, issue };
 }

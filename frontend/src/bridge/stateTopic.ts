@@ -97,6 +97,21 @@ export function createPushedReadController(client: TopicClient,
   topics: StateTopic | readonly (StateTopic | ScopedStateTopic)[], read: (guard: ReadGuard) => Promise<unknown>,
   options: PushedReadControllerOptions = {}): PushedReadController {
   let alive = true, running = false, dirty = false, lastStart = 0, generation = 0;
+  const entries: readonly (StateTopic | ScopedStateTopic)[] = typeof topics === 'string' ? [topics] : topics;
+  const topicNames = entries.map(entry => typeof entry === 'string' ? entry : entry.topic).join(',');
+  let ordinaryPending = false, failures = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const cancelRetry = () => {
+    if (retry !== undefined) clearTimeout(retry);
+    retry = undefined;
+  };
+  const retryFailedRead = () => {
+    const delay = Math.min(1000 * 2 ** Math.min(failures, 5), 30_000);
+    failures++;
+    retry = setTimeout(() => { retry = undefined; ordinary(); }, delay);
+    void client.uiEvent({ level: 'warn', event: 'state.read.failed', surface: 'shell',
+      fields: { topics: topicNames, attempt: failures, next_delay_ms: delay } }).catch(() => undefined);
+  };
   let wake: ReturnType<typeof setTimeout> | undefined;
   let authorityWatch: ReturnType<typeof setTimeout> | undefined;
   let abort = new AbortController(), context: RecoveryContext | undefined;
@@ -124,6 +139,7 @@ export function createPushedReadController(client: TopicClient,
   };
   const invalidate = () => {
     generation++; abort.abort(); abort = new AbortController();
+    cancelRetry(); failures = 0; ordinaryPending = false;
     dirty = false;
     if (wake !== undefined) clearTimeout(wake);
     wake = undefined;
@@ -154,6 +170,10 @@ export function createPushedReadController(client: TopicClient,
       if (wake === undefined) wake = setTimeout(() => { wake = undefined; pump(); }, delay);
       return;
     }
+    // A fresh ordinary pass replaces the pending retry, but only success resets the backoff.
+    const automatic = ordinaryPending;
+    if (automatic) cancelRetry();
+    ordinaryPending = false;
     dirty = false; running = true; lastStart = Date.now();
     const admitted = generation, signal = abort.signal, recovery = context;
     const isCurrent = () => alive && admitted === generation && !signal.aborted
@@ -162,12 +182,20 @@ export function createPushedReadController(client: TopicClient,
     const guard: ReadGuard = { epoch: recovery?.epoch, signal, recovery, isCurrent,
       check() { if (!isCurrent()) throw new ReadInvalidated(); } };
     void (async () => {
-      try { guard.check(); await read(guard); guard.check(); }
-      catch (error) {
+      try {
+        guard.check(); await read(guard); guard.check();
+        if (failures) {
+          cancelRetry(); failures = 0;
+          void client.uiEvent({ level: 'info', event: 'state.read.recovered', surface: 'shell',
+            fields: { topics: topicNames } }).catch(() => undefined);
+        }
+      } catch (error) {
         // An old aborted completion belongs only to its old generation, even
         // when the reader rejects with an original error rather than cancellation.
-        if (admitted === generation)
+        if (admitted === generation) {
           for (const waiter of waiters) waiter.errors.push(error);
+          if (automatic && !(error instanceof ReadInvalidated) && isCurrent()) retryFailedRead();
+        }
       } finally {
         running = false;
         if (dirty) pump();
@@ -194,9 +222,12 @@ export function createPushedReadController(client: TopicClient,
     // the trailing dirty drain settles. Later ordinary drains use owner authority.
     dirty = true; pump(); return result;
   };
-  // Ordinary boundary preserves existing fire-and-forget behavior; required callers get rejection.
-  const ordinary = () => { void refresh().catch(() => undefined); };
-  const entries: readonly (StateTopic | ScopedStateTopic)[] = typeof topics === 'string' ? [topics] : topics;
+  // Retry the admitted pass, not a waiter's aggregate rejection after a successful trailing pass.
+  const ordinary = () => {
+    if (!alive) return;
+    if (context && (!ownerCurrent() || !recoveryCurrent())) invalidate();
+    ordinaryPending = true; dirty = true; pump();
+  };
   const stops = entries.map(entry => {
     const topic = typeof entry === 'string' ? entry : entry.topic;
     const wanted = typeof entry === 'string' ? options.scope : entry.scope;
