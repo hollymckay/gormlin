@@ -118,7 +118,7 @@ async function wholeAppShot(ctx, t0) {
   }
   // The turn is over before the app is asked to restart: a turn cut in the middle is noise in the next boot's log.
   await ctx.page.getByText('calls-done').last().waitFor({ timeout: 30000 });
-  return { size, saved, colours: got.colours, brightest: got.brightest, windows, captured: receipt.captured_width ? `${receipt.captured_width}x${receipt.captured_height}` : '', elapsed_ms: receipt.elapsed_ms };
+  return { size, saved, colours: got.colours, brightest: got.brightest, windows, sameWindow, captured: receipt.captured_width ? `${receipt.captured_width}x${receipt.captured_height}` : '', elapsed_ms: receipt.elapsed_ms };
 }
 
 const DESKTOP = { width: 1440, height: 900 };
@@ -159,7 +159,8 @@ export async function firstDay(ctx) {
   if (process.platform === 'linux') {
     const picture = await wholeAppShot(ctx, ctx.log.mark());
     seen['the agent gets the whole app window as a picture'] = true;
-    if (picture.windows.startsWith('shell native_window')) seen['the picture is of the shell window'] = true;
+    // Only a compared match counts; a run that logged neither window id (sameWindow null) records nothing for this key, so it is not read as a match.
+    if (picture.sameWindow === true) seen['the picture is of the shell window'] = true;
     console.log(`first-day: whole app window ${picture.size} (${picture.colours} colours, brightest ${picture.brightest}) ${picture.windows}; saved ${picture.saved}`);
     ctx.results.push({ name: 'first-day-screenshot', ...picture });
   } else {
