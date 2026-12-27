@@ -6,8 +6,10 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { sendPrompt, report, untilLine, untilTrue } from './scenarios.mjs';
 
-const TEXT = 'Hallo Österreich, schöne Grüße 🙂';
-const FIELDS = ['note', 'rich', 'name'];
+// One text per field, each with an upper-case letter, umlauts and an emoji, and none a prefix of another: a field that
+// reads back (or receives) another field's text cannot pass for its own.
+const TEXTS = { note: 'Hallo Österreich, schöne Grüße 🙂', rich: 'Grüße aus Zürich, größte Freude 🎉', name: 'Müller-Weiß, Käthe, Zoë 🚀' };
+const FIELDS = Object.keys(TEXTS);
 const PAGE = `<!doctype html><meta charset="utf-8"><title>typing</title><form id="form"><textarea id="note"></textarea>
   <div id="rich" contenteditable style="border:1px solid; height:40px"></div><input id="name"><button>Send</button></form><script>
   const at = (id) => document.getElementById(id), events = [];
@@ -42,7 +44,7 @@ const browserReadbacks = (rows) => rows.filter((r, i) => /^call_wit_browser_/.te
 
 // A contenteditable box turns a typed space into a non-breaking one; the fixture comparison (here and in PAGE) treats
 // the two alike. Only the comparison does: the readback is logged as handed over, and the product does not change it.
-const sameAsTyped = (readback) => typeof readback === 'string' && readback.replaceAll('\u00a0', ' ') === TEXT;
+const sameAsTyped = (id, readback) => typeof readback === 'string' && readback.replaceAll('\u00a0', ' ') === TEXTS[id];
 
 const callNumber = (call) => Number(String(call || '').split('_').pop());
 
@@ -59,7 +61,7 @@ export async function agentTyping(ctx) {
   const before = toolResults(ctx).length; // earlier scenarios' tool results are in the same log
   const browser = (args) => ({ name: 'browser', args });
   const calls = [browser({ action: 'navigate', url: `http://127.0.0.1:${server.address().port}/` }),
-    ...FIELDS.map((id) => browser({ action: 'type_into_selector', selector: `#${id}`, text: TEXT, submit: id === 'name' }))];
+    ...FIELDS.map((id) => browser({ action: 'type_into_selector', selector: `#${id}`, text: TEXTS[id], submit: id === 'name' }))];
   await sendPrompt(ctx, `WITNESS_CALLS ${JSON.stringify(calls)}`);
   await untilLine(ctx, t0, (r) => r.msg === 'unit.end' && r.unit_kind === 'message.turn', 60000);
   await untilTrue(() => state.submits > 0, 3000, 'the page').catch(() => {}); // its last word may still be on its way
@@ -75,11 +77,11 @@ export async function agentTyping(ctx) {
     model_readbacks: observed.map((o) => `${o.id}:${o.status ?? 'none'}:${o.readback === null || o.readback === undefined ? 'none' : JSON.stringify(o.readback)}`).join(' '),
   }, {
     // The page's own beacon: independent of the model and of the browser's readback.
-    ...Object.fromEntries(FIELDS.map((id) => [`the whole text in ${id}`, state[id] === TEXT])),
+    ...Object.fromEntries(FIELDS.map((id) => [`the page's ${id} holds the text typed into ${id}`, state[id] === TEXTS[id]])),
     'one submit by Enter': state.submits === 1,
     'the model was handed one readback per type call, in the order it made them': readbacks.length === FIELDS.length &&
       readbacks.every((r, i) => i === 0 || callNumber(r.call) > callNumber(readbacks[i - 1].call)),
     ...Object.fromEntries(FIELDS.map((id, i) => [`the model's readback of ${id} is the text it typed`,
-      readbacks[i]?.outcome === 'issued' && readbacks[i]?.status === 'observed' && sameAsTyped(readbacks[i]?.readback)])),
+      readbacks[i]?.outcome === 'issued' && readbacks[i]?.status === 'observed' && sameAsTyped(id, readbacks[i]?.readback)])),
   });
 }
