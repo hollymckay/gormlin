@@ -67,6 +67,9 @@ type JobForegroundAdmission struct {
 type JobForegroundResult struct {
 	Status JobStatus `json:"status"`
 	Waiter JobWaiter `json:"waiter"`
+	// ObservedQuota is the earlier live snapshot that prompted a move, not
+	// current coverage or evidence that output is readable. Host only.
+	ObservedQuota *JobOutputCoverage `json:"-"`
 }
 type JobDetachCommand struct {
 	CommandID OpaqueID        `json:"command_id"`

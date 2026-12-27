@@ -56,7 +56,7 @@ func (a *Authority) StartForeground(ctx, parentLifetime context.Context, intent 
 	}
 	launchCtx, cancel := context.WithCancel(context.Background())
 	e := &execution{job: admission.Job, launchCancel: cancel, ready: make(chan struct{}), done: make(chan struct{}), transferred: make(chan struct{}),
-		waiter: admission.Waiter.JobWaiterIdentity}
+		waiter: admission.Waiter.JobWaiterIdentity, executionDeadline: admission.Waiter.ExecutionDeadline}
 	a.mu.Lock()
 	a.live[e.job.JobTarget] = e
 	a.wg.Add(1)
@@ -95,18 +95,39 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 			"decision", "principal_denied", "effect", "no waiter was read")
 		return seam.JobForegroundResult{}, problem(seam.CodeJobMissing, "job target was not found")
 	}
+	// The single quota attempt is independent of moveTried. Keep the exact
+	// execution through the reread: its fast fence may not be durable yet.
 	ownerDone, moveTried := false, false
+	var quotaExecution *execution
+	var observedQuota *seam.JobOutputCoverage
+	var quotaErr error
 	batch := batchMove{done: seam.BatchFirstDone(ctx)}
 	poll := time.NewTicker(rootExitPoll)
 	defer poll.Stop()
 	for {
 		waiter, err := repo.ReadWaiter(ctx, target)
 		if err != nil {
+			if quotaExecution != nil {
+				quotaErr = quotaExecution.quotaFenceError("", quotaErr)
+				err = a.quotaRereadFailed(ctx, target, "waiter", quotaErr, err)
+			}
 			return seam.JobForegroundResult{}, err
 		}
 		if waiter.State != seam.JobWaiterAttached || job.State == seam.JobTerminal {
 			status, err := a.Status(ctx, actor, target.JobTarget)
-			return seam.JobForegroundResult{Status: status, Waiter: waiter}, err
+			if err != nil && quotaExecution != nil {
+				quotaErr = withQuotaFence(quotaErr, waiter.FenceReason)
+				err = a.quotaRereadFailed(ctx, target, "status", quotaErr, err)
+			}
+			// Inspect can fail independently of the waiter. Keep the loss we
+			// observed separate from this status and its output availability.
+			return seam.JobForegroundResult{Status: status, Waiter: waiter, ObservedQuota: observedQuota}, err
+		}
+		if quotaExecution != nil {
+			// After an attempted move the call never goes back to waiting, even
+			// on a typed refusal: nothing is promised to settle the waiter.
+			quotaErr = quotaExecution.quotaFenceError(waiter.FenceReason, quotaErr)
+			return seam.JobForegroundResult{}, a.quotaMoveUnsettled(ctx, target, waiter, quotaErr)
 		}
 		e := a.lookup(target.JobTarget)
 		if e == nil || ownerDone {
@@ -123,6 +144,28 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 			case <-e.transferred:
 				break wait
 			case <-poll.C:
+				// select may pick a ready tick over a ready Done: a cancelled
+				// call must not claim a move, or its fence loses kill-first.
+				if err := ctx.Err(); err != nil {
+					return seam.JobForegroundResult{}, err
+				}
+				// An explicit timeout can expire with the caller still live. Leave
+				// the claim to watchForeground, even if its timer hasn't run yet.
+				if deadline := waiter.ExecutionDeadline; !deadline.IsZero() && !time.Now().Before(deadline) {
+					poll.Stop()
+					a.Logger.Info("foreground moves skipped", "receipt", true, "job_id", target.JobID,
+						"job_attempt_id", target.JobAttemptID, "waiter_id", target.WaiterID, "execution_deadline", deadline,
+						"decision", "execution_deadline_reached", "effect", "waiting for the foreground outcome")
+					continue
+				}
+				// The job's own output quota dropped bytes: one move attempt, then
+				// the durable waiter is reread above before anything else is
+				// decided: settled (moved, ended, fenced) returns that status,
+				// still attached ends the wait with the move's answer.
+				if coverage, err := a.moveForQuota(ctx, actor, waiter, e); err != nil {
+					quotaExecution, observedQuota, quotaErr = e, coverage, err
+					break wait
+				}
 				// Move, don't block: root gone with descendants alive past the
 				// grace, a message waits, or the other calls of the batch are done.
 				if !moveTried && (a.moveRootExited(ctx, actor, waiter, e) ||

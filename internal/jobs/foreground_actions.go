@@ -97,12 +97,22 @@ func (s *Store) TransferWaiter(ctx context.Context, command seam.JobDetachComman
 		})
 		return seam.JobDetachAdmission{Job: job, Waiter: waiter, Refusal: seam.JobDetachRefusedMoved}, nil
 	}
-	// The transfer is also the end of the execution deadline: FenceForeground
-	// refuses a deadline fence once this waiter is transferred, under this lock.
+	// The watcher may still be waiting for this writer. Only a transfer
+	// strictly before the deadline can end it. Decide at the same instant
+	// we record, after replay, terminal and all earlier winners above.
 	action := newDetachAction(command, job, seam.JobActionDetached, "waiter_transferred")
+	transferredAt := now()
+	if !waiter.ExecutionDeadline.IsZero() && !transferredAt.Before(waiter.ExecutionDeadline) {
+		s.afterMutation(func() {
+			s.log.Info("foreground move refused", "receipt", true, "job_id", job.JobID, "job_attempt_id", job.JobAttemptID, "waiter_id", waiter.WaiterID,
+				"command_id", command.CommandID, "decision", "deadline_elapsed_before_transfer", "refusal", seam.JobDetachRefusedDeadline,
+				"execution_deadline", waiter.ExecutionDeadline, "checked_at", transferredAt, "effect", "no transfer was recorded")
+		})
+		return seam.JobDetachAdmission{Job: job, Waiter: waiter, Refusal: seam.JobDetachRefusedDeadline}, nil
+	}
 	action.Receipt.ReplayIdentityUncertainties = uncertainties
 	waiter.State, waiter.TransferCommandID, waiter.TransferReceiptID = seam.JobWaiterTransferred, command.CommandID, seam.NewOpaqueID()
-	waiter.TransferredAt, waiter.Revision = now(), waiter.Revision+1
+	waiter.TransferredAt, waiter.Revision = transferredAt, waiter.Revision+1
 	action.Receipt.ReceiptID = waiter.TransferReceiptID
 	b.Waiter = &waiter
 	wrote := time.Now()

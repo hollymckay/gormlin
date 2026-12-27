@@ -137,7 +137,9 @@ func detachRefusalDisposition(refusal seam.JobDetachRefusal) string {
 	switch refusal {
 	case seam.JobDetachRefusedMoved:
 		return seam.LiveDispositionAlreadyBackground
-	case seam.JobDetachRefusedCancel:
+	case seam.JobDetachRefusedCancel, seam.JobDetachRefusedDeadline:
+		// A deadline can bar the move before its watcher has issued a stop.
+		// Keep the precise reason; only a terminal observation proves an end.
 		return seam.LiveDispositionAlreadyStopping
 	default:
 		return seam.LiveDispositionAlreadyEnded
