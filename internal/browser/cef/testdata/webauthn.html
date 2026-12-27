@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>gormlin WebAuthn hook fixture</title></head>
+<body>
+<script>
+// The page's own PublicKeyCredential checks, written against the WebAuthn
+// interfaces only; it reports each ceremony's failed checks to fixtureDone.
+(async () => {
+  const b64u = (buffer) => btoa(String.fromCharCode(...new Uint8Array(buffer)))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const check = (credential, type, challenge) => {
+    const failures = [];
+    const want = (ok, what) => { if (!ok) failures.push(what); };
+    want(credential instanceof PublicKeyCredential, 'is a PublicKeyCredential');
+    want(credential.type === 'public-key', 'type is public-key');
+    want(credential.rawId instanceof ArrayBuffer && credential.rawId.byteLength > 0, 'rawId is a non-empty ArrayBuffer');
+    want(credential.rawId instanceof ArrayBuffer && credential.id === b64u(credential.rawId), 'id is rawId in base64url');
+    want(typeof credential.getClientExtensionResults === 'function' &&
+      typeof credential.getClientExtensionResults() === 'object', 'has client extension results');
+    const response = credential.response;
+    want(response instanceof AuthenticatorResponse, 'response is an AuthenticatorResponse');
+    want(response instanceof (type === 'create' ? AuthenticatorAttestationResponse : AuthenticatorAssertionResponse),
+      'response is the ceremony\'s response type');
+    want(response.clientDataJSON instanceof ArrayBuffer, 'clientDataJSON is an ArrayBuffer');
+    let clientData = {};
+    try { clientData = JSON.parse(new TextDecoder().decode(response.clientDataJSON)); } catch (_) { failures.push('clientDataJSON parses'); }
+    want(clientData.type === 'webauthn.' + type, 'clientData type');
+    want(clientData.challenge === b64u(challenge), 'clientData challenge');
+    want(clientData.origin === location.origin, 'clientData origin');
+    want(clientData.crossOrigin === false, 'clientData crossOrigin');
+    if (type === 'create') {
+      want(response.attestationObject instanceof ArrayBuffer && response.attestationObject.byteLength > 0, 'attestationObject');
+      want(Array.isArray(response.getTransports()), 'getTransports');
+      want(response.getAuthenticatorData() instanceof ArrayBuffer, 'getAuthenticatorData');
+    } else {
+      want(response.authenticatorData instanceof ArrayBuffer && response.authenticatorData.byteLength > 0, 'authenticatorData');
+      want(response.signature instanceof ArrayBuffer && response.signature.byteLength > 0, 'signature');
+      want(response.userHandle === null || response.userHandle instanceof ArrayBuffer, 'userHandle');
+    }
+    return failures;
+  };
+  const report = [];
+  const createChallenge = crypto.getRandomValues(new Uint8Array(32));
+  const created = await navigator.credentials.create({ publicKey: {
+    rp: { id: 'google.com', name: 'Fixture' },
+    user: { id: new TextEncoder().encode('fixture-user'), name: 'fixture', displayName: 'Fixture' },
+    challenge: createChallenge,
+    pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+  } });
+  report.push({ type: 'create', failures: check(created, 'create', createChallenge) });
+  const getChallenge = crypto.getRandomValues(new Uint8Array(32));
+  const got = await navigator.credentials.get({ publicKey: {
+    rpId: 'google.com',
+    challenge: getChallenge,
+    allowCredentials: [{ type: 'public-key', id: created.rawId }],
+  } });
+  report.push({ type: 'get', failures: check(got, 'get', getChallenge) });
+  fixtureDone(report);
+})().catch((error) => fixtureDone([{ type: 'error', failures: [String(error && error.name)] }]));
+</script>
+</body>
+</html>
