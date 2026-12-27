@@ -1,0 +1,12 @@
+[Unit]
+Description=Gormlin browser with the agents sign-ins
+
+[Socket]
+ListenStream=/run/gormlin-browser/agents.sock
+# Replace @AGENTS_ACCOUNT@ with the agents' account at install; no other account may connect.
+SocketUser=@AGENTS_ACCOUNT@
+SocketMode=0600
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

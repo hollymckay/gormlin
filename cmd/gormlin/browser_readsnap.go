@@ -125,7 +125,7 @@ func (d cefDOM) ExtractPage(ctx context.Context, req dom.ExtractRequest) (string
 	}
 	readCtx := withBrowserTarget(quietNativeReads(ctx), browserTargetBinding{handle: scope.handle,
 		targetID: scope.targetID, generation: scope.generation})
-	page, err := dom.NativeExtract(readCtx, d.hostAdapter.nativeRead, req, nil)
+	page, err := dom.NativeExtract(readCtx, d.hostAdapter.nativeRead, req, nil, dom.FilledOrigins{})
 	if err != nil {
 		return "", dom.Extraction{}, err
 	}
@@ -142,7 +142,9 @@ func (d headlessDOM) SnapshotOwner(context.Context) (string, error) { return d.s
 
 func (d headlessDOM) ExtractPage(ctx context.Context, req dom.ExtractRequest) (string, dom.Extraction, error) {
 	before := d.surface.observation().DocumentRevision
-	page, err := dom.NativeExtract(quietNativeReads(ctx), d.surface.nativeRead, req, nil)
+	d.surface.fields.RLock()
+	defer d.surface.fields.RUnlock()
+	page, err := dom.NativeExtract(quietNativeReads(ctx), d.surface.nativeRead, req, nil, d.surface.origins)
 	if err == nil && d.surface.observation().DocumentRevision != before {
 		return "", dom.Extraction{}, &dom.NativeReadError{Code: "stale_context"}
 	}

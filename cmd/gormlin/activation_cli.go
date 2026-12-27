@@ -75,7 +75,11 @@ func openActivationRoute(relay *activationRelay, holder *singleinstance.Holder, 
 }
 
 // Called only after data consumers and the diagnostic file writer stop.
+// A nil holder releases nothing and writes no release receipt.
 func releaseInstance(holder *singleinstance.Holder, log *slog.Logger) func() {
+	if holder == nil {
+		return func() {}
+	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {

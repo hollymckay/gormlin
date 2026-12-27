@@ -1,5 +1,7 @@
 package main
 
+// headless.go covers headless execution.
+
 import (
 	"context"
 	"errors"

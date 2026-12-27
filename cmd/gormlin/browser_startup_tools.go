@@ -44,13 +44,13 @@ func (b *browserWiring) registerStartupBrowserTools(reg *tools.Registry, dataRoo
 	headless := newHeadlessBrowsers(host, b, family.Objects, b.log)
 	b.headless = headless
 	b.startSiteGate(host, b.newBrowserSiteGate(host))
-	reg.MustMountFamily(tools.BrowserFamily, tools.Member{Def: browsertools.FamilyDefinition(), Handler: func(callCtx context.Context, call tools.ToolCall) (tools.ToolResult, error) {
+	mountBrowserFamily(reg, func(callCtx context.Context, call tools.ToolCall) (tools.ToolResult, error) {
 		callCtx = tools.WithOriginFallback(callCtx, origin)
 		if usesHeadlessBrowser(tools.ExecutionContextFrom(callCtx)) {
 			return headless.Dispatch(callCtx, call)
 		}
 		return family.Dispatch(callCtx, call)
-	}})
+	})
 	// web_fetch loads pages in its own windowless browser on this same CEF host
 	// (isolated in-memory profile); it registers wherever the browser engine does.
 	siteRules := func(ctx context.Context, agent, rawURL string) error {
@@ -75,4 +75,9 @@ func (b *browserWiring) registerStartupBrowserTools(reg *tools.Registry, dataRoo
 	}
 
 	return nil
+}
+
+// mountBrowserFamily mounts the browser member alone; fetch_page is a second mount that the stdio MCP server never makes.
+func mountBrowserFamily(reg *tools.Registry, handler tools.RichHandler) {
+	reg.MustMountFamily(tools.BrowserFamily, tools.Member{Def: browsertools.FamilyDefinition(), Handler: handler})
 }

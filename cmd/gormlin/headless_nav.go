@@ -18,8 +18,23 @@ import (
 )
 
 // headlessNavigation issues one navigation on s. Destination policy is the
-// agent's egress policy, the same check the visible browser applies.
+// agent's egress policy, the same check the visible browser applies, except
+// that a browser MCP face origin gets the fixed face policy instead.
 func (b *browserWiring) headlessNavigation(s *headlessSurface) browsertools.Navigation {
+	return b.headlessNavigationOn(s, s)
+}
+
+// headlessNavigator is the command set a receipt dispatches; a test replaces it
+// because cef.AgentSession runs only against a started CEF host.
+type headlessNavigator interface {
+	Navigate(ctx context.Context, url string) error
+	Back(ctx context.Context) error
+	Forward(ctx context.Context) error
+	Reload(ctx context.Context) error
+	Stop(ctx context.Context) error
+}
+
+func (b *browserWiring) headlessNavigationOn(s *headlessSurface, commands headlessNavigator) browsertools.Navigation {
 	return func(ctx context.Context, action, url string) seam.BrowserNavigationReceipt {
 		execution := tools.ExecutionContextFrom(ctx)
 		origin := tools.OriginFromContext(ctx)
@@ -35,13 +50,23 @@ func (b *browserWiring) headlessNavigation(s *headlessSurface) browsertools.Navi
 		if err := s.alive(); err != nil {
 			r.ErrorCode, r.Error = "renderer_gone", err.Error()
 		} else if action == bridge.BrowserActionNavigate {
-			if egressErr := b.checkAgentDestination(ctx, url); egressErr != nil {
+			var egressErr error
+			switch {
+			case origin.Kind != "browser-mcp":
+				egressErr = b.checkAgentDestination(ctx, url)
+			case b.egress == nil:
+				egressErr = errors.New("egress: no guard is wired, so the browser MCP face's destination cannot be checked")
+			default:
+				// The face has no agent row or tier to widen it, so the fixed face policy decides alone.
+				egressErr = b.egress.CheckFaceNavigation(ctx, url)
+			}
+			if egressErr != nil {
 				r.ErrorCode, r.Error = egressErrorCode(egressErr), egressErr.Error()
 			}
 		}
 		if r.ErrorCode == "" {
 			dispatchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err := s.dispatchNavigation(dispatchCtx, action, url)
+			err := dispatchNavigation(dispatchCtx, commands, action, url)
 			cancel()
 			switch {
 			case err == nil:
@@ -59,7 +84,8 @@ func (b *browserWiring) headlessNavigation(s *headlessSurface) browsertools.Navi
 				r.Error = err.Error()
 			}
 		}
-		if r.Outcome == "issued" {
+		// A stop starts no document, so waiting for one would hold the answer for the full bound.
+		if r.Outcome == "issued" && action != bridge.BrowserActionStop {
 			r.ObservationWait = s.waitForDocument(ctx, before.DocumentRevision)
 		}
 		r.SettledAt = time.Now().UTC()
@@ -75,19 +101,25 @@ func (b *browserWiring) headlessNavigation(s *headlessSurface) browsertools.Navi
 	}
 }
 
-func (s *headlessSurface) dispatchNavigation(ctx context.Context, action, url string) error {
+func dispatchNavigation(ctx context.Context, commands headlessNavigator, action, url string) error {
 	switch action {
 	case bridge.BrowserActionNavigate:
-		return s.Navigate(ctx, url)
+		return commands.Navigate(ctx, url)
 	case bridge.BrowserActionBack:
-		return s.Back(ctx)
+		return commands.Back(ctx)
 	case bridge.BrowserActionForward:
-		return s.Forward(ctx)
+		return commands.Forward(ctx)
 	case bridge.BrowserActionReload:
-		return s.Reload(ctx)
+		return commands.Reload(ctx)
+	case bridge.BrowserActionStop:
+		return commands.Stop(ctx)
 	}
 	return &cef.DispatchError{Code: "unknown_action", Cause: errors.New("headless browser has no navigation action " + action)}
 }
+
+// Stop cancels the load in flight and leaves the loading state to the native
+// events, because a stop starts no document for dispatchLoading to predict.
+func (s *headlessSurface) Stop(ctx context.Context) error { return s.session.Stop(ctx) }
 
 // waitForDocument blocks, bounded, until a main-frame load completes after
 // prior. It is an observation, not proof this command loaded that document.

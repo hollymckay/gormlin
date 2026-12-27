@@ -1,0 +1,22 @@
+[Unit]
+Description=Gormlin browser with the agents sign-ins, one connection
+CollectMode=inactive-or-failed
+
+[Service]
+User=gormlin-browser
+# Replace @TEXT_ROOT@ with this unit's own saved-password folder, holding only files its agent can already read.
+ExecStart=/usr/local/bin/gormlin --no-window --browser-mcp --browser-mcp-profile=agents --browser-mcp-dir=/var/lib/gormlin-browser-home --browser-mcp-text-root=@TEXT_ROOT@
+# The account's own home; the launch guard requires it to equal --browser-mcp-dir.
+WorkingDirectory=/var/lib/gormlin-browser-home
+StateDirectory=gormlin-browser
+StateDirectoryMode=0700
+LoadCredentialEncrypted=gormlin-browser-key:/etc/credstore.encrypted/gormlin-browser-key
+StandardInput=socket
+StandardOutput=socket
+# The default would send the log to the agent.
+StandardError=journal
+LimitCORE=0
+# PrivateTmp is not set: that CEF needs no shared /tmp is unproven. The profile's lock lies in the state directory.
+KillMode=mixed
+# Above mcpbound.StopBudget (50 s) plus the front's child drain (5 s).
+TimeoutStopSec=70

@@ -1,5 +1,7 @@
 package main
 
+// main.go covers command execution.
+
 import (
 	"errors"
 	"flag"
@@ -8,94 +10,48 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/jeffpierce/gormlin/internal/assets"
 	"github.com/jeffpierce/gormlin/internal/diag"
-	"github.com/jeffpierce/gormlin/internal/seam"
+
+	"github.com/jeffpierce/gormlin/internal/browser/mcplaunch"
 )
-
-// CLI and window identity use the same linker-supplied packaged version.
-var version = assets.BuildVersion
-
-// Exit codes: 0 success, 1 boot or shutdown failure with the typed cause on
-// stderr, 2 command-line misuse (usage error or unknown debug module).
-const (
-	exitOK      = 0
-	exitFailure = 1
-	exitUsage   = 2
-)
-
-type cliFlags struct {
-	remoteListen               string
-	codexExecutable            string
-	dataRoot                   string
-	bootDataRoot               string // resolved identity for boot failure readback
-	adoptProfileFrom           string
-	browserMockKeychain        bool
-	netLog                     string
-	dataRootFromProfile        bool
-	debug                      string
-	debugSet                   bool
-	logLevel                   string // --log-level: trace, debug, info, warn or error
-	logLevelSet                bool
-	debugList                  bool
-	defaultBrowser             string
-	showVersion                bool
-	dumpTranscript             bool
-	noWindow                   bool
-	restartRunning             bool
-	noActivationRegistration   bool
-	autorunStage               string
-	exitAfterSeconds           int
-	dumpGoroutinesAfterSeconds int
-	cpuProfileAfterSeconds     int
-	cpuProfileSet              bool // --cpu-profile-after-seconds was given; only then is a profile armed
-	cpuProfileSeconds          int
-	heapProfileAt              string // --heap-profile-at-seconds as typed
-	heapProfileSeconds         []int  // parsed from heapProfileAt by run()
-	heapProfileThresholdMiB    uint64
-	cpuProfileThresholdCores   float64
-	// The Palace tool face's operational-mode flags (toolface.go). They seed
-	// the face selection `palace.tool_face` will own; every receipt records
-	// launch-flag as its source rather than claiming a stored value.
-	toolFace         string
-	toolFaceFamilies string
-	toolFaceLabel    string
-	toolFaceHook     bool
-	// toolFaceRole is the standing agent whose tools the flag face serves; it
-	// has no default. toolFaceRemote lets the flag face bind off loopback.
-	toolFaceRole   string
-	toolFaceRemote bool
-	// debugModules is the validated ParseDebugFlag result for the boot path.
-	debugModules []string
-	// activationURI is a gormlin: notification activation this process must
-	// resolve itself, because no running host owned the data root when it was
-	// handed one. It is set by run(), never by a flag.
-	activationURI string
-	// linkProfileSource is why a gormlin: link opened its profile
-	// (activation_profile.go); empty for any other launch.
-	linkProfileSource string
-	// testDecisionDigest replaces the decision model's pinned digest; test
-	// and witness use only (provider_flags.go).
-	testDecisionDigest string
-}
 
 func main() { os.Exit(runMain()) }
+
+var browserEntry func(io.Writer, io.Writer) (int, bool)
+
+var browserFront func(args []string, profile string, outside bool, stdout, stderr io.Writer) int
+
+var admittedEngine bool
 
 // The standalone entry and the Windows CEF bootstrap callback share the
 // same route. Return to bootstrap.exe rather than calling ExitProcess from
 // its DLL: CEF still has native post-return cleanup to perform.
 func runMain() int {
+	if handled, code := sendInput(os.Args[1:]); handled {
+		return code
+	}
 	markProcessStart()
 	stdout, stderr := launchConsoleWriters()
-	if earlyVersion(os.Args[1:], stdout) {
+	if browserEntry != nil && !isCEFChildProcess() {
+		if code, handled := browserEntry(stdout, stderr); handled {
+			return code
+		}
+	}
+	return runHost(stdout, stderr)
+}
+
+func runHost(stdout, stderr io.Writer) int {
+	if !mcplaunch.BrowserMCPArgument(os.Args[1:]) && earlyVersion(os.Args[1:], stdout) {
 		return exitOK
 	}
-	gate, gateErr, childExit := runCEFProcessGate()
-	if childExit != nil {
-		return *childExit
-	}
-	applyProcessAppIdentity()
-	return runOnPlatform(os.Args[1:], stdout, stderr, gate, gateErr)
+	return mcplaunch.Guard(os.Args[1:], func() (os.FileInfo, error) { return os.Stat(".") }, os.Stat, stderr, func() int {
+		gate, gateErr, childExit := runCEFProcessGate()
+		if childExit != nil {
+			return *childExit
+		}
+		applyProcessAppIdentity()
+		return runOnPlatform(os.Args[1:], stdout, stderr, gate, gateErr)
+	})
 }
 
 // run parses the operational-mode flags and dispatches. The CLI contract is
@@ -129,6 +85,8 @@ func run(args []string, stdout, stderr io.Writer, gate Gate, gateErr error) int 
 	fs.BoolVar(&flags.showVersion, "version", false, "print the version and exit")
 	fs.BoolVar(&flags.dumpTranscript, "dump-transcript", false, "print the standing main transcript as unredacted JSON (may contain secrets) and exit")
 	fs.BoolVar(&flags.noWindow, "no-window", false, "boot headless: run the boot stages without opening the shell window")
+	flags.registerBrowserMCP(fs)
+	fs.String("browser-mcp-dir", "", "allow browser MCP startup in this absolute directory (repeatable)")
 	fs.BoolVar(&flags.restartRunning, "restart-running", false, "ask the running app for this profile to quit, then start this build after it releases the profile")
 	fs.BoolVar(&flags.noActivationRegistration, "no-activation-registration", false,
 		"Windows diagnostics only: skip OS gormlin: protocol registration; keep the local activation listener and routing")
@@ -171,6 +129,25 @@ func run(args []string, stdout, stderr io.Writer, gate Gate, gateErr error) int 
 	_, linkLaunch, linkTooLong := openTargetArgument(fs.Args())
 	settleLaunchConsole(notificationLaunch || linkLaunch || linkTooLong)
 
+	// Checked before anything writes stdout, which under --browser-mcp carries only protocol lines:
+	// each refused mode prints there, and an adoption claims its root with an activation listener.
+	if flags.browserMCPTextRoot != "" && !flags.browserMCP {
+		fmt.Fprintln(stderr, "gormlin: --browser-mcp-text-root requires --browser-mcp")
+		return exitUsage
+	}
+	if flags.browserMCPProfile != "" && (!flags.browserMCP || browserMCPServiceProfile == nil) {
+		fmt.Fprintln(stderr, "gormlin: --browser-mcp-profile requires --browser-mcp on Linux")
+		return exitUsage
+	}
+	if flags.browserMCPPeerOutside && flags.browserMCPProfile == "" {
+		fmt.Fprintln(stderr, "gormlin: --browser-mcp-peer-outside requires --browser-mcp-profile")
+		return exitUsage
+	}
+	if flags.browserMCP && (!flags.noWindow || flags.dumpTranscript || flags.showVersion || flags.debugList ||
+		flags.defaultBrowser != "" || flags.adoptProfileFrom != "") {
+		fmt.Fprintln(stderr, "gormlin: --browser-mcp requires --no-window and cannot be combined with --dump-transcript, --version, --debug-list, --default-browser or --adopt-profile-from")
+		return exitUsage
+	}
 	if flags.showVersion {
 		fmt.Fprintf(stdout, "gormlin version %s\n", version)
 		return exitOK
@@ -237,6 +214,9 @@ func run(args []string, stdout, stderr io.Writer, gate Gate, gateErr error) int 
 		}
 		flags.debugModules = mods
 	}
+	if flags.browserMCP && browserFront != nil && !admittedEngine {
+		return browserFront(args, flags.browserMCPProfile, flags.browserMCPPeerOutside, stdout, stderr)
+	}
 	// A gormlin: link chooses its profile in activation_profile.go, where the
 	// profile the link names outranks this selector.
 	if flags.dataRoot == "" && !notificationLaunch {
@@ -277,24 +257,4 @@ func run(args []string, stdout, stderr io.Writer, gate Gate, gateErr error) int 
 	}
 
 	return boot(flags, stdout, stderr, gate, gateErr)
-}
-
-// registryNames renders seam.Registry() — the module-name contract doc.go
-// points the CLI at — as the plain strings the diag parser consumes.
-func registryNames() []string {
-	registry := seam.Registry()
-	names := make([]string, len(registry))
-	for i, name := range registry {
-		names[i] = string(name)
-	}
-	return names
-}
-
-func printUsage(fs *flag.FlagSet) {
-	out := fs.Output()
-	fmt.Fprintln(out, "usage: gormlin [flags]")
-	fmt.Fprintln(out, "  boots the host: diagnostics, configuration, homes, standing conversation,")
-	fmt.Fprintln(out, "  then the shell window (unless --no-window or --dump-transcript).")
-	fmt.Fprintln(out, "  exit codes: 0 ok, 1 boot failure (typed cause on stderr), 2 usage.")
-	fs.PrintDefaults()
 }

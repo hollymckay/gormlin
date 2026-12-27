@@ -123,11 +123,16 @@ func (g *Guard) CheckURL(ctx context.Context, agent, raw string) error {
 	if err != nil || !network {
 		return err
 	}
+	_, err = g.checkNetwork(ctx, agent, mode, allow, host, port)
+	return err
+}
+
+func (g *Guard) checkNetwork(ctx context.Context, agent string, mode seam.EgressMode, allow []string, host string, port int) (int, error) {
 	if err := g.checkHost(agent, mode, allow, host, port, "preflight"); err != nil {
-		return err
+		return 0, err
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		return g.checkIP(agent, mode, allow, "", ip, port, "preflight")
+		return 1, g.checkIP(agent, mode, allow, "", ip, port, "preflight")
 	}
 	resolver := g.Resolver
 	if resolver == nil {
@@ -135,14 +140,54 @@ func (g *Guard) CheckURL(ctx context.Context, agent, raw string) error {
 	}
 	ips, err := resolver.LookupIPAddr(ctx, host)
 	if err != nil {
-		return fmt.Errorf("egress: %s could not be resolved for the policy check (agent %s): %w", host, agent, err)
+		return 0, fmt.Errorf("egress: %s could not be resolved for the policy check (agent %s): %w", host, agent, err)
 	}
 	for _, ip := range ips {
 		if err := g.checkIP(agent, mode, allow, host, ip.IP, port, "preflight"); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	return nil
+	return len(ips), nil
+}
+
+// faceAgent labels a browser MCP face refusal, which has no agent policy row.
+const faceAgent = "browser-mcp face"
+
+// CheckFaceNavigation preflights a browser MCP face navigation: http, https or
+// exactly about:blank, always under deny_private. It reads no agent row,
+// allowlist or permission tier, so no configuration can widen it.
+func (g *Guard) CheckFaceNavigation(ctx context.Context, raw string) error {
+	const mode = seam.EgressDenyPrivate
+	raw = strings.TrimSpace(raw)
+	if scheme, rest, ok := strings.Cut(raw, ":"); ok && strings.EqualFold(scheme, "about") && rest == "blank" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return g.refuse(faceAgent, mode, "the destination", "is not a valid URL", "preflight")
+	}
+	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
+		return g.refuse(faceAgent, mode, "the destination", "is not an allowed scheme for the browser MCP face (http, https or about:blank)", "preflight")
+	}
+	if u.Hostname() == "" {
+		return g.refuse(faceAgent, mode, "the destination", "has no host", "preflight")
+	}
+	if p := u.Port(); p != "" {
+		// url.Parse accepts any digits, and a browser may read an out-of-range port differently than the rules below do.
+		if port, err := strconv.Atoi(p); err != nil || port < 1 || port > 65535 {
+			return g.refuse(faceAgent, mode, "the destination", "has a port outside 1-65535", "preflight")
+		}
+	}
+	host, port, _, err := networkTarget(raw)
+	if err != nil {
+		return err
+	}
+	checked, err := g.checkNetwork(ctx, faceAgent, mode, nil, host, port)
+	if err == nil && checked == 0 {
+		// Zero addresses would pass the per-address loop unchecked.
+		return fmt.Errorf("egress: %s resolved to no address for the policy check (agent %s)", u.Hostname(), faceAgent)
+	}
+	return err
 }
 
 // networkTarget reads the host and port a URL connects to. network is false

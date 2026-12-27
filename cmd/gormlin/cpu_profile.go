@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/pprof"
+	"sync"
 	"time"
 )
 
@@ -38,7 +39,16 @@ func armCPUProfile(log *slog.Logger, logsDir string, armed bool, afterSeconds, f
 	log.Info("boot receipt", "module", "cli", "receipt", true, "stage", "cpu-profile-armed",
 		"after_seconds", afterSeconds, "for_seconds", forSeconds, "dir", logsDir,
 		"elapsed_ms_since_process_start", bootClock.sinceProcessStart().Milliseconds())
+	c := &cpuCapture.state
+	cpuCapture.mu.Lock()
+	*c = cpuCaptureState{log: log, forSeconds: forSeconds}
+	cpuCapture.mu.Unlock()
 	start := func() {
+		cpuCapture.mu.Lock()
+		defer cpuCapture.mu.Unlock()
+		if c.stopped {
+			return
+		}
 		path := filepath.Join(logsDir, fmt.Sprintf("%s%d.pprof", cpuProfileFilePrefix, time.Now().Unix()))
 		file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err == nil {
@@ -52,17 +62,63 @@ func armCPUProfile(log *slog.Logger, logsDir string, armed bool, afterSeconds, f
 			}
 			return
 		}
-		time.AfterFunc(time.Duration(forSeconds)*time.Second, func() {
-			pprof.StopCPUProfile()
-			closeErr := file.Close()
-			log.Info("boot receipt", "module", "cli", "receipt", true, "stage", "cpu-profile",
-				"path", path, "seconds", forSeconds, "close_error", fmt.Sprint(closeErr),
-				"elapsed_ms_since_process_start", bootClock.sinceProcessStart().Milliseconds())
+		c.file, c.path = file, path
+		c.timer = time.AfterFunc(time.Duration(forSeconds)*time.Second, func() {
+			cpuCapture.mu.Lock()
+			defer cpuCapture.mu.Unlock()
+			c.finish("elapsed")
 		})
 	}
 	if afterSeconds == 0 {
 		start()
 		return
 	}
-	time.AfterFunc(time.Duration(afterSeconds)*time.Second, start)
+	cpuCapture.mu.Lock()
+	defer cpuCapture.mu.Unlock()
+	if !c.stopped {
+		c.timer = time.AfterFunc(time.Duration(afterSeconds)*time.Second, start)
+	}
+}
+
+// cpuCapture is the process's one armed CPU profile; mu orders its start, its
+// timed finish and stopCPUProfile, so no profile file opens after a stop returns.
+var cpuCapture struct {
+	mu    sync.Mutex
+	state cpuCaptureState
+}
+
+type cpuCaptureState struct {
+	log        *slog.Logger
+	forSeconds int
+	stopped    bool
+	timer      *time.Timer // the pending start, then the pending finish
+	file       *os.File    // open while the capture runs
+	path       string
+}
+
+// finish stops a running capture and closes its file; cpuCapture.mu is held.
+func (c *cpuCaptureState) finish(reason string) {
+	if c.file == nil {
+		return
+	}
+	pprof.StopCPUProfile()
+	closeErr := c.file.Close()
+	c.file = nil
+	c.log.Info("boot receipt", "module", "cli", "receipt", true, "stage", "cpu-profile",
+		"path", c.path, "seconds", c.forSeconds, "reason", reason, "close_error", fmt.Sprint(closeErr),
+		"elapsed_ms_since_process_start", bootClock.sinceProcessStart().Milliseconds())
+}
+
+// stopCPUProfile cancels a pending capture and ends a running one, and returns
+// only once its file is closed, because the browser-MCP root is removed next
+// and an open file would keep (on Windows) or outlive (elsewhere) that removal.
+func stopCPUProfile() {
+	cpuCapture.mu.Lock()
+	defer cpuCapture.mu.Unlock()
+	c := &cpuCapture.state
+	c.stopped = true
+	if c.timer != nil {
+		c.timer.Stop() // a start or finish already running waits on mu and then sees stopped or no file
+	}
+	c.finish("stopped")
 }

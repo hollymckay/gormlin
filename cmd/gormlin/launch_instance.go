@@ -8,11 +8,13 @@ import (
 	"github.com/jeffpierce/gormlin/internal/singleinstance"
 )
 
-// Every write-capable boot claims the root before logs, homes or Palace.
-// Only the genuinely read-only transcript dump is exempt. Adoption retains
-// its pre-copy claim, and headless writers never promise window activation.
+// Every write-capable boot on a shared root claims it before logs, homes or
+// Palace. The read-only transcript dump and the browser-MCP run, which writes
+// only its own root (headless_root.go), take no claim and return no holder.
+// Adoption retains its pre-copy claim, and headless writers never promise
+// window activation.
 func claimWindowInstance(ctx context.Context, flags cliFlags, root string, log *slog.Logger) (*singleinstance.Holder, bool, error) {
-	if flags.dumpTranscript {
+	if flags.dumpTranscript || (flags.noWindow && flags.browserMCP) {
 		return nil, false, nil
 	}
 	if flags.noWindow {

@@ -22,13 +22,21 @@ func registerProfileFlags(fs *flag.FlagSet, flags *cliFlags) {
 // the CEF shim reads (and its helper processes inherit). The flag is refused
 // where there is no Keychain to mock.
 func applyBrowserKeychainFlag(flags cliFlags) error {
-	if !flags.browserMockKeychain {
-		return nil
-	}
-	if runtime.GOOS != "darwin" {
-		return errors.New("--browser-mock-keychain applies only on macOS")
+	mock, err := browserMockKeychain(flags, runtime.GOOS)
+	if err != nil || !mock {
+		return err
 	}
 	return os.Setenv(cef.EnvMockKeychain, "1")
+}
+
+// browserMockKeychain says whether the browser uses Chromium's mock Keychain on
+// goos. A macOS browser-MCP run always does, because its root is removed at exit
+// and a real Safe Storage item made for it would stay in the Keychain forever.
+func browserMockKeychain(flags cliFlags, goos string) (bool, error) {
+	if flags.browserMockKeychain && goos != "darwin" {
+		return false, errors.New("--browser-mock-keychain applies only on macOS")
+	}
+	return flags.browserMockKeychain || (goos == "darwin" && flags.noWindow && flags.browserMCP), nil
 }
 
 // applyNetLogFlag turns --net-log into the environment the CEF shim reads. A
@@ -36,6 +44,10 @@ func applyBrowserKeychainFlag(flags cliFlags) error {
 // directory, so only an absolute file path is unambiguous.
 func applyNetLogFlag(flags cliFlags) error {
 	if flags.netLog == "" {
+		if flags.noWindow && flags.browserMCP {
+			// An inherited GORMLIN_BROWSER_NET_LOG would make Chromium write outside the private root; the shim skips an empty value.
+			return os.Setenv(cef.EnvNetLog, "")
+		}
 		return nil
 	}
 	// The headless modes never start the browser, so no NetLog would be written.
