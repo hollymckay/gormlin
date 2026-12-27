@@ -88,13 +88,6 @@ func (r *Router) routeWindowControl(env Envelope, deps Deps, log *slog.Logger) {
 			r.replyError(env, seam.CodeRouteUnavailable, err.Error(), log)
 			return
 		}
-		if cmd.Action == WindowActionClose {
-			// A confirmed close destroys the shell page and its reply channel.
-			// The terminal receipt is the observed HWND state above, not an
-			// impossible reply to a document that no longer exists.
-			log.Info("bridge: window.control terminal", "action", cmd.Action, "observed_state", observed)
-			return
-		}
 		kind, out := OutboundWire(KindReply, SchemaWindowControl, env.CorrelationID, WindowControlReply{
 			Action:        cmd.Action,
 			ObservedState: WindowObservedState(observed),

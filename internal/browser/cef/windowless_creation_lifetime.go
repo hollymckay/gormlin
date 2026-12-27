@@ -40,7 +40,7 @@ func (t *WindowlessCreationTicket) retainWindowless() {
 		return
 	}
 	var cleanup *CloseTicket
-	var retryClose bool
+	var retryClose, waitLogged bool
 	for {
 		t.host.life.mu.Lock()
 		native := t.host.life.creations[o.Key]
@@ -80,6 +80,11 @@ func (t *WindowlessCreationTicket) retainWindowless() {
 			c, wake := cleanup.Observe()
 			closeWake = wake
 			retryClose = c.Error != nil && !c.EffectStarted && !c.Declined && !c.Closed
+			if retryClose && !waitLogged {
+				waitLogged = true
+				t.host.log.Info("cef.fetch.close_waits", "module", moduleBrowser, "receipt", true, "browser_key", o.Key.String(),
+					"cause", c.Error.Error(), "next", "asked again every 100 ms")
+			}
 		}
 		var poll <-chan time.Time
 		var timer *time.Timer

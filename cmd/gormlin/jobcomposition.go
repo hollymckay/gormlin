@@ -55,9 +55,14 @@ func closeCommandJobs(authority *jobcontrol.Authority, log *slog.Logger) error {
 	cancel()
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		log.Warn("command jobs shutdown still draining; keeping homes open", "effect", "shutdown_waits_for_job_writers", "module", "jobs", "receipt", true, "cause", err.Error())
-		// The shell is already stopped. Retain the homes until owned process
-		// callbacks and output writers finish, rather than abandoning job file writers.
-		err = authority.Close(context.Background())
+		// The shell is already stopped. Give the owned process callbacks and
+		// output writers more time, then end: the next start settles their jobs.
+		ctx, cancel = context.WithTimeout(context.Background(), quitBound)
+		err = authority.Close(ctx)
+		cancel()
+		if err != nil {
+			noteShutdownIncomplete([]string{"command-jobs"})
+		}
 	}
 	if err != nil {
 		log.Error("command jobs shutdown unresolved", "module", "jobs", "receipt", true,

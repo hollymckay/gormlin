@@ -92,8 +92,7 @@ static BOOL cefWindowIsKey(NSApplication* app) {
 - (BOOL)isHandlingSendEvent { return handlingSendEvent_; }
 - (void)setHandlingSendEvent:(BOOL)value { handlingSendEvent_ = value; }
 - (void)requestApplicationQuit {
-  if (terminationRequested_) return;
-  terminationRequested_ = YES;
+  terminationRequested_ = YES; /* asked again while closing: the host counts the presses */
   NSLog(@"[gormlin cef mac app] termination requested source=appkit");
   goCefApplicationQuitRequested();
 }

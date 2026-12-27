@@ -234,13 +234,18 @@ void shim_lifecycle_snapshot(shim_lifecycle_snapshot_t* out) {
  out->native_called=native_called;
  out->shell_permitted=shim_lifecycle_shell_permitted; out->declined=declined;
  out->windows=shim_lifecycle_window_count(0); out->callbacks=shim_lifecycle_callbacks;
- out->pending=failed_native_reservations;out->non_shell=failed_native_reservations;
+ out->pending=out->non_shell=out->visible=failed_native_reservations;
+ int waiting_hidden=0;
  for(shim_lifecycle_browser_t* e=shim_lifecycle_browsers;e;e=e->next) {
   if(e->retired) continue;
+  int hidden=shim_kind_is_hidden(e->kind);
   if(!e->is_shell)out->non_shell++;
+  if(!e->is_shell && !hidden)out->visible++;
   /* Give the wait log one real browser from this census. The shell
-   * intentionally stays open until all other owners have retired. */
-  if(!e->is_shell && e->created && !out->waiting_browser_id) {
+   * intentionally stays open until all other owners have retired. A page of
+   * the person's comes before a hidden browser. */
+  if(!e->is_shell && e->created && (!out->waiting_browser_id || (waiting_hidden && !hidden))) {
+   waiting_hidden=hidden;
    out->waiting_browser_id=e->browser_id;
    out->waiting_handle=e->handle;
    out->waiting_kind=e->kind;

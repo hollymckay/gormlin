@@ -4,7 +4,12 @@
 #include "shim_views_private.h"
 #include "shim_home.h"
 #include "shim_secure_capture.h"
+#if defined(_WIN32)
+#include "shim_content_close_windows.h"
+#endif
 extern void goCefLifecycleQuit(unsigned long long epoch);
+/* A page that never stops loading is asked all the same: Chromium waits 1 s for its answer. */
+#define STOP_LOADING_MS 2000
 static uint64_t native_attempt;
 
 int shim_lifecycle_close(uint64_t key,uint64_t attempt,int cleanup) {
@@ -33,6 +38,16 @@ int shim_lifecycle_close(uint64_t key,uint64_t attempt,int cleanup) {
  if(!forced && e->declined && e->close_attempt==attempt)return -2;
  if(e->is_shell && !shim_lifecycle_shell_permitted)return -3;
  cef_browser_t* browser=e->browser;browser->base.add_ref(&browser->base);
+ /* A windowless browser is asked to close only once. Chromium forgets that question when the page's next document
+  * arrives before the page has answered, and CEF ignores every later close: the browser would stay for good. So a
+  * page that is loading, which includes a next document on its way, stops first. */
+ if(shim_kind_is_hidden(e->kind) && browser->is_loading(browser)){
+  uint64_t now=GetTickCount64();
+  if(!e->stop_asked)e->stop_asked=now;
+  if(now-e->stop_asked<STOP_LOADING_MS){
+   browser->stop_load(browser);browser->base.release(&browser->base);return SHIM_LIFECYCLE_CLOSE_LATER;
+  }
+ }
  cef_browser_host_t* host=browser->get_host(browser);
  if(!host){browser->base.release(&browser->base);return -4;}
  e->close_attempt=attempt;e->join_attempt=attempt;e->closing=1;e->declined=0;if(forced)e->forced_close=1;
@@ -46,7 +61,7 @@ int shim_lifecycle_close(uint64_t key,uint64_t attempt,int cleanup) {
  }else{
   /* Creation failure is not proof that an ordinary native window was never
    * visible. Only explicitly windowless internal families bypass beforeunload. */
-  int force=forced || e->kind==SHIM_CONTEXT_FETCH || e->kind==SHIM_CONTEXT_AGENT;
+  int force=forced || shim_kind_is_hidden(e->kind);
   /* A window that was never shown has no page the operator saw, so nothing
    * to ask about leaving: SHIM_LIFECYCLE_CLOSE_NEVER_SHOWN skips beforeunload. */
   if(cleanup==SHIM_LIFECYCLE_CLOSE_NEVER_SHOWN && !e->presented)force=1;
@@ -58,7 +73,18 @@ int shim_lifecycle_close(uint64_t key,uint64_t attempt,int cleanup) {
  host->base.release(&host->base);browser->base.release(&browser->base);
  return rc>0?1:-4;
 }
+/* The engine is not shut down: write the cookies, which it otherwise keeps for up to 30 s, and take the window away. */
+void shim_lifecycle_give_up(void) {
+ cef_request_context_t* context=shim_context_for_kind(SHIM_CONTEXT_CONTENT);
+ cef_cookie_manager_t* cookies=context?context->get_cookie_manager(context,NULL):NULL;
+ if(cookies){cookies->flush_store(cookies,NULL);cookies->base.release(&cookies->base);}
+ if(g_window && !g_window->is_closed(g_window))g_window->hide(g_window);
+}
 int shim_lifecycle_shell_can_close(void) {
+#if defined(_WIN32)
+ /* While the pages close, their own notices reach this window too: only the person's close is a press. */
+ if(shim_lifecycle_phase!=SHIM_LIFE_RUNNING && !shim_lifecycle_shell_permitted && !shim_content_close_by_operator())return 0;
+#endif
  if(!shim_lifecycle_shell_permitted){goCefLifecycleQuit(shim_lifecycle_epoch);return 0;}
  for(shim_lifecycle_browser_t* e=shim_lifecycle_browsers;e;e=e->next)
   if(!e->retired && !e->is_shell)return 0;

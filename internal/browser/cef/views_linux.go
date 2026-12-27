@@ -101,7 +101,7 @@ func (h *Host) waitViewsBrowser(handle Handle, expected BrowserContext) error {
 
 // WindowAction applies a direct CEF Views window verb.
 func (h *Host) WindowAction(action string) error {
-	codes := map[string]C.int{"minimize": 1, "maximize": 2, "restore": 3, "close": 4}
+	codes := map[string]C.int{"minimize": 1, "maximize": 2, "restore": 3}
 	code, ok := codes[action]
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrWindowActionUnavailable, action)
@@ -152,13 +152,4 @@ func (h *Host) NativeWindowHandle() (uintptr, error) {
 		return nil
 	})
 	return out, err
-}
-
-// CloseWindow asks CEF to close its own top-level window; the host still
-// performs its normal browser BeforeClose / shutdown sequence afterwards.
-func (h *Host) CloseWindow(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return h.WindowAction("close")
 }
