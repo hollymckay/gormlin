@@ -143,6 +143,8 @@ func TestOllamaReadsTheTableAndItsIntroduction(t *testing.T) {
 	const unit = "Prices are per million tokens."
 	const hours = "Off-peak prices apply outside 12:00\u201318:00 UTC on weekdays and all day on weekends."
 	const oldHours = "Off-peak pricing apply outside 12:00 and 18:00 UTC on weekdays and all day on weekends."
+	const first = "Pay as you go with usage credits."
+	const schedule = "The off-peak schedule below applies through December 31 only."
 	const elsewhere = "<p>" + unit + " " + oldHours + "</p>"
 	const link = `<a href="/library/beam" class="underline-offset-4 hover:underline">beam</a>`
 	headerStart, headerEnd := strings.Index(fixture, "<tr"), strings.Index(fixture, "</tr>")+len("</tr>")
@@ -154,6 +156,9 @@ func TestOllamaReadsTheTableAndItsIntroduction(t *testing.T) {
 		{"present page", "", "", "", true},
 		{"old sentence in the introduction", hours, oldHours, "", true},
 		{"dated hours", hours, "Through December 31 only: " + hours, "", false},
+		{"dated schedule before the unit", unit, schedule + " " + unit, "", false},
+		{"dated schedule as the first sentence", first, schedule, "", false},
+		{"no first sentence", first, "", "", true},
 		{"no hours", hours, "", "", false},
 		{"no unit", unit, "", "ollama_price_unit_unrecognized", false},
 		{"dated unit", unit, "Through December 31 only: " + unit, "ollama_price_unit_unrecognized", false},

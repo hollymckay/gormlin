@@ -20,9 +20,13 @@ var ollamaOffPeakTexts = []*regexp.Regexp{
 	regexp.MustCompile(`^Off-peak prices apply outside ([0-9]{1,2}):([0-9]{2}) ?[-\x{2010}-\x{2015}\x{2212}] ?([0-9]{1,2}):([0-9]{2}) UTC on weekdays and all day on weekends\.$`),
 }
 
+// ollamaFirstText is the only sentence known to stand before the unit. Any
+// other one there may limit the off-peak hours, so they are not read.
+const ollamaFirstText = "Pay as you go with usage credits."
+
 // ollamaUnitText is the sentence that states the unit of the price table. What
 // follows it in the table's introduction is the off-peak sentence.
-var ollamaUnitText = regexp.MustCompile(`^(?:.*\. )?Prices are per million tokens\.(?: (.*))?$`)
+var ollamaUnitText = regexp.MustCompile(`^(?:(.*[.!?]) )?Prices are per million tokens\.(?: (.*))?$`)
 
 type ollamaParseReport struct {
 	Rows          int
@@ -47,9 +51,13 @@ func parseOllamaPage(doc *html.Node) (parsedPage, error) {
 		if unit == nil {
 			return parsedPage{}, fmt.Errorf("ollama_price_unit_unrecognized")
 		}
+		hours := unit[2]
+		if unit[1] != "" && unit[1] != ollamaFirstText {
+			hours = ""
+		}
 		// Hours that cannot be read leave only the off-peak models unpriced
 		// (ollamaRatePeriod); every other price on the page stands on its own.
-		window, label, windowRead := ollamaWindow(unit[1])
+		window, label, windowRead := ollamaWindow(hours)
 		page.ollama.OffPeakWindow = label
 		for rowIndex, row := range rows[header+1:] {
 			if again, _ := ollamaHeader([][]htmlCell{row}); len(row) == 0 || again == 0 {
