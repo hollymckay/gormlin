@@ -211,13 +211,14 @@ jobs:
           path: |
             ~/gormlin-witness-out/failed
             ~/gormlin-witness-out/witness-ci-*/logs
-      - name: Keep the window check's picture and logs
+      - name: Keep the window check's picture and logs, and the answers about the work folder
         uses: actions/upload-artifact@v4
         with:
           name: app-macos-window
           path: |
             ~/gormlin-witness-out/ci/mac-window
             ~/gormlin-witness-out/witness-ci-mac-window/logs
+            ~/gormlin-witness-out/ci/work-folder
       - name: Keep the pictures of the first day
         uses: actions/upload-artifact@v4
         with:
