@@ -68,12 +68,16 @@ export function useBoardPaneDrag(options: BoardPaneDragOptions) {
     let targets: readonly BoardDropTarget[] = [];
     let title = '';
     beginPointerDrag(event, {
-      onStart: () => {
+      onStart: (point) => {
         const { elements, titleOf, report } = optionsRef.current;
-        targets = measureTargets(elements.current); title = titleOf(conversationId);
+        title = titleOf(conversationId);
+        // The drag exists from its start, so the Board can draw an empty review area before the panes are measured.
+        store.set({ conversationId, title, point, over: null, targets: [] });
+        targets = measureTargets(elements.current);
         report({ level: 'debug', event: 'board.pane.drag', conversationId, fields: { decision: 'started', targets: targets.map((target) => target.pane).join(',') || 'none' } });
       },
-      onMove: (point) => store.set({ conversationId, title, point, over: paneAt(targets, point), targets }),
+      // Measured again on a move: the review area may have been drawn since the drag began.
+      onMove: (point) => { targets = measureTargets(optionsRef.current.elements.current); store.set({ conversationId, title, point, over: paneAt(targets, point), targets }); },
       onDrop: (point) => {
         const over = paneAt(targets, point);
         store.set(null);

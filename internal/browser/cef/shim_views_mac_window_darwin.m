@@ -6,6 +6,7 @@
 #include "shim_views_private.h"
 #include "shim_mac_key_route.h"
 #include "shim_mac_mirror.h"
+#include "shim_presentation_mac.h"
 
 extern void goCefLiveResizeEvent(int kind, unsigned long long gesture_id,
                                  int in_live_resize, double width_points,
@@ -45,6 +46,7 @@ static void report_live_resize(int kind, NSWindow* window) {
 - (void)willStartLiveResize:(NSNotification*)notification;
 - (void)didResize:(NSNotification*)notification;
 - (void)didEndLiveResize:(NSNotification*)notification;
+- (void)didChangeBacking:(NSNotification*)notification;
 @end
 
 @implementation GormlinLiveResizeObserver
@@ -68,6 +70,16 @@ static void report_live_resize(int kind, NSWindow* window) {
   report_live_resize(GORMLIN_LIVE_RESIZE_END, window);
   g_live_resize_active = NO;
 }
+/* The shell moved to a screen with another scale: the page is laid out again. */
+- (void)didChangeBacking:(NSNotification*)notification {
+  NSWindow* window = [notification object];
+  if (GORMLIN_WINDOW_IDENTITY(window) != g_live_resize_window_identity) return;
+  double was = [[[notification userInfo] objectForKey:NSBackingPropertyOldScaleFactorKey] doubleValue];
+  if (was == [window backingScaleFactor]) return;
+  NSLog(@"[gormlin cef mac window] backing_scale_changed was=%.2f now=%.2f stage_remeasure=requested",
+        was, [window backingScaleFactor]);
+  shim_mac_request_stage_rect();
+}
 @end
 
 static void install_live_resize_observer(void) {
@@ -81,6 +93,8 @@ static void install_live_resize_observer(void) {
                  name:NSWindowDidResizeNotification object:nil];
   [center addObserver:observer selector:@selector(didEndLiveResize:)
                  name:NSWindowDidEndLiveResizeNotification object:nil];
+  [center addObserver:observer selector:@selector(didChangeBacking:)
+                 name:NSWindowDidChangeBackingPropertiesNotification object:nil];
 }
 
 static int CEF_CALLBACK with_standard_window_buttons(
@@ -110,29 +124,42 @@ static void CEF_CALLBACK window_created(cef_window_delegate_t* self,
     NSLog(@"[gormlin cef mac window] created native_window=missing");
     return;
   }
+  /* Gormlin has one theme, dark (color-scheme in frontend/src/tokens/colors.css).
+   * Set on the app, so the menus and dialogs of the window follow it too. */
+  [NSApp setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
   g_live_resize_window_identity = GORMLIN_WINDOW_IDENTITY(native);
   install_live_resize_observer();
   NSButton* close = [native standardWindowButton:NSWindowCloseButton];
   NSButton* minimize = [native standardWindowButton:NSWindowMiniaturizeButton];
   NSButton* zoom = [native standardWindowButton:NSWindowZoomButton];
-  NSLog(@"[gormlin cef mac window] created style_mask=%lu titlebar=%d controls(close=%d/%d minimize=%d/%d zoom=%d/%d) fullscreen_capable=%d",
+  NSLog(@"[gormlin cef mac window] created style_mask=%lu titlebar=%d controls(close=%d/%d minimize=%d/%d zoom=%d/%d) fullscreen_capable=%d appearance=%@",
         (unsigned long)[native styleMask],
         ([native styleMask] & NSWindowStyleMaskTitled) != 0,
         close != nil && ![close isHidden], close != nil && [close isEnabled],
         minimize != nil && ![minimize isHidden], minimize != nil && [minimize isEnabled],
         zoom != nil && ![zoom isHidden], zoom != nil && [zoom isEnabled],
-        ([native collectionBehavior] & NSWindowCollectionBehaviorFullScreenPrimary) != 0);
+        ([native collectionBehavior] & NSWindowCollectionBehaviorFullScreenPrimary) != 0,
+        [[native effectiveAppearance] name]);
 }
 
 static void CEF_CALLBACK fullscreen_transition(
     cef_window_delegate_t* self, cef_window_t* window, int completed) {
   NSWindow* native = native_window(window);
   (void)self;
-  NSLog(@"[gormlin cef mac window] fullscreen_transition completed=%d cef_fullscreen=%d native_fullscreen=%d",
+  NSLog(@"[gormlin cef mac window] fullscreen_transition completed=%d cef_fullscreen=%d native_fullscreen=%d stage_remeasure=%s key_window=%ld app_active=%d",
         completed, window != NULL && window->is_fullscreen != NULL &&
             window->is_fullscreen(window),
         native != nil &&
-            ([native styleMask] & NSWindowStyleMaskFullScreen) != 0);
+            ([native styleMask] & NSWindowStyleMaskFullScreen) != 0,
+        completed ? "requested" : "after_completion",
+        (long)[[NSApp keyWindow] windowNumber], [NSApp isActive]);
+  if (completed) {
+    /* The stage can keep its size while the window under it moved. */
+    shim_mac_request_stage_rect();
+    /* A page that had the keyboard and was laid out anew on the way leaves no
+     * window with it, and the next click in the page only activated it. */
+    if ([NSApp isActive] && [NSApp keyWindow] == nil) shim_mac_shell_take_key("fullscreen_no_key_window");
+  }
   if (window) window->base.base.base.release(&window->base.base.base);
 }
 

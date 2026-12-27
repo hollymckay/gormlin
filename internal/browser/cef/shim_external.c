@@ -17,7 +17,7 @@ typedef struct {
   unsigned long long handle;
   long long length;
   char mime[64];
-  char disposition[256];
+  char disposition[512];
   char content_range[96];
   unsigned char body[];
 } external_resource_t;
@@ -54,7 +54,7 @@ static void CEF_CALLBACK external_headers(cef_resource_handler_t* self,
                                           cef_string_t* redirect_url) {
   external_resource_t* resource = (external_resource_t*)self;
   unsigned short mime_units[64];
-  unsigned short disposition_units[256];
+  unsigned short disposition_units[512];
   cef_string_t mime;
   int i, disposition_length;
   if (response_length != NULL)
@@ -93,7 +93,7 @@ static void CEF_CALLBACK external_headers(cef_resource_handler_t* self,
   }
   if (resource->disposition[0] != 0) {
     for (disposition_length = 0;
-         disposition_length < 255 && resource->disposition[disposition_length] != 0;
+         disposition_length < 511 && resource->disposition[disposition_length] != 0;
          disposition_length++)
       disposition_units[disposition_length] =
           (unsigned short)(unsigned char)resource->disposition[disposition_length];

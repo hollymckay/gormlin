@@ -20,7 +20,10 @@ func (w *windowStartup) registerJobsSystemTools(d windowDeps, normal *windowNorm
 	w.registry.MustMountFamily(tools.DAGFamily, tools.Member{Implicit: "task_hold", Wait: []string{"task_hold"}, Def: toolsdaghold.Definition(),
 		Handler: toolsdaghold.Handler(normal.dag)})
 	w.registry.RegisterJobsWorkerTool(toolstaskcomplete.Definition(), toolstaskcomplete.Handler(reports))
-	w.registry.MustMountFamily(tools.DAGFamily, tools.Member{Def: toolsdag.Definition(), Handler: toolsdag.Handler(toolsdag.Config{Lifetime: w.ctx, Store: w.store, Control: normal.dag, Reports: reports,
+	dagHandler := toolsdag.Handler(toolsdag.Config{Lifetime: w.ctx, Store: w.store, Control: normal.dag, Reports: reports,
 		MergeConflicts: reports, MergeOwnerTargets: goalruntime.NewTargetResolver(w.store), MergeOwnerGoals: goals,
-		Endpoint: w.surface.Endpoint, ReadConfig: d.configAuthority.Read, QualifyRouteModel: routeModelChoiceReader(d.configAuthority, w.providers.ModelDiscovery)})})
+		Endpoint: w.surface.Endpoint, ReadConfig: d.configAuthority.Read, QualifyRouteModel: routeModelChoiceReader(d.configAuthority, w.providers.ModelDiscovery)})
+	w.registry.MustMountFamily(tools.DAGFamily, tools.Member{Def: toolsdag.Definition(), Handler: dagHandler})
+	// stop_run stops a whole run, so it does not take task_id: a caller naming one task must use cancel.
+	w.registry.MustMountFamily(tools.DAGFamily, tools.Member{Only: []string{"stop_run"}, Def: toolsdag.Definition(), Handler: dagHandler, Fields: []string{"run_id", "text", "title", "route_model", "tasks", "decision", "retry_choice", "hold_id", "into_commit", "predecessor_tip", "resolution_commit", "before_sequence", "limit", "detail"}})
 }

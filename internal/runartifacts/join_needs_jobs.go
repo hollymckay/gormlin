@@ -67,15 +67,8 @@ func (o OwnedRunSources) ReadRun(ctx context.Context, run seam.OpaqueID) (RunInf
 }
 
 func (o OwnedRunSources) ReviewProposals(ctx context.Context, principal string, run seam.OpaqueID) ([]ProposalRow, error) {
-	rows, err := o.Reviews.RunProposals(ctx, principal, run)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]ProposalRow, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, ProposalRow{ID: r.ID, SnapshotJSON: r.SnapshotJSON, State: r.State, Revision: r.Revision, CreatedAt: r.CreatedAt})
-	}
-	return out, nil
+	rows, err := o.RunReview(ctx, principal, run)
+	return rows.Proposals, err
 }
 
 func (o OwnedRunSources) ReviewProposalFile(ctx context.Context, proposal seam.OpaqueID, principal string, run seam.OpaqueID, path string) (ProposalRow, error) {

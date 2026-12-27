@@ -21,6 +21,7 @@ int gormlin_db_bundled(void);
 int gormlin_db_declares_http(void);
 const char* gormlin_db_own_bundle_id(void);
 char* gormlin_db_default_handler(const char* scheme);
+char* gormlin_db_default_name(const char* scheme);
 int gormlin_db_set_default(void);
 void gormlin_db_install_handlers(void);
 */
@@ -64,25 +65,36 @@ func Read(ctx context.Context) State {
 	}
 	state.Registered = C.gormlin_db_bundled() != 0 && C.gormlin_db_declares_http() != 0
 	http, https := nativeHandler("http"), nativeHandler("https")
-	state.Handler = https
+	state.Handler = nativeName("https")
 	if http == "" || https == "" {
 		state.Cause = "no_default_browser_reported: HTTP and HTTPS must both be observed"
 	} else if http != https {
-		state.Cause = fmt.Sprintf("split_browser_associations: HTTP uses %q; HTTPS uses %q. Make Gormlin default to repair both.", http, https)
+		state.Cause = fmt.Sprintf("split_browser_associations: HTTP uses %q; HTTPS uses %q. Make Gormlin default to repair both.", nativeName("http"), state.Handler)
 	}
 	state.IsDefault = state.Registered && http == C.GoString(C.gormlin_db_own_bundle_id()) && https == http
 	return state
 }
 
+// nativeHandler is the bundle identifier of the scheme's default app.
 func nativeHandler(scheme string) string {
 	value := C.CString(scheme)
 	defer C.free(unsafe.Pointer(value))
-	handler := C.gormlin_db_default_handler(value)
-	if handler == nil {
+	return takeString(C.gormlin_db_default_handler(value))
+}
+
+// nativeName is that app's name as people see it.
+func nativeName(scheme string) string {
+	value := C.CString(scheme)
+	defer C.free(unsafe.Pointer(value))
+	return takeString(C.gormlin_db_default_name(value))
+}
+
+func takeString(value *C.char) string {
+	if value == nil {
 		return ""
 	}
-	defer C.free(unsafe.Pointer(handler))
-	return C.GoString(handler)
+	defer C.free(unsafe.Pointer(value))
+	return C.GoString(value)
 }
 
 // MakeDefault asks macOS to make this bundle the handler for http, https and

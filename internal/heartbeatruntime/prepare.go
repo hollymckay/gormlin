@@ -31,19 +31,14 @@ func (s *Service) Prepare(ctx context.Context, endpoint seam.SurfaceEndpoint, ag
 	if definition != nil && !definition.Enabled {
 		return out, errors.New("heartbeat: standing agent is disabled")
 	}
-	route, err := s.Conversations.ReadAgentRoute(ctx, agent)
-	if err != nil {
-		return out, err
-	}
-	coordinate, err := s.Conversations.ReadConversationCoordinate(ctx, route.Target.ConversationID)
+	coordinate, err := s.currentMain(ctx, agent)
 	if err != nil {
 		return out, err
 	}
 	return Prepared{Destination: coordinate, ConfigRevision: revision}, nil
 }
 
-// PrepareExisting re-qualifies a saved schedule against the current head of
-// that same conversation. It never consults a canonical Main route.
+// PrepareExisting re-qualifies a saved schedule against the agent's current Main.
 func (s *Service) PrepareExisting(ctx context.Context, endpoint seam.SurfaceEndpoint, scheduleID seam.OpaqueID) (Prepared, error) {
 	var out Prepared
 	schedule, err := s.Store.Read(ctx, endpoint.PrincipalID, scheduleID)
@@ -58,12 +53,9 @@ func (s *Service) PrepareExisting(ctx context.Context, endpoint seam.SurfaceEndp
 	if err != nil {
 		return out, err
 	}
-	current, err := s.Conversations.ReadConversationCoordinate(ctx, schedule.Destination.ConversationID)
+	current, err := s.currentMain(ctx, schedule.StandingAgentID)
 	if err != nil {
 		return out, err
-	}
-	if current.StandingAgentID != schedule.StandingAgentID {
-		return out, errors.New("heartbeat: saved conversation agent changed")
 	}
 	revision := snapshot.Revision
 	definition, err := s.Configuration.VerifyPreparedStandingAgent(ctx, prepared)

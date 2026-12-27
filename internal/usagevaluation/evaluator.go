@@ -131,15 +131,19 @@ func (e *Evaluator) valueOne(ctx context.Context, view seam.UsageAttemptView, pr
 		return item, nil
 	}
 	if old, ok := prior[estimateKey{request.AttemptID, fingerprint, request.Kind}]; ok {
-		if old.SnapshotID == "" {
+		// An estimate without an amount is valued again against the vendor's current
+		// snapshot when that is another one; RecalculateIfAbsent keeps this to one
+		// stored result per (estimate, snapshot). An estimate with any known money (amount, subtotal or priced component) is never repriced.
+		if hasNoKnownMoney(old) {
 			status, statusErr := e.pricing.Status(ctx)
 			if statusErr == nil {
 				for _, source := range status.Sources {
-					if source.VendorID != request.VendorID || source.SnapshotID == "" {
+					if source.VendorID != request.VendorID || source.SnapshotID == "" || source.SnapshotID == old.SnapshotID {
 						continue
 					}
 					if refresh, ok := e.pricing.(PricingRefreshRecalculator); ok {
-						if linked, linkErr := refresh.RecalculateIfAbsent(ctx, old.EstimateID, source.SnapshotID); linkErr == nil {
+						if linked, linkErr := refresh.RecalculateIfAbsent(ctx, old.EstimateID, source.SnapshotID); linkErr == nil &&
+							(old.SnapshotID == "" || linked.Amount != nil) {
 							old = linked
 						}
 					}
@@ -242,4 +246,9 @@ func validateUsageAttempt(view seam.UsageAttemptView) error {
 		return fmt.Errorf("usage valuation: canonical attempt has no attempt ID")
 	}
 	return nil
+}
+
+// hasNoKnownMoney: a count of zero is priced "0" even without a rate, so a zero subtotal is no known money.
+func hasNoKnownMoney(e seam.PricingEstimate) bool {
+	return e.Amount == nil && (e.ValuedSubtotal == nil || *e.ValuedSubtotal == "0")
 }

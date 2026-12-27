@@ -42,14 +42,6 @@ func (s *Store) JudgeTaskTurn(ctx context.Context, obs seam.ChildResultObservati
 		turn.Turn = before.TaskTurn.Turn + 1
 	}
 	restarted := obs.Source.Kind == "restart_interrupted"
-	if obs.Source.Kind != "provider_result" && !restarted {
-		// The operator typed in the worker's chat while its task was open. It
-		// is no turn of the task and changes nothing about it.
-		if before != nil && !finished && t.Current == a.ID {
-			obs.TaskTurn = &seam.TaskTurn{Open: true, Turn: before.TaskTurn.Turn, MaxTurns: t.Spec.MaxTurns}
-		}
-		return obs, nil
-	}
 	cancelled := facts.Stopped || a.CancelRequested || run.StopRequested || t.Current != a.ID
 	// A turn a steer ended is a turn, but no limit ends the attempt on
 	// it: the host cut it off, and the steer's text is owed its own turn.
@@ -161,6 +153,9 @@ func (s *Store) NextTaskTurn(ctx context.Context, origin seam.OpaqueID) (next se
 		if seam.GoalHoldsWork(state) {
 			return seam.NextTaskTurn{Wait: seam.CauseGoalNotActive}, nil
 		}
+	}
+	if wait := s.ownCommandWait(ctx, origin, open.CreatedAt, open.Child); wait != "" {
+		return seam.NextTaskTurn{Wait: wait}, nil
 	}
 	return seam.NextTaskTurn{Message: answer + nextTurnMessage(t, a.turn(open.TaskTurn)), Answers: answer != ""}, nil
 }

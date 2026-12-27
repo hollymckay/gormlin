@@ -24,7 +24,7 @@ export interface WebMCPConsentAnswer {
   readonly decision: WebMCPConsentDecision;
 }
 
-export type WebMCPConsentDecision = 'allow_once' | 'allow_always' | 'deny' | 'allow';
+export type WebMCPConsentDecision = 'allow_once' | 'allow_always' | 'deny_once' | 'deny' | 'allow';
 
 export interface WebMCPConsentReply {
   readonly consent_id: string;

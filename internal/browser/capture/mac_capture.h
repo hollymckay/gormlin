@@ -10,6 +10,8 @@ typedef struct {
   double server_x, server_y, server_w, server_h;
   double view_x, view_y, view_w, view_h;
   double backing_scale;
+  int is_child; // the window is attached to another: a page, not the whole app
+  double cover_x, cover_y, cover_w, cover_h; // what the picture covers: the window, and its children unless is_child
   const char *error;
 } mac_snapshot_t;
 
