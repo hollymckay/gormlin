@@ -44,6 +44,8 @@ const (
 	LiveDispositionAlreadyBackground = "already_background"
 	LiveDispositionAlreadyEnded      = "already_ended"
 	LiveDispositionNotFound          = "not_found"
+	// NotApplied: the host refused before attempting any write, so the effect is known to be none.
+	LiveDispositionNotApplied = "not_applied"
 	// What a steer did: it moved the commands the agent waited on to the
 	// background and is read in the same turn; it cut the running turn and opens
 	// the next one, also when a goal keeps the text from the running turn; or it

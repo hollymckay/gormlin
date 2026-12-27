@@ -168,16 +168,16 @@ func (a *Authority) Detach(ctx context.Context, command seam.JobDetachCommand) (
 	}
 	// No lock and no scan: the move is one write of the waiter's own job file. The
 	// claim tells a parent-cancel fence arriving now to let that write decide first.
-	// Once a fast fence owns the execution the move is refused here instead: a
-	// transfer admitted under that fence could kill a process the fence is
-	// deciding on, and the claim never goes back, so nothing undoes the winner.
-	e := a.lookup(command.Target.JobTarget)
-	if e != nil && !e.allowTransfer() {
-		a.Logger.Info("foreground move not applied", "receipt", true, "job_id", command.Target.JobID,
-			"command_id", command.CommandID, "decision", "fast_fence_claimed",
-			"effect", "the parent-cancel or deadline fence owns this execution, so it is not transferred")
-		return seam.JobDetachAdmission{}, problem(seam.CodeJobDenied,
-			"foreground execution is being fenced by its parent or deadline; it cannot move to the background")
+	// Once a fast fence owns the execution, or no live execution exists to claim for
+	// an attached waiter, the move is refused before any write with a typed refusal
+	// (detachGate): the claim never goes back, so nothing undoes the winner.
+	e, refusal := a.detachGate(ctx, repo, command)
+	if refusal != "" {
+		admission := seam.JobDetachAdmission{Refusal: refusal}
+		if e != nil {
+			admission.Job = e.job
+		}
+		return admission, nil
 	}
 	admission, err := repo.TransferWaiter(ctx, command, a.Owner)
 	if err != nil {

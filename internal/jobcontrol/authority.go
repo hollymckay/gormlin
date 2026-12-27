@@ -74,8 +74,8 @@ type execution struct {
 	// cancelIntent is set before the process is ended by a stop. recordMu is held
 	// shared by a stop from before the kill until its record is written; the owner's
 	// settlement waits on it so the outcome it reads includes that record.
-	cancelIntent        atomic.Bool
-	killSent            atomic.Bool // a terminate request has been issued (or is unconfirmed)
+	cancelIntent atomic.Bool
+	killSent     atomic.Bool // a terminate request has been issued (or is unconfirmed)
 	// foregroundClaim is the one-way decision between a move to the background
 	// and a foreground fence: whoever claims it first decides, and neither may
 	// undo the other (805). See allowTransfer, claimFastFence and fenceRecorded.
