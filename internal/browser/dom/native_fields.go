@@ -20,8 +20,8 @@ const (
 	nativeMaxFieldValue    = 2000
 	nativeFieldValueBudget = 8000
 
-	// nativeEditableDescendantBudget bounds how many elements inside an
-	// editable box are classified before its text may be read.
+	// nativeEditableDescendantBudget limits how many descendant nodes an
+	// editable box may contain for its text to be read.
 	nativeEditableDescendantBudget = 1000
 )
 
@@ -140,7 +140,7 @@ function readField(el,tag,item){
 // text is read every element inside is classified by the same fieldWithheld: if
 // any would be withheld, is a form control of its own (whose textContent is not
 // what it shows), cannot be classified, or the box holds more than
-// nativeEditableDescendantBudget elements, the whole result is withheld and no
+// nativeEditableDescendantBudget descendant nodes, the result is withheld and no
 // text is read.
 func NativeTargetValueExpression(selector string) string {
 	quoted, _ := json.Marshal(selector)
@@ -153,9 +153,10 @@ var metadata={url:String(location.href).slice(0,4096),title:String(document.titl
 if(withheld)return JSON.stringify({value_withheld:withheld,url:metadata.url,title:metadata.title});
 function editableWithheld(root){
   try{
-    var walker=document.createTreeWalker(root,NodeFilter.SHOW_ELEMENT),node,seen=0;
+    var walker=document.createTreeWalker(root,NodeFilter.SHOW_ALL),node,seen=0;
     while((node=walker.nextNode())){
       if(++seen>` + strconv.Itoa(nativeEditableDescendantBudget) + `)return "unreadable";
+      if(node.nodeType!==1)continue;
       var inner=fieldWithheld(node);
       if(inner)return inner;
       var kind=String(node.localName||"");
