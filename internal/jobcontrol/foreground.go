@@ -85,6 +85,7 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 		return seam.JobForegroundResult{}, err
 	}
 	ownerDone, moveTried := false, false
+	batch := batchMove{done: seam.BatchFirstDone(ctx)}
 	poll := time.NewTicker(rootExitPoll)
 	defer poll.Stop()
 	for {
@@ -112,7 +113,8 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 				break wait
 			case <-poll.C:
 				// Root gone, descendants alive past the grace: move, don't block.
-				if !moveTried && (a.moveRootExited(ctx, actor, waiter, e) || a.moveForInput(ctx, actor, waiter, e)) {
+				if !moveTried && (a.moveRootExited(ctx, actor, waiter, e) ||
+					a.moveForInput(ctx, actor, waiter, e) || a.moveForBatch(ctx, actor, waiter, e, &batch)) {
 					moveTried = true
 					break wait
 				}
