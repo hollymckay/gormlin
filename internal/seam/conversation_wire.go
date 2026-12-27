@@ -105,16 +105,21 @@ type InboxListReply struct {
 
 // ConversationStopRequest stops or interrupts the running turn. A Stop is
 // addressed by conversation alone: it takes no attachment id or revision, so it
-// reaches the host whether or not the page holds an attachment.
+// reaches the host whether or not the page holds an attachment. OperationID is
+// the turn the person saw running: only that turn is stopped, so a repeated
+// request never reaches the next one. Empty means whatever runs.
 type ConversationStopRequest struct {
 	Endpoint       SurfaceEndpoint `json:"-"`
 	ConversationID OpaqueID        `json:"conversation_id"`
 	Intent         InboxStopIntent `json:"intent,omitempty"`
+	OperationID    OpaqueID        `json:"operation_id,omitempty"`
 }
 
-// ConversationStopReply reports what the stop reached.
+// ConversationStopReply reports what the stop reached. OperationID is the turn
+// it stopped, empty when it stopped none.
 type ConversationStopReply struct {
-	Outcome CancelOutcome `json:"outcome"`
+	Outcome     CancelOutcome `json:"outcome"`
+	OperationID OpaqueID      `json:"operation_id,omitempty"`
 }
 
 // Schema names of the legacy single-conversation transcript read and the

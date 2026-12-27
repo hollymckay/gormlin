@@ -27,7 +27,7 @@ func (r *Runtime) ObserveChildJobTerminal(ctx, lifetime context.Context, store c
 	if r == nil || r.store == nil || job.State != seam.JobTerminal {
 		return fmt.Errorf("goal child job observation lacks a terminal job")
 	}
-	return r.recordChildJob(ctx, lifetime, store, job.JobTarget, childJobState(job.Outcome), job.UpdatedAt, selectCurrent)
+	return r.recordChildJob(ctx, lifetime, store, job.JobTarget, childJobState(job.Outcome), job.UpdatedAt, selectCurrent, true)
 }
 
 // ReconcileChildJobs resolves goal-linked command jobs that ended while no
@@ -64,7 +64,7 @@ func (r *Runtime) ReconcileChildJobs(ctx, lifetime context.Context, store comman
 		default:
 			state, at = childJobState(job.Outcome), job.UpdatedAt
 		}
-		if recordErr := r.recordChildJob(ctx, lifetime, store, target, state, at, selectCurrent); recordErr != nil {
+		if recordErr := r.recordChildJob(ctx, lifetime, store, target, state, at, selectCurrent, !at.Before(processStart)); recordErr != nil {
 			failures = errors.Join(failures, recordErr)
 			continue
 		}
@@ -75,7 +75,7 @@ func (r *Runtime) ReconcileChildJobs(ctx, lifetime context.Context, store comman
 	return errors.Join(failures, r.recoverChildJobWakes(ctx, lifetime, store, selectCurrent))
 }
 
-func (r *Runtime) recordChildJob(ctx, lifetime context.Context, store commandBoundaryStore, target seam.JobTarget, state string, at time.Time, selectCurrent GoalContinuationSelection) error {
+func (r *Runtime) recordChildJob(ctx, lifetime context.Context, store commandBoundaryStore, target seam.JobTarget, state string, at time.Time, selectCurrent GoalContinuationSelection, notify bool) error {
 	finish, coalesced, err := r.store.TryBeginChildJobObservation(ctx, target, state)
 	if err != nil {
 		return err
@@ -87,7 +87,8 @@ func (r *Runtime) recordChildJob(ctx, lifetime context.Context, store commandBou
 	var notifyGoal seam.OpaqueID
 	defer func() {
 		finish()
-		if notifyGoal != "" {
+		// Pre-start results belong to completion recovery, not live settlement.
+		if notify && notifyGoal != "" {
 			r.notifyAccountingChange(ctx, notifyGoal)
 		}
 	}()

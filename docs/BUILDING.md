@@ -98,9 +98,14 @@ It fetches the pinned CEF build and prints the generated portable directory:
 ```
 
 The output directory contains the `gormlin` executable and its `cef` runtime.
-The script builds in a task-specific cache workspace; use the printed path to
-run that build. Native Linux packaging and signatures are not produced by this
-script.
+Use the printed path to run that build. The script uses Linux `flock` from
+util-linux to protect concurrent builds. It removes the disposable source
+snapshot on success and the entire temporary workspace on failure. Each
+successful build keeps its package and the previous package, skips running
+executables, and clears abandoned workspaces from interrupted builds. This
+applies only to directories marked by the build script. Copy packages you
+want to keep outside the cache. Native Linux packaging and signatures are
+not produced by this script.
 
 A source tree that came from `git archive` (or any folder whose own git history
 is not the project's) must carry the version from the real repository, because

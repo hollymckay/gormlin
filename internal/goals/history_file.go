@@ -1,10 +1,12 @@
 package goals
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -46,47 +48,52 @@ func historyPath(files *filestore.Store, id string) (string, error) {
 	return active, nil
 }
 
-// sidecarLine is one complete line read from the sidecar and where it ends.
-type sidecarLine struct {
-	histLine
-	end int64
-}
-
-// readSidecar returns every complete line of the sidecar with the offset each ends at, and the file's length.
-// A missing sidecar has no lines. Bytes after the last newline are a write that never finished; they are not
-// returned as a line, and the length still counts them so the caller can cut them.
-func readSidecar(path string) (lines []sidecarLine, size int64, err error) {
-	data, err := os.ReadFile(path)
+// readSidecar gives each complete line of the sidecar, in order, with the offset it ends at, and returns the file's
+// length. It holds one line at a time: line.Rec is only valid during the call. A missing sidecar has no lines. Bytes
+// after the last newline are a write that never finished; they are not given as a line, and the length still counts
+// them so the caller can cut them.
+func readSidecar(path string, each func(line histLine, end int64) error) (size int64, err error) {
+	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0, nil
+		return 0, nil
 	}
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 64<<10)
+	var raw []byte
+	var line histLine
 	var offset int64
-	for len(data) > 0 {
-		nl := bytes.IndexByte(data, '\n')
-		if nl < 0 {
-			break
-		}
-		raw := data[:nl]
-		data = data[nl+1:]
-		offset += int64(nl) + 1
-		if len(bytes.TrimSpace(raw)) == 0 {
+	for {
+		part, err := r.ReadSlice('\n')
+		raw = append(raw, part...)
+		if err == bufio.ErrBufferFull {
 			continue
 		}
-		var line sidecarLine
-		if err := json.Unmarshal(raw, &line.histLine); err != nil {
-			return nil, 0, fmt.Errorf("goals: history line ending at byte %d is unreadable: %w", offset, err)
+		if err == io.EOF {
+			break
 		}
-		line.end = offset
-		lines = append(lines, line)
+		if err != nil {
+			return 0, err
+		}
+		offset += int64(len(raw))
+		if len(bytes.TrimSpace(raw)) > 0 {
+			line = histLine{Rec: line.Rec[:0]}
+			if err = json.Unmarshal(raw, &line); err != nil {
+				return 0, fmt.Errorf("goals: history line ending at byte %d is unreadable: %w", offset, err)
+			}
+			if err = each(line, offset); err != nil {
+				return 0, err
+			}
+		}
+		raw = raw[:0]
 	}
-	info, err := os.Stat(path)
+	info, err := f.Stat()
 	if err != nil {
-		return nil, 0, err
+		return 0, err
 	}
-	return lines, info.Size(), nil
+	return info.Size(), nil
 }
 
 // appendSidecar writes lines at the end of the sidecar, which must be exactly want bytes long: anything past

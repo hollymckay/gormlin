@@ -34,7 +34,11 @@ export class ModelDefaultOwner {
   stop(): void { this.alive = false; this.epoch += 1; this.working = false; this.listener = undefined; }
   setReady(ready: boolean): void { this.ready = ready; if (ready) void this.run(); }
   /** The operator's Retry: read again, and resend a pending choice with its same command id. */
-  read(): void { this.refresh = true; void this.run(); }
+  read(): void {
+    this.refresh = true;
+    if (this.pending && this.error) { this.error = ''; this.publish(); }
+    void this.run();
+  }
   choose(choice: RouteModelChoice): void {
     const copied = { ...choice };
     if (this.pending) this.queued = copied;

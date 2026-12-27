@@ -29,7 +29,8 @@
   .onboarding .onboarding__rail { padding-inline: 12px; }
   .onboarding .onboarding__content { padding: 24px 12px; }
   .onboarding .onboarding__lane { padding: 21px 16px; }
-  .onboarding .onboarding__footer { display: grid; grid-template-columns: auto auto; justify-content: space-between; padding: 12px; }
-  .onboarding .onboarding__footer > span { grid-column: 1 / -1; grid-row: 2; margin: 0; white-space: normal; overflow-wrap: anywhere; }
-  .onboarding .onboarding__footer > .onboarding__continue { grid-column: 2; grid-row: 1; }
+  /* The two buttons share a row while they fit and stand under each other when they do not; the footnote is below them. */
+  .onboarding .onboarding__footer { padding: 12px; }
+  .onboarding .onboarding__footer > button { max-width: 100%; }
+  .onboarding .onboarding__footer > span { order: 1; flex: 1 1 100%; margin: 0; white-space: normal; overflow-wrap: anywhere; }
 }

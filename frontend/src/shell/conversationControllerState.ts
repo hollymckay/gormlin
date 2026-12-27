@@ -130,16 +130,21 @@ export function withLiveOperations(item: ConversationController, observations: r
   return before === after ? item : mergeControllerFrames({ ...item, liveOperations }, [], true);
 }
 
-/** A held operation stays busy only while fresh host activity proves its
- * exact operation is still waiting on this host. Historical held projections
- * never keep Stop enabled. */
-export function hasActiveConversationWork(item: ConversationController | null | undefined): boolean {
-  if (!item) return false;
-  const operatorWaits = new Set(item.liveOperations.filter((operation) => operation.state === 'operator_wait')
-    .map((operation) => operation.operation_id));
-  return item.operations.some((operation) => ['requested', 'pending', 'cancelling'].includes(operation.state)
-    || (operation.state === 'held' && operation.operationId !== null && operatorWaits.has(operation.operationId)));
+const ENDED = ['completed', 'failed', 'cancelled', 'interrupted'];
+/** The turn at work here, and so the one a Stop press is for: the host's own list of running turns says which, never the
+ * loaded messages. The list can be a moment old, so a turn whose end has already arrived is left out. */
+export function runningTurn(item: ConversationController | null | undefined): string | undefined {
+  const live = item?.liveOperations.filter((operation) => !ENDED.includes(operationState(item, operation.operation_id) ?? '')) ?? [];
+  return (live.find((operation) => operation.state !== 'queued') ?? live[live.length - 1])?.operation_id;
 }
+
+/** A turn is at work, or one asked for on this page is on its way to the host. */
+export const hasActiveConversationWork = (item: ConversationController | null | undefined): boolean =>
+  runningTurn(item) !== undefined || item?.localOperations.some((operation) => operation.state === 'requested') === true;
+
+/** How far one operation is, from its live row or, once it is saved history, from there. */
+export const operationState = (item: ConversationController | null | undefined, operationID: string | undefined) =>
+  [...item?.operations ?? [], ...item?.history?.groups.flatMap((group) => group.terminals) ?? []].find((operation) => operation.operationId === operationID)?.state;
 
 export function frameFromEnvelope(operationId: string, raw: unknown): ConversationFrame | null {
   const value = raw as Record<string, unknown>;

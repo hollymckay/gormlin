@@ -7,6 +7,7 @@ import './Composer.css';
 import './ComposerControls.css';
 import './ComposerCompact.css';
 import './ComposerChip.css';
+import './ComposerStop.css';
 import type { ComposerBinding } from './composerTypes';
 import type { ComposerImage, ImageChooserCapture } from './composerTypes';
 import type { ComposerManualRoute, ComposerModelOption } from './useComposerModelOptions';
@@ -25,6 +26,7 @@ import { inputMethodOwnsKey } from '../primitives/keyboard/inputMethodKey';
 export type { ComposerProps, ComposerFocusObservation } from './composerInterface';
 import { DEFAULT_PLACEHOLDER, imageInputNotes, type ComposerProps, type ComposerFocusObservation } from './composerInterface';
 import { ComposerQueueJump } from './ComposerQueueJump';
+import { ComposerStopNote } from './ComposerStopNote';
 import { ComposerField } from './composer/ComposerField';
 import { pasteImages } from './composer/composerPaste';
 import type { FieldStructure } from './composer/composerFieldTypes';
@@ -32,6 +34,7 @@ import { interruptHintFor, structureHintFor } from './composer/composerHints';
 import { useTouchEnter } from './composer/useTouchEnter';
 import { dispatchComposerSend } from './composerSendAdmission';
 import { useComposerHistory } from './composer/useComposerHistory';
+import { ModelNeededNotice, useModelNeeded } from './ModelNeeded';
 
 const emptyDraftSnapshot = () => '';
 const emptyDraftSubscribe = () => () => undefined;
@@ -77,7 +80,7 @@ export const Composer = memo(function Composer({
   modelOptions,
   manualRoutes,
   onManualModelChoice,
-  onModelPickerFocus,
+  onModelPickerFocus, modelStep, modelMenuRequest,
   modelPickerLoading = false,
   onOpenProviderAdmin,
   onSetUpAuto,
@@ -111,13 +114,15 @@ export const Composer = memo(function Composer({
   const hasReadyImage = images.some((image) => image.state === 'ready' && image.canonical !== undefined);
   const hasBlockedImage = images.some((image) => image.state !== 'ready' || image.canonical === undefined);
   const hasFailedImage = images.some((image) => image.state === 'failed' || image.state === 'aborted');
+  const stopping = inbox?.stopNote?.state === 'stopping';
   const stopAction = inbox?.busy === true && !hasText && images.length === 0 && onStop !== undefined;
   const needsModel = !selectedRouteModel && !modelChoicePending && !inbox?.busy && !(images.length === 0 && runsInShell(draft));
-  const sendDisabled = stopAction ? noHost : noHost || needsModel || (!hasText && !hasReadyImage) || hasBlockedImage;
+  const modelNeeded = useModelNeeded(needsModel);
+  const sendDisabled = stopAction ? noHost : noHost || (!hasText && !hasReadyImage) || hasBlockedImage;
   const fieldState = noHost ? 'disabled' : hasText ? 'typed' : 'empty';
   const sendReason = stopAction ? undefined : noHost
     ? 'Send unavailable: no agent host is connected.'
-    : needsModel ? 'Send unavailable: choose a provider model.'
+    : needsModel ? 'Choose a model before sending.'
     : hasBlockedImage
         ? hasFailedImage ? 'Remove the failed attachment to send.' : 'Send unavailable: wait for attached files to finish, or remove them.'
       : !hasText && !hasReadyImage
@@ -151,6 +156,7 @@ export const Composer = memo(function Composer({
   function commitSend(interrupt = false): void {
     const trimmed = draft.trim();
     if ((trimmed.length === 0 && !hasReadyImage) || noHost || sendDisabled) return;
+    if (needsModel) { modelNeeded.ask(); return; }
     if (!dispatchComposerSend(onSend, draft, interrupt)) return;
     history.record(draft);
     if (controlledValue === undefined) updateValue('');
@@ -158,7 +164,7 @@ export const Composer = memo(function Composer({
 
   const slash = useSlashMenu({ draft, disabled: noHost || history.recalling, setDraft: editDraft, run: (text) => {
     // The draft may still be "/ne": what runs is the chosen row's text.
-    if (sendDisabled && !(images.length === 0 && runsInShell(text))) return false;
+    if ((sendDisabled || needsModel) && !(images.length === 0 && runsInShell(text))) { if (needsModel) modelNeeded.ask(); return false; }
     if (!dispatchComposerSend(onSend, text, false)) return false;
     history.record(text);
     if (controlledValue === undefined) updateValue('');
@@ -189,7 +195,7 @@ export const Composer = memo(function Composer({
   const handlePaste = (event: ClipboardEvent): boolean => pasteImages(event, { field: fieldRef.current, attachDisabled, onAttach, onImageFiles, onImagePasteFeedback });
 
   const composerSettings = starting ? <ComposerChipView name="Model" label="Starting…" /> : <>
-          {bindings.length > 0 || modelOptions !== undefined ? <BindingChipSelect bindings={bindings} options={modelOptions} selectedRouteModel={selectedRouteModel} preferredSelection={preferredSelection} preferenceReason={preferenceReason} disabled={noHost || onModelChange === undefined} loading={modelPickerLoading} onFocus={onModelPickerFocus} onChange={onModelChange} onSetDefault={onSetModelDefault} onOpenAdmin={onOpenProviderAdmin} onSetUpAuto={onSetUpAuto} prefs={pickerPrefs} /> : <ComposerChipView name="Model" label={modelLabel} showActivity />}
+          {bindings.length > 0 || modelOptions !== undefined ? <BindingChipSelect bindings={bindings} options={modelOptions} selectedRouteModel={selectedRouteModel} preferredSelection={preferredSelection} preferenceReason={preferenceReason} disabled={noHost || onModelChange === undefined} loading={modelPickerLoading} onFocus={onModelPickerFocus} openRequest={modelMenuRequest} onChange={onModelChange} onSetDefault={onSetModelDefault} onOpenAdmin={onOpenProviderAdmin} onSetUpAuto={onSetUpAuto} prefs={pickerPrefs} /> : <ComposerChipView name="Model" label={modelLabel} showActivity />}
           <EffortChipSelect level={effortOverride} effective={effortLevel} source={effortSource} options={effortOptions} disabled={noHost || onEffortChange === undefined || effortBusy} errorId={effortError !== null ? effortErrorId : undefined} onChange={onEffortChange} />
           <AccessChip permission={accessTier} defaultTier={accessDefaultTier} disabled={noHost || accessBusy || onAccessTierChange === undefined}
             error={accessError} errorId={accessErrorId} onChange={onAccessTierChange} />
@@ -239,13 +245,14 @@ export const Composer = memo(function Composer({
               chooserCapture.current = null; event.target.value = '';
             }} />
             {besideSend}
-            <ComposerQueueJump visible={interruptHint} canSendNow={!sendDisabled} onSendNow={() => commitSend(true)} onStop={onStop} />
+            <ComposerQueueJump visible={interruptHint} canSendNow={!sendDisabled} stopping={stopping} onSendNow={() => commitSend(true)} onStop={onStop} />
             <button
               type="button"
               className="gormlinComposer__iconButton gormlinComposer__send target-size"
               aria-label={stopAction ? 'Stop current chat' : inbox?.busy ? 'Send message to the running agent' : 'Send message'}
               title={stopAction ? 'Stop' : sendDisabled && sendReason !== undefined ? sendReason : interruptHint ? `Send: ${interruptHintText}` : 'Send'}
               aria-describedby={sendDescribedBy}
+              data-stopping={stopAction && stopping ? '' : undefined}
               disabled={sendDisabled}
               onClick={() => stopAction ? onStop?.() : commitSend()}
             >
@@ -258,6 +265,8 @@ export const Composer = memo(function Composer({
         </div>
 
         {hintText !== '' ? <p className="gormlinComposer__hint" id={hintId}>{hintText}</p> : null}
+        <ComposerStopNote note={inbox?.stopNote} />
+        {modelNeeded.shown && <ModelNeededNotice step={modelStep} />}
         {fieldNote}
         <ComposerImageChips images={images} onRemove={onRemoveImage ?? (() => undefined)} />
         {hasBlockedImage && hasFailedImage && !stopAction ? <p className="gormlinComposer__imageNote" id={sendReasonId} role="status">{sendReason}</p> : null}

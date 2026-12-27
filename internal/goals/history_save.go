@@ -100,6 +100,7 @@ func (e *cachedHistory) commit(p historyPlan, h *goalHistory, wrote bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.h, e.counts, e.hashes = h.share(), counts, hashes
+	e.h.dropReplacedRequests() // they are in the sidecar now
 	if e.legacy {
 		e.size = 0
 	}
