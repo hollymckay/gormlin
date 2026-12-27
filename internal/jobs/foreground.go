@@ -111,8 +111,11 @@ func (s *Store) ReadWaiter(_ context.Context, target seam.JobWaiterIdentity) (se
 	return waiterOf(b, target.WaiterID)
 }
 
-// ListWaiters returns the open waiters of one source operation. Open waiters
-// belong to jobs that are still running, which this process knows.
+// ListWaiters returns the open waiters of one source operation that belong to
+// principal. Open waiters belong to jobs that are still running, which this
+// process knows. A job whose producer records a principal is listed only for
+// that principal, the same rule TransferWaiter applies, so neither an attached
+// nor a transferred waiter is exposed to another principal.
 func (s *Store) ListWaiters(_ context.Context, principal, operation seam.OpaqueID) ([]seam.JobWaiter, error) {
 	if operation == "" {
 		return nil, jobErr(seam.CodeJobInvalid, "foreground waiter scope is incomplete")
@@ -124,6 +127,16 @@ func (s *Store) ListWaiters(_ context.Context, principal, operation seam.OpaqueI
 		b, err := s.load(target)
 		if err != nil {
 			return nil, err
+		}
+		// Principal before waiter state: a job with a recorded producer
+		// principal belongs to that principal alone, in every waiter state.
+		if b.Record.Producer.PrincipalID != "" && b.Record.Producer.PrincipalID != principal {
+			if w := b.Waiter; w != nil && w.Parent.OperationID == operation {
+				s.log.Info("foreground waiter not listed: another principal", "receipt", true, "job_id", b.Record.JobID, "waiter_id", w.WaiterID,
+					"producer_principal_id", b.Record.Producer.PrincipalID, "requested_principal_id", principal, "operation_id", operation,
+					"effect", "the waiter is not exposed to this principal")
+			}
+			continue
 		}
 		w := b.Waiter
 		if w == nil || w.Parent.OperationID != operation ||
