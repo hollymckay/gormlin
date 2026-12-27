@@ -20,7 +20,7 @@ func (b *browserWiring) presentClosedSuccessor(ctx context.Context, s *browserTa
 	// neither reports a failure on the tab nor moves keyboard focus onto it.
 	selected := current && tab.selection == s
 	visible := b.stageVisible
-	if current && err != nil {
+	if selected && err != nil {
 		b.stateError = "The surviving page is open, but its presentation failed. Select its tab to retry."
 	}
 	skipCause := ""
@@ -31,7 +31,10 @@ func (b *browserWiring) presentClosedSuccessor(ctx context.Context, s *browserTa
 		}
 	}
 	b.mu.Unlock()
-	if err != nil {
+	if err != nil && !selected {
+		b.log.Info("browser successor presentation error yielded", "module", "browser", "receipt", true,
+			"source", source, "tab_id", s.activeID, "browser_key", key.String(), "cause", "successor_selection_not_current")
+	} else if err != nil {
 		b.log.Warn("browser surviving tab presentation retained", "module", "browser", "receipt", true,
 			"source", source, "tab_id", s.activeID, "browser_key", key.String(), "effect", "survivor_not_shown_no_native_close_replay")
 	} else if selected {
