@@ -21,19 +21,28 @@ const PAGE = `<!doctype html><meta charset="utf-8"><title>typing</title><form id
 // member of its JSON result, so the value and its status sit inside that cut (the URL and title after them need not).
 const READBACK = /"readback":"((?:[^"\\]|\\.)*)"/;
 const STATUS = /"readback_status":"([a-z_]+)"/;
+const OUTCOME = /"outcome":"([a-z_]+)"/;
 
-const toolResults = (ctx) => fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean)
+const toolResults = (ctx) => (fs.existsSync(ctx.mockLog) ? fs.readFileSync(ctx.mockLog, 'utf8') : '').split('\n').filter(Boolean)
   .map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((r) => r.kind === 'tool-result');
 
 // The browser calls the model made and what each result gave it, in the order the model issued them. A result carries
 // readback_status only for an input action (a navigation result has none); a cut or refused result keeps its row and
 // fails its own check instead of disappearing.
-const browserReadbacks = (rows) => rows.filter((r) => /^call_wit_browser_/.test(r.for || '') && STATUS.test(r.content || ''))
+// The mock logs a tool result once per model request whose last message it is, so a repeated request would repeat the
+// row: one row per call id.
+const browserReadbacks = (rows) => rows.filter((r, i) => /^call_wit_browser_/.test(r.for || '') && STATUS.test(r.content || '') &&
+  rows.findIndex((x) => x.for === r.for) === i)
   .map((r) => {
     const value = READBACK.exec(r.content || '');
-    return { call: r.for, status: (STATUS.exec(r.content) || [])[1] || null,
-      readback: value ? JSON.parse(`"${value[1]}"`) : null };
+    let readback = null;
+    try { readback = value ? JSON.parse(`"${value[1]}"`) : null; } catch { /* an escape that does not parse is no readback */ }
+    return { call: r.for, outcome: (OUTCOME.exec(r.content) || [])[1] || null, status: (STATUS.exec(r.content) || [])[1] || null, readback };
   });
+
+// A contenteditable box turns a typed space into a non-breaking one; the fixture comparison (here and in PAGE) treats
+// the two alike. Only the comparison does: the readback is logged as handed over, and the product does not change it.
+const sameAsTyped = (readback) => typeof readback === 'string' && readback.replaceAll('\u00a0', ' ') === TEXT;
 
 const callNumber = (call) => Number(String(call || '').split('_').pop());
 
@@ -60,18 +69,17 @@ export async function agentTyping(ctx) {
   server.close();
   for (const id of FIELDS) console.log(`page: ${id}=[${state[id] ?? ''}] ${state.events.filter((e) => e.split(' ')[1] === id).join(' | ')}`);
   const observed = FIELDS.map((id, i) => ({ id, ...(readbacks[i] || {}) }));
-  for (const o of observed) console.log(`model: ${o.id} call=${o.call ?? 'none'} status=${o.status ?? 'none'} readback=${o.readback === null || o.readback === undefined ? 'none' : JSON.stringify(o.readback)}`);
+  for (const o of observed) console.log(`model: ${o.id} call=${o.call ?? 'none'} outcome=${o.outcome ?? 'none'} status=${o.status ?? 'none'} readback=${o.readback === null || o.readback === undefined ? 'none' : JSON.stringify(o.readback)}`);
   report(ctx, 'agent-typing', t0, {
     submits: state.submits,
     model_readbacks: observed.map((o) => `${o.id}:${o.status ?? 'none'}:${o.readback === null || o.readback === undefined ? 'none' : JSON.stringify(o.readback)}`).join(' '),
   }, {
-    // The page's own beacon: independent of the model and of the browser's readback. Its fixture comparison is the only
-    // place a non-breaking space is normalized (PAGE above); the readback below is compared character for character.
+    // The page's own beacon: independent of the model and of the browser's readback.
     ...Object.fromEntries(FIELDS.map((id) => [`the whole text in ${id}`, state[id] === TEXT])),
     'one submit by Enter': state.submits === 1,
     'the model was handed one readback per type call, in the order it made them': readbacks.length === FIELDS.length &&
       readbacks.every((r, i) => i === 0 || callNumber(r.call) > callNumber(readbacks[i - 1].call)),
     ...Object.fromEntries(FIELDS.map((id, i) => [`the model's readback of ${id} is the text it typed`,
-      readbacks[i]?.status === 'observed' && readbacks[i]?.readback === TEXT])),
+      readbacks[i]?.outcome === 'issued' && readbacks[i]?.status === 'observed' && sameAsTyped(readbacks[i]?.readback)])),
   });
 }
