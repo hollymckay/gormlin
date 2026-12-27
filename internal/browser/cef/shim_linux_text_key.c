@@ -1,6 +1,7 @@
 //go:build linux
 
 #include "shim_linux_private.h"
+#include "shim_window_return.h"
 
 /* One key or character event for a page, sent with the text it stands for.
  * The older send_key_event drops that text on X11: CEF works the character out
@@ -23,7 +24,9 @@ int shim_linux_text_event(int handle, int type, int windows_key_code, int modifi
   event.windows_key_code = windows_key_code;
   for (int i = 0; i < len && i < 3; i++)
     event.text[i] = event.unmodified_text[i] = units[i];
+  shim_linux_agent_key(1); /* the agent's text is for the page, not the chat box (shim_linux_key_route.c) */
   host->send_keyboard_event(host, &event);
+  shim_linux_agent_key(0);
   host->base.release(&host->base);
   return 1;
 }
