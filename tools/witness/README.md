@@ -41,8 +41,8 @@ host summary request with its canned brief.
 * **The Linux CEF build** with `--data-root`, `--remote-listen 127.0.0.1:<port>`; the harness
   waits for the `host-ready` window receipt and `remote listener serving` in the jsonl log.
 * **mock-model.mjs**: an OpenAI-compatible server on a free loopback port. The harness adds it
-  through first-run setup (Custom host, "No price: runs on this computer") and picks
-  `witness-model`, so a turn needs no provider credentials. The prompt picks the behaviour:
+  by walking through all of first-run setup (`first-day.mjs`: Custom host, "No price: runs on this
+  computer", `witness-model`), so a turn needs no provider credentials. The prompt picks the behaviour:
   `WITNESS_EXEC n` (an exec tool call running `sleep n`), `WITNESS_DAG n` (loads the `dag` tool,
   submits a one-task run whose worker sleeps n), `WITNESS_GOAL n` (in a goal objective),
   `WITNESS_SLOW n` (a slowly streamed text reply, not used by a scenario yet).
@@ -67,6 +67,7 @@ logged-in desktop. Not checked there: where exactly the page sits in its pane, t
 
 | name | control pressed | proves |
 | --- | --- | --- |
+| `first-day` | first-run setup to its last page, "Skip setup", Send without a model, "Choose a model" | setup stays open after its first page connects an account, and a message is then answered; a profile that has an account gets no setup; without a model the empty chat and the message box say what to do, the text stays, and the button opens setup or the model menu |
 | `stop` | composer Stop | exec child killed, composer idle |
 | `background` | row "Run in background" | process keeps running, turn continues |
 | `send-now` | composer "Send now" | running turn interrupted, follow-up delivered |

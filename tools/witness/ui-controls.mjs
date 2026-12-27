@@ -26,9 +26,11 @@ import { commandSweep } from './command-sweep.mjs';
 import { goalPauseJob, goalStopWorker } from './goal-control.mjs';
 import { childLabels } from './child-labels.mjs';
 import { archiveMonths } from './archive-months.mjs';
+import { composer, firstDay, setupShown, setupWalk } from './first-day.mjs';
 import { compactBrief } from './compact-brief.mjs';
 import { phase1Queue, phase1Stop, phase1Fetch, phase1Checkpoint, phase1Stall, phase1FetchId, phase1Escape, phase1QueueSibling, phase1Progress } from './phase1.mjs';
 
+scenarios['first-day'] = firstDay;
 scenarios['phone-resume'] = phoneResume;
 scenarios['goal-count-closed'] = goalCountClosed;
 scenarios['phone-retry'] = phoneRetry;
@@ -119,7 +121,7 @@ try {
       }
     }
     await page.goto(`http://127.0.0.1:${port}/`);
-    await page.getByLabel('Message', { exact: true }).waitFor({ timeout: 60000 });
+    await composer(page).or(setupShown(page)).first().waitFor({ timeout: 60000 });
     await sleep(2000);
   };
   const ctx = { page, log: new HostLog(dataRoot), shot, results, mock, mockLog: path.join(outDir, 'mock-model.jsonl'), dataRoot, restartApp };
@@ -151,26 +153,13 @@ try {
 }
 process.exit(failed ? 1 : 0);
 
-// Onboarding: add the scripted model as a custom OpenAI-compatible host (no price,
-// loopback) and choose it. A kept data root that already has it skips this.
+// First-run setup with the scripted model as a custom OpenAI-compatible host (no price, loopback), which also chooses
+// it. A kept data root that already has it skips this.
 async function connectModel(ctx) {
   const { page } = ctx;
   // The shell mounts under the first-run page for a moment, so let the page settle before choosing.
-  await page.getByLabel('Message', { exact: true }).or(page.getByText('Set up your provider')).first().waitFor();
+  await composer(page).or(setupShown(page)).first().waitFor();
   await sleep(3000);
-  if (await page.getByText('Set up your provider').isVisible()) {
-    await page.locator('select').first().selectOption('compat:custom');
-    await page.getByPlaceholder('https://host.example/v1').fill(`http://127.0.0.1:${ctx.mock.port}/v1`);
-    await page.locator('input[id$="-name"]').fill('Witness mock');
-    await page.getByPlaceholder('API key').fill('witness-not-a-secret');
-    await page.locator('input[type=radio][value=unpriced]').check();
-    await ctx.shot('onboarding-filled');
-    await page.getByRole('button', { name: 'Continue' }).click();
-    await page.getByLabel('Message', { exact: true }).waitFor({ timeout: 30000 });
-    await sleep(3000);
-  }
-  await page.getByRole('button', { name: /Message model/ }).click();
-  await page.getByRole('button', { name: /witness-model/ }).first().click();
-  await sleep(800);
+  if (await setupShown(page).isVisible()) await setupWalk(ctx);
   await ctx.shot('model-chosen');
 }
