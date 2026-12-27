@@ -34,6 +34,20 @@ export function RemotePaneRecoveryProvider({ readyForEpoch, children }: {
   const required = surface === 'admin' && section === 'diagnostics' ? ['admin.recent-problems']
     : surface === 'admin' && section === 'general' ? ['admin.general'] : [];
   const rootRequired = surface === 'board' || surface === 'jobs' ? ['control-plane'] : [];
+  // The Admin scope outlives the panels it serves. A visit's selected prerequisites
+  // must be released when the surface leaves Admin: on return the newly mounted
+  // reader registers while this provider still renders the previous surface, and
+  // the stale select([]) would fence the read it just started (811).
+  const adminSelected = useRef(false);
+  if (surface === 'admin') adminSelected.current = required.length > 0;
+  useLayoutEffect(() => {
+    if (surface === 'admin') return;
+    adminScope.select([]);
+    if (adminSelected.current) {
+      adminSelected.current = false;
+      console.info('host.pane.selection_released', { pane: 'admin', surface });
+    }
+  }, [adminScope, surface]);
   const views = useMemo<HostViewRecovery>(() => {
     const refresh = (pane: RecoveryView): HostViewRecovery['refresh'][RecoveryView] => async (epoch, context) => {
       try {
