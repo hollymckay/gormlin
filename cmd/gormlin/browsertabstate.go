@@ -77,7 +77,9 @@ type browserTabState struct {
 
 // deferredTabNavigation is one pending close-replay dispatch: the saved tuple
 // chosen for the tab and the ticket that owns it. The pointer identity is the
-// authority; it is never mutated after publication.
+// authority; the tuple fields are never mutated after publication. Only ticket
+// is assigned later, under browserWiring.mu, by activateDeferredTab when it
+// queues the load or replaces a dispatch the host proved never began.
 type deferredTabNavigation struct {
 	key    cef.BrowserKey
 	url    string
