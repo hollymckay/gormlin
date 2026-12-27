@@ -29,11 +29,7 @@ func (b *queueBlock) text() string {
 // A schedule has no conversation of its own: every creator binds it to Main, so
 // each run goes to Main as it is when the run is due.
 func (s *Service) qualifyDue(ctx context.Context, schedule seam.HeartbeatSchedule, prepared *config.PreparedStandingAgent, prepareErr error) (seam.ConversationCoordinate, *queueBlock) {
-	route, err := s.Conversations.ReadAgentRoute(ctx, schedule.StandingAgentID)
-	if err != nil {
-		return schedule.Destination, &queueBlock{cause: "destination_unavailable", err: err}
-	}
-	destination, err := s.Conversations.ReadConversationCoordinate(ctx, route.Target.ConversationID)
+	destination, err := s.currentMain(ctx, schedule.StandingAgentID)
 	if err != nil {
 		typed, ok := asTyped(err)
 		return schedule.Destination, &queueBlock{cause: "destination_unavailable", err: err, gone: ok && typed.Code == seam.CodeConversationMissing}

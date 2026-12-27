@@ -23,7 +23,6 @@ type pendingConsent struct {
 	view   seam.WebMCPPendingConsent
 	call   *call
 	fields map[string]string
-	opened time.Time // the same instant as view.CreatedAt, keeping its monotonic reading
 
 	mu       sync.Mutex
 	settled  bool

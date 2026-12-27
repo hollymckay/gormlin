@@ -17,12 +17,18 @@ const waitOwnCommandRunning = "own_command_running"
 // ownCommandWait answers wait=own_command_running while a background command started in the worker's own
 // conversation is still running, no input already waits there, and the turn ended less than the bound ago.
 // Failing to read either source is not a wait: the turn goes on.
-func (s *Store) ownCommandWait(ctx context.Context, origin seam.OpaqueID, turnEndedAt time.Time, conversation seam.OpaqueID) string {
-	if s.homes == nil || s.homes.Jobs == nil || conversation == "" || turnEndedAt.IsZero() {
+func (s *Store) ownCommandWait(ctx context.Context, origin seam.OpaqueID, turnEndedAt time.Time, child seam.ConversationCoordinate) string {
+	if s.homes == nil || s.homes.Jobs == nil || turnEndedAt.IsZero() {
 		return ""
 	}
 	remaining := ownCommandWaitBound - time.Since(turnEndedAt)
 	if remaining <= 0 {
+		return ""
+	}
+	// The worker's commands belong to the conversation its turns run in now, which a
+	// context rollover moves away from the one it was admitted in.
+	conversation, err := s.conversations.OpenTurnConversation(ctx, origin, child)
+	if err != nil || conversation == "" {
 		return ""
 	}
 	envelopes, err := s.homes.Jobs.ListActiveEnvelopes(jobs.Kind)

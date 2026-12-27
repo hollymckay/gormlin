@@ -162,7 +162,7 @@ func (s *Store) NextTaskTurn(ctx context.Context, origin seam.OpaqueID) (next se
 			return seam.NextTaskTurn{Wait: seam.CauseGoalNotActive}, nil
 		}
 	}
-	if wait := s.ownCommandWait(ctx, origin, open.CreatedAt, open.Child.ConversationID); wait != "" {
+	if wait := s.ownCommandWait(ctx, origin, open.CreatedAt, open.Child); wait != "" {
 		return seam.NextTaskTurn{Wait: wait}, nil
 	}
 	return seam.NextTaskTurn{Message: answer + nextTurnMessage(t, a.turn(open.TaskTurn)), Answers: answer != ""}, nil
