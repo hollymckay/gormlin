@@ -3,6 +3,7 @@ package openai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -109,10 +110,24 @@ func (o *dispatchObs) received(ctx context.Context, resp *http.Response, request
 }
 
 // warn logs the cause at the point it fires and returns err unchanged.
+// A cancelled context is someone stopping this turn or worker on purpose, not a
+// fault, so that case logs the same line at Info with effect "stopped as asked"
+// and stops reading as a problem in Diagnostics. Every other cause stays Warn.
 func (o *dispatchObs) warn(err error) error {
-	if o != nil && err != nil {
-		o.log.Warn("openai dispatch error", "cause", err.Error(), "events_seen", o.totalEvents(),
-			"elapsed_ms", o.elapsedMS(), "effect", "turn failed")
+	if o == nil || err == nil {
+		return err
+	}
+	stopped := errors.Is(err, context.Canceled)
+	effect := "turn failed"
+	if stopped {
+		effect = "stopped as asked"
+	}
+	attrs := []any{"cause", err.Error(), "events_seen", o.totalEvents(),
+		"elapsed_ms", o.elapsedMS(), "effect", effect}
+	if stopped {
+		o.log.Info("openai dispatch error", attrs...)
+	} else {
+		o.log.Warn("openai dispatch error", attrs...)
 	}
 	return err
 }
