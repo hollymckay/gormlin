@@ -11,6 +11,7 @@ dag-cancel-task
 compact-in-place
 browser-download
 hidden-screenshot
+agent-typing
 image-read
 goal-move
 phone-topbar
