@@ -129,7 +129,9 @@ function readField(el,tag,item){
 
 // NativeTargetValueExpression builds the qualified post-input read using the
 // same fieldWithheld classifier as page snapshots. It decides before touching
-// el.value and returns no value for a withheld or unreadable classification.
+// the value and returns no value for a withheld or unreadable classification.
+// A contenteditable box keeps what was typed in its children, not in .value,
+// so it is read by its textContent; an input, textarea or select keeps .value.
 func NativeTargetValueExpression(selector string) string {
 	quoted, _ := json.Marshal(selector)
 	return `(function(){` + nativeFieldFunctions + `
@@ -139,6 +141,13 @@ var withheld="";
 try{withheld=fieldWithheld(el);}catch(_){withheld="unreadable";}
 var metadata={url:String(location.href).slice(0,4096),title:String(document.title).slice(0,512)};
 if(withheld)return JSON.stringify({value_withheld:withheld,url:metadata.url,title:metadata.title});
-var value=String(el.value==null?"":el.value);
+function targetShownText(node){
+  var tag=String(node.localName||""),text;
+  if(tag==="input"||tag==="textarea"||tag==="select")text=node.value;
+  else if(node.isContentEditable)text=node.textContent;
+  else text=node.value;
+  return text==null?"":String(text);
+}
+var value=targetShownText(el);
 return JSON.stringify({value:value.slice(0,20000),truncated:value.length>20000,url:metadata.url,title:metadata.title});})()`
 }
