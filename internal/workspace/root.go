@@ -17,6 +17,8 @@ const (
 	SourceLaunchDir = "launch-dir"
 	// SourceOverride identifies a per-operation root override.
 	SourceOverride = "override"
+	// SourceDefaultFolder identifies the folder Gormlin makes in the person's home.
+	SourceDefaultFolder = "default-folder"
 )
 
 // Root is the resolved project directory and the authority that supplied it.

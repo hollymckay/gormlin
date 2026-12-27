@@ -3,6 +3,7 @@
 #include "shim_internal.h"
 #include "shim_content_close_windows.h"
 #include "shim_page_close_destroy_windows.h"
+#include "shim_hidden_capture.h"
 
 #define DESTROY_MAX 128
 enum {
@@ -110,6 +111,7 @@ static int commit_or_post(page_destroy_t* record) {
     }
     return 0;
   }
+  shim_hidden_capture_end(record->handle);
   HWND shell = (HWND)(ULONG_PTR)shim_views_window_handle();
   int in_shell = shell != NULL && GetAncestor(record->hwnd, GA_ROOT) == shell;
   unsigned int error = 0;

@@ -89,11 +89,6 @@ func (s *Store) beginInboxClaimLocked(ctx context.Context, f *flightMemory, item
 		if r.rehome != nil {
 			return nil, inboxRehomeStatus(r.rehome)
 		}
-		if owner := mainOwner(r.item); owner != "" {
-			if err := checkAgentMain(owner, conversation); err != nil {
-				return nil, inboxClaimBatchChanged()
-			}
-		}
 		a.items = append(a.items, item.ItemID)
 		a.original = append(a.original, item)
 		snapshot, err := json.Marshal(snapshotInboxRecord(r))

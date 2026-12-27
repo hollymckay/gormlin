@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"image/png"
 	"io"
@@ -16,8 +15,6 @@ import (
 	"syscall"
 	"time"
 )
-
-var workerSlot = make(chan struct{}, 1)
 
 type limitedBuffer struct {
 	bytes.Buffer
@@ -49,29 +46,32 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	return b.Buffer.Write(p)
 }
 
-// Capture isolates all WinRT/driver calls in an owned hidden process. The
-// deadline includes queue admission, IPC and process reaping; no GUI thread
-// waits on a driver, and no abandoned native thread accumulates in the host.
+// Capture isolates all WinRT/driver calls in an owned hidden process, which
+// ends with ctx (InTurn); no GUI thread waits on a driver, and no abandoned
+// native thread accumulates in the host.
 func Capture(ctx context.Context, childHWND uintptr, ownerPID uint32) (Result, error) {
-	if ctx == nil {
-		ctx = context.Background()
+	return captureWindow(ctx, childHWND, 0, ownerPID)
+}
+
+// CaptureHidden reads childHWND while it is lent to stageHWND, the cloaked
+// window of a hidden page. The worker reads that window or refuses: never the
+// shell, the screen or another window.
+func CaptureHidden(ctx context.Context, childHWND, stageHWND uintptr, ownerPID uint32, _ MainDispatch) (Result, error) {
+	if stageHWND == 0 {
+		return Result{}, &Error{Code: "invalid_target", Stage: "stage_identity"}
 	}
+	return captureWindow(ctx, childHWND, stageHWND, ownerPID)
+}
+
+func captureWindow(ctx context.Context, childHWND, stageHWND uintptr, ownerPID uint32) (Result, error) {
 	if childHWND == 0 || ownerPID == 0 || ownerPID != uint32(os.Getpid()) {
 		return Result{}, &Error{Code: "invalid_target", Stage: "parent_identity"}
-	}
-	ctx, cancel := context.WithTimeout(ctx, 7*time.Second)
-	defer cancel()
-	select {
-	case workerSlot <- struct{}{}:
-		defer func() { <-workerSlot }()
-	case <-ctx.Done():
-		return Result{}, &Error{Code: "cancelled", Stage: "worker_admission"}
 	}
 	executable, err := os.Executable()
 	if err != nil {
 		return Result{}, err
 	}
-	raw, _ := json.Marshal(request{Version: 1, ChildHWND: uint64(childHWND), OwnerPID: ownerPID})
+	raw, _ := json.Marshal(request{Version: 1, ChildHWND: uint64(childHWND), OwnerPID: ownerPID, StageHWND: uint64(stageHWND)})
 	cmd := exec.CommandContext(ctx, executable, workerArg)
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	cmd.WaitDelay = 250 * time.Millisecond
@@ -84,11 +84,7 @@ func Capture(ctx context.Context, childHWND uintptr, ownerPID uint32) (Result, e
 	err = cmd.Run()
 	slog.Info("browser capture worker settled", "module", "browser", "owner_pid", ownerPID, "child_hwnd", childHWND, "elapsed_ms", time.Since(started).Milliseconds(), "output_bytes", out.Len(), "process_error", err)
 	if ctx.Err() != nil {
-		code := "cancelled"
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code = "timeout"
-		}
-		return Result{}, &Error{Code: code, Stage: "worker_process"}
+		return Result{}, contextError(ctx, "worker_process")
 	}
 	var reply response
 	dec := json.NewDecoder(bytes.NewReader(out.Bytes()))
@@ -116,11 +112,7 @@ func Capture(ctx context.Context, childHWND uintptr, ownerPID uint32) (Result, e
 		return Result{}, err
 	}
 	if ctx.Err() != nil {
-		code := "cancelled"
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			code = "timeout"
-		}
-		return Result{}, &Error{Code: code, Stage: "response_validation"}
+		return Result{}, contextError(ctx, "response_validation")
 	}
 	return r, nil
 }

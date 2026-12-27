@@ -47,6 +47,7 @@ export function startMockModel({ port = 0, logPath }) {
       if (req.method === 'GET' && url === '/never-progress') { res.writeHead(200, {'content-type':'text/html'}); res.write('<html><head>'); res.on('close', () => log({kind:'never-progress-closed'})); return; }
       if (req.method === 'GET' && url === '/never-load') { res.writeHead(200, {'content-type':'text/html'}); return res.end('<html><body>Witness readable article text.<iframe src="/stall"></iframe></body></html>'); }
       if (req.method === 'GET' && url === '/stall') { res.writeHead(200, {'content-type':'text/html'}); res.write('waiting'); setTimeout(() => res.end(), 120000).unref(); return; }
+      if (req.method === 'GET' && url.startsWith('/color/')) { res.writeHead(200, {'content-type':'text/html'}); return res.end(`<!doctype html><title>color</title><style>html{background:${decodeURIComponent(url.slice(7))}}</style>`); }
       if (req.method === 'GET' && url.startsWith('/download/')) {
         // A file the browser must save, not show (browser-download scenario).
         const name = decodeURIComponent(url.slice('/download/'.length)) || 'witness.txt';

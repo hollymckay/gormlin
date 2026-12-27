@@ -7,6 +7,7 @@
 #include "shim_mac_page_window.h"
 #include "shim_mac_key_route.h"
 #include "shim_mac_mirror.h"
+#include "shim_hidden_capture.h"
 #include "shim_secure_capture.h"
 
 extern void goCefMacPageReceipt(char* action, int handle, int browser_id,
@@ -65,7 +66,7 @@ static NSView* shell_view(void) {
  * it out the same way (seen on macOS 15). So the leftover bar, and nothing
  * else, is hidden and the page is given the whole window. Anything else found
  * there, or a page that still does not cover the window, is logged once. */
-static void page_window_fill(shim_mac_page_window_t* pw, NSWindow* nw) {
+void shim_mac_page_window_fill(shim_mac_page_window_t* pw, NSWindow* nw) {
   NSView* content = [nw contentView];
   NSView* frame = [content superview];
   NSString* other = @"none";
@@ -104,7 +105,7 @@ void shim_mac_page_window_bind(shim_mac_page_window_t* pw, cef_window_t* window)
   /* CEF titles Chrome-style Views windows whatever is_frameless says. */
   unsigned long mask_before = (unsigned long)[nw styleMask];
   [nw setStyleMask:NSWindowStyleMaskBorderless];
-  page_window_fill(NULL, nw); /* not reported yet: AppKit still has its titled backdrop here */
+  shim_mac_page_window_fill(NULL, nw); /* not reported yet: AppKit still has its titled backdrop here */
   [nw setOpaque:NO];
   [nw setBackgroundColor:[NSColor clearColor]];
   [nw setHasShadow:NO];
@@ -148,6 +149,7 @@ void shim_mac_page_window_bind(shim_mac_page_window_t* pw, cef_window_t* window)
 
 void shim_mac_page_detach(shim_mac_content_t* r, const char* why) {
   if (!r || !r->window || ![NSThread isMainThread]) return;
+  shim_hidden_capture_end(r->handle);
   shim_mac_mirror_release(r, why ? why : "detach");
   NSWindow* nw = (NSWindow*)r->window;
   NSWindow* parent = [nw parentWindow];
@@ -173,7 +175,7 @@ int shim_mac_page_window_sync(shim_mac_content_t* r) {
   if (!NSEqualRects([nw frame], screen)) [nw setFrame:screen display:NO];
   if (!NSEqualRects([nw frame], screen)) { r->failure = "content_frame_not_stage_rect"; return 0; }
   shim_mac_page_cef_bounds_sync(r, screen);
-  page_window_fill((shim_mac_page_window_t*)r->pw, nw);
+  shim_mac_page_window_fill((shim_mac_page_window_t*)r->pw, nw);
   if ([nw isOpaque]) [nw setOpaque:NO];
   if (![[nw backgroundColor] isEqual:[NSColor clearColor]])
     [nw setBackgroundColor:[NSColor clearColor]];

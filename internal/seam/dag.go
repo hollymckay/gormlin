@@ -117,6 +117,11 @@ type DAGMutation struct {
 	AttemptID           OpaqueID                       `json:"attempt_id,omitempty"`
 	Revision            int64                          `json:"revision"`
 	Disposition         string                         `json:"disposition"`
+	// InheritedModel names the vendor model a spec_submit task runs on when it
+	// named no route_model, no model_binding_id and there was no run default: the
+	// caller's own model. Empty for every other action and for a run whose tasks
+	// all named a model.
+	InheritedModel string `json:"inherited_model,omitempty"`
 }
 type DAGOrdinaryOrphanRetryReceipt struct {
 	SourceAttemptID           OpaqueID `json:"source_attempt_id"`

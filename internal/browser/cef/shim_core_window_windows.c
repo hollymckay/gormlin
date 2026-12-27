@@ -2,6 +2,7 @@
 
 #include "shim_internal.h"
 #include "shim_secure_capture.h"
+#include "shim_hidden_capture.h"
 
 void shim_page_stack_visibility(int handle, HWND hwnd, int show);
 void shim_page_stack_reconcile(void);
@@ -9,6 +10,7 @@ void shim_page_stack_reconcile(void);
 int shim_set_bounds(int handle, int x, int y, int w, int h,
                     unsigned int* win32_error) {
   if (win32_error != NULL) *win32_error = 0;
+  if (shim_hidden_capture_end(handle) == SHIM_HIDDEN_CAPTURE_RETURN_FAILED) return 0;
   if (shim_views_is_handle(handle))
     return shim_views_set_bounds(handle, x, y, w, h);
   cef_browser_t* br = shim_table_get(handle);
@@ -56,7 +58,7 @@ void shim_show_native(int handle, int show) {
   cef_browser_host_t* host = br->get_host(br);
   if (host == NULL) return;
   cef_window_handle_t hwnd = host->get_window_handle(host);
-  if (hwnd != NULL) {
+  if (hwnd != NULL && shim_hidden_capture_end(handle) != SHIM_HIDDEN_CAPTURE_RETURN_FAILED) {
     ShowWindow((HWND)hwnd, show ? SW_SHOW : SW_HIDE);
     shim_page_stack_visibility(handle, (HWND)hwnd, show);
     shim_page_stack_reconcile();

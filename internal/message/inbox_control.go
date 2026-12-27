@@ -157,13 +157,13 @@ func (a *Authority) moveCommands(ctx context.Context, actor seam.LiveControlActo
 	for _, waiter := range waiting {
 		admission, err := a.live.foreground.Detach(ctx, seam.JobDetachCommand{CommandID: seam.NewOpaqueID(), Target: waiter, Actor: jobActor(actor)})
 		if err != nil {
-			a.logWith(operation, "").Warn("command not moved to the background for a message", "receipt", true, "job_id", waiter.JobID, "cause", err.Error())
+			a.logWith(operation, "").Warn("command not moved to the background", "receipt", true, "job_id", waiter.JobID, "cause", err.Error())
 		} else if admission.Waiter.State == seam.JobWaiterTransferred {
 			moved = append(moved, waiter.JobID)
 		}
 	}
 	if len(moved) > 0 {
-		a.logWith(operation, "").Info("commands moved to the background for a message", "receipt", true, "moved_job_ids", moved, "sent_by", liveControlActor(actor))
+		a.logWith(operation, "").Info("commands moved to the background", "receipt", true, "moved_job_ids", moved, "sent_by", liveControlActor(actor))
 	}
 	return moved
 }

@@ -2,6 +2,7 @@ package cef
 
 /*
 #include "shim_presentation_trace.h"
+#include "shim_hidden_capture.h"
 */
 import "C"
 
@@ -113,7 +114,8 @@ func goCefPresentationEvent(event, nativeHandle C.int) {
 func (s *presentationTrace) flush(log *slog.Logger) {
 	for handle, request := range s.pending {
 		page := s.page(handle)
-		if time.Since(page.last) < presentationInterval {
+		// A page lent to a screenshot is not where the shell put it; look when it is back.
+		if time.Since(page.last) < presentationInterval || C.shim_hidden_capture_active(C.int(handle)) != 0 {
 			continue
 		}
 		delete(s.pending, handle)

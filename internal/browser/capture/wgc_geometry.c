@@ -24,13 +24,15 @@ int wgc_geometry_read(wgc_state* s,wgc_geometry* g) {
   * HWND, so its capture target and root are the same window. Both are valid
   * after the exact owner and parent-process checks below. */
  if(!shell || (s->shell && s->shell!=shell)) return wgc_fail(s,"target_topology",E_INVALIDARG);
+ /* A lent page that went back to the shell is never read there. */
+ if(s->stage && shell!=s->stage) return wgc_fail(s,"target_left_stage",HRESULT_FROM_WIN32(ERROR_RETRY));
  GetWindowThreadProcessId(s->child,&child_pid);GetWindowThreadProcessId(shell,&shell_pid);
  if(child_pid!=s->pid || shell_pid!=s->pid) return wgc_fail(s,"target_process",E_ACCESSDENIED);
  if(!IsWindowVisible(s->child) || !IsWindowVisible(shell) || IsIconic(shell)) return wgc_fail(s,"target_not_visible",HRESULT_FROM_WIN32(ERROR_NOT_READY));
  DWORD cloaked=0;
  HRESULT hr=DwmGetWindowAttribute(shell,DWMWA_CLOAKED,&cloaked,sizeof(cloaked));
  if(FAILED(hr)) return wgc_fail(s,"target_cloak_query",hr);
- if(cloaked) return wgc_fail(s,"target_cloaked",HRESULT_FROM_WIN32(ERROR_NOT_READY));
+ if(cloaked && !s->stage) return wgc_fail(s,"target_cloaked",HRESULT_FROM_WIN32(ERROR_NOT_READY));
  RECT client,window,frame;
  if(!GetClientRect(s->child,&client) || !GetWindowRect(shell,&window)) return wgc_fail(s,"target_geometry",HRESULT_FROM_WIN32(GetLastError()));
  POINT points[2]={{client.left,client.top},{client.right,client.bottom}};

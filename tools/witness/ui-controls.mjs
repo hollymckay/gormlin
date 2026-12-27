@@ -18,6 +18,7 @@ import { startXvfb, startApp, HostLog, sleep, freePort, mac, clockStepMs, backwa
 import { startMockModel } from './mock-model.mjs';
 import { scenarios } from './scenarios.mjs';
 import { phoneResume } from './phone-resume.mjs';
+import { hiddenScreenshot } from './hidden-screenshot.mjs';
 import { goalCountClosed } from './goal-count.mjs';
 import { phoneRetry } from './phone-retry.mjs';
 import { goalMoveBackground } from './goal-move-background.mjs';
@@ -29,11 +30,13 @@ import { archiveMonths } from './archive-months.mjs';
 import { composer, firstDay, setupShown, setupWalk } from './first-day.mjs';
 import { subagentReport, jobsLaterTurn } from './subagent-report.mjs';
 import { compactBrief } from './compact-brief.mjs';
+import { workFolder } from './work-folder.mjs';
 import { boardClose, dagShortId, execMissingFolder, fileNameDownload } from './small-2.mjs';
 import { phase1Queue, phase1Stop, phase1Fetch, phase1Checkpoint, phase1Stall, phase1FetchId, phase1Escape, phase1QueueSibling, phase1Progress } from './phase1.mjs';
 
 scenarios['first-day'] = firstDay;
 scenarios['phone-resume'] = phoneResume;
+scenarios['hidden-screenshot'] = hiddenScreenshot;
 scenarios['goal-count-closed'] = goalCountClosed;
 scenarios['phone-retry'] = phoneRetry;
 scenarios['goal-move-background'] = goalMoveBackground;
@@ -46,6 +49,7 @@ scenarios['archive-months'] = archiveMonths;
 scenarios['subagent-report'] = subagentReport;
 scenarios['jobs-later-turn'] = jobsLaterTurn;
 scenarios['compact-brief'] = compactBrief;
+scenarios['work-folder'] = workFolder;
 scenarios['board-close'] = boardClose;
 scenarios['file-name-download'] = fileNameDownload;
 scenarios['exec-missing-folder'] = execMissingFolder;
@@ -114,13 +118,13 @@ try {
   let n = 0;
   const shot = async (label) => { const f = path.join(outDir, `${String(++n).padStart(2, '0')}-${label}.png`); await page.screenshot({ path: f }); console.log(`screenshot ${f}`); };
   // restartApp stops the app, runs change(dataRoot) on its data root while it is down (a person's by-hand change; may be
-  // omitted), starts it again on the same root and port, waits for this boot's own ready lines, and reloads the page.
-  const restartApp = async (change) => {
+  // omitted), starts it again on the same root and port (start: startApp's cwd or open), waits for this boot's own ready lines, and reloads the page.
+  const restartApp = async (change, start = {}) => {
     await app.stop();
     if (change) await change(dataRoot);
     const log = new HostLog(dataRoot);
     const m = log.mark(); // startApp's own waits read the whole log and would find the first boot's lines
-    app = await startApp({ pkg, dataRoot, port, display: xvfb.display, outDir, extraArgs });
+    app = await startApp({ pkg, dataRoot, port, display: xvfb.display, outDir, extraArgs, ...start });
     for (const [msg, stage] of [['window receipt', 'host-ready'], ['remote listener serving', undefined]]) {
       const end = Date.now() + 90000;
       while (!log.after(m).some((r) => r.msg === msg && (stage === undefined || r.stage === stage))) {

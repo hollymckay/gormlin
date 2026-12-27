@@ -297,8 +297,7 @@ mac_image_t mac_capture_screenshotkit_window(mac_snapshot_t snapshot, uint32_t t
         [state requestStop];
         dispatch_semaphore_wait(state->stopReady, DISPATCH_TIME_FOREVER);
         [state->lock lock]; BOOL stopped = state->stopError == nil; [state->lock unlock];
-        if (stopped) break;
-        if (out.error == NULL) out.error = "stream_stop_failed";
+        if (stopped) break; // asked again until it stops; the picture, taken before, stays good
         usleep(100000);
       }
     }

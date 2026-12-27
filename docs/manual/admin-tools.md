@@ -14,7 +14,7 @@ Which of these tools an agent may use freely, must ask about, or may not use is 
 
 ## Workspace
 
-Two read-only lines: **Resolved root** (the folder agents work in) and **Source** (how it was chosen).
+Two read-only lines: **Resolved root** (the folder agents work in) and **Source** (how it was chosen). When Gormlin is started without a folder of its own, as from Finder or the Dock on a Mac, agents work in the folder `Gormlin` in your home, which Gormlin creates.
 
 ## Editor
 

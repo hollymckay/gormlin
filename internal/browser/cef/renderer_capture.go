@@ -19,19 +19,37 @@ import (
 )
 
 // CaptureRenderer captures the exact live CEF surface through the native
-// platform capture backend. It does not activate or show a hidden browser.
-func (h *Host) CaptureRenderer(ctx context.Context, handle Handle) (capture.Result, error) {
-	if ctx == nil {
-		ctx = context.Background()
+// platform capture backend. A page that is not on screen is captured where
+// nobody sees it (renderer_capture_hidden.go); what the person sees, the active
+// tab and the focus stay as they are. allowed is asked when it is this capture's
+// turn, before the page is touched. An interrupted capture is not repeated here:
+// the agent is told to take it again.
+func (h *Host) CaptureRenderer(ctx context.Context, handle Handle, allowed func() error) (capture.Result, error) {
+	result, err := capture.InTurn(ctx, allowed, func(ctx context.Context) (capture.Result, error) {
+		return h.captureRenderer(ctx, handle)
+	})
+	var typed *capture.Error
+	if errors.As(err, &typed) && (typed.Code == "target_changed" || typed.Code == "geometry_changed") {
+		err = fmt.Errorf("the page was shown, hidden or moved while its picture was taken; take the screenshot again (%w)", err)
 	}
-	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
+	return result, err
+}
+
+func (h *Host) captureRenderer(ctx context.Context, handle Handle) (capture.Result, error) {
 	started := time.Now().UTC()
 	before, err := h.rendererCaptureTarget(ctx, handle)
 	if err != nil {
 		return capture.Result{}, h.captureTargetRefused(handle, "cef_target_before", err)
 	}
-	result, err := capture.CaptureWithDispatcher(ctx, uintptr(before.view), uint32(os.Getpid()), h.DoContext)
+	result, hidden, err := h.captureHidden(ctx, handle, before.view)
+	if !hidden && err == nil {
+		result, err = capture.CaptureWithDispatcher(ctx, uintptr(before.view), uint32(os.Getpid()), h.DoContext)
+		if err != nil {
+			if gone, _ := h.pageHidden(ctx, handle); gone {
+				err = &capture.Error{Code: "target_changed", Stage: "page_hidden_meanwhile", ProcessError: err.Error()}
+			}
+		}
+	}
 	if err != nil {
 		cause := err.Error()
 		var typed *capture.Error

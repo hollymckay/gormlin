@@ -2,6 +2,7 @@
 
 #include "shim_internal.h"
 #include "shim_owner_private.h"
+#include "shim_hidden_capture.h"
 
 static const wchar_t* owner_class = L"GormlinNativeAgentCursor";
 /* The overlay is an owned top-level window now, so it no longer moves with the
@@ -123,7 +124,7 @@ static int owner_wanted(owner_window_t* s, RECT* where, int* shown) {
   HWND root = GetAncestor(s->browser,GA_ROOT);
   *shown = 0;
   SetRectEmpty(where);
-  if (!IsWindowVisible(s->browser) || (root != NULL && IsIconic(root))) return 1;
+  if (!IsWindowVisible(s->browser) || shim_hidden_capture_active(s->handle) || (root != NULL && IsIconic(root))) return 1;
   if (!GetClientRect(s->browser,&r)) return shim_owner_fail("cursor_read_bounds");
   if (r.right <= 0 || r.bottom <= 0) return 1;
   p.x = p.y = 0;

@@ -2,6 +2,7 @@
 
 #include "shim_internal.h"
 #include "shim_content_close_windows.h"
+#include "shim_hidden_capture.h"
 
 /* A closing page posts WM_CLOSE to its root: the sink for Gormlin's own (detached)
  * closes, else the shell. There it is either CEF's notice that a page tab the
@@ -119,6 +120,7 @@ static int detach(int handle, HWND hwnd, unsigned int* win32_error) {
   HWND sink, focus;
   int was_visible;
   unsigned int err;
+  shim_hidden_capture_end(handle);
   if (hwnd == NULL || !IsWindow(hwnd)) {
     goCefContentCloseDetached(handle, 2, 0);
     return 1;
@@ -258,6 +260,7 @@ static int content_tearing_down(HWND shell) {
 int shim_content_close_absorb_shell(HWND shell) {
   expect_t* e;
   int handle;
+  shim_hidden_capture_end(0); /* a lent page is not one being torn down */
   if (g_operator_close > 0) return 0;
   /* CEF's close notice for a page tab that is ready to be closed (it agreed,
    * after its beforeunload if any): that page is closed, never the shell. */

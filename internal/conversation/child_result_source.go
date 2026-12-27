@@ -101,7 +101,7 @@ func resolveChildOutcome(ctx context.Context, producer *WorkProducer, originID s
 	case childSourceProvider:
 		err = resolveProviderResult(ctx, producer, evidence, &out)
 	case childSourceConversation:
-		err = resolveConversationResult(ctx, producer, evidence, &out)
+		err = resolveConversationResult(ctx, producer, &out)
 	case childSourceRecovery:
 		err = resolveRecoveredCompletion(ctx, producer, evidence, &out)
 	case childSourceRetire:

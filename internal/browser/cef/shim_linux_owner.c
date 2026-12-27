@@ -2,6 +2,7 @@
 
 #include "shim_linux_private.h"
 #include "shim_views_private.h"
+#include "shim_hidden_capture.h"
 #include <stdio.h>
 
 static const char* owner_stage = "none";
@@ -128,7 +129,8 @@ int shim_linux_owner_ready(int handle) {
   if (!XGetWindowAttributes(dpy, state->browser, &browser) ||
       !XGetWindowAttributes(dpy, state->cursor, &cursor)) return not_ready("owner_window_unreadable");
   if (!state->visible) {
-    if (browser.map_state == IsViewable || cursor.map_state == IsViewable)
+    if ((browser.map_state == IsViewable && !shim_hidden_capture_active(handle)) ||
+        cursor.map_state == IsViewable)
       return not_ready("hidden_owner_window_mapped");
   } else {
     if (browser.map_state != IsViewable) return not_ready("page_window_not_viewable");

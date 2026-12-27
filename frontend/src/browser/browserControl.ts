@@ -106,6 +106,13 @@ function secureTextCorrelation(): string {
     : `secure-text-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+/**
+ * A control that outlasted the page's deadline may still finish in the host, so the line under the
+ * address bar says so. pendingRequests keeps its own sentence ("No correlated host reply arrived
+ * before the deadline.") for the callers that report a lost reply as an error.
+ */
+const controlTimeoutText = 'Gormlin has not answered yet. This may still finish.';
+
 export function useBrowserControl(): BrowserControlApi {
   const client = useMemo(() => pageHostClient(), []);
   const mounted = useRef(true);
@@ -132,7 +139,15 @@ export function useBrowserControl(): BrowserControlApi {
     setState((previous) => acceptState(previous, next, newest !== 0));
   }, [secureText]);
   useEffect(() => client.subscribeEvents((event) => {
-    if (event.schema_version === Schema.BrowserState) applyState(viewFromEvent(stateEventOf(event.payload)), 'event');
+    if (event.schema_version !== Schema.BrowserState) return;
+    const next = viewFromEvent(stateEventOf(event.payload));
+    applyState(next, 'event');
+    // The state republishes the host's navigation receipt for the tab it shows. A tab that has
+    // navigated is an answer, so a timed-out control's line has nothing left to wait for.
+    const receipt = next.navigation;
+    if (receipt !== null && receipt.target_id === next.target_id && receipt.generation === next.generation) {
+      setError((current) => current === controlTimeoutText ? '' : current);
+    }
   }), [applyState, client]);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   /** Applies one control reply to the view. A reply only ever arrives for a request this hook made. */
@@ -168,7 +183,8 @@ export function useBrowserControl(): BrowserControlApi {
       const code = typeof cause === 'object' && cause !== null && 'code' in cause && typeof cause.code === 'string' ? cause.code : 'unclassified';
       reportActiveUIEvent({ level: 'warn', event: 'browser.control.failed', surface: 'browser', cause: code, fields: { correlation_id, action: payload.action } });
       const text = typeof cause === 'object' && cause !== null && 'message' in cause && typeof cause.message === 'string' ? cause.message : '';
-      throw Object.assign(new Error(text || 'Browser control failed'), { code, correlation_id, schema_version: Schema.BrowserControl });
+      const wording = code === 'reply-timeout' ? controlTimeoutText : text || 'Browser control failed';
+      throw Object.assign(new Error(wording), { code, correlation_id, schema_version: Schema.BrowserControl });
     }
   }, [applyReply, client]);
   useEffect(() => {

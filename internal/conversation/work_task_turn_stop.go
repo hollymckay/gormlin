@@ -1,6 +1,11 @@
 package conversation
 
-import "github.com/jeffpierce/gormlin/internal/seam"
+import (
+	"context"
+	"slices"
+
+	"github.com/jeffpierce/gormlin/internal/seam"
+)
 
 // A Stop that arrives between two turns of a Jobs task has no running
 // operation to cancel, but the task is not over: the stop is recorded, so no
@@ -23,6 +28,38 @@ func (s *Store) stopReachesNextTurn(p *WorkProducer, origin, operation seam.Opaq
 		}
 	}
 	return true, nil // the turn that just ended is not captured yet
+}
+
+// TaskStopped reports whether the Jobs task this conversation worked on was
+// stopped and no turn has started here since: only the person's message starts
+// one, and from then on this is an ordinary chat. A stop of this process counts
+// before its result is captured; the saved result says so after a restart.
+func (s *Store) TaskStopped(ctx context.Context, conversation seam.OpaqueID) bool {
+	admissions, chats, err := s.ReadGoalChildAdmissions(ctx, conversation)
+	if err != nil {
+		return false
+	}
+	st, err := s.children()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(admissions, func(a seam.ChildAdmission) bool {
+		if a.Producer.Kind != seam.DAGRunWorkProducerKind {
+			return false
+		}
+		work.mu.Lock()
+		stopped := work.stops[a.WorkOriginID].receipt.CreatedAt
+		work.mu.Unlock()
+		for _, r := range st.originResults(a.WorkOriginID) {
+			if r.Outcome == seam.OutcomeCancelled && r.Source.Kind != childSourceConversation {
+				stopped = r.SourceObservedAt
+			}
+		}
+		return !stopped.IsZero() && !slices.ContainsFunc(chats, func(chat seam.OpaqueID) bool {
+			lines, _ := s.workReplayWindow(ctx, chat) // a chat that cannot be read stays held
+			return slices.ContainsFunc(lines, func(l transcriptFileLine) bool { return l.Kind == "admission" && l.At.After(stopped) })
+		})
+	})
 }
 
 // OpenTaskLostItsStop reports an open Jobs task of an earlier process that runs

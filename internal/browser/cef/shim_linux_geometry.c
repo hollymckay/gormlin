@@ -1,6 +1,7 @@
 //go:build linux
 
 #include "shim_linux_private.h"
+#include "shim_hidden_capture.h"
 #include <limits.h>
 #include <X11/keysym.h>
 
@@ -19,6 +20,7 @@ int shim_linux_set_bounds(int handle, int x, int y, int w, int h) {
   if (!state || !dpy || !state->browser || x < SHRT_MIN || y < SHRT_MIN ||
       x > SHRT_MAX || y > SHRT_MAX || w <= 0 || h <= 0 ||
       w > USHRT_MAX || h > USHRT_MAX) return 0;
+  if (shim_hidden_capture_end(handle) == SHIM_HIDDEN_CAPTURE_RETURN_FAILED) return 0;
   int old_x = state->x, old_y = state->y;
   int old_width = state->width, old_height = state->height;
   state->x = x; state->y = y; state->width = w; state->height = h;
@@ -55,6 +57,7 @@ int shim_linux_show(int handle, int show) {
   shim_linux_native_t* state = shim_linux_native(handle);
   Display* dpy = display();
   if (!state || !dpy || !state->browser) return 0;
+  if (shim_hidden_capture_end(handle) == SHIM_HIDDEN_CAPTURE_RETURN_FAILED) return 0;
   if (show) {
     if (!shim_linux_apply_region(state)) return 0;
     if (!state->visible) XMoveWindow(dpy, state->browser, state->x, state->y);
@@ -79,6 +82,7 @@ int shim_linux_set_occlusions(int handle, const shim_occlusion_rect_t* rects,
                               int count) {
   shim_linux_native_t* state = shim_linux_native(handle);
   if (!state || count < 0 || count > 32 || (count && !rects)) return 0;
+  if (shim_hidden_capture_end(handle) == SHIM_HIDDEN_CAPTURE_RETURN_FAILED) return 0;
   shim_occlusion_rect_t* copy = NULL;
   if (count) {
     copy = malloc((size_t)count * sizeof(*copy));
@@ -137,7 +141,7 @@ int shim_linux_readback(int handle, shim_window_readback_t* out) {
   out->geometry_revision = state->geometry_revision;
   out->cursor = (unsigned long long)state->cursor;
   out->x = x; out->y = y; out->width = attributes.width; out->height = attributes.height;
-  out->visible = attributes.map_state == IsViewable;
+  out->visible = attributes.map_state == IsViewable && !shim_hidden_capture_active(handle);
   Bool bounding = False, clip = False;
   int bx, by, cx, cy; unsigned int bw, bh, cw, ch;
   if (XShapeQueryExtents(dpy, state->browser, &bounding, &bx, &by, &bw, &bh,

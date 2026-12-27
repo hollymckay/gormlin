@@ -34,6 +34,9 @@ func (w *windowStartup) prepareStartupDAG() error {
 	w.store.SetDAGNoticeOwner(store.ParentNoticeLost, store.ParentNoticeOver)
 	service, err := dagcontrol.New(w.ctx, dagcontrol.Config{
 		Store: store, Conversations: w.store, Messages: dagMessageCancel{w}, Logger: w.log,
+		CancelCommands: func(ctx context.Context, attempt seam.OpaqueID) error {
+			return w.jobs.CancelForAttempt(ctx, w.surface.Endpoint, attempt)
+		},
 		MessageRegistryReady: func() bool { return w.messageOwner.Load() != nil },
 		Ready:                w.publishedCh, RunChanges: d.homes.Jobs.ObserveChanges, SubscribeConfig: d.configAuthority.Subscribe,
 		RefreshRunEvidence: func(ctx context.Context, runID seam.OpaqueID) (dagcontrol.RunEvidenceOutcome, error) {

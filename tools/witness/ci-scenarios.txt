@@ -1,5 +1,6 @@
 # The scenarios CI runs (tools/witness/ci.sh), one per line.
 first-day
+work-folder
 stop
 background
 send-now
@@ -9,6 +10,7 @@ dag-stop-jobs
 dag-cancel-task
 compact-in-place
 browser-download
+hidden-screenshot
 image-read
 goal-move
 phone-topbar
