@@ -18,6 +18,7 @@ export interface GoalAccountingSnapshot {
   readonly reason?: string;
   readonly created_at: string;
   readonly accounting: GoalAccountingView;
+  readonly requests?: string;
 }
 
 export interface GoalAccountingView {

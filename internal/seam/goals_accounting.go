@@ -101,4 +101,7 @@ type GoalAccountingSnapshot struct {
 	Reason              string             `json:"reason,omitempty"`
 	CreatedAt           time.Time          `json:"created_at"`
 	Accounting          GoalAccountingView `json:"accounting"`
+	// Requests says why the accounting names no requests although the completion
+	// had some; empty when it names them or there were none.
+	Requests string `json:"requests,omitempty"`
 }
