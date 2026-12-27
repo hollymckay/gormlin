@@ -29,7 +29,11 @@
  * active text input context, the shell composer's while the agent owns a
  * page. For the one event being delivered here the override below answers
  * instead, with exactly what a plain keyboard gives: -insertText: for text,
- * insertNewline: for Return. Every other event goes to AppKit unchanged.
+ * insertNewline: for Return. A character of two UTF-16 units (an emoji) gets
+ * insertNewline: too: after an insert command Chromium sends the event's own
+ * text as one Char. As -insertText: it would go out as input method text,
+ * which a page without the keyboard drops. Every other event goes to AppKit
+ * unchanged.
  *
  * Every refusal returns its name with nothing typed; there is no fallback
  * route. Main thread only (CEF UI == AppKit main). Built without ARC. */
@@ -41,7 +45,7 @@ static int answered;          /* the override answered for `delivering` */
 static void interpret_key_events(id self, SEL _cmd, NSArray* events) {
   if (delivering && [events count] == 1 && [events objectAtIndex:0] == delivering) {
     NSString* text = [delivering characters];
-    if ([text isEqualToString:@"\r"]) [self doCommandBySelector:@selector(insertNewline:)];
+    if ([text isEqualToString:@"\r"] || [text length] > 1) [self doCommandBySelector:@selector(insertNewline:)];
     else [self insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
     answered = 1;
     return;
