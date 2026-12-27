@@ -20,7 +20,7 @@ type MainMessageSender interface {
 func MessageMainMember(lifetime context.Context, store MainMessageSender, alerts notify.Alerts, log *slog.Logger) tools.Member {
 	return tools.Member{Implicit: "message_main", Def: tools.ToolDefinition{
 		Name:        "message_main",
-		Description: "Send another standing agent a message in its current Main. If they are busy it reaches them at their next tool call; what is still waiting when their turn ends starts one next turn. Supply standing_agent_id and non-empty text (up to 16 KiB). Urgency defaults to normal. Urgent also raises an operator alert and does not interrupt the recipient.",
+		Description: "Send a standing agent a message in its current Main. If they are busy it reaches them at their next tool call; what is still waiting when their turn ends starts one next turn. Supply standing_agent_id and non-empty text (up to 16 KiB). Urgency defaults to normal. Urgent also raises an operator alert and does not interrupt the recipient.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{"standing_agent_id":{"type":"string"},"text":{"type":"string"},"urgency":{"type":"string","enum":["normal","urgent"]}},"required":["standing_agent_id","text"],"additionalProperties":false}`),
 	}, Handler: messageMainHandler(lifetime, store, alerts, log)}
 }
