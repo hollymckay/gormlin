@@ -17,12 +17,8 @@ type browserRestoreTab struct {
 	key               cef.BrowserKey
 	registered        bool
 	closed, receipted bool
-	// deferred: the saved page waits for its selection, latched at registration
-	// (browser_restore_defer.go); every later attempt leaves it blank.
-	deferred       bool
-	hide, navigate *cef.DispatchTicket
+	hide, navigate    *cef.DispatchTicket
 }
-
 type browserTabRestoreState struct {
 	mu                             sync.Mutex
 	driving, initialized, complete bool
@@ -146,6 +142,9 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 		}
 		row.key = o.Key
 		if !row.registered {
+			if !s.onlyIfEmpty {
+				b.retainStartupTab(row.saved.ID, row.key)
+			}
 			b.presentationMu.Lock()
 			b.mu.Lock()
 			if s.onlyIfEmpty && len(b.tabOrder) > 0 {
@@ -160,8 +159,7 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 				b.presentationMu.Unlock()
 				return fmt.Errorf("restored tab identity is already bound to another browser")
 			}
-			restored := &browserTabState{ID: row.saved.ID, Handle: o.Handle, Key: o.Key, URL: "about:blank", Title: "New tab", Pinned: row.saved.Pinned}
-			b.tabs[o.Handle] = restored
+			b.tabs[o.Handle] = &browserTabState{ID: row.saved.ID, Handle: o.Handle, Key: o.Key, URL: "about:blank", Title: "New tab", Pinned: row.saved.Pinned}
 			found := false
 			for _, handle := range b.tabOrder {
 				found = found || handle == o.Handle
@@ -170,38 +168,11 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 				b.tabOrder = append(b.tabOrder, o.Handle)
 			}
 			row.registered = true
-			if !s.onlyIfEmpty {
-				// The row is reachable from here, so its saved page waits for its
-				// selection, and the startup snapshot learns the same latch before
-				// the row is published.
-				row.deferred = deferSavedTab(restored, row.saved, s.activeID)
-				b.retainStartupTab(row.saved.ID, row.key, row.deferred)
-			}
 			b.mu.Unlock()
 			b.presentationMu.Unlock()
 		}
-		// A hide is refused when this exact browser is no longer the row's, or is
-		// the selected one: the page the operator is looking at stays shown.
-		hideGuard := func() error {
-			b.mu.Lock()
-			defer b.mu.Unlock()
-			tab := b.tabs[o.Handle]
-			if tab == nil || tab.Key != row.key || b.activeHandle == o.Handle {
-				return errRestoreSelectionSuperseded
-			}
-			return nil
-		}
-		if err := resumeRestoreDispatch(ctx, &row.hide, func() *cef.DispatchTicket {
-			return host.ShowBrowser(ctx, row.key, false, hideGuard)
-		}); err != nil {
-			if !errors.Is(err, errRestoreSelectionSuperseded) || !b.restoredKeySelected(row.key) {
-				return fmt.Errorf("restore tab %q hide: %w", row.saved.ID, err)
-			}
-		}
-		if row.deferred {
-			// Nothing navigates, accepts or receipts a page that was left for
-			// its selection, on this attempt or a retry of it.
-			continue
+		if err := resumeRestoreDispatch(ctx, &row.hide, func() *cef.DispatchTicket { return host.ShowBrowser(ctx, row.key, false) }); err != nil {
+			return fmt.Errorf("restore tab %q hide: %w", row.saved.ID, err)
 		}
 		navigationErr := resumeRestoreDispatch(ctx, &row.navigate, func() *cef.DispatchTicket {
 			return host.NavigateBrowser(ctx, row.key, row.saved.URL, b.initialTabNavigationGuard(row.key))
@@ -259,16 +230,6 @@ func resumeRestoreDispatch(ctx context.Context, ticket **cef.DispatchTicket, cre
 	}
 	_, err := (*ticket).Wait(ctx)
 	return err
-}
-
-// restoredKeySelected reports whether key is still the selected tab's exact
-// native identity, so a refused hide left a page the operator is looking at
-// alone rather than swallowing a real dispatch failure.
-func (b *browserWiring) restoredKeySelected(key cef.BrowserKey) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	tab := b.tabs[b.activeHandle]
-	return tab != nil && tab.Key == key
 }
 
 func restoreDispatchRetryable(ticket *cef.DispatchTicket) bool {

@@ -11,9 +11,6 @@ import (
 type browserStartupRestartTab struct {
 	key      cef.BrowserKey
 	accepted bool
-	// deferred: registration left the saved page for its selection, so the live
-	// row, not the saved address, is what the shell lists for it.
-	deferred bool
 }
 type browserStartupRestartState struct {
 	mu                  sync.Mutex
@@ -34,10 +31,7 @@ func (b *browserWiring) publishStartupRestart(host *cef.Host, saved library.Snap
 	s.activeID = saved.ActiveID
 	s.tabs = make(map[string]browserStartupRestartTab)
 }
-
-// retainStartupTab records the browser a saved tab registered as, and whether
-// its page waits for its selection. It never invents an accepted navigation.
-func (b *browserWiring) retainStartupTab(id string, key cef.BrowserKey, deferred bool) {
+func (b *browserWiring) retainStartupTab(id string, key cef.BrowserKey) {
 	s := &b.startupRestart
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -48,7 +42,6 @@ func (b *browserWiring) retainStartupTab(id string, key cef.BrowserKey, deferred
 	if prior.key != key {
 		prior = browserStartupRestartTab{key: key}
 	}
-	prior.deferred = deferred
 	s.tabs[id] = prior
 }
 func (b *browserWiring) acceptStartupNavigation(id string, key cef.BrowserKey) {
@@ -73,9 +66,7 @@ func (b *browserWiring) finishStartupRestart() {
 
 // This observes only short published state. It never waits on the startup
 // stage mutex, native dispatch, or callbacks that fanout must keep servicing.
-// keys is the caller's captured tab identity, and it keeps a deferred row's
-// live replacement honest after its restore intent was superseded.
-func (b *browserWiring) startupRestartSnapshot(current library.Snapshot, keys map[string]cef.BrowserKey) (library.Snapshot, bool) {
+func (b *browserWiring) startupRestartSnapshot(current library.Snapshot) (library.Snapshot, bool) {
 	s := &b.startupRestart
 	s.mu.Lock()
 	if !s.published || s.complete {
@@ -101,7 +92,7 @@ func (b *browserWiring) startupRestartSnapshot(current library.Snapshot, keys ma
 		if row.key.Valid() && host.BrowserClosed(row.key) {
 			continue
 		}
-		if now, ok := live[tab.ID]; ok && (row.accepted || (row.deferred && row.key.Valid() && keys[tab.ID] == row.key)) {
+		if now, ok := live[tab.ID]; ok && row.accepted {
 			tab = now
 		}
 		tabs = append(tabs, tab)

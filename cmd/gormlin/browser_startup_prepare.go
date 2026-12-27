@@ -55,8 +55,9 @@ func (b *browserWiring) attachStartupBrowser(lifetime context.Context) error {
 	}
 	state := &b.startupState
 	state.host, state.handle, state.key = host, handle, key
-	// One saved tab is the selected one, also when the layout's ActiveID has
-	// since closed: the restore and the restart snapshot both read this field.
+	// A saved active tab that no longer exists falls back to the first saved
+	// tab; the restart snapshot and the deferred decision both read this one
+	// normalized value.
 	state.saved.ActiveID = savedActiveID(state.saved.Tabs, state.saved.ActiveID)
 	saved := state.saved
 	b.publishStartupRestart(host, saved)
@@ -83,12 +84,12 @@ func (b *browserWiring) attachStartupBrowser(lifetime context.Context) error {
 	b.tabOrder = []cef.Handle{handle}
 	b.activeHandle = handle
 	b.activeTabID = initial.ID
-	initialTab := &browserTabState{ID: initial.ID, Handle: handle, Key: key, URL: initial.URL, Title: initial.Title, Loading: initial.Loading, Pinned: initial.Pinned}
-	b.tabs[handle] = initialTab
-	// The page is observed through the row, since a saved tab that is not the
-	// selected one is left blank here and loads when it is selected.
-	state.initialDeferred = deferSavedTab(initialTab, initial, saved.ActiveID)
-	b.url, b.title, b.loading = initialTab.URL, initialTab.Title, initialTab.Loading
+	tab := &browserTabState{ID: initial.ID, Handle: handle, Key: key, URL: initial.URL, Title: initial.Title, Loading: initial.Loading, Pinned: initial.Pinned}
+	b.tabs[handle] = tab
+	// Deferring leaves the restored page blank until its activation, so the
+	// published shell reads the tab's own fields, not the saved intent.
+	state.initialDeferred = deferSavedTab(tab, initial, saved.ActiveID)
+	b.url, b.title, b.loading = tab.URL, tab.Title, tab.Loading
 	b.history, b.bookmarks, b.closedTabs = saved.History, saved.Bookmarks, closedTabStates(saved.Closed)
 	b.historyStatus = initialHistoryStatus(saved, b.libraryStore != nil)
 	b.answers = append([]seam.BrowserAnswerReference(nil), saved.Answers...)

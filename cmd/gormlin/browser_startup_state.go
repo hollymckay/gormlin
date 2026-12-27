@@ -28,10 +28,6 @@ type browserStartupState struct {
 	key                cef.BrowserKey
 	navigation         *cef.DispatchTicket
 	installCloseSafe   func()
-	// initialDeferred: the initial tab's saved page waits for its selection
-	// (browser_restore_defer.go). Set once by attachStartupBrowser, never
-	// recomputed: the tab row it was read from can change afterwards.
-	initialDeferred bool
 
 	// Phase B (restore_tabs, initial_navigation, ready) waits for the chat's first paint.
 	// paint is set once, before the composition publishes, and never changes after.
