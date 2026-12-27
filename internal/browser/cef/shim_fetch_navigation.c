@@ -139,9 +139,9 @@ void shim_fetch_started(int h, const cef_string_t* url) {
  * displacement rather than a real failure. */
 int shim_fetch_defer_error(int h, int code, const cef_string_t* failed_url) {
   struct shim_fetch_navigation* nav = nav_find(h);
-  if (nav == NULL || code != SHIM_FETCH_NAV_ABORTED) return 0;
-  if (!nav_known(failed_url)) return 0;
-  if (nav->current_valid && nav_same(nav->current, nav->current_len, failed_url)) {
+  if (nav == NULL) return 0;
+  if (code == SHIM_FETCH_NAV_ABORTED && nav_known(failed_url) && nav->current_valid &&
+      nav_same(nav->current, nav->current_len, failed_url)) {
     if (nav->pending) return 1; /* the same displaced abort reported twice */
     if (!nav->successor_seen) return 0;
     nav->pending = 1;
@@ -149,8 +149,10 @@ int shim_fetch_defer_error(int h, int code, const cef_string_t* failed_url) {
     return 1;
   }
   if (nav->pending) {
-    /* A different address aborted while the displacement is unexplained: put
-     * the suppressed failure back once and let this one through. */
+    /* Any other error while the displacement is unexplained (a different
+     * address, another code, an unreadable address): put the suppressed
+     * failure back once and let this one through, so no pending state is left
+     * behind by an error. */
     nav_settle(nav);
     /* Last: the host may close this browser from the event. */
     shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, SHIM_FETCH_NAV_ABORTED);
@@ -159,11 +161,21 @@ int shim_fetch_defer_error(int h, int code, const cef_string_t* failed_url) {
 }
 
 /* Returns 1 to suppress the load end. Only the end paired with a suppressed
- * abort is skipped: a successor's own end, successful or aborted, is never
- * hidden. */
+ * abort is skipped silently; a successor's own end (after its start confirmed
+ * it, pending is already clear) is never hidden. */
 int shim_fetch_skip_end(int h, int status) {
   struct shim_fetch_navigation* nav = nav_find(h);
-  if (nav == NULL || !nav->pending || status != SHIM_FETCH_NAV_ABORTED) return 0;
+  if (nav == NULL || !nav->pending) return 0;
+  if (status != SHIM_FETCH_NAV_ABORTED) {
+    /* An end that is not the paired abort arrived before the successor's start
+     * confirmed it: ambiguous, so the original failure is emitted first and
+     * this end is suppressed. Success is never delivered while pending. */
+    nav_settle(nav);
+    /* Last: the host may close this browser from the event; the caller reads
+     * nothing of the slot after this returns. */
+    shim_emit_event(h, SHIM_EV_FETCH_LOADERROR, NULL, SHIM_FETCH_NAV_ABORTED);
+    return 1;
+  }
   if (nav->end_skipped) {
     /* A second aborted end while the displacement is unexplained: put the
      * suppressed failure back once and let this end through as well. */

@@ -35,6 +35,9 @@ typedef struct shim_slot_t {
   unsigned char* agent_frame;
   int agent_frame_w, agent_frame_h;
   unsigned long long agent_frame_seq;
+  /* web_fetch browsers only (context_kind 3): the self-replacing page record,
+   * lazily allocated by shim_fetch_navigation.c, freed at retirement. */
+  struct shim_fetch_navigation* fetch_navigation;
   struct shim_slot_t* next; /* table-private; use handle iteration */
 } shim_slot_t;
 

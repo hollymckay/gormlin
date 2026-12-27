@@ -2,7 +2,7 @@
 // of that fetch must close all the same, and a restart asked for after it must end the app and bring its tabs back.
 import fs from 'node:fs';
 import http from 'node:http';
-import { FIXTURE812_MARKER } from './mock-model.mjs';
+import { FIXTURE812_MARKER } from './fixture812.mjs';
 import { sendPrompt, report, untilLine, untilTrue } from './scenarios.mjs';
 
 // The listener makes the browser ask the page before it closes it. The first page is large, so that taking it down
@@ -64,6 +64,6 @@ export async function quitAfterFetch(ctx) {
       fetch_results: results.length, ok_fetch_results: okRows.length, distinct_fetch_ids: fetchIds.size, fetch_results_with_next_url: urlShown, fetch_results_with_next_body: bodyShown },
     { 'every fetch opened a hidden browser': opened === FETCHES, 'no hidden browser left open': left.length === 0, 'the old app ended within 20 s': oldGoneMs !== null,
       'the next start calls the last end clean': marker?.decision === 'marker_clean' && marker.clean === true, 'the tab is back': tabLoads > loadsBefore,
-      'all 3 fetch_page calls succeeded and reached the model': results.length === FETCHES && okRows.length === FETCHES, 'the 3 fetch results are distinct fetches': fetchIds.size === FETCHES,
+      'all 3 fetch_page calls succeeded and reached the model': results.length === FETCHES && okRows.length === FETCHES, 'no fetch_page result was a failure': results.length - okRows.length === 0, 'the 3 fetch results are distinct fetches': fetchIds.size === FETCHES,
       'every fetch result reports the /next URL': urlShown === FETCHES, 'every fetch result carries the /next page text': bodyShown === FETCHES });
 }
