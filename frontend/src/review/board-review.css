@@ -29,3 +29,7 @@
   .boardReviewLayout__splitter:focus-visible, .reviewLayoutControl button:focus-visible { outline: 2px solid Highlight; box-shadow: none; }
   [data-density='compact'] .reviewLayoutControl button:focus-visible::after { outline: 2px solid Highlight; box-shadow: none; }
 }
+
+/* The review slot's Escape scope is the pane's content box: it fills the region as the content inside did. */
+.boardSlotScope { display: flex; min-width: 0; min-height: 0; }
+.boardSlotScope > * { flex: 1 1 0; min-width: 0; }

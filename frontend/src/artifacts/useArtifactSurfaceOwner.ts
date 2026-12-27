@@ -50,16 +50,19 @@ export function useArtifactSurfaceOwner({ requests, activeId, messages, stageTab
   const latest = useRef({ boardSlotVisible, artifactsTabShown: stageTab === 'artifacts' && !chatShown, activeId });
   latest.current = { boardSlotVisible, artifactsTabShown: stageTab === 'artifacts' && !chatShown, activeId };
 
-  const choose = useCallback((conversationId: string, receipt: ArtifactReceipt, cause: string) => {
+  const choose = useCallback((conversationId: string, receipt: ArtifactReceipt, cause: string, opener: HTMLElement | null = null) => {
     nonce.current += 1;
-    setSelected({ conversationId, receipt, cause, nonce: nonce.current });
+    setSelected({ conversationId, receipt, cause, nonce: nonce.current, opener });
   }, []);
   const select = useCallback((receipt: ArtifactReceipt, surface: ArtifactSurfaceKind, cause: string) => {
     if (latest.current.activeId === undefined) return;
-    choose(latest.current.activeId, receipt, cause);
+    // The control that was used (a card's Open, a library row) is where Close gives focus back to.
+    const focused = document.activeElement;
+    choose(latest.current.activeId, receipt, cause, focused instanceof HTMLElement && focused !== document.body ? focused : null);
     if (surface === 'artifacts_tab') artifactOpened(receipt, surface, cause);
   }, [choose]);
   const openInTab = useCallback((receipt: ArtifactReceipt) => { select(receipt, 'artifacts_tab', 'open_click'); openStage('artifacts'); }, [select, openStage]);
+  const clear = useCallback(() => { setSelected((current) => (current !== null && current.conversationId === latest.current.activeId ? null : current)); }, []);
   const registerSlot = useCallback(() => { setSlots((count) => count + 1); return () => setSlots((count) => count - 1); }, []);
 
   // The badge says "something arrived while you were elsewhere": looking at the tab clears it, and so does another chat.
@@ -117,7 +120,7 @@ export function useArtifactSurfaceOwner({ requests, activeId, messages, stageTab
   const renderCard = useCallback((result: ArtifactToolResult): ReactNode => createElement(ArtifactToolCard, { result }), []);
   const selection = selected !== null && selected.conversationId === activeId ? selected : null;
   const value = useMemo<ArtifactSurfaceValue>(() => ({
-    client, conversationId: activeId, selection, revision, boardSlotVisible, select, openInTab, registerSlot, renderCard,
-  }), [client, activeId, selection, revision, boardSlotVisible, select, openInTab, registerSlot, renderCard]);
+    client, conversationId: activeId, selection, revision, boardSlotVisible, select, clear, openInTab, registerSlot, renderCard,
+  }), [client, activeId, selection, revision, boardSlotVisible, select, clear, openInTab, registerSlot, renderCard]);
   return { value, badge };
 }

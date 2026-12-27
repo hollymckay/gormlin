@@ -46,8 +46,8 @@ function Harness({ data }: { data: Data }) {
   const chosen = receipts.find((row) => row.title === card.title) ?? null;
   const surface: ArtifactSurfaceValue = useMemo(() => ({
     client, conversationId: data.conversation, revision: 0, boardSlotVisible: true,
-    selection: chosen ? { conversationId: data.conversation, receipt: chosen, cause: 'library_select', nonce: 1 } : null,
-    select: () => {}, openInTab: () => {}, registerSlot: () => () => {}, renderCard: (result) => <ArtifactToolCard result={result} />,
+    selection: chosen ? { conversationId: data.conversation, receipt: chosen, cause: 'library_select', nonce: 1, opener: null } : null,
+    select: () => {}, clear: () => {}, openInTab: () => {}, registerSlot: () => () => {}, renderCard: (result) => <ArtifactToolCard result={result} />,
   }), [client, data, chosen]);
   const block: ToolResultBlock = card.block_kind === 'json' ? { kind: 'json', text: card.text } : { kind: 'text', text: card.text };
   let body: ReactNode;

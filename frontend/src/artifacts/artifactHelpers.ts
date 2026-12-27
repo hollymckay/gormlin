@@ -116,6 +116,12 @@ export function artifactOpened(receipt: ArtifactReceipt, surface: ArtifactSurfac
     ...(receipt.conversation ? { conversation_id: receipt.conversation } : {}), fields: { ...identity(receipt), surface } });
 }
 
+/** The operator closed the artifact shown in the Board slot (info receipt); cause says how (close_button, escape). */
+export function artifactClosed(receipt: ArtifactReceipt, surface: ArtifactSurfaceKind, cause: string): void {
+  reportActiveUIEvent({ level: 'info', event: 'artifact.closed', surface: UI_SURFACE[surface], cause,
+    ...(receipt.conversation ? { conversation_id: receipt.conversation } : {}), fields: { ...identity(receipt), surface } });
+}
+
 /** Why an artifact did or did not open by itself (debug). */
 export function artifactAutoOpenDecision(receipt: ArtifactReceipt, decision: string): void {
   reportActiveUIEvent({ level: 'debug', event: 'artifact.auto_open', surface: 'shell', cause: decision,

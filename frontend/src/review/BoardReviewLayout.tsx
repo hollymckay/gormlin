@@ -2,6 +2,8 @@ import { useRef, useState, type ReactNode, type PointerEvent, type KeyboardEvent
 import './board-review.css';
 import { readShellLayout, saveShellLayout } from '../shell/shellLayoutPreferences';
 import { BoardPaneSlot } from '../control-plane/BoardPaneSlot';
+import { useArtifactSurface } from '../artifacts/artifactSurface';
+import { useBoardPaneContext } from '../shell/boardPaneContext';
 
 export type ReviewLayout = 'single' | 'stacked' | 'side';
 const labels = { single: 'Board only', stacked: 'Board over diff', side: 'Board beside diff' } as const;
@@ -11,8 +13,17 @@ export function ReviewLayoutControl({ layout, onChange }: { readonly layout: Rev
   </button>)}</div>;
 }
 
-export function BoardReviewLayout({ layout, board, review }: { readonly layout: ReviewLayout; readonly board: ReactNode; readonly review: ReactNode }) {
+/**
+ * `reviewWanted` false means no change is pending or shown. The review area is then drawn only for an artifact the operator
+ * (or an auto-open) selected, or a conversation placed in the review pane; otherwise the Board takes the room. The slot stays
+ * mounted, hidden, so an artifact created meanwhile still opens in it. Omitted (fixtures, tests): the area is always drawn.
+ */
+export function BoardReviewLayout({ layout, board, review, reviewWanted }: { readonly layout: ReviewLayout; readonly board: ReactNode; readonly review: ReactNode; readonly reviewWanted?: boolean }) {
   const splitterSize = 8;
+  const panes = useBoardPaneContext();
+  const hasSelection = (useArtifactSurface()?.selection ?? null) !== null;
+  const placed = panes?.enabled === true && panes.placements.review !== undefined;
+  const shown = layout !== 'single' && (reviewWanted !== false || hasSelection || placed);
   const root = useRef<HTMLDivElement>(null);
   const [initialLayout] = useState(readShellLayout);
   const [stack, setStack] = useState(initialLayout.reviewStack), [side, setSide] = useState(initialLayout.reviewSide);
@@ -37,10 +48,10 @@ export function BoardReviewLayout({ layout, board, review }: { readonly layout: 
     event.preventDefault(); update(event.key === 'Home' ? 20 : event.key === 'End' ? 80 : value + delta);
   };
   return <div ref={root} className={`boardReviewLayout boardReviewLayout--${layout}`}>
-    <div className="boardReviewLayout__board" style={layout === 'single' ? undefined : { flex: horizontal ? `0 0 calc((100% - ${splitterSize}px) * ${value / 100})` : `0 0 calc(${value}% - ${splitterSize}px)` }}><BoardPaneSlot pane="board">{board}</BoardPaneSlot></div>
-    {layout !== 'single' && <><div className="boardReviewLayout__splitter" role="separator" tabIndex={0} aria-label="Resize Board and review" aria-orientation={horizontal ? 'vertical' : 'horizontal'} aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round(value)} onKeyDown={keyboard}
+    <div className="boardReviewLayout__board" style={!shown ? undefined : { flex: horizontal ? `0 0 calc((100% - ${splitterSize}px) * ${value / 100})` : `0 0 calc(${value}% - ${splitterSize}px)` }}><BoardPaneSlot pane="board">{board}</BoardPaneSlot></div>
+    {layout !== 'single' && <>{shown && <div className="boardReviewLayout__splitter" role="separator" tabIndex={0} aria-label="Resize Board and review" aria-orientation={horizontal ? 'vertical' : 'horizontal'} aria-valuemin={20} aria-valuemax={80} aria-valuenow={Math.round(value)} onKeyDown={keyboard}
       onPointerDown={(event) => { event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.focus(); }} onPointerMove={move} onPointerUp={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); }}>
       <span aria-hidden="true">{Array.from({ length: 5 }, (_, index) => <i key={index} />)}</span>
-    </div><div className="boardReviewLayout__review"><BoardPaneSlot pane="review">{review}</BoardPaneSlot></div></>}
+    </div>}<div className="boardReviewLayout__review" style={shown ? undefined : { display: 'none' }}><BoardPaneSlot pane="review">{review}</BoardPaneSlot></div></>}
   </div>;
 }

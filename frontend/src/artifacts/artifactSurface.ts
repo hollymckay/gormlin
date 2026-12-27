@@ -10,6 +10,8 @@ export interface ArtifactSelection {
   readonly cause: string;
   /** Changes with every choice, so a viewer can tell "the same artifact chosen again" from "nothing new". */
   readonly nonce: number;
+  /** What had focus when the operator chose it (null for an auto-open): Close gives focus back there. */
+  readonly opener: HTMLElement | null;
 }
 
 /**
@@ -27,6 +29,8 @@ export interface ArtifactSurfaceValue {
   readonly boardSlotVisible: boolean;
   /** Chooses an artifact without moving anywhere; logs artifact.opened for the surface that will show it. */
   readonly select: (receipt: ArtifactReceipt, surface: ArtifactSurfaceKind, cause: string) => void;
+  /** Clears the selection for the active conversation (the Board slot's Close, which logs artifact.closed itself). */
+  readonly clear: () => void;
   /** An explicit Open: selects the artifact and brings the Artifacts tab to the front. */
   readonly openInTab: (receipt: ArtifactReceipt) => void;
   /**
