@@ -18,6 +18,7 @@ import (
 
 	"github.com/jeffpierce/gormlin/internal/browser/capture"
 	"github.com/jeffpierce/gormlin/internal/browser/cef"
+	"github.com/jeffpierce/gormlin/internal/browser/dom"
 	"github.com/jeffpierce/gormlin/internal/browser/readsnap"
 	"github.com/jeffpierce/gormlin/internal/browser/wheel"
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -26,12 +27,15 @@ import (
 )
 
 type headlessSurface struct {
-	siteBlocks browserSiteBlocks
-	session    *cef.AgentSession
-	log        *slog.Logger
-	operation  seam.OpaqueID
-	targetID   string
-	readSnaps  *readsnap.Store // read snapshots this page invalidates (browser_readsnap.go)
+	siteBlocks    browserSiteBlocks
+	fields        sync.RWMutex // A read with an older origin set must settle before sending a fill.
+	origins       dom.FilledOrigins
+	eval, bundled dom.NativeEvaluator
+	session       *cef.AgentSession
+	log           *slog.Logger
+	operation     seam.OpaqueID
+	targetID      string
+	readSnaps     *readsnap.Store // read snapshots this page invalidates (browser_readsnap.go)
 
 	navMu        sync.Mutex // serializes optimistic loading and refusal rollback
 	mu           sync.Mutex
@@ -42,12 +46,13 @@ type headlessSurface struct {
 	httpStatus   int
 	lastEvent    string
 	rendererGone *int // termination status once the renderer died
+	popups       uint64
 	changed      chan struct{}
 	retired      chan struct{} // actual event-pump return, not browser close request
 }
 
 func newHeadlessSurface(session *cef.AgentSession, operation seam.OpaqueID, log *slog.Logger, snaps *readsnap.Store) *headlessSurface {
-	s := &headlessSurface{session: session, log: log, operation: operation, loading: true, readSnaps: snaps,
+	s := &headlessSurface{session: session, eval: session.Eval, bundled: session.EvalBundled, log: log, operation: operation, loading: true, readSnaps: snaps, origins: dom.FilledOrigins{Watched: true},
 		targetID: fmt.Sprintf("headless:%d", session.Handle()), changed: make(chan struct{}), retired: make(chan struct{})}
 	go s.pump()
 	return s
@@ -63,6 +68,8 @@ func (s *headlessSurface) pump() {
 		s.revision++
 		s.lastEvent = ev.Kind.String()
 		switch ev.Kind {
+		case cef.EventFetchPopup:
+			s.popups++
 		case cef.EventFetchLoadEnd:
 			s.loading, s.httpStatus = false, ev.FetchAux
 			s.document++
@@ -81,7 +88,7 @@ func (s *headlessSurface) pump() {
 		case cef.EventFetchDownload, cef.EventFetchPopup:
 			s.log.Info("headless browser refused page request", "module", "browser", "receipt", true,
 				"operation_id", s.operation, "handle", s.session.Handle(), "kind", ev.Kind.String(),
-				"cause", "headless browsers have one page and no download destination")
+				"cause", "headless browsers block popups and downloads")
 		case cef.EventFetchLoadError:
 			s.log.Info("headless browser load failed", "module", "browser", "operation_id", s.operation,
 				"handle", s.session.Handle(), "net_error_code", ev.FetchAux)
@@ -93,6 +100,14 @@ func (s *headlessSurface) pump() {
 			return
 		}
 	}
+}
+
+func (s *headlessSurface) takePopups() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := s.popups
+	s.popups = 0
+	return n
 }
 
 // alive refuses work on a browser whose renderer died; the lease stays until the
@@ -199,7 +214,7 @@ func (s *headlessSurface) nativeRead(ctx context.Context, expected *seam.Browser
 		return "", seam.BrowserReadContext{}, err
 	}
 	started := time.Now()
-	value, read, err := s.session.Eval(ctx, expected, expression)
+	value, read, err := s.eval(ctx, expected, expression)
 	provenance := tools.ExecutionContextFrom(ctx)
 	outcome := "observed"
 	if err != nil {

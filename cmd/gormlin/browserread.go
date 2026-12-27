@@ -69,7 +69,7 @@ type cefDOM struct {
 }
 
 func (d cefDOM) ReadPage(ctx context.Context, format string, expected *seam.BrowserReadContext) (dom.PageRead, error) {
-	page, err := dom.NativeReadPage(ctx, d.hostAdapter.nativeRead, format, expected)
+	page, err := dom.NativeReadPage(ctx, d.hostAdapter.nativeRead, format, expected, dom.FilledOrigins{})
 	if err == nil && d.wiring != nil && !d.wiring.tabPrivate(d.hostAdapter.currentHandle(ctx)) {
 		d.wiring.observeSourceRead(ctx, page.URL)
 	}
@@ -125,18 +125,19 @@ func resolveTarget(ctx context.Context, read dom.NativeEvaluator, selector strin
 // ReadTargetValue refuses to measure a successor V8 context. It verifies only
 // this readback's context; CEF host-input delivery itself remains unfenced.
 func (d cefDOM) ReadTargetValue(ctx context.Context, target browsertools.Target, selector string) (browsertools.TargetReadback, error) {
-	return readTargetValue(ctx, d.hostAdapter.nativeRead, target, selector)
+	return readTargetValue(ctx, d.hostAdapter.nativeRead, target, selector, dom.FilledOrigins{})
 }
 
-func readTargetValue(ctx context.Context, read dom.NativeEvaluator, target browsertools.Target, selector string) (browsertools.TargetReadback, error) {
+func readTargetValue(ctx context.Context, read dom.NativeEvaluator, target browsertools.Target, selector string, origins dom.FilledOrigins) (browsertools.TargetReadback, error) {
 	if !target.Context.Valid() {
 		return browsertools.TargetReadback{}, &cef.ReadError{Code: "invalid_request"}
 	}
-	value, executionContext, err := read(ctx, &target.Context, dom.NativeTargetValueExpression(selector))
+	value, executionContext, err := read(ctx, &target.Context, dom.NativeTargetValueExpression(selector, origins))
 	if err != nil {
 		return browsertools.TargetReadback{}, err
 	}
 	var result struct {
+		HasValue      bool            `json:"has_value"`
 		Value         json.RawMessage `json:"value"`
 		ValueWithheld json.RawMessage `json:"value_withheld"`
 		URL           string          `json:"url"`
@@ -187,7 +188,7 @@ func readTargetValue(ctx context.Context, read dom.NativeEvaluator, target brows
 	}
 	observedValue := clipField(*observed, 20000)
 	return browsertools.TargetReadback{Context: executionContext, URL: result.URL, Title: result.Title,
-		Value: observedValue, ObservedAt: observedAt, Truncated: result.Truncated}, nil
+		HasValue: result.HasValue, Value: observedValue, ObservedAt: observedAt, Truncated: result.Truncated}, nil
 }
 
 // Evaluate and SelectOption are the agent page-script port (browser tool

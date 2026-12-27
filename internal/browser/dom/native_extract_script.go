@@ -100,7 +100,7 @@ try {
 
 // nativeExtractExpression builds the one-shot walk. selector "" reads the
 // readable root (text) and the whole document (elements), as read_page does.
-func nativeExtractExpression(kind, selector, token string) string {
+func nativeExtractExpression(kind, selector, token string, origins FilledOrigins) string {
 	sel := "null"
 	if selector != "" {
 		quoted, _ := json.Marshal(selector)
@@ -109,7 +109,7 @@ func nativeExtractExpression(kind, selector, token string) string {
 	vars := "var KIND=" + strconv.Quote(kind) + ",SELECTOR=" + sel + ",TOKEN=" + strconv.Quote(token) +
 		",CAP_BYTES=" + strconv.Itoa(ExtractContentCapBytes) + ",BUDGET_MS=" + strconv.FormatInt(ExtractWalkBudget.Milliseconds(), 10) +
 		",TTL_MS=" + strconv.FormatInt(extractHolderTTL.Milliseconds(), 10) + ";\n"
-	return nativePagePrefix + nativeFieldFunctions + "\n" + nativeExtractFunctions + vars + nativeExtractBody + "\n})()"
+	return nativePagePrefix + origins.functions() + "\n" + nativeExtractFunctions + vars + nativeExtractBody + "\n})()"
 }
 
 // nativeExtractChunkExpression returns "+<end>;<units offset..end>" or a

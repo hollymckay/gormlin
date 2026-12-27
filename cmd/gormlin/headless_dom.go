@@ -15,8 +15,23 @@ import (
 // native accessibility registration, and the family reports them unavailable.
 type headlessDOM struct{ surface *headlessSurface }
 
+func (d headlessDOM) Document(ctx context.Context) (browsertools.FillDocument, error) {
+	origin, pin, err := d.surface.nativeRead(ctx, nil, `location.origin`)
+	return browsertools.FillDocument{Context: pin, Origin: origin}, err
+}
+
+func (d headlessDOM) Fill(ctx context.Context, document browsertools.FillDocument, selector, text string) string {
+	s := d.surface
+	s.fields.Lock()
+	s.origins.Add(document.Origin)
+	s.fields.Unlock()
+	return dom.NativeFillField(ctx, s.bundled, document.Context, selector, text)
+}
+
 func (d headlessDOM) ReadPage(ctx context.Context, format string, expected *seam.BrowserReadContext) (dom.PageRead, error) {
-	return dom.NativeReadPage(ctx, d.surface.nativeRead, format, expected)
+	d.surface.fields.RLock()
+	defer d.surface.fields.RUnlock()
+	return dom.NativeReadPage(ctx, d.surface.nativeRead, format, expected, d.surface.origins)
 }
 
 func (d headlessDOM) Snapshot(ctx context.Context) ([]browsertools.SnapshotElement, error) {
@@ -37,7 +52,9 @@ func (d headlessDOM) ResolveTarget(ctx context.Context, selector string) (browse
 }
 
 func (d headlessDOM) ReadTargetValue(ctx context.Context, target browsertools.Target, selector string) (browsertools.TargetReadback, error) {
-	return readTargetValue(ctx, d.surface.nativeRead, target, selector)
+	d.surface.fields.RLock()
+	defer d.surface.fields.RUnlock()
+	return readTargetValue(ctx, d.surface.nativeRead, target, selector, d.surface.origins)
 }
 
 func (d headlessDOM) ReadViewport(ctx context.Context, expected *seam.BrowserReadContext) (dom.ViewportRead, error) {

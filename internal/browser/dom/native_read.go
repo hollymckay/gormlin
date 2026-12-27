@@ -72,7 +72,7 @@ const (
 	nativeMaxSelector   = 1024
 )
 
-func NativeReadPage(ctx context.Context, eval NativeEvaluator, format string, expected *seam.BrowserReadContext) (PageRead, error) {
+func NativeReadPage(ctx context.Context, eval NativeEvaluator, format string, expected *seam.BrowserReadContext, origins FilledOrigins) (PageRead, error) {
 	if err := validNativeCall(ctx, eval); err != nil {
 		return PageRead{}, err
 	}
@@ -86,7 +86,7 @@ func NativeReadPage(ctx context.Context, eval NativeEvaluator, format string, ex
 	if err := validTextOffset(format, offset); err != nil {
 		return PageRead{}, err
 	}
-	raw, nativeContext, err := eval(ctx, expected, nativePageExpression(format, offset))
+	raw, nativeContext, err := eval(ctx, expected, nativePageExpression(format, offset, origins))
 	if err != nil {
 		return PageRead{}, wrapNativeError(err)
 	}

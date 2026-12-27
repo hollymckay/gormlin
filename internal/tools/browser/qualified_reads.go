@@ -32,6 +32,7 @@ type ReadHostSnapshot struct {
 }
 
 type TargetReadback struct {
+	HasValue      bool                    `json:"-"`
 	Context       seam.BrowserReadContext `json:"execution_context"`
 	URL           string                  `json:"url"`
 	Title         string                  `json:"title"`
@@ -41,7 +42,7 @@ type TargetReadback struct {
 	Truncated     bool                    `json:"truncated"`
 }
 
-func (f *Family) readInputValue(ctx context.Context, target Target, selector string, result *actionResult) {
+func (f *Family) readInputValue(ctx context.Context, target Target, selector string, result *actionResult) bool {
 	result.Readback = nil
 	result.ReadbackWithheldReason = ""
 	result.ReadbackErrorCode = ""
@@ -49,7 +50,7 @@ func (f *Family) readInputValue(ctx context.Context, target Target, selector str
 	qualified, ok := f.DOM.(QualifiedDOM)
 	if !ok {
 		result.ReadbackStatus, result.ReadbackErrorCode = "unavailable", "unavailable"
-		return
+		return false
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -85,6 +86,7 @@ func (f *Family) readInputValue(ctx context.Context, target Target, selector str
 		"cause", readbackMismatch,
 		"readback_withheld_reason", result.ReadbackWithheldReason,
 		"context_id", target.Context.ContextID, "renderer_id", target.Context.RendererID)
+	return result.Readback != nil && readback.HasValue
 }
 
 func readErrorCode(err error) string {

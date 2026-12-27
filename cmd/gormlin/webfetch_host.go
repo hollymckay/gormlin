@@ -135,7 +135,7 @@ func (s *cefFetchSession) end(refused webfetch.Event) {
 func (s *cefFetchSession) Events() <-chan webfetch.Event { return s.out }
 
 func (s *cefFetchSession) Read(ctx context.Context) (webfetch.Page, error) {
-	page, err := dom.NativeReadPage(ctx, s.session.Eval, "text", nil)
+	page, err := dom.NativeReadPage(ctx, s.session.Eval, "text", nil, dom.FilledOrigins{})
 	if err != nil {
 		return webfetch.Page{}, err
 	}
@@ -152,7 +152,7 @@ func (s *cefFetchSession) Extract(ctx context.Context, selector string) (dom.Ext
 	if s.script != "" {
 		return webfetch.ExtractScript(ctx, s.session.Eval, s.script)
 	}
-	return dom.NativeExtract(quietNativeReads(ctx), s.session.Eval, dom.ExtractRequest{Kind: dom.ExtractKindText, Selector: selector}, nil)
+	return dom.NativeExtract(quietNativeReads(ctx), s.session.Eval, dom.ExtractRequest{Kind: dom.ExtractKindText, Selector: selector}, nil, dom.FilledOrigins{})
 }
 
 func (s *cefFetchSession) Close(ctx context.Context) error {

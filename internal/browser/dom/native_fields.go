@@ -30,7 +30,43 @@ type FieldValues struct {
 }
 
 var fieldWithheldReasons = map[string]bool{"password": true, "hidden": true, "file": true,
-	"autocomplete": true, "masked": true, "unreadable": true}
+	"autocomplete": true, "masked": true, "unreadable": true, "filled_origin": true, "once_password": true}
+
+type FilledOrigins struct {
+	sites []string
+	all   bool
+	// Watched marks a page that runs cef/agent_fields.js, so a read asks it first and withholds when it is missing.
+	Watched bool
+}
+
+func (o *FilledOrigins) Add(origin string) {
+	if o.all {
+		return
+	}
+	for _, site := range o.sites {
+		if site == origin {
+			return
+		}
+	}
+	if len(o.sites) == 16 {
+		o.all = true
+		o.sites = nil
+		return
+	}
+	o.sites = append(o.sites, origin)
+}
+
+func (o FilledOrigins) functions() string {
+	test := "false"
+	if o.all {
+		test = "true"
+	}
+	for _, site := range o.sites {
+		literal, _ := json.Marshal(site)
+		test += "||location.origin===" + string(literal)
+	}
+	return "var filledOrigin=" + test + ",watchedFields=" + strconv.FormatBool(o.Watched) + ";\n" + nativeFieldFunctions
+}
 
 func withheldReason(reason string) string {
 	if reason == "" || fieldWithheldReasons[reason] {
@@ -82,10 +118,13 @@ var nativeFieldFunctions = `
 var fieldState={read:0,withheld:0,reasons:[],budget:` + strconv.Itoa(nativeFieldValueBudget) + `},fieldSeen=new WeakSet();
 var fieldNotText={checkbox:1,radio:1,image:1,range:1,color:1};
 function fieldWithheld(el){
+  var textField=el.localName==="input"||el.localName==="textarea";
+  if(watchedFields&&textField){var once=window.__gormlinFieldOnce;if(typeof once!=="function")return "unreadable";if(once(el)!==false)return "once_password";}
   if(el.localName==="input"){var type=String(el.type||"").toLowerCase();if(type==="password"||type==="hidden"||type==="file")return type;}
   var tokens=String(el.getAttribute("autocomplete")||"").toLowerCase().split(/\s+/);
   for(var i=0;i<tokens.length;i++){var token=tokens[i];if(token.indexOf("cc-")===0||token==="one-time-code"||token==="current-password"||token==="new-password")return "autocomplete";}
   try{var mask=getComputedStyle(el).getPropertyValue("-webkit-text-security");if(mask&&mask!=="none")return "masked";}catch(_){return "unreadable";}
+  if(filledOrigin&&textField)return "filled_origin";
   return "";
 }
 function noteField(el,withheld){
@@ -130,15 +169,15 @@ function readField(el,tag,item){
 // NativeTargetValueExpression builds the qualified post-input read using the
 // same fieldWithheld classifier as page snapshots. It decides before touching
 // el.value and returns no value for a withheld or unreadable classification.
-func NativeTargetValueExpression(selector string) string {
+func NativeTargetValueExpression(selector string, origins FilledOrigins) string {
 	quoted, _ := json.Marshal(selector)
-	return `(function(){` + nativeFieldFunctions + `
+	return `(function(){` + origins.functions() + `
 var el=document.querySelector(` + string(quoted) + `);
 if(!el)return JSON.stringify({error:"target_missing"});
 var withheld="";
 try{withheld=fieldWithheld(el);}catch(_){withheld="unreadable";}
 var metadata={url:String(location.href).slice(0,4096),title:String(document.title).slice(0,512)};
 if(withheld)return JSON.stringify({value_withheld:withheld,url:metadata.url,title:metadata.title});
-var value=String(el.value==null?"":el.value);
-return JSON.stringify({value:value.slice(0,20000),truncated:value.length>20000,url:metadata.url,title:metadata.title});})()`
+var raw=el.value,value=String(raw==null?"":raw);
+return JSON.stringify({has_value:raw!=null,value:value.slice(0,20000),truncated:value.length>20000,url:metadata.url,title:metadata.title});})()`
 }

@@ -2,13 +2,13 @@ package dom
 
 import "strconv"
 
-func nativePageExpression(format string, offset int) string {
+func nativePageExpression(format string, offset int, origins FilledOrigins) string {
 	paged := "false"
 	if format == "text" {
 		paged = "true"
 	}
 	vars := "var PAGED=" + paged + ",PAGE_OFFSET=" + strconv.Itoa(offset) + ";\n"
-	return nativePagePrefix + nativeReadablePageFunction + nativeFieldFunctions + "\n" + vars + nativePageBody(format) + "\n})()"
+	return nativePagePrefix + nativeReadablePageFunction + origins.functions() + "\n" + vars + nativePageBody(format) + "\n})()"
 }
 
 func nativePageBody(format string) string {

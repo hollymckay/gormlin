@@ -105,9 +105,9 @@ type extractHeader struct {
 // result is pulled from the page in chunks pinned to the renderer context
 // that ran the walk, so a navigation mid-transfer fails as stale_context
 // instead of mixing documents.
-func NativeExtract(ctx context.Context, eval NativeEvaluator, req ExtractRequest, expected *seam.BrowserReadContext) (Extraction, error) {
+func NativeExtract(ctx context.Context, eval NativeEvaluator, req ExtractRequest, expected *seam.BrowserReadContext, origins FilledOrigins) (Extraction, error) {
 	started := time.Now()
-	result, err := nativeExtract(ctx, eval, req, expected)
+	result, err := nativeExtract(ctx, eval, req, expected, origins)
 	if err != nil {
 		logExtractRefusal(ctx, req.Kind, req.Selector, err, started)
 		return Extraction{}, err
@@ -123,7 +123,7 @@ func NativeExtract(ctx context.Context, eval NativeEvaluator, req ExtractRequest
 	return result, nil
 }
 
-func nativeExtract(ctx context.Context, eval NativeEvaluator, req ExtractRequest, expected *seam.BrowserReadContext) (Extraction, error) {
+func nativeExtract(ctx context.Context, eval NativeEvaluator, req ExtractRequest, expected *seam.BrowserReadContext, origins FilledOrigins) (Extraction, error) {
 	if err := validNativeCall(ctx, eval); err != nil {
 		return Extraction{}, err
 	}
@@ -140,7 +140,7 @@ func nativeExtract(ctx context.Context, eval NativeEvaluator, req ExtractRequest
 	if err != nil {
 		return Extraction{}, &NativeReadError{Code: "unavailable", cause: err}
 	}
-	raw, nativeContext, err := eval(ctx, expected, nativeExtractExpression(req.Kind, req.Selector, token))
+	raw, nativeContext, err := eval(ctx, expected, nativeExtractExpression(req.Kind, req.Selector, token, origins))
 	if err != nil {
 		return Extraction{}, wrapNativeError(err)
 	}
