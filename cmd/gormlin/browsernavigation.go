@@ -163,7 +163,7 @@ func (b *browserWiring) issueBrowserNavigation(ctx context.Context, action, url 
 		}
 		// A refusal proven to have started nothing must not cost the tab the
 		// saved page it still owns; anything else supersedes it for good.
-		b.settleNavigationIntents(explicit, r.ErrorCode != "" && !r.EffectStarted)
+		b.settleNavigationIntents(explicit, navigationRefusedBeforeEffect(r.ErrorCode, r.EffectStarted))
 	}
 	// An operator navigation hands keyboard focus to the page (the active tab's
 	// view); the focus receipt names the caller's cause. focusNativeTab itself

@@ -148,6 +148,17 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 		a.claimed = true
 		b.mu.Unlock()
 	}
+	// A pre-claimed owner installed over a selection that still owed a hide
+	// (carryRestoreHideDebtLocked) never ran the claim above: take that debt
+	// here, on this goroutine, so the activation is never written elsewhere.
+	b.mu.Lock()
+	if !a.old.Valid() && s.hideKey.Valid() && s.hideKey != a.target {
+		a.old, a.oldID = s.hideKey, s.hideID
+		b.log.Info("browser restore activation hides inherited browser", "module", "browser", "receipt", true,
+			"tab_id", a.targetID, "browser_key", a.target.String(), "outstanding_hide", a.old.String(),
+			"cause", "unresolved_hide_obligation")
+	}
+	b.mu.Unlock()
 	selectionGuard := func() error {
 		if s.nativeGuard != nil {
 			if err := s.nativeGuard(); err != nil {
@@ -247,6 +258,16 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 	b.observation.Revision++
 	b.refreshNavFlagsLocked()
 	return nil
+}
+
+// carryRestoreHideDebtLocked moves the hide a replaced selection still owed
+// onto a pre-claimed owner installed over it, so replacing that selection never
+// drops the debt. Only the debt moves; no activation or ticket does. The caller
+// holds b.mu and s is not yet visible to its own activation.
+func carryRestoreHideDebtLocked(s, prior *browserTabRestoreState) {
+	if s != nil && prior != nil && prior != s && prior.hideKey.Valid() && !s.hideKey.Valid() {
+		s.hideKey, s.hideID = prior.hideKey, prior.hideID
+	}
 }
 
 // forgetRestoreHideDebtLocked clears the hide this selection paid only while

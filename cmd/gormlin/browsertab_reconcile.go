@@ -117,6 +117,7 @@ func (b *browserWiring) reconcileClosedTabExactLocked(handle cef.Handle, expecte
 	if wasActive && next != nil && !retiring && workErr == nil && b.adapter != nil && b.adapter.host != nil {
 		presentation = &browserTabRestoreState{host: b.adapter.host, activeID: next.ID,
 			activation: &browserRestoreActivation{target: next.Key, targetID: next.ID, claimed: true}}
+		carryRestoreHideDebtLocked(presentation, next.selection)
 		next.selection = presentation
 		b.attached = false
 		b.reason, b.stateError = "browser_successor_presentation_pending", "The surviving page is open. Its presentation is pending."

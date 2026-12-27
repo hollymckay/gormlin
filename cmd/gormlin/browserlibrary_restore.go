@@ -27,6 +27,9 @@ type browserTabRestoreState struct {
 	preserveCurrentAfterStay       bool
 	activationMu                   sync.Mutex
 	promptScope                    uint64
+	agentClaim                     bool           // immutable after publication: a prepared agent switch created this state
+	hideKey                        cef.BrowserKey // unresolved hide owed to this selection, under b.mu
+	hideID                         string         // tab id of hideKey, under b.mu
 	nativeGuard                    func() error
 	host                           *cef.Host
 	activeID                       string

@@ -44,21 +44,17 @@ func (b *browserWiring) claimNavigationIntents(ctx context.Context, action strin
 	if !browserActionNavigates(action) {
 		return nil
 	}
-	var retiredDeferred bool
 	b.mu.Lock()
 	explicit := b.beginDeferredExplicitLocked(key)
 	if explicit == nil {
-		retiredDeferred = b.supersedeInitialTabNavigationLocked(key)
+		// begin claims every saved page the tab holds, so nothing deferred is
+		// removed here and no save is owed; only the replay flags change.
+		b.supersedeInitialTabNavigationLocked(key)
 	}
 	if retained == nil && navigationCause(ctx) != "final_tab_home" {
 		b.supersedeFinalHomeLocked(key)
 	}
 	b.mu.Unlock()
-	if retiredDeferred {
-		// No later callback reports a removed deferred navigation, so its
-		// removal is persisted here rather than waited for.
-		b.queueLibraryEventSave()
-	}
 	return explicit
 }
 
@@ -73,12 +69,29 @@ func (b *browserWiring) beginDeferredExplicitLocked(key cef.BrowserKey) *deferre
 		return nil
 	}
 	d := tab.deferred
-	if d == nil || d.key != key {
+	if d == nil {
 		return nil
 	}
 	d.pendingExplicit++
 	tab.initialReplayCanceled = true
 	return &deferredExplicitNavigation{key: key, d: d}
+}
+
+// navigationRefusedBeforeEffect is the only proof that an explicit command
+// changed nothing: the host's own settlement of a refusal before execution.
+// effect_interrupted is never proof even with EffectStarted false: a waiter
+// that gave up before settlement (cef DispatchTicket.Wait) reports it while the
+// queued request may still run. Unlisted codes are uncertain.
+func navigationRefusedBeforeEffect(errorCode string, effectStarted bool) bool {
+	if effectStarted {
+		return false
+	}
+	switch errorCode {
+	case "queue_full", "shutting_down", "host_unavailable", "cancelled_before_start", "dispatch_timeout",
+		"native_dispatch_rejected", "no_history", cef.RendererGoneCode:
+		return true
+	}
+	return false
 }
 
 // settleNavigationIntents resolves one claim once the host answered. noEffect

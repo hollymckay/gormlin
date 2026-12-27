@@ -34,19 +34,16 @@ func (b *browserWiring) activateDeferredTab(ctx context.Context, host *cef.Host,
 	// page cannot change between them: exact key, still the active tab, the same
 	// saved key, an ordinary (never secure or private) page, no replay canceled
 	// underneath it, no hidden secure page, and ordinary work admitted. Enqueue
-	// requires this selection (owned). The guard instead accepts whichever
-	// ordinary selection holds the tab now, so a quick reselection that waits on
-	// this ticket is not orphaned by a guard bound to the selection it replaced.
-	// A reissue keeps the same rule but passes owned: it issues on the exact
-	// selection's own authority, never a reselection's.
+	// and the native guard both require exactly this selection, so a load never
+	// runs on a reselection's authority; a reselection that inherits the ticket
+	// waits on it and, if it was refused for that reason, reissues under its own.
 	// The caller holds b.mu.
-	lockedCheck := func(d *deferredTabNavigation, owned bool) error {
+	lockedCheck := func(d *deferredTabNavigation) error {
 		tab := b.tabs[key.Handle()]
 		if tab == nil || tab.Key != key {
 			return fmt.Errorf("deferred restore activation target retired: %w", errRestoreSelectionSuperseded)
 		}
-		if b.activeHandle != key.Handle() || (owned && tab.selection != s) ||
-			(!owned && (tab.selection == nil || tab.selection.promptScope != 0)) {
+		if b.activeHandle != key.Handle() || tab.selection != s {
 			return fmt.Errorf("deferred restore activation selection changed: %w", errRestoreSelectionSuperseded)
 		}
 		if d.key != key {
@@ -63,37 +60,29 @@ func (b *browserWiring) activateDeferredTab(ctx context.Context, host *cef.Host,
 		}
 		return b.admitOrdinaryMutationLocked(ctx)
 	}
-	// guardFor is the native guard for a load issued for this deferred tuple.
-	// exact nil lets whichever ordinary selection owns the tab at native time
-	// carry the dispatch out; an exact selection is required when this call is
-	// reissuing on that selection's authority, so the load never runs under a
-	// reselection's guard or native context.
-	guardFor := func(d *deferredTabNavigation, exact *browserTabRestoreState) func() error {
+	// guard is the native guard for a load issued for this deferred tuple: it
+	// admits only the selection that issued it (s), never a later owner.
+	guardFor := func(d *deferredTabNavigation) func() error {
 		return func() error {
 			b.mu.Lock()
 			current := b.tabs[key.Handle()]
 			var err error
-			var owner *browserTabRestoreState
 			switch {
 			case current == nil || current.Key != key:
 				err = fmt.Errorf("deferred restore activation target retired: %w", errRestoreSelectionSuperseded)
 			case current.deferred != d:
 				err = fmt.Errorf("deferred restore activation tuple superseded: %w", errRestoreSelectionSuperseded)
-			case exact != nil && current.selection != exact:
-				err = fmt.Errorf("deferred restore activation selection changed: %w", errRestoreSelectionSuperseded)
 			default:
-				if err = lockedCheck(d, exact != nil); err == nil {
-					owner = current.selection
-				}
+				err = lockedCheck(d)
 			}
 			b.mu.Unlock()
 			if err != nil {
 				return err
 			}
-			if owner.nativeGuard != nil {
-				// The current selection's own authority runs outside b.mu: it is
+			if s.nativeGuard != nil {
+				// The issuing selection's own authority runs outside b.mu: it is
 				// the caller's guard, not browser state.
-				return owner.nativeGuard()
+				return s.nativeGuard()
 			}
 			return nil
 		}
@@ -114,15 +103,24 @@ func (b *browserWiring) activateDeferredTab(ctx context.Context, host *cef.Host,
 		b.mu.Unlock()
 		return fmt.Errorf("deferred restore activation has no pending navigation: %w", errRestoreSelectionSuperseded)
 	}
-	if err := lockedCheck(d, true); err != nil {
+	if pending := d.pendingExplicit; pending > 0 {
+		// An explicit navigation admitted for this tab owns what it shows; the
+		// saved page is neither loaded under it nor refused as a failure.
+		tabID := tab.ID
+		b.mu.Unlock()
+		b.log.Debug("browser deferred tab restore load skipped", "module", string(seam.ModuleBrowser), "tab_id", tabID,
+			"browser_key", key.String(), "cause", "explicit_navigation_pending", "pending_explicit", pending)
+		return nil
+	}
+	if err := lockedCheck(d); err != nil {
 		b.mu.Unlock()
 		return err
 	}
 	// enqueue issues the load and retains its ticket on the tuple. Dispatch only
 	// enqueues, so queueing under b.mu is safe and the caller's cef input guards
 	// on ctx are preserved untouched. The caller holds b.mu.
-	enqueue := func(exact *browserTabRestoreState) *cef.DispatchTicket {
-		ticket := host.NavigateBrowser(ctx, key, d.url, guardFor(d, exact))
+	enqueue := func() *cef.DispatchTicket {
+		ticket := host.NavigateBrowser(ctx, key, d.url, guardFor(d))
 		d.ticket = ticket // retained here, replaced only by the rule above
 		return ticket
 	}
@@ -132,7 +130,7 @@ func (b *browserWiring) activateDeferredTab(ctx context.Context, host *cef.Host,
 	}
 	issued := ticket == nil
 	if issued {
-		ticket = enqueue(nil)
+		ticket = enqueue()
 	}
 	tabID, basis := tab.ID, d.basis
 	b.mu.Unlock()
@@ -147,7 +145,7 @@ func (b *browserWiring) activateDeferredTab(ctx context.Context, host *cef.Host,
 	// deferred tuple and its ticket exactly as they were for the next reentry.
 	if _, err := ticket.Wait(ctx); err != nil {
 		if !issued {
-			if next := b.reissueInheritedDeferredTab(ctx, key, s, d, ticket, lockedCheck, enqueue); next != nil {
+			if next := b.reissueInheritedDeferredTab(ctx, key, d, ticket, lockedCheck, enqueue); next != nil {
 				if _, reErr := next.Wait(ctx); reErr != nil {
 					return fmt.Errorf("deferred tab activation navigation: %w", reErr)
 				}
@@ -166,9 +164,9 @@ func (b *browserWiring) activateDeferredTab(ctx context.Context, host *cef.Host,
 // every guard intact. It returns nil when no reissue happened, so the caller
 // reports the original wait failure; the failed ticket is never replayed and a
 // dispatch this call issued is never passed here.
-func (b *browserWiring) reissueInheritedDeferredTab(ctx context.Context, key cef.BrowserKey, s *browserTabRestoreState,
+func (b *browserWiring) reissueInheritedDeferredTab(ctx context.Context, key cef.BrowserKey,
 	d *deferredTabNavigation, failed *cef.DispatchTicket,
-	lockedCheck func(*deferredTabNavigation, bool) error, enqueue func(*browserTabRestoreState) *cef.DispatchTicket) *cef.DispatchTicket {
+	lockedCheck func(*deferredTabNavigation) error, enqueue func() *cef.DispatchTicket) *cef.DispatchTicket {
 	if failed == nil || ctx.Err() != nil || !deferredDispatchReplaceable(failed) {
 		return nil
 	}
@@ -182,10 +180,8 @@ func (b *browserWiring) reissueInheritedDeferredTab(ctx context.Context, key cef
 		err = fmt.Errorf("deferred restore activation tuple superseded")
 	case d.ticket != failed:
 		err = fmt.Errorf("deferred restore activation dispatch superseded")
-	case current.selection != s:
-		err = fmt.Errorf("deferred restore activation selection changed")
 	default:
-		err = lockedCheck(d, true)
+		err = lockedCheck(d)
 	}
 	if err != nil {
 		tabID := ""
@@ -197,15 +193,14 @@ func (b *browserWiring) reissueInheritedDeferredTab(ctx context.Context, key cef
 			"tab_id", tabID, "browser_key", key.String(), "cause", err)
 		return nil
 	}
-	next := enqueue(s)
+	next := enqueue()
 	tabID, basis := current.ID, d.basis
 	b.mu.Unlock()
 	if basis == "" {
 		basis = replayCurrent
 	}
-	prior, _ := failed.Observe()
 	b.log.Info("browser deferred tab restore navigation reissued", "module", string(seam.ModuleBrowser), "receipt", true,
-		"tab_id", tabID, "browser_key", key.String(), "restore_basis", basis, "prior_error", prior.Error)
+		"tab_id", tabID, "browser_key", key.String(), "restore_basis", basis, "cause", "inherited_dispatch_refused_before_effect")
 	return next
 }
 

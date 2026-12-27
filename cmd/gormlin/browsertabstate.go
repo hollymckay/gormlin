@@ -86,6 +86,9 @@ type deferredTabNavigation struct {
 	title  string
 	basis  string
 	ticket *cef.DispatchTicket
+	// pendingExplicit counts explicit navigations in flight against this saved
+	// page, under browserWiring.mu.
+	pendingExplicit int
 }
 
 // agentTitle is empty until the page has reported its own: Title is still that

@@ -12,11 +12,15 @@ package main
 // stamp or another caller's claim is never selected or borrowed.
 //
 // BrowserKey's fields are unexported and cef exposes no constructor, so cases here
-// carry the zero key: they pin the published-state contract, not the native order.
+// carry the zero key. The startup yield is decided before native identity is
+// required, so those cases still reach the decision under test; switchTab stops at
+// the identity check after publishing its state, and each case requires exactly
+// that error, never an unrelated one.
 
 import (
 	"context"
 	"log/slog"
+	"strings"
 	"testing"
 
 	cef "github.com/jeffpierce/gormlin/internal/browser/cef"
@@ -75,11 +79,10 @@ func TestStartupPresentationYieldsToAgentClaim(t *testing.T) {
 	if deferred := tab.deferred; deferred == nil || deferred.ticket != nil {
 		t.Fatalf("precondition: pending navigation %+v, want one ticketless saved page", deferred)
 	}
+	// Yielding must return nil: finishStartupBrowser returns this stage's error
+	// before persistence begins (browser_startup_complete.go).
 	if err := b.ensureStartupPresentation(context.Background()); err != nil {
-		// The stage may still report an identity it could not confirm, but it must
-		// not report work on the agent's claim: finishStartupBrowser returns here
-		// and persistence would then never begin (browser_startup_complete.go).
-		t.Logf("startup presentation of an agent claim returned %v", err)
+		t.Fatalf("startup presentation of an agent claim returned %v, want a nil yield", err)
 	}
 	if b.persistence.startupPresentation != nil {
 		t.Fatalf("startup cursor retained its own owner over an agent claim: %p", b.persistence.startupPresentation)
@@ -110,7 +113,7 @@ func TestStartupPresentationYieldsToPromptSelection(t *testing.T) {
 	handoffTestSelect(b, tab)
 	d := tab.deferred
 	if err := b.ensureStartupPresentation(context.Background()); err != nil {
-		t.Logf("startup presentation of a prompt selection returned %v", err)
+		t.Fatalf("startup presentation of a prompt selection returned %v, want a nil yield", err)
 	}
 	if b.persistence.startupPresentation != nil {
 		t.Fatalf("startup cursor retained its own owner over a prompt selection: %p", b.persistence.startupPresentation)
@@ -245,8 +248,8 @@ func TestAgentSwitchMarksNewSelectionClaim(t *testing.T) {
 	b.activeHandle = x.Handle
 	b.activeTabID = x.ID
 	b.attached = true
-	if err := b.switchTab(handoffTestStamp(y), y.ID); err != nil {
-		t.Logf("agent switch of a deferred tab returned %v", err)
+	if err := b.switchTab(handoffTestStamp(y), y.ID); err == nil || !strings.Contains(err.Error(), "exact native identity") {
+		t.Fatalf("agent switch of a deferred tab returned %v, want the zero-key identity refusal", err)
 	}
 	state := y.selection
 	if state == nil {
@@ -273,8 +276,8 @@ func TestHumanSwitchNeverBorrowsAgentClaim(t *testing.T) {
 	b.activeHandle = x.Handle
 	b.activeTabID = x.ID
 	b.attached = true
-	if err := b.switchTab(context.Background(), y.ID); err != nil {
-		t.Logf("person switch of a deferred tab returned %v", err)
+	if err := b.switchTab(context.Background(), y.ID); err == nil || !strings.Contains(err.Error(), "exact native identity") {
+		t.Fatalf("person switch of a deferred tab returned %v, want the zero-key identity refusal", err)
 	}
 	state := y.selection
 	if state == nil {

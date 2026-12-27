@@ -28,25 +28,19 @@ func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 		b.mu.Unlock()
 		return nil
 	}
-	if !tab.Key.Valid() {
-		b.mu.Unlock()
-		return fmt.Errorf("startup presentation has no exact native key")
-	}
 	key, id, host, selected := tab.Key, tab.ID, b.adapter.host, tab.selection
 	// promptScope, activeID and agentClaim are fixed when a selection is created,
 	// so they are read without its activation mutex. A non-zero scope is the
 	// person's claim and an agent claim belongs to the operation that prepared
-	// it; neither is this stage's to resume, replace or issue work for.
-	foreign := selected != nil && selected != &b.tabRestore && selected.promptScope == 0 &&
-		!selected.agentClaim && selected.activeID == id
-	agentOwned := selected != nil && selected != &b.tabRestore && selected.agentClaim
-	promptOwned := selected != nil && selected.promptScope != 0
+	// it; neither is this stage's to resume, replace or issue work for. That
+	// decision needs no native identity, so it comes before the key is required.
+	cause := startupYieldCause(selected, &b.tabRestore)
+	foreign := cause == "" && selected != nil && selected != &b.tabRestore && selected.activeID == id
 	b.mu.Unlock()
-	if agentOwned || promptOwned {
-		cause := "other_agent_claim"
-		if promptOwned {
-			cause = "prompt_selection"
-		}
+	if cause == "" && !key.Valid() {
+		return fmt.Errorf("startup presentation has no exact native key")
+	}
+	if cause != "" {
 		b.log.Info("browser startup presentation yielded", "module", "browser", "receipt", true,
 			"tab_id", id, "browser_key", key.String(), "cause", cause,
 			"effect", "that selection keeps the tab and its saved page; startup leaves both alone and finishes")
@@ -78,14 +72,11 @@ func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 	// A selection that claimed the tab while this stage was between locks is not
 	// this stage's to overwrite either; step aside rather than wedge the stage.
 	replacedCause := ""
-	if live && !install && current.selection != selected && current.selection != nil {
-		if current.selection.promptScope != 0 {
-			replacedCause = "prompt_selection"
-		} else if current.selection.agentClaim {
-			replacedCause = "other_agent_claim"
-		}
+	if live && !install && current.selection != selected {
+		replacedCause = startupYieldCause(current.selection, &b.tabRestore)
 	}
 	if install {
+		carryRestoreHideDebtLocked(s, current.selection)
 		current.selection = s
 	}
 	b.mu.Unlock()
@@ -101,4 +92,20 @@ func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 		return fmt.Errorf("startup presentation superseded by a newer tab selection")
 	}
 	return b.restoreSavedActivation(ctx, s)
+}
+
+// startupYieldCause names why the startup stage must leave selected alone:
+// a person's claim (promptScope) or an agent's (agentClaim, immutable once
+// published). The startup cursor's own state, an absent selection and an
+// ordinary selection are not claims and give "".
+func startupYieldCause(selected, cursor *browserTabRestoreState) string {
+	switch {
+	case selected == nil || selected == cursor:
+		return ""
+	case selected.promptScope != 0:
+		return "prompt_selection"
+	case selected.agentClaim:
+		return "other_agent_claim"
+	}
+	return ""
 }

@@ -31,6 +31,7 @@ func (b *browserWiring) resumeDeclinedPresentation() {
 	}
 	s := &browserTabRestoreState{host: b.adapter.host, activeID: tab.ID,
 		activation: &browserRestoreActivation{target: tab.Key, targetID: tab.ID, claimed: true}}
+	carryRestoreHideDebtLocked(s, tab.selection)
 	tab.selection = s
 	b.mu.Unlock()
 	transferred = true
