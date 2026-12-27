@@ -70,8 +70,12 @@ export function backgroundOutcomeOf(reply: LiveControlReply): BackgroundOutcome 
   if (command?.state === 'detached' || disposition === 'already_background') return outcome('moved', 'moved');
   if (reply.error?.code === 'ERR-JOB-DETACH-NOT-APPLIED') return outcome('refused', 'not_applied');
   if (reply.error !== undefined || command === undefined || command.state === 'interrupted') return outcome('uncertain', 'unconfirmed');
+  // The reason decides this one first: a deadline refusal is reported under
+  // "already stopping" or "already ended" depending on which host settled it,
+  // and either way the command was not moved because its time limit ran out.
+  if (reason === 'execution_deadline_before_detach') return outcome('refused', 'time_limit_first');
   if (disposition === 'already_stopping') return outcome('refused', 'already_stopping');
-  if (disposition === 'already_ended') return outcome('refused', reason === 'execution_deadline_before_detach' ? 'time_limit_first' : 'already_finished');
+  if (disposition === 'already_ended') return outcome('refused', 'already_finished');
   if (disposition === 'not_found') return outcome('refused', 'not_waiting');
   return outcome('uncertain', 'unconfirmed');
 }
@@ -114,7 +118,7 @@ export function backgroundSentence(outcomes: readonly string[]): string {
   }
   if (outcomes.length !== 1) return 'No command was moved.';
   if (outcomes.includes('already_finished')) return 'The command had already finished, so there was nothing to move.';
-  if (outcomes.includes('time_limit_first')) return 'The command reached its time limit just before the move, so it was stopped instead.';
+  if (outcomes.includes('time_limit_first')) return 'The command reached its time limit just before the move, so it was not moved.';
   if (outcomes.includes('already_stopping')) return 'The command was already being stopped, so it was not moved.';
   return 'The command was no longer waiting, so nothing was moved.';
 }
