@@ -161,6 +161,20 @@ func (s *Store) createDAGCurrent(ctx context.Context, cmd seam.DAGCreateCommand,
 			s.log.Info("DAG task title truncated", "module", "dag", "run_id", runID, "task_key", spec.Key, "original_runes", n, "kept_runes", 200)
 		}
 	}
+	for i, spec := range cmd.Definition.Tasks {
+		unique := make([]string, 0, len(spec.DependsOn))
+		for _, d := range spec.DependsOn {
+			if !containsKey(unique, d) {
+				unique = append(unique, d)
+			}
+		}
+		if len(unique) == len(spec.DependsOn) {
+			continue
+		}
+		cmd.Definition.Tasks[i].DependsOn = unique
+		s.log.Info("DAG task dependency named twice counted once", "module", "dag", "run_id", runID, "task_key", spec.Key,
+			"named", len(spec.DependsOn), "edges", len(unique), "cause", "a repeated name in depends_on is the same edge")
+	}
 	definitionJSON, _ := json.Marshal(cmd.Definition)
 	run := &runDoc{RunID: runID, Principal: string(cmd.Endpoint.PrincipalID), Endpoint: cmd.Endpoint,
 		AttachmentID: string(attachment.AttachmentID), AttachmentRevision: int64(attachment.Revision), Parent: parent, OperatorGrant: grant,
