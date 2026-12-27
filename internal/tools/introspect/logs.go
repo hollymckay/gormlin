@@ -59,7 +59,7 @@ func runLogs(ctx context.Context, req familyRequest, source LogSource) (_ tools.
 			"filter_length", utf8.RuneCountInString(req.Filter), "matches", matched, "truncated", truncated,
 			"elapsed_ms", time.Since(started).Milliseconds(), "scan_files_opened", stats.opened,
 			"scan_files_skipped", stats.skipped, "scan_files_unavailable", stats.unavailable, "scan_files_total", filesTotal,
-			"scan_bytes_read", stats.bytes, "stopped_by", stats.stoppedBy, "redacted_lines", redacted)
+			"scan_bytes_read", stats.bytes, "scan_lines_too_long", stats.oversized, "stopped_by", stats.stoppedBy, "redacted_lines", redacted)
 		slog.InfoContext(ctx, "introspect.logs", attrs...)
 	}()
 	if mode != "where" && mode != "search" && mode != "tail" {
@@ -190,6 +190,11 @@ func addScanNote(payload map[string]any, stats scanStats) {
 	}
 	if stats.unavailable > 0 {
 		notes = append(notes, fmt.Sprintf("Skipped %d file(s) that rotated or were pruned before they could be read.", stats.unavailable))
+	}
+	if stats.oversized > 0 {
+		// No coverage field reports skipped line content, so the note does
+		// (gormlin_bugs:412).
+		notes = append(notes, fmt.Sprintf("Skipped %d line(s) of more than %d bytes: too long to read, so they were not searched.", stats.oversized, maxLogLineBytes))
 	}
 	if len(notes) > 0 {
 		payload["note"] = strings.Join(notes, " ")
