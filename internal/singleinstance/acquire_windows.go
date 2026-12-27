@@ -24,6 +24,16 @@ import (
 // A primary also starts the named-pipe listener before returning, so an
 // activation forwarded immediately after this call has somewhere to land.
 func acquire(dataRoot string, log *slog.Logger, window bool) (*Holder, error) {
+	return acquireWindows(dataRoot, log, window, true)
+}
+
+// acquireLockOnly claims a data root by the same mutex as acquire and creates
+// no named pipe, so a forward to this holder finds nothing to dial.
+func acquireLockOnly(dataRoot, _ string, log *slog.Logger) (*Holder, error) {
+	return acquireWindows(dataRoot, log, false, false)
+}
+
+func acquireWindows(dataRoot string, log *slog.Logger, window, listen bool) (*Holder, error) {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -51,6 +61,12 @@ func acquire(dataRoot string, log *slog.Logger, window bool) (*Holder, error) {
 		return holder, nil
 	case err != nil:
 		return nil, err
+	}
+	if !listen {
+		holder := &Holder{names: names, role: RolePrimary, log: log, stop: make(chan struct{})}
+		holder.release = func() error { return windows.CloseHandle(handle) }
+		log.Info("single instance claimed", append(holder.Receipt(), "activation_listener", false)...)
+		return holder, nil
 	}
 
 	holder := &Holder{

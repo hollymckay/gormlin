@@ -24,41 +24,85 @@ static cef_browser_host_t* agent_host(int handle) {
   return br == NULL ? NULL : br->get_host(br);
 }
 
-void shim_agent_store_frame(int handle, const void* bgra, int width, int height) {
+/* SHIM_AGENT_FRAME_MAX_BYTES bounds one packed BGRA frame (4096x2048 or
+ * 2048x4096) and fits a C int, so every byte count below is a valid int. */
+#define SHIM_AGENT_FRAME_MAX_BYTES (32 * 1024 * 1024)
+
+/* shim_agent_frame_store results; agent_browser.go's AgentFrameStored and sibling constants mirror these values. */
+#define SHIM_AGENT_FRAME_STORED 1
+#define SHIM_AGENT_FRAME_GONE 0
+#define SHIM_AGENT_FRAME_INVALID (-1)
+#define SHIM_AGENT_FRAME_OVER_CAP (-2)
+#define SHIM_AGENT_FRAME_NO_MEMORY (-3)
+
+int shim_agent_frame_max_bytes(void) { return SHIM_AGENT_FRAME_MAX_BYTES; }
+
+/* frame_bytes returns 4*width*height when both are positive and the product
+ * is within the cap, else 0; the division form cannot overflow. */
+static int frame_bytes(int width, int height) {
+  if (width <= 0 || height <= 0 || width > SHIM_AGENT_FRAME_MAX_BYTES / 4 / height) return 0;
+  return width * height * 4;
+}
+
+int shim_agent_frame_target_live(int handle) { return agent_slot(handle) != NULL; }
+
+/* Stores a borrowed paint as the slot's own packed BGRA copy; every refusal
+ * happens before any free, allocation or copy, so the previous frame stays. */
+int shim_agent_frame_store(int handle, const void* bgra, int width, int height) {
   shim_slot_t* slot = agent_slot(handle);
-  size_t need;
-  if (slot == NULL || bgra == NULL || width <= 0 || height <= 0) return;
-  need = (size_t)width * (size_t)height * 4u;
+  int need;
+  if (slot == NULL) return SHIM_AGENT_FRAME_GONE;
+  if (bgra == NULL || width <= 0 || height <= 0) return SHIM_AGENT_FRAME_INVALID;
+  need = frame_bytes(width, height);
+  if (need == 0) return SHIM_AGENT_FRAME_OVER_CAP;
   if (slot->agent_frame == NULL || slot->agent_frame_w != width || slot->agent_frame_h != height) {
     free(slot->agent_frame);
-    slot->agent_frame = (unsigned char*)malloc(need);
+    slot->agent_frame = (unsigned char*)malloc((size_t)need);
     slot->agent_frame_w = slot->agent_frame_h = 0;
-    if (slot->agent_frame == NULL) return;
+    if (slot->agent_frame == NULL) return SHIM_AGENT_FRAME_NO_MEMORY;
   }
-  memcpy(slot->agent_frame, bgra, need);
+  memcpy(slot->agent_frame, bgra, (size_t)need);
   slot->agent_frame_w = width;
   slot->agent_frame_h = height;
   slot->agent_frame_seq++;
+  return SHIM_AGENT_FRAME_STORED;
+}
+
+void shim_agent_store_frame(int handle, const void* bgra, int width, int height) {
+  (void)shim_agent_frame_store(handle, bgra, width, height);
 }
 
 int shim_agent_frame_info(int handle, int* width, int* height, unsigned long long* seq) {
   shim_slot_t* slot = agent_slot(handle);
   if (slot == NULL || slot->agent_frame == NULL || slot->agent_frame_w == 0) return 0;
+  if (width == NULL || height == NULL || seq == NULL) return 0;
   *width = slot->agent_frame_w;
   *height = slot->agent_frame_h;
   *seq = slot->agent_frame_seq;
   return 1;
 }
 
+/* Copies the stored frame only into a non-null destination whose capacity
+ * holds it; a null, negative or short destination is refused unwritten. */
 int shim_agent_frame_copy(int handle, unsigned char* dst, int capacity) {
   shim_slot_t* slot = agent_slot(handle);
-  size_t need;
+  int need;
   if (slot == NULL || slot->agent_frame == NULL || slot->agent_frame_w == 0) return 0;
-  need = (size_t)slot->agent_frame_w * (size_t)slot->agent_frame_h * 4u;
-  if ((size_t)capacity < need) return 0;
-  memcpy(dst, slot->agent_frame, need);
+  need = frame_bytes(slot->agent_frame_w, slot->agent_frame_h);
+  if (need == 0 || dst == NULL || capacity < need) return 0;
+  memcpy(dst, slot->agent_frame, (size_t)need);
   return 1;
 }
+
+/* An agent table record with no CEF browser: the offline frame bench drives
+ * the store, info and copy above on it, and retires it as close does. */
+int shim_agent_bench_open(void) {
+  int handle = shim_table_alloc();
+  if (handle > 0) shim_slot_get(handle)->context_kind = SHIM_CONTEXT_AGENT;
+  return handle;
+}
+
+void shim_agent_bench_retire(int handle) { shim_table_free(handle); }
 
 int shim_agent_invalidate(int handle) {
   cef_browser_host_t* h = agent_host(handle);

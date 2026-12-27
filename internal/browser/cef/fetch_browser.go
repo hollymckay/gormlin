@@ -72,6 +72,11 @@ func (s *FetchSession) Eval(ctx context.Context, expected *ReadContext, expressi
 	return res.Value, res.Context, err
 }
 
+func (s *FetchSession) EvalBundled(ctx context.Context, expected *ReadContext, expression string) (string, ReadContext, error) {
+	res, err := s.host.ReadBundledScriptEval(ctx, s.handle, expected, expression)
+	return res.Value, res.Context, err
+}
+
 // Close destroys the browser and waits for the native close to finish, or for
 // ctx to end first. The Closed event is also delivered on Events.
 func (s *FetchSession) Close(ctx context.Context) error {

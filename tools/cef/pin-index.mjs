@@ -1,10 +1,11 @@
 // Reads the official CEF build index and answers "what is the newest build"
-// for the three shipped platforms. Shared by `check` and `update`.
+// for the pinned platforms. Shared by `check` and `update`.
 export const INDEX_URL = 'https://cef-builds.spotifycdn.com/index.json';
 export const PLATFORMS = {
   'windows-x64': 'windows64',
   'macos-arm64': 'macosarm64',
   'linux-x64': 'linux64',
+  'linux-arm64': 'linuxarm64',
 };
 
 export async function fetchIndex() {
@@ -29,7 +30,7 @@ function compareCef(a, b) {
   return 0;
 }
 
-// Every stable CEF build that has a minimal .tar.bz2 for all three platforms,
+// Every stable CEF build that has a minimal .tar.bz2 for every pinned platform,
 // as { cefVersion, chromiumVersion, files: { platform: {name, sha1, size} } },
 // ascending by CEF version.
 export function stableBuilds(index) {
@@ -61,7 +62,7 @@ export function newestOnChromiumLine(builds, chromiumVersion) {
 export function findBuild(builds, wanted) {
   const matches = builds.filter((b) => b.cefVersion === wanted || b.cefVersion.split('+')[0] === wanted);
   if (matches.length !== 1) {
-    throw new Error(`CEF ${wanted}: ${matches.length} stable builds with all three minimal artifacts in the index`);
+    throw new Error(`CEF ${wanted}: ${matches.length} stable builds with every pinned platform's minimal artifact in the index`);
   }
   return matches[0];
 }

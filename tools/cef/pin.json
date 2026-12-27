@@ -6,7 +6,8 @@
   "sdkCacheRoots": {
     "windows-x64": "%LOCALAPPDATA%/Gormlin/cef-sdk",
     "macos-arm64": "$HOME/Library/Caches/Gormlin/cef-sdk",
-    "linux-x64": "$HOME/.cache/gormlin/cef-sdk"
+    "linux-x64": "$HOME/.cache/gormlin/cef-sdk",
+    "linux-arm64": "$HOME/.cache/gormlin/cef-sdk"
   },
   "platforms": {
     "windows-x64": {
@@ -62,6 +63,28 @@
       "checksums": {
         "sha1": "8254a68ce46a6eff19c76ad964dcab5f5d50b02d",
         "sha256": "c3000d1c405d083ecc8607908a1c211a1ea069c208a129de32d1fdf462381085"
+      },
+      "notices": {
+        "license": {
+          "path": "LICENSE.txt",
+          "bytes": 1662,
+          "sha256": "058c3827ffb827ff3edda471ae7e1bb1d1aa5931985f0126043ccd33409e792f"
+        },
+        "credits": {
+          "path": "CREDITS.html",
+          "bytes": 5517269,
+          "sha256": "dfb7dd8d2377ba0c1eb35690fa60019a6c4b2cf2d732a6ffe64191b3b427d3d0"
+        }
+      }
+    },
+    "linux-arm64": {
+      "artifact": "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linuxarm64_minimal",
+      "archive": "cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_linuxarm64_minimal.tar.bz2",
+      "url": "https://cef-builds.spotifycdn.com/cef_binary_158.0.7%2Bg8900448%2Bchromium-158.0.8127.108_linuxarm64_minimal.tar.bz2",
+      "archiveBytes": 435642106,
+      "checksums": {
+        "sha1": "3631929f252895b585ed044fa4c3ee26d1d6727d",
+        "sha256": "db98ffce22dc76d5cadc4a5ca3df0b861a17515d597d05112c7966511352e405"
       },
       "notices": {
         "license": {

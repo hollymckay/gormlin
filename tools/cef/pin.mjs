@@ -86,7 +86,7 @@ if (command === 'get') {
   const [platform, sdkRoot] = args;
   const item = pin.platforms[platform];
   if (!item || !sdkRoot) {
-    fail('Usage: pin.mjs verify-sdk <windows-x64|macos-arm64|linux-x64> <sdk-root>');
+    fail('Usage: pin.mjs verify-sdk <windows-x64|macos-arm64|linux-x64|linux-arm64> <sdk-root>');
   } else {
     const root = path.resolve(sdkRoot);
     const marker = (await readFile(path.join(root, '.pin'), 'utf8')).trim();
@@ -112,7 +112,7 @@ if (command === 'get') {
   const [platform, archive] = args;
   const item = pin.platforms[platform];
   if (!item || !archive) {
-    fail('Usage: pin.mjs verify-archive <windows-x64|macos-arm64|linux-x64> <archive>');
+    fail('Usage: pin.mjs verify-archive <windows-x64|macos-arm64|linux-x64|linux-arm64> <archive>');
   } else {
     const file = path.resolve(archive);
     const bytes = (await readFile(file)).length;

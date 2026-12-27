@@ -2,21 +2,22 @@
 
 package cef
 
+// agent_browser.go covers agent navigation and input.
+
 /*
 #include "shim.h"
+int shim_agent_frame_max_bytes(void);
+int shim_agent_frame_target_live(int handle);
+int shim_agent_frame_store(int handle, const void* bgra, int width, int height);
+int shim_agent_bench_open(void);
+void shim_agent_bench_retire(int handle);
 */
 import "C"
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"image"
-	"image/png"
 	"time"
-
-	"github.com/jeffpierce/gormlin/internal/browser/capture"
 )
 
 // agentFrameWait bounds how long Capture waits for a frame painted after the
@@ -86,6 +87,12 @@ func (s *AgentSession) Reload(ctx context.Context) error {
 	return s.windowlessCall(ctx, func() error { C.shim_reload(C.int(s.handle)); return nil })
 }
 
+// Stop cancels the load in flight; windowlessCall's guard refuses a browser
+// whose key is retired or whose session is abandoned, as it does for Reload.
+func (s *AgentSession) Stop(ctx context.Context) error {
+	return s.windowlessCall(ctx, func() error { C.shim_stop_load(C.int(s.handle)); return nil })
+}
+
 func (s *AgentSession) MouseMove(ctx context.Context, x, y int32) error {
 	return s.agentInput(ctx, "mouse_move", func(h C.int) C.int { return C.shim_agent_mouse_move(h, C.int(x), C.int(y)) })
 }
@@ -111,99 +118,4 @@ func (s *AgentSession) Keys(ctx context.Context, events []KeyInput) error {
 		}
 		return nil
 	})
-}
-
-type agentFrame struct {
-	width, height int
-	seq           uint64
-	bgra          []byte
-}
-
-// Capture returns the page as a PNG of the browser's own view, taken from a
-// frame painted after this call began. No window, screen or compositor of the
-// operator is involved.
-func (s *AgentSession) Capture(ctx context.Context) (capture.Result, error) {
-	started := time.Now().UTC()
-	floor, err := s.frameSeq(ctx)
-	if err != nil {
-		return capture.Result{}, err
-	}
-	if err := s.windowlessCall(ctx, func() error {
-		if C.shim_agent_invalidate(C.int(s.handle)) == 0 {
-			return &DispatchError{Code: "agent_browser_gone", Cause: fmt.Errorf("cef: agent browser %d is closed (invalidate)", s.handle)}
-		}
-		return nil
-	}); err != nil {
-		return capture.Result{}, err
-	}
-	deadline := time.NewTimer(agentFrameWait)
-	defer deadline.Stop()
-	for {
-		frame, ok, err := s.readFrame(ctx, floor)
-		if err != nil {
-			return capture.Result{}, err
-		}
-		if ok {
-			return encodeAgentFrame(frame, s.handle, started)
-		}
-		select {
-		case <-time.After(50 * time.Millisecond):
-		case <-deadline.C:
-			return capture.Result{}, errors.New("cef: agent browser painted no new frame within the capture wait")
-		case <-ctx.Done():
-			return capture.Result{}, ctx.Err()
-		}
-	}
-}
-
-// frameSeq is the sequence of the stored frame, zero before the first paint.
-func (s *AgentSession) frameSeq(ctx context.Context) (uint64, error) {
-	var seq uint64
-	err := s.windowlessCall(ctx, func() error {
-		var w, h C.int
-		var n C.ulonglong
-		if C.shim_agent_frame_info(C.int(s.handle), &w, &h, &n) != 0 {
-			seq = uint64(n)
-		}
-		return nil
-	})
-	return seq, err
-}
-
-// readFrame copies the stored frame when its sequence is above floor.
-func (s *AgentSession) readFrame(ctx context.Context, floor uint64) (agentFrame, bool, error) {
-	var f agentFrame
-	var ok bool
-	err := s.windowlessCall(ctx, func() error {
-		var w, h C.int
-		var n C.ulonglong
-		if C.shim_agent_frame_info(C.int(s.handle), &w, &h, &n) == 0 || uint64(n) <= floor {
-			return nil
-		}
-		buf := make([]byte, int(w)*int(h)*4)
-		if C.shim_agent_frame_copy(C.int(s.handle), (*C.uchar)(&buf[0]), C.int(len(buf))) == 0 {
-			return fmt.Errorf("cef: agent browser %d frame copy failed", s.handle)
-		}
-		f, ok = agentFrame{width: int(w), height: int(h), seq: uint64(n), bgra: buf}, true
-		return nil
-	})
-	return f, ok, err
-}
-
-func encodeAgentFrame(f agentFrame, handle Handle, started time.Time) (capture.Result, error) {
-	img := image.NewNRGBA(image.Rect(0, 0, f.width, f.height))
-	for i := 0; i+3 < len(f.bgra); i += 4 {
-		img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = f.bgra[i+2], f.bgra[i+1], f.bgra[i], 255
-	}
-	var out bytes.Buffer
-	if err := png.Encode(&out, img); err != nil {
-		return capture.Result{}, fmt.Errorf("cef: agent browser %d frame PNG encode: %w", handle, err)
-	}
-	return capture.Result{PNG: out.Bytes(), Width: f.width, Height: f.height, Metadata: capture.Metadata{
-		Source: "cef-offscreen-frame", BrowserID: int64(handle), StartedAt: started, CompletedAt: time.Now().UTC(),
-		TimestampBasis: "host_request_interval; frame_painted_after_request",
-		PixelFormat:    "PNG", ColorLimitation: "offscreen_paint_buffer; HDR_fidelity_unqualified",
-		HostAnnotationsIncluded: false, OSCursorExcluded: true,
-		Consistency: "frame_painted_after_request; DOM_and_pixels_not_atomic",
-	}}, nil
 }

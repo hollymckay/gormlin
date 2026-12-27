@@ -27,19 +27,46 @@ func unixNames(dataRoot string, create bool) (Names, string, error) {
 		if err := os.MkdirAll(lockDir, 0o700); err != nil {
 			return Names{}, "", fmt.Errorf("singleinstance: create ownership directory: %w", err)
 		}
-		info, err := os.Lstat(lockDir)
-		if err != nil {
+		if err := privateDir(lockDir); err != nil {
 			return Names{}, "", err
-		}
-		identity, ok := info.Sys().(*syscall.Stat_t)
-		if !ok || !info.IsDir() || identity.Uid != uint32(os.Getuid()) || info.Mode().Perm()&0o077 != 0 {
-			return Names{}, "", errors.New("singleinstance: ownership directory must be private and owned by the current user")
 		}
 	}
 	lockPath := filepath.Join(lockDir, key+".lock")
 	// Keep the existing short socket namespace within sockaddr_un limits.
 	socketPath := filepath.Join("/tmp", "gormlin-"+key+".sock")
 	return Names{Key: key, Mutex: lockPath, Pipe: socketPath}, root, nil
+}
+
+// lockOnlyNames puts the root's lock in lockDir, not /tmp; the lock in the root does not cover a root that does not exist yet.
+func lockOnlyNames(dataRoot, lockDir string) (Names, string, error) {
+	names, root, err := unixNames(dataRoot, false)
+	if err != nil {
+		return Names{}, "", err
+	}
+	// The parent is checked before the folder is made, so a refused claim makes nothing.
+	if err := privateDir(filepath.Dir(lockDir)); err != nil {
+		return Names{}, "", err
+	}
+	if err := os.Mkdir(lockDir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return Names{}, "", fmt.Errorf("singleinstance: create ownership directory: %w", err)
+	}
+	if err := privateDir(lockDir); err != nil {
+		return Names{}, "", err
+	}
+	return Names{Key: names.Key, Mutex: filepath.Join(lockDir, names.Key+".lock")}, root, nil
+}
+
+// privateDir refuses anything but a directory, not a symlink, owned by and private to this account.
+func privateDir(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	identity, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.IsDir() || identity.Uid != uint32(os.Getuid()) || info.Mode().Perm()&0o077 != 0 {
+		return errors.New("singleinstance: ownership directory must be private and owned by the current user")
+	}
+	return nil
 }
 
 func platformNamesFor(dataRoot string) (Names, bool) {

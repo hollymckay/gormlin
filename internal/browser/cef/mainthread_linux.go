@@ -12,6 +12,8 @@ import "C"
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"runtime"
 	"sync/atomic"
 	"time"
@@ -62,7 +64,11 @@ func RunMainThread(run func() error) error {
 	}
 	defer activeMainThread.CompareAndSwap(loop, nil)
 	appDone := make(chan error, 1)
-	go func() { appDone <- run() }()
+	go func() {
+		err := run()
+		exitIfStarterAbandonedHost(err)
+		appDone <- err
+	}()
 	shutdownDone := make(chan error, 1)
 	shutdownRunning := false
 	var shutdownFailure error
@@ -145,6 +151,13 @@ func RunMainThread(run func() error) error {
 			appErr = err
 			appFinished = true
 			appDone = nil
+			if h := loop.host; h != nil && h.opts.StarterOwnsShutdown {
+				// exitIfStarterAbandonedHost exits for the active host; a starter-owned host attached here
+				// without being active gets no second attempt either, which would race its starter without a bound.
+				h.log.Error("cef.shutdown.abandoned", "module", moduleBrowser, "receipt", true,
+					"effect", "process_exits_with_the_cef_host_attached", "second_attempt", false, "retired", false)
+				return errors.Join(appErr, ErrStarterShutdownIncomplete)
+			}
 			startShutdown(loop.host)
 		}
 		if loop.host != nil && loop.engineState == cefEngineActive {
@@ -165,6 +178,44 @@ func RunMainThread(run func() error) error {
 		}
 	}
 }
+
+// starterAbandonedExitCode is the process status when a starter's one shutdown
+// attempt left its host attached; it matches cmd/gormlin's exitFailure.
+const starterAbandonedExitCode = 1
+
+// exitIfStarterAbandonedHost ends the process from the application's goroutine
+// when the application returned with a starter-owned host that has not retired:
+// the starter's bounded attempt has already failed, and a main thread wedged in
+// native code would never observe appDone, so waiting on it has no bound.
+func exitIfStarterAbandonedHost(appErr error) {
+	h := getActiveHost()
+	if h == nil || !h.opts.StarterOwnsShutdown {
+		return
+	}
+	select {
+	case <-h.doneCh:
+		return
+	default:
+	}
+	written := make(chan struct{})
+	go func() {
+		h.log.Error("cef.shutdown.abandoned", "module", moduleBrowser, "receipt", true,
+			"effect", "process_exits_with_the_cef_host_attached", "second_attempt", false,
+			"retired", false, "exit_code", starterAbandonedExitCode, "app_error", appErr)
+		fmt.Fprintln(os.Stderr, "cef: main thread:", errors.Join(appErr, ErrStarterShutdownIncomplete))
+		close(written)
+	}()
+	deadline := time.NewTimer(abandonedReceiptBudget)
+	select {
+	case <-written:
+	case <-deadline.C:
+	}
+	os.Exit(starterAbandonedExitCode)
+}
+
+// abandonedReceiptBudget bounds the abandonment receipt's writes, because a
+// full, undrained log or stderr pipe would otherwise hold the process open forever.
+const abandonedReceiptBudget = time.Second
 
 func dispatchOnMain(fn func()) error {
 	loop := activeMainThread.Load()

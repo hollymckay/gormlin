@@ -16,6 +16,13 @@ func AcquireWriter(root string, log *slog.Logger) (*Holder, error) {
 	return stampAcquired(acquire(root, log, false))
 }
 
+// AcquireLock uses the same exclusive claim and opens no activation socket or
+// named pipe: a second launch for the root fails instead of being answered.
+// The lock lies in lockDir, which the caller chooses outside the root; Windows ignores it.
+func AcquireLock(root, lockDir string, log *slog.Logger) (*Holder, error) {
+	return stampAcquired(acquireLockOnly(root, lockDir, log))
+}
+
 // stampAcquired records when a primary claim succeeded. Every earlier owner
 // of this root had released it by then (it holds ownership through its last
 // log flush), so its records are all older than this instant.

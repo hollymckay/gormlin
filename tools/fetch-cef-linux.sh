@@ -1,11 +1,15 @@
 #!/bin/sh
-# Fetch the pinned Linux x86_64 CEF distribution into an isolated WSL build tree.
+# Fetch the pinned Linux CEF distribution for this machine (x86_64 or aarch64) into an isolated build tree.
 set -eu
 
-if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
-    printf 'fetch-cef-linux.sh requires Linux x86_64\n' >&2
-    exit 1
-fi
+case "$(uname -s) $(uname -m)" in
+    'Linux x86_64') platform='linux-x64' ;;
+    'Linux aarch64') platform='linux-arm64' ;;
+    *)
+        printf 'fetch-cef-linux.sh requires Linux x86_64 or aarch64\n' >&2
+        exit 1
+        ;;
+esac
 for tool in curl tar sha1sum sha256sum node; do
     command -v "$tool" >/dev/null 2>&1 || { printf 'Required CEF fetch tool is missing: %s\n' "$tool" >&2; exit 1; }
 done
@@ -13,8 +17,7 @@ done
 repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 pin_tool="$repo_root/tools/cef/pin.mjs"
 pin() { node "$pin_tool" get "$@"; }
-platform='linux-x64'
-destination=$(node "$pin_tool" sdk-cache-path linux-x64)
+destination=$(node "$pin_tool" sdk-cache-path "$platform")
 sdk_cache_root=$(dirname -- "$destination")
 build=$(pin "$platform" artifact)
 archive_name=$(pin "$platform" archive)
@@ -27,7 +30,7 @@ cache_root="$home_root/.cache"
 case "$repo_root" in
     "$cache_root"/gormlin-linux-build-*/source) ;;
     *)
-        printf 'Refusing to fetch CEF outside an isolated WSL build workspace: %s\n' "$repo_root" >&2
+        printf 'Refusing to fetch CEF outside an isolated build workspace: %s\n' "$repo_root" >&2
         exit 1
         ;;
 esac

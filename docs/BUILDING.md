@@ -145,6 +145,9 @@ the executable with both `--adopt-profile-from SOURCE` and
 destination is not overwritten. Keep the source application closed while
 adopting a profile. See [provider setup](howto/provider-setup.md) for first-run behavior.
 
+Phone passkeys in the headless browser MCP need two Linux host services that this
+repository does not build. See [phone passkeys](howto/passkey-helper.md).
+
 ## Measuring the browser's own network traffic (`--net-log`)
 
 Ship rule: the bundled Chromium makes no request of its own to Google, Chromium
