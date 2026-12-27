@@ -55,10 +55,6 @@ func (s *Service) currentRevision(ctx context.Context) (uint64, error) {
 	return snapshot.Revision, nil
 }
 
-func sameCoordinate(a, b seam.ConversationCoordinate) bool {
-	return a.ConversationID == b.ConversationID && a.StandingAgentID == b.StandingAgentID && a.HeadID == b.HeadID && a.Generation == b.Generation
-}
-
 func (s *Service) qualifyTarget(ctx context.Context, prepared *config.PreparedStandingAgent, agent seam.OpaqueID, destination seam.ConversationCoordinate) error {
 	if destination.StandingAgentID != agent {
 		return errors.New("heartbeat: destination agent does not match schedule agent")

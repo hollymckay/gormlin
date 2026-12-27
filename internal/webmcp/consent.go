@@ -108,7 +108,7 @@ func (s *Service) promptConsent(ctx context.Context, c *call, changed []string, 
 			"consent_id", pc.view.ConsentID, "wait_ms", wait, "decision", "none", "cause", end.Cause)
 		result.decision = ""
 		return result, end
-	case decision == seam.WebMCPConsentDeny:
+	case decision == seam.WebMCPConsentDeny || decision == seam.WebMCPConsentDenyOnce:
 		return result, fail(seam.CodeWebMCPDenied, seam.WebMCPCauseOperatorDeny, "")
 	}
 	return result, nil
