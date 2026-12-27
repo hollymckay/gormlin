@@ -11,6 +11,7 @@ import (
 
 func submit(ctx context.Context, cfg Config, call tools.ToolCall, p params, actor seam.LiveControlActor, accepted seam.Accepted) (seam.DAGMutation, error) {
 	var out seam.DAGMutation
+	var inheritedModel string
 	source := seam.DAGAgentSubmission{Actor: actor}
 	snapshot, err := cfg.ReadConfig(ctx)
 	if err != nil {
@@ -37,13 +38,14 @@ func submit(ctx context.Context, cfg Config, call tools.ToolCall, p params, acto
 		if task.BindingID != "" && task.RouteModel != nil {
 			return out, errors.New("Jobs system task must choose either route_model or model_binding_id")
 		}
-		selected := task.RouteModel
+		selected, inherits := task.RouteModel, false
 		if selected == nil && task.BindingID == "" {
 			// The run default, else this conversation's own model.
 			if p.RouteModel != nil {
 				selected = p.RouteModel
 			} else if accepted.SelectedRouteModel != nil {
 				selected = &accepted.SelectedRouteModel.RouteModelIntent
+				inherits = true
 			}
 		}
 		if selected != nil && selected.IsPool() {
@@ -61,6 +63,9 @@ func submit(ctx context.Context, cfg Config, call tools.ToolCall, p params, acto
 				return out, errors.New("Jobs system route qualification changed the selected account, route, payer, model or mode")
 			}
 			spec.RouteModel = seam.CloneRouteModelCoordinate(&choice)
+			if inherits {
+				inheritedModel = spec.RouteModel.VendorModelID
+			}
 		} else {
 			spec.ModelBindingID = task.BindingID
 			if spec.ModelBindingID == "" {
@@ -69,5 +74,12 @@ func submit(ctx context.Context, cfg Config, call tools.ToolCall, p params, acto
 		}
 		cmd.Definition.Tasks = append(cmd.Definition.Tasks, spec)
 	}
-	return cfg.Control.CreateDAG(ctx, cmd)
+	out, err = cfg.Control.CreateDAG(ctx, cmd)
+	if err != nil {
+		return out, err
+	}
+	// Name the caller's model when a task fell back to it, so a forgotten
+	// route_model is visible before any worker starts.
+	out.InheritedModel = inheritedModel
+	return out, nil
 }

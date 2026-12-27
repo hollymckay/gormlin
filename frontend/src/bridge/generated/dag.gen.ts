@@ -219,6 +219,7 @@ export interface DAGMutation {
   readonly attempt_id?: string;
   readonly revision: number;
   readonly disposition: string;
+  readonly inherited_model?: string;
 }
 
 export interface DAGNativeAbandonRetryReceipt {
