@@ -350,6 +350,14 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
   int handle = browser != NULL && browser->get_identifier != NULL
       ? shim_table_find_by_browser_id(browser->get_identifier(browser)) : 0;
   int n = -1;
+  /* Only a download the Save image as... command started asks where to save. */
+  int dialog = 0;
+  if (handle != 0 && item != NULL && item->get_original_url != NULL) {
+    cef_string_userfree_t original = item->get_original_url(item);
+    dialog = shim_download_save_as_take(browser->get_identifier(browser), original);
+    if (original != NULL && p_cef_string_userfree_utf16_free != NULL)
+      p_cef_string_userfree_utf16_free((void*)original);
+  }
   if (handle != 0 && id != 0) {
     unsigned short target[SHIM_DOWNLOAD_PATH_CAP];
     n = goCefDownloadTarget(handle, id,
@@ -360,7 +368,7 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
       cef_string_t path;
       shim_set_str(&path, target, n);
       /* CEF copies the path before cont returns; the stack buffer may go. */
-      callback->cont(callback, &path, 0);
+      callback->cont(callback, &path, dialog); /* dialog: file name filled in; CEF drops the folder */
       return 1;
     }
     if (n == 0) {

@@ -24,6 +24,10 @@ void shim_download_report_refusal(int refusal, int handle, int stage,
 int shim_download_gate_save_page(cef_browser_t* browser, int command_id);
 void shim_download_install_save_page_gate(cef_client_t* client);
 int shim_download_control(unsigned int download_id, int op);
+/* Save image as...: the menu marks (browser, URL); before-download takes the mark once. */
+void shim_download_save_as_mark(int browser_id, const unsigned short* url, int len);
+int shim_download_save_as_take(int browser_id, const cef_string_t* url);
+void shim_download_save_as_forget_browser(int browser_id);
 void shim_download_install(cef_download_handler_t* handler);
 /* Native Chrome keeps its ordinary download UI, behind the same mode fence. */
 void shim_download_install_gate(cef_download_handler_t* handler);

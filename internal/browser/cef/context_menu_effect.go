@@ -71,8 +71,8 @@ func (h *Host) ContextMenuClipboard(handle Handle, frameID int64,
 var ErrDownloadPolicyRefused = errors.New("download refused by browser policy")
 
 // ContextMenuStartDownload uses CEF's user-initiated Save As path. The
-// existing shim_download.c on_before_download callback continues with
-// show_dialog=1; this method does not add another download handler.
+// shim marks the URL so shim_download.c on_before_download continues this one
+// download with show_dialog=1; every other download saves without a dialog.
 func (h *Host) ContextMenuStartDownload(handle Handle, contextKind int,
 	requestID, url string) error {
 	units := utf16Units(url)

@@ -168,6 +168,8 @@ int shim_context_menu_start_download(int handle, const unsigned short* url,
     host->base.release(&host->base);
     goto failed;
   }
+  shim_download_save_as_mark(browser->get_identifier != NULL ? browser->get_identifier(browser) : 0,
+                             url, url_len);
   host->start_download(host, &target);
   host->base.release(&host->base);
   return 0;

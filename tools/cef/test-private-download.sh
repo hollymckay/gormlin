@@ -15,6 +15,7 @@ cd "$root"
   -ffunction-sections -fdata-sections -Wl,--gc-sections \
   tools/cef/test-private-download.c \
   internal/browser/cef/shim_download.c \
+  internal/browser/cef/shim_download_save_as.c \
   internal/browser/cef/shim_attachment_download.c \
   internal/browser/cef/shim_context_menu_filter.c \
   internal/browser/cef/shim_context_menu_effect.c \
