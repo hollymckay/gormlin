@@ -25,7 +25,7 @@ Recall searches one database three ways at once and merges the results: by keywo
 
 Two things to know:
 
-- **The meaning arm needs the embedding model.** Gormlin asks a local Ollama server to turn your query into a vector. The defaults (all in Admin > General > Memory palace) are server `http://localhost:11434`, model `qwen3-embedding:0.6b`, keep-alive `0` and a timeout of 120 seconds. First-run setup has an "Ollama embedding setup" step that can install Ollama and pull the model for you. If the server is down or the model is missing, recall still runs on the keyword and anchor arms and says so; it marks the result as degraded.
+- **The meaning arm needs the embedding model.** Gormlin asks a local Ollama server to turn your query into a vector. The defaults (all in Admin > General > Memory palace) are server `http://localhost:11434`, model `qwen3-embedding:0.6b`, keep-alive `0` and a timeout of 120 seconds. First-run setup asks "Should Gormlin also find things by meaning?" and can install Ollama and download the model for you; Admin > General > Memory palace offers the same later. If the server is down or the model is missing, recall still runs on the keyword and anchor arms and says so; it marks the result as degraded.
 - **An empty answer is an answer.** If nothing clears the relevance floor, recall returns no results and tells you why. A degraded recall that returns nothing means the index is incomplete, not that nothing relevant exists.
 
 Scores and ranks only mean something inside one recall. Do not compare them between searches.
