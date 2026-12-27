@@ -68,6 +68,7 @@ export function backgroundOutcomeOf(reply: LiveControlReply): BackgroundOutcome 
   const disposition = command?.result?.disposition ?? '';
   const outcome = (phase: BackgroundPhase, name: string): BackgroundOutcome => ({ phase, outcome: name, reason, disposition });
   if (command?.state === 'detached' || disposition === 'already_background') return outcome('moved', 'moved');
+  if (reply.error?.code === 'ERR-JOB-DETACH-NOT-APPLIED') return outcome('refused', 'not_applied');
   if (reply.error !== undefined || command === undefined || command.state === 'interrupted') return outcome('uncertain', 'unconfirmed');
   if (disposition === 'already_stopping') return outcome('refused', 'already_stopping');
   if (disposition === 'already_ended') return outcome('refused', reason === 'execution_deadline_before_detach' ? 'time_limit_first' : 'already_finished');
@@ -75,17 +76,43 @@ export function backgroundOutcomeOf(reply: LiveControlReply): BackgroundOutcome 
   return outcome('uncertain', 'unconfirmed');
 }
 
+/** Why one command did not move, in the tail of a press that moved another. */
+const NOT_MOVED_TAIL: Readonly<Record<string, string>> = {
+  not_applied: 'Gormlin refused the move before recording it',
+  already_finished: 'it had already finished',
+  time_limit_first: 'it reached its time limit just before the move',
+  already_stopping: 'it was already being stopped',
+  not_waiting: 'it was no longer waiting',
+};
+
+/**
+ * The tail naming the commands a press did not move, or '' when it moved them
+ * all. A cause is named only for one such command: after a mixed press, saying
+ * the rest "had finished or stopped" would claim something about a command that
+ * was merely refused before anything changed.
+ */
+function notMovedTail(others: readonly string[]): string {
+  if (others.length === 0) return '';
+  if (others.length > 1) return ` ${others.length} other commands were not moved.`;
+  return ` One other command was not moved: ${NOT_MOVED_TAIL[others[0] ?? ''] ?? 'it could not be moved'}.`;
+}
+
 /** The one sentence the person reads for a press, by what happened to each command. */
 export function backgroundSentence(outcomes: readonly string[]): string {
   const moved = outcomes.filter((outcome) => outcome === 'moved').length;
-  if (outcomes.includes('unconfirmed')) return 'Gormlin could not confirm that the command moved to the background. Check it in Jobs.';
+  if (outcomes.includes('unconfirmed')) return outcomes.length === 1
+    ? 'Gormlin could not confirm that the command moved to the background. Check it in Jobs.'
+    : 'Gormlin could not confirm the outcome for every command. Check them in Jobs.';
   if (moved > 0) {
     const what = moved === 1 ? 'the command' : `${moved} commands`;
-    const left = outcomes.length - moved;
-    const rest = left === 0 ? '' : left === 1 ? ' One other command was not moved: it had finished or stopped.'
-      : ` ${left} other commands were not moved: they had finished or stopped.`;
-    return `Moved ${what} to the background. The agent carries on, and the result appears in this chat when it finishes. You can also find it in Jobs.${rest}`;
+    const tail = notMovedTail(outcomes.filter((outcome) => outcome !== 'moved'));
+    if (tail) return `Moved ${what} to the background.${tail}`;
+    return `Moved ${what} to the background. The agent carries on, and the result appears in this chat when it finishes. You can also find it in Jobs.`;
   }
+  if (outcomes.length > 0 && outcomes.every((outcome) => outcome === 'not_applied')) {
+    return 'Gormlin refused the move. Nothing was moved or recorded.';
+  }
+  if (outcomes.length !== 1) return 'No command was moved.';
   if (outcomes.includes('already_finished')) return 'The command had already finished, so there was nothing to move.';
   if (outcomes.includes('time_limit_first')) return 'The command reached its time limit just before the move, so it was stopped instead.';
   if (outcomes.includes('already_stopping')) return 'The command was already being stopped, so it was not moved.';

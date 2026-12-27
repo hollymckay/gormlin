@@ -74,7 +74,11 @@ func (r *Router) routeLiveControl(env Envelope, deps Deps, log *slog.Logger) {
 			// the control took effect is on the command when one came back.
 			cause := callErr.Error()
 			reply.Error = &liveControlReplyError{Code: typedCode(callErr, seam.CodeRouteUnavailable), Message: cause}
-			log.Warn("worker control request unsettled", "receipt", true, "schema", env.SchemaVersion,
+			message := "worker control request unsettled"
+			if reply.Error.Code == seam.CodeJobDetachNotApplied {
+				message = "worker control request not applied"
+			}
+			log.Warn(message, "receipt", true, "schema", env.SchemaVersion,
 				"correlation_id", env.CorrelationID, "control_command_id", reply.CommandID, "code", reply.Error.Code,
 				"cause", cause, "elapsed_ms", time.Since(arrived).Milliseconds())
 		} else if env.SchemaVersion == SchemaLiveControlCommand {
