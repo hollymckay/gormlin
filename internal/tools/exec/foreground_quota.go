@@ -2,7 +2,9 @@ package exec
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"slices"
 	"strings"
@@ -20,23 +22,31 @@ func hasQuotaLoss(coverage *seam.JobOutputCoverage) bool {
 	return coverage != nil && slices.Contains(coverage.LossReasons, quotaLossReason)
 }
 
-func foregroundQuotaLoss(observation seam.JobForegroundResult) bool {
-	return hasQuotaLoss(observation.Status.Output) || hasQuotaLoss(observation.ObservedQuota)
+// The move snapshot, status and each preview page observe the same counters.
+// Only the loss survives a newer view without it, not the old tail or route.
+type foregroundCoverage struct {
+	latest  *seam.JobOutputCoverage
+	quota   bool
+	dropped int64
 }
 
-// Project loss after any terminal preview. The move snapshot, status and
-// preview are successive views of the same counters, not additive losses.
-// Only the loss survives a failed inspect, not the snapshot's tail or route.
-func noteQuotaLoss(ctx context.Context, result *ForegroundResult, target seam.JobTarget, observation seam.JobForegroundResult, latest *seam.JobOutputCoverage) {
+func (c *foregroundCoverage) observe(coverage *seam.JobOutputCoverage) {
+	c.latest = coverage
+	if coverage != nil {
+		c.quota = c.quota || hasQuotaLoss(coverage)
+		c.dropped = max(c.dropped, coverage.DroppedBytes)
+	}
+}
+
+func (c foregroundCoverage) canPreview(status seam.JobStatus) bool {
+	return c.latest != nil && !status.OutputUnavailable && (!c.quota || status.Job.State == seam.JobTerminal)
+}
+
+func noteQuotaLoss(ctx context.Context, result *ForegroundResult, target seam.JobTarget, observation seam.JobForegroundResult, coverage foregroundCoverage, previewErr error) {
+	latest, dropped := coverage.latest, coverage.dropped
 	status := observation.Status
 	live := status.Job.State != seam.JobTerminal
 	unavailable := status.OutputUnavailable || latest == nil || result.OutputState == "unavailable"
-	var dropped int64
-	for _, coverage := range []*seam.JobOutputCoverage{observation.ObservedQuota, status.Output, latest} {
-		if coverage != nil {
-			dropped = max(dropped, coverage.DroppedBytes)
-		}
-	}
 	historical := unavailable || !hasQuotaLoss(latest) || latest.DroppedBytes < dropped
 	prefix := ""
 	if historical {
@@ -51,6 +61,11 @@ func noteQuotaLoss(ctx context.Context, result *ForegroundResult, target seam.Jo
 	}
 	if result.OutputReadAction == "" {
 		result.OutputReadAction = outputRoute{Cursor: 0}.readAction(target)
+		result.OutputNextCursor = new(int64)
+	}
+	outputCause := status.OutputError
+	if previewErr != nil {
+		outputCause = previewErrorCause(previewErr)
 	}
 	notice := fmt.Sprintf("This job reached its output limit (%s). %s%d bytes of output were dropped and cannot be read.", quotaLossReason, prefix, dropped)
 	decision := "job_quota_notice_with_preview"
@@ -77,5 +92,39 @@ func noteQuotaLoss(ctx context.Context, result *ForegroundResult, target seam.Jo
 	slog.InfoContext(ctx, "exec foreground output quota loss noted", "module", "tools.exec", "operation_id", string(tools.ExecutionContextFrom(ctx).OperationID),
 		"job_id", target.JobID, "job_attempt_id", target.JobAttemptID, "waiter_id", observation.Waiter.WaiterID, "decision", decision,
 		"job_state", status.Job.State, "dropped_bytes", dropped, "dropped_bytes_lower_bound", historical,
-		"output_unavailable", unavailable, "output_error", status.OutputError, "loss_reasons", strings.Join(result.OutputLossReasons, ","), "receipt", true)
+		"output_unavailable", unavailable, "preview_failed", previewErr != nil, "output_error", outputCause,
+		"loss_reasons", strings.Join(result.OutputLossReasons, ","), "receipt", true)
+}
+
+// A preview can fail after Inspect succeeded. Log its cause without copying
+// arbitrary error text (including paths or output) into the receipt.
+func previewErrorCause(err error) string {
+	var jobErr interface{ JobErrorCode() seam.Code }
+	var typed seam.TypedError
+	var pointer *seam.TypedError
+	switch {
+	case errors.As(err, &jobErr):
+		return string(jobErr.JobErrorCode())
+	case errors.As(err, &typed):
+		return string(typed.Code)
+	case errors.As(err, &pointer) && pointer != nil:
+		return string(pointer.Code)
+	case errors.Is(err, context.Canceled):
+		return "preview_cancelled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "preview_timeout"
+	case errors.Is(err, fs.ErrNotExist):
+		return "preview_file_missing"
+	case errors.Is(err, fs.ErrPermission):
+		return "preview_permission_denied"
+	case errors.Is(err, errPreviewCursor):
+		return "preview_cursor_not_advanced"
+	}
+	for errors.Unwrap(err) != nil {
+		err = errors.Unwrap(err)
+	}
+	if err.Error() == "torn output log line" {
+		return "torn_output_log_line"
+	}
+	return fmt.Sprintf("preview_read_failed:%T", err)
 }

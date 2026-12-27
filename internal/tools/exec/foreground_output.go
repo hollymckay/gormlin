@@ -2,7 +2,7 @@ package exec
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
 
 	"github.com/jeffpierce/gormlin/internal/objects"
@@ -11,8 +11,10 @@ import (
 
 const maxCapturedStreamBytes = int(objects.MaxSize)
 
+var errPreviewCursor = errors.New("exec: retained foreground output cursor did not advance")
+
 type foregroundOutput struct {
-	Page                       *seam.JobOutputPage
+	coverage                   foregroundCoverage
 	Stdout                     strings.Builder
 	Stderr                     strings.Builder
 	Truncated                  bool
@@ -52,8 +54,13 @@ func (out *foregroundOutput) cursorOf(source seam.JobOutputSource, streamByte in
 	return out.ReadThrough
 }
 
-func readForegroundOutput(ctx context.Context, service seam.CommandJobs, actor seam.JobControlActor, target seam.JobTarget) (foregroundOutput, error) {
+func readForegroundOutput(ctx context.Context, service seam.CommandJobs, actor seam.JobControlActor, target seam.JobTarget, observation seam.JobForegroundResult) (foregroundOutput, error) {
 	var out foregroundOutput
+	out.coverage.observe(observation.ObservedQuota)
+	out.coverage.observe(observation.Status.Output)
+	if !out.coverage.canPreview(observation.Status) {
+		return out, nil
+	}
 	cursor, readBytes := int64(0), 0
 	maxReadBytes := 2 * maxCapturedStreamBytes
 	for {
@@ -66,14 +73,17 @@ func readForegroundOutput(ctx context.Context, service seam.CommandJobs, actor s
 		page, err := service.Output(ctx, actor, seam.JobOutputQuery{JobTarget: target, Cursor: cursor,
 			MaxBytes: min(seam.JobOutputQueryBytes, remainingRead)})
 		if err != nil {
-			return out, err
+			return foregroundOutput{coverage: out.coverage}, err
+		}
+		// A live job can cross its quota between any two reads. Drop even
+		// earlier preview bytes before projecting or spilling either stream.
+		coverage := page.Coverage
+		out.coverage.observe(&coverage)
+		if !out.coverage.canPreview(observation.Status) {
+			return foregroundOutput{coverage: out.coverage}, nil
 		}
 		out.RedactedBytes += page.RedactedBytes
 		out.RedactionContextIncomplete = out.RedactionContextIncomplete || page.RedactionContextIncomplete
-		if out.Page == nil {
-			copyPage := page
-			out.Page = &copyPage
-		}
 		for _, part := range page.Parts {
 			readBytes += int(part.End - part.Start)
 			if part.Gap {
@@ -111,7 +121,7 @@ func readForegroundOutput(ctx context.Context, service seam.CommandJobs, actor s
 			return out, nil
 		}
 		if page.NextCursor <= cursor {
-			return out, fmt.Errorf("exec: retained foreground output cursor did not advance")
+			return foregroundOutput{coverage: out.coverage}, errPreviewCursor
 		}
 		cursor = page.NextCursor
 	}

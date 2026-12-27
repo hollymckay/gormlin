@@ -98,11 +98,10 @@ func runForeground(ctx context.Context, service seam.CommandJobs, policyService 
 	if err != nil {
 		return tools.ToolResult{}, tools.WithUncertainEffect(err)
 	}
-	result := compactForeground(admission.Job, observation)
-	latest := observation.Status.Output
-	quota := foregroundQuotaLoss(observation)
-	if latest != nil && !observation.Status.OutputUnavailable && (!quota || observation.Status.Job.State == seam.JobTerminal) {
-		preview, outputErr := readForegroundOutput(ctx, service, actor, admission.Job.JobTarget)
+	preview, outputErr := readForegroundOutput(ctx, service, actor, admission.Job.JobTarget, observation)
+	latest, quota := preview.coverage.latest, preview.coverage.quota
+	result := compactForeground(admission.Job, observation, quota)
+	if preview.coverage.canPreview(observation.Status) {
 		if outputErr != nil {
 			result.OutputState = "unavailable"
 			result.OutputError = outputErr.Error()
@@ -111,7 +110,6 @@ func runForeground(ctx context.Context, service seam.CommandJobs, policyService 
 			// the same text the transcript shows.
 			stdout, stderr := commandOutput(ctx, preview.Stdout.String(), preview.Stderr.String())
 			result.Notice = strings.TrimSpace(result.Notice + " " + signInNotice(ctx, stdout, stderr) + " " + sharedGitNotice(prepared.sharedGit, stdout, stderr))
-			latest = &preview.Page.Coverage
 			route, routed := foregroundOutputRoute(&preview, stdout, stderr)
 			if routed {
 				target := admission.Job.JobTarget
@@ -139,8 +137,9 @@ func runForeground(ctx context.Context, service seam.CommandJobs, policyService 
 			stderrLimited := outputWasTruncated(stderr) || preview.StderrLimited
 			jobsOutputAvailable := preview.Truncated || latest.DroppedBytes > 0 || len(preview.LossSpans) > 0 || result.OutputTailUnobserved ||
 				stdoutLimited && retained.Stdout == nil || stderrLimited && retained.Stderr == nil
-			if quota && !routed && !jobsOutputAvailable {
+			if quota && !routed {
 				route, routed = outputRoute{Causes: []string{quotaLossReason}}, true
+				result.OutputNextCursor = new(int64)
 			}
 			result.OutputState = foregroundOutputState(observation.Status.Job.State, observation.Status.Output, preview, quota)
 			if routed {
@@ -168,7 +167,7 @@ func runForeground(ctx context.Context, service seam.CommandJobs, policyService 
 		}
 	}
 	if quota {
-		noteQuotaLoss(ctx, &result, admission.Job.JobTarget, observation, latest)
+		noteQuotaLoss(ctx, &result, admission.Job.JobTarget, observation, preview.coverage, outputErr)
 	}
 	encoded, err := tools.JSONResult(result)
 	if err != nil {
@@ -179,7 +178,7 @@ func runForeground(ctx context.Context, service seam.CommandJobs, policyService 
 	return encoded, nil
 }
 
-func compactForeground(job seam.JobRecord, observation seam.JobForegroundResult) ForegroundResult {
+func compactForeground(job seam.JobRecord, observation seam.JobForegroundResult, quota bool) ForegroundResult {
 	runtimeID := job.Command.Runtime
 	if runtimeID == "" {
 		runtimeID = job.Command.ResolvedRuntime
@@ -188,7 +187,7 @@ func compactForeground(job seam.JobRecord, observation seam.JobForegroundResult)
 	result := ForegroundResult{JobID: job.JobID, JobAttemptID: job.JobAttemptID,
 		JobState: status.Job.State, WaiterState: observation.Waiter.State,
 		Runtime: runtimeID, CWD: job.Command.ResolvedWorkdir, OutputState: "unavailable"}
-	result.Notice = backgroundNotice(job, observation.Waiter, status.Job.State, foregroundQuotaLoss(observation))
+	result.Notice = backgroundNotice(job, observation.Waiter, status.Job.State, quota)
 	if notice := status.RootExited; notice != nil && status.Job.State != seam.JobTerminal {
 		result.Condition, result.Descendants = seam.JobRootExitedDescendantsRunning, notice.Descendants
 		code := notice.RootExitCode
