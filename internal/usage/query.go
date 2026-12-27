@@ -74,19 +74,28 @@ func (s *Store) CaptureSummary(ctx context.Context, q seam.UsageSummaryRequest) 
 		if err := accumulate(&r.Totals, v); err != nil {
 			return captured, err
 		}
-		if err := addBucket(&r.Buckets, groups, v); err != nil {
+		// The attempt's bucket is encoded once here and its identity key is
+		// carried into the totals bucket and all four group paths, so one read
+		// pays for one JSON key instead of five. The error surface is unchanged:
+		// the first failure still aborts the read at the same point in the loop.
+		b := bucketFor(v)
+		key, err := bucketKey(b)
+		if err != nil {
 			return captured, err
 		}
-		if err := providers.add(&r.Providers, v.Attribution.Metadata.VendorID, v); err != nil {
+		if err := addBucket(&r.Buckets, groups, v, b, key); err != nil {
 			return captured, err
 		}
-		if err := agents.add(&r.Agents, string(v.Attribution.StandingAgentID), v); err != nil {
+		if err := providers.add(&r.Providers, v.Attribution.Metadata.VendorID, v, b, key); err != nil {
 			return captured, err
 		}
-		if err := sessions.add(&r.Sessions, string(v.Attribution.ConversationID), v); err != nil {
+		if err := agents.add(&r.Agents, string(v.Attribution.StandingAgentID), v, b, key); err != nil {
 			return captured, err
 		}
-		if err := lanes.add(&r.Lanes, v.Attribution.Metadata.IntendedClass, v); err != nil {
+		if err := sessions.add(&r.Sessions, string(v.Attribution.ConversationID), v, b, key); err != nil {
+			return captured, err
+		}
+		if err := lanes.add(&r.Lanes, v.Attribution.Metadata.IntendedClass, v, b, key); err != nil {
 			return captured, err
 		}
 		if behindCursor(v.Attribution, after) {

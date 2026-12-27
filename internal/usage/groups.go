@@ -13,7 +13,18 @@ type groupProjection struct {
 
 func newGroupProjection() *groupProjection { return &groupProjection{index: map[string]int{}} }
 
-func (g *groupProjection) add(groups *[]seam.UsageGroup, id string, v seam.UsageAttemptView) error {
+// bucketKey renders a bucket's identity as its map key. The attempt's totals
+// are added after this key is taken, so equal identities share a key and the
+// rendered bytes stay identical to the previous per-append marshal.
+func bucketKey(b seam.UsageBucket) (string, error) {
+	raw, err := json.Marshal(b)
+	if err != nil {
+		return "", err
+	}
+	return string(raw), nil
+}
+
+func (g *groupProjection) add(groups *[]seam.UsageGroup, id string, v seam.UsageAttemptView, b seam.UsageBucket, key string) error {
 	index, ok := g.index[id]
 	if !ok {
 		index = len(*groups)
@@ -33,16 +44,13 @@ func (g *groupProjection) add(groups *[]seam.UsageGroup, id string, v seam.Usage
 		ended := *v.FinishedAt
 		group.EndedAt = &ended
 	}
-	return addBucket(&group.Buckets, g.bucketIndexes[index], v)
+	return addBucket(&group.Buckets, g.bucketIndexes[index], v, b, key)
 }
 
-func addBucket(buckets *[]seam.UsageBucket, indexes map[string]int, v seam.UsageAttemptView) error {
-	b := bucketFor(v)
-	raw, err := json.Marshal(b)
-	if err != nil {
-		return err
-	}
-	key := string(raw)
+// addBucket files the caller's bucket under the caller's key and adds this
+// attempt to it; it neither builds nor encodes a bucket, so one attempt's
+// bucket is constructed and marshaled once rather than once per group.
+func addBucket(buckets *[]seam.UsageBucket, indexes map[string]int, v seam.UsageAttemptView, b seam.UsageBucket, key string) error {
 	index, ok := indexes[key]
 	if !ok {
 		index = len(*buckets)
