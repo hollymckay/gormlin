@@ -2,6 +2,7 @@ package jobcontrol
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"time"
 
@@ -45,3 +46,21 @@ func (a *Authority) ReadActiveCommandJobs(ctx context.Context) (seam.CommandJobA
 }
 
 var _ seam.CommandJobActivityReader = (*Authority)(nil)
+
+// CancelForAttempt stops the commands a Jobs attempt's worker left running.
+func (a *Authority) CancelForAttempt(ctx context.Context, endpoint seam.SurfaceEndpoint, attempt seam.OpaqueID) error {
+	var left []seam.JobTarget
+	a.mu.Lock()
+	for target, e := range a.live {
+		if up := e.job.Producer.Upstream; up != nil && up.AttemptID == attempt {
+			left = append(left, target)
+		}
+	}
+	a.mu.Unlock()
+	var failed error
+	for _, target := range left {
+		_, err := a.Cancel(ctx, seam.JobCancelCommand{JobTarget: target, CommandID: seam.NewOpaqueID(), Actor: seam.JobControlActor{Endpoint: endpoint}})
+		failed = errors.Join(failed, err)
+	}
+	return failed
+}

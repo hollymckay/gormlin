@@ -83,3 +83,18 @@ func TestCancelFromAnotherEndpointOfTheSamePrincipal(t *testing.T) {
 		t.Fatal("the job was not stopped")
 	}
 }
+
+// gormlin_bugs:428: stopping a task stops the commands its worker left running, and no other.
+func TestCancelForAttemptStopsOnlyThatAttemptsCommands(t *testing.T) {
+	store := &gatedStore{entered: make(chan struct{}, 4), release: make(chan struct{})}
+	close(store.release)
+	a, p, target := cancelRig(store)
+	a.live[target].job.Producer.Upstream = &seam.JobUpstream{RunID: "run", TaskID: "task", AttemptID: "stopped"}
+	endpoint := seam.SurfaceEndpoint{PrincipalID: "p", HostID: "h"}
+	if err := a.CancelForAttempt(context.Background(), endpoint, "other"); err != nil || p.calls.Load() != 0 {
+		t.Fatalf("another attempt's stop reached the command: %v, %d stops", err, p.calls.Load())
+	}
+	if err := a.CancelForAttempt(context.Background(), endpoint, "stopped"); err != nil || p.calls.Load() == 0 {
+		t.Fatalf("the command was not stopped: %v", err)
+	}
+}

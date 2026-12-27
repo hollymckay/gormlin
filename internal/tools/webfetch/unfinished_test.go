@@ -22,8 +22,8 @@ func TestFetchSaysThePageHadNotFinishedLoading(t *testing.T) {
 	if err != nil || first.IsError {
 		t.Fatalf("err=%v result=%+v", err, first)
 	}
-	if !strings.Contains(first.Content, "http_status=unknown ") {
-		t.Errorf("result does not say the status is unknown:\n%.400s", first.Content)
+	if strings.Contains(first.Content, "http_status") {
+		t.Errorf("result names a status that is unknown:\n%.400s", first.Content)
 	}
 	cursor := regexp.MustCompile(`next_cursor: (\S+)`).FindStringSubmatch(first.Content)
 	if cursor == nil {

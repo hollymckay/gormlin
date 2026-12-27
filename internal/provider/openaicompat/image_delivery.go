@@ -10,8 +10,7 @@ import (
 // gormlin:189). The shared Chat Completions encoder sends user images as
 // image_url parts and moves tool-result images into one user message after
 // the tool messages. Which model takes images is known only from the host's
-// listing, and compatinfo reads input modalities for OpenRouter only
-// (architecture.input_modalities); on other hosts the fact is unreported and
+// listing (architecture.input_modalities); where a host does not report it,
 // images stay text references, logged with cause model_vision_unreported.
 
 // SupportsImageInputFor admits images for a model the host lists as taking them.
