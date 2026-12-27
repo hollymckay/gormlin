@@ -3,6 +3,9 @@
 // prompt. The agents tool's schedule_update then changes the prompt alone (a partial update) and the same holds. Resume all is
 // offered for it and brings it back with the last prompt. The store's own lines for the create, the pause, both
 // saves and the resume are required, correlated by schedule id, and printed beside what the panel showed.
+import fs from 'node:fs';
+import path from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { admin } from './local-model.mjs';
 import { report, sendPrompt, untilLine, untilTrue } from './scenarios.mjs';
 
@@ -17,7 +20,60 @@ const only = (r, names) => Array.isArray(r?.fields) && r.fields.length === names
 // A save that left the schedule as Pause all had it: off, paused by Pause all, the created due time kept.
 const stillPaused = (r, created) => r?.enabled === false && r.paused_by === 'pause_all' && r.due === 'kept' && sameTime(r.next_due_at, created?.next_due_at);
 
-export async function heartbeatEditPause(ctx) {
+// FileSink starts each new generation with diag.log.rotated naming the gzip it just closed
+// (internal/diag/file_sink_rotation.go). Follow those links back to our cursor, then consume
+// forward in file order. Even a rotation between polls can't hide a third save or a refusal.
+// Marks index the collected records, not timestamps, inodes or individual expected events.
+async function heartbeatLog(file) {
+  const records = [];
+  let firstLine, offset, rotations = 0;
+  function collect(buf) {
+    const end = buf.lastIndexOf(0x0a) + 1; // leave any incomplete line for the next poll
+    if (!end) return false;
+    const head = buf.toString('utf8', 0, buf.indexOf(0x0a));
+    if (firstLine === undefined) {
+      firstLine = head;
+      offset = end;
+      return true;
+    }
+    if (head !== firstLine) {
+      const { msg, segment } = JSON.parse(head);
+      if (msg !== 'diag.log.rotated' || !/^gormlin\.log\.jsonl\.segment-\d+-\d+\.gz$/.test(segment) || ++rotations > 16) {
+        throw new Error('heartbeat-edit-pause: cannot follow host log rotation chain within 16 segments');
+      }
+      const closed = gunzipSync(fs.readFileSync(path.join(path.dirname(file), segment)), { maxOutputLength: 32 << 20 });
+      if (!collect(closed) || offset !== closed.length) throw new Error(`heartbeat-edit-pause: incomplete host log segment ${segment}`);
+      console.log(`heartbeat-edit-pause: read rotated segment ${segment}; schedule records so far=${records.length}`);
+      firstLine = head;
+      offset = 0;
+    }
+    if (end < offset) throw new Error('heartbeat-edit-pause: host log truncated within a generation');
+    for (const line of buf.toString('utf8', offset, end).split('\n')) {
+      if (!line) continue;
+      const r = JSON.parse(line);
+      if (r.schedule_id || r.msg === 'heartbeat.pause_all' || r.msg === 'heartbeat.resume_all') records.push(r);
+      if (records.length > 4096) throw new Error('heartbeat-edit-pause: more than 4096 schedule records');
+    }
+    offset = end;
+    return true;
+  }
+  function refresh() {
+    let active;
+    try { active = fs.readFileSync(file); } catch (err) {
+      if (err.code === 'ENOENT') return false; // between unlink and reopen; retry on the next poll
+      throw err;
+    }
+    return collect(active);
+  }
+  await untilTrue(refresh, 10000, 'host log first complete line');
+  return {
+    mark() { refresh(); return records.length; },
+    after(mark) { refresh(); return records.slice(mark); },
+  };
+}
+
+export async function heartbeatEditPause(source) {
+  const ctx = { ...source, log: await heartbeatLog(source.log.file) };
   const { page } = ctx;
   const t0 = ctx.log.mark();
   // A schedule's destination is the agent's Main conversation, which the first chat turn makes.
@@ -118,7 +174,7 @@ export async function heartbeatEditPause(ctx) {
   // The store's account, correlated by schedule id. Every record is required: a line that is missing, or lacks a field
   // the check reads, is a failure and is named as one.
   await untilLine(ctx, t0, (r) => r.msg === 'heartbeat.resume_all' && Array.isArray(r.schedule_ids) && r.schedule_ids.includes(id), 10000);
-  const lines = ctx.log.after(t0); // one snapshot, so the order of two records is the order they were logged in
+  const lines = ctx.log.after(t0); // all schedule records since the mark, across generations
   const naming = (msg) => lines.find((r) => r.msg === msg && Array.isArray(r.schedule_ids) && r.schedule_ids.includes(id));
   const pauseRec = naming('heartbeat.pause_all');
   const resumeRec = naming('heartbeat.resume_all');

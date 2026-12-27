@@ -29,7 +29,8 @@ export function timingFromForm(kind: TimingKind, intervalMinutes: string, cron: 
     return { trigger: { kind: 'mcp_resource', server, uri, min_gap_seconds: gap, while_busy: trigger.whileBusy } };
   }
   if (kind === 'cron') {
-    const expr = cron.trim();
+    // Match Go's strings.Fields at the edges too: trim U+0085 but leave U+FEFF for the host to reject.
+    const expr = cron.replace(/^\p{White_Space}+|\p{White_Space}+$/gu, '');
     return expr ? { cron: expr } : `Enter a cron expression: ${CRON_SHAPE}.`;
   }
   const seconds = Number(intervalMinutes) * 60;
