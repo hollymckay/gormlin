@@ -39,11 +39,23 @@ func (b *browserWiring) resumeDeclinedPresentation() {
 		defer finish()
 		if err := b.restoreSavedActivation(work, s); err != nil {
 			b.mu.Lock()
-			if b.activeTabID == s.activeID {
+			if b.declinedSelectionCurrentLocked(s) {
 				b.stateError = "The surviving page is open, but its presentation needs retry. Select its tab to retry."
 			}
 			b.mu.Unlock()
 		}
 		b.postState()
 	})
+}
+
+// The retry notice belongs to the exact selection whose presentation failed.
+// Another active tab, a newer owner of this key, or a newer selection of the
+// same tab publishes its own state; writing the notice here would replace what
+// that owner still shows.
+func (b *browserWiring) declinedSelectionCurrentLocked(s *browserTabRestoreState) bool {
+	if s == nil || s.activation == nil {
+		return false
+	}
+	tab := b.activeTabLocked()
+	return tab != nil && tab.ID == s.activeID && tab.Key == s.activation.target && tab.selection == s
 }
