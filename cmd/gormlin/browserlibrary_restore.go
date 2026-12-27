@@ -232,7 +232,7 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 		// must still finish so the saved layout keeps being written. Geometry
 		// supersession, cancellation and native failures stay failures.
 		b.log.Info("browser startup restore yielded activation", "module", "browser", "receipt", true,
-			"tab_id", s.activeID, "cause", "selection_superseded", "reason", err.Error(),
+			"tab_id", s.activeID, "cause", "selection_superseded",
 			"effect", "a newer selection keeps the tab; startup restore finishes")
 	}
 	s.mu.Lock()

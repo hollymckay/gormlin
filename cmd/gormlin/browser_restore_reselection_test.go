@@ -4,9 +4,10 @@ package main
 // sit next to the deferred saved page but do not belong to it.
 //
 // D: a reselect of the same tab that already shows its own document (nil
-// deferred) still has to publish a fresh selection owner when the request is a
-// prepared agent switch or when the owner already on the tab is an agent's
-// claim. Otherwise the person's reselection is represented by the agent's
+// deferred) but whose presentation is not settled (not attached) still has to
+// publish a fresh selection owner when the request is a prepared agent switch
+// or when the owner already on the tab is an agent's claim. A settled (attached)
+// reselect is the shortcut's no-op. Otherwise the person's reselection is represented by the agent's
 // claim, and a later startup presentation yields to a claim the person never
 // made. Only the owner is replaced: the committed tab keeps no pending page,
 // borrows no activation or ticket, and the ordinary adoption of a tab that
@@ -108,32 +109,30 @@ func TestSameTabCommittedReselectReplacesAgentClaim(t *testing.T) {
 	}
 }
 
-// The same reselect on a tab whose presentation already landed: the page is not
-// shown again and no native identity is demanded of a shown document, but
-// "already attached" is not "already the person's", so the owner is replaced
-// here too.
-func TestSameTabAttachedReselectReplacesAgentClaim(t *testing.T) {
+// The same reselect on a settled tab (presentation landed, nothing pending) is
+// the attached shortcut's no-op: no work remains for a fresh owner to inherit,
+// so the published owner stays exactly as it is and no native identity is
+// demanded of a shown document.
+func TestSameTabSettledReselectIsNoOp(t *testing.T) {
 	tab := reselectionTestShownTab("tab-22", 22)
 	claim := &browserTabRestoreState{activeID: tab.ID, agentClaim: true}
 	tab.selection = claim
 	b := reselectionTestWiring(tab)
 	reselectionTestActive(b, tab, true)
 	if err := b.switchTab(context.Background(), tab.ID); err != nil {
-		t.Fatalf("attached reselect of a shown tab returned %v, want no load and no error", err)
+		t.Fatalf("settled reselect of a shown tab returned %v, want no load and no error", err)
 	}
-	fresh := reselectionTestFreshOwner(t, tab, claim)
-	if fresh.agentClaim || fresh.activeID != tab.ID {
-		t.Fatalf("attached reselect owner %p claim %v names %q, want the person's ordinary owner of %q",
-			fresh, fresh.agentClaim, fresh.activeID, tab.ID)
+	if tab.selection != claim {
+		t.Fatalf("settled reselect replaced the owner %p with %p, want the shortcut to leave it", claim, tab.selection)
+	}
+	if !claim.agentClaim || claim.activation != nil {
+		t.Fatalf("settled reselect rewrote the published agent claim: claim %v activation %v", claim.agentClaim, claim.activation)
 	}
 	if tab.deferred != nil {
-		t.Fatalf("attached reselect gave a shown tab a pending page: %+v", tab.deferred)
+		t.Fatalf("settled reselect gave a shown tab a pending page: %+v", tab.deferred)
 	}
 	if !b.attached {
-		t.Fatalf("attached reselect detached the tab it had nothing to show")
-	}
-	if !claim.agentClaim {
-		t.Fatalf("attached reselect rewrote the published agent claim")
+		t.Fatalf("settled reselect detached the tab it had nothing to show")
 	}
 }
 
@@ -171,7 +170,7 @@ func TestSameTabPreparedAgentSwitchTakesClaim(t *testing.T) {
 }
 
 // A prompt-owned selection is the person's own dialog presentation: reselecting
-// that same tab under an ordinary scope keeps the prompt owner instead of
+// that same tab under the same prompt scope keeps the prompt owner instead of
 // replacing it, so a prompt attempt is never turned into a plain selection.
 func TestSameTabPromptReselectKeepsItsOwner(t *testing.T) {
 	tab := reselectionTestShownTab("tab-24", 24)

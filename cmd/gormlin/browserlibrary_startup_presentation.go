@@ -63,7 +63,10 @@ func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 	if foreign {
 		b.log.Info("browser startup presentation resumed", "module", "browser", "receipt", true,
 			"tab_id", id, "cause", "other_ordinary_selection")
-		return b.restoreSavedActivation(ctx, selected)
+		// The resume marker makes the first publication re-check, under b.mu, that
+		// this tab is still the active one: Y can take the screen while selected
+		// still sits on the old tab, and a resume must not take that tab back.
+		return b.startupActivationYield(b.restoreSavedActivation(withStartupResume(ctx), selected), id, "foreign_resume")
 	}
 	b.mu.Lock()
 	current := b.tabs[key.Handle()]
@@ -72,8 +75,15 @@ func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 	// A selection that claimed the tab while this stage was between locks is not
 	// this stage's to overwrite either; step aside rather than wedge the stage.
 	replacedCause := ""
-	if live && !install && current.selection != selected {
+	switch active := b.activeTabLocked(); {
+	case live && !install && current.selection != selected:
 		replacedCause = startupYieldCause(current.selection, &b.tabRestore)
+		if replacedCause == "" && current.selection != nil && current.selection != s && current.selection != &b.tabRestore {
+			replacedCause = "newer_ordinary_selection" // its own owner drives it
+		}
+	case !live && active != nil && active.Key != key && active.selection != nil:
+		// Another tab holds the screen under a selection of its own.
+		replacedCause = "newer_active_tab_selection"
 	}
 	if install {
 		carryRestoreHideDebtLocked(s, current.selection)
@@ -83,7 +93,7 @@ func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 	if replacedCause != "" {
 		b.log.Info("browser startup presentation yielded", "module", "browser", "receipt", true,
 			"tab_id", id, "browser_key", key.String(), "cause", replacedCause,
-			"effect", "a newer selection claimed the tab between checks; startup leaves it and its saved page alone and finishes")
+			"effect", "a newer selection owns the screen between checks; startup leaves it and its saved page alone and finishes")
 		return nil
 	}
 	if !install {
@@ -91,7 +101,7 @@ func (b *browserWiring) ensureStartupPresentation(ctx context.Context) error {
 			"tab_id", id, "cause", "newer_tab_selection")
 		return fmt.Errorf("startup presentation superseded by a newer tab selection")
 	}
-	return b.restoreSavedActivation(ctx, s)
+	return b.startupActivationYield(b.restoreSavedActivation(ctx, s), id, "own_activation")
 }
 
 // startupYieldCause names why the startup stage must leave selected alone:

@@ -99,22 +99,19 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 			b.presentationMu.Unlock()
 			return errRestoreSelectionSuperseded
 		}
-		// The startup cursor must not publish over a selection that owns the tab
-		// on screen. That owner may still be driving the browser it has to show,
-		// or the one it has yet to hide, and taking the logical active tab here
-		// would leave a browser on screen with no owner left to present or hide
-		// it. An ordinary switch made exactly this claim itself and still takes
-		// the tab, so only the startup cursor steps aside.
-		if s == &b.tabRestore {
-			if active := b.tabs[b.activeHandle]; active != nil && active.Handle != target.Handle && active.selection != nil && active.selection != s {
-				tabID, browserKey, activeID := target.ID, target.Key, active.ID
-				b.mu.Unlock()
-				b.presentationMu.Unlock()
-				b.log.Info("browser restore activation yielded active selection", "module", "browser", "receipt", true,
-					"tab_id", tabID, "browser_key", browserKey.String(), "active_tab_id", activeID,
-					"cause", "active_tab_selection_owned_before_claim")
-				return errRestoreSelectionSuperseded
-			}
+		// The startup cursor, and a foreign selection the startup stage resumes,
+		// must not publish over a selection that owns the tab on screen. That
+		// owner may still be driving the browser it has to show, or the one it has
+		// yet to hide, and taking the logical active tab here would leave a
+		// browser on screen with no owner left to present or hide it. An ordinary
+		// switch made exactly this claim itself and still takes the tab.
+		if activeID, cause := b.startupYieldBeforeClaimLocked(ctx, s, target); cause != "" {
+			tabID, browserKey := target.ID, target.Key
+			b.mu.Unlock()
+			b.presentationMu.Unlock()
+			b.log.Info("browser restore activation yielded active selection", "module", "browser", "receipt", true,
+				"tab_id", tabID, "browser_key", browserKey.String(), "active_tab_id", activeID, "cause", cause)
+			return errRestoreSelectionSuperseded
 		}
 		// A selection that claimed this tab after the target was staged owns it
 		// and the hide it still owes. Publishing over it here would leave that

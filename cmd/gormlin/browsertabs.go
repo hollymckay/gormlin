@@ -56,22 +56,26 @@ func (b *browserWiring) switchTab(ctx context.Context, tabID string) error {
 	// a state kept from another owner (a popup adoption's) keeps its own claim,
 	// and no operation inherits an earlier one's.
 	_, agentClaim := ctx.Value(browserDeferredSwitchKey{}).(browserDeferredSwitchStamp)
-	// A claim published by an earlier agent switch is superseded here, so the
-	// tab is owned by this selection rather than by a finished operation.
-	takeover := switchSupersedesAgentClaim(target, old, scope, agentClaim)
 	// Already attached is settled unless the tab still holds its saved page
-	// unloaded (a prompt selection never loads it) or a claim is superseded.
-	if old == target.Handle && b.attached && (target.deferred == nil || scope.id != 0) && !takeover {
+	// unloaded; a prompt selection never loads it.
+	if old == target.Handle && b.attached && (target.deferred == nil || scope.id != 0) {
 		b.mu.Unlock()
 		return nil
 	}
+	// Past the shortcut, an ordinary reselection of the tab already active (or an
+	// agent's stamped switch to it) must not reuse an agent's earlier claim: that
+	// selection is replaced by a fresh owner for this call, even once the saved
+	// page has committed. A prompt-owned selection is never displaced.
+	prior := target.selection
+	takeover := old == target.Handle && scope.id == 0 && (prior == nil || prior.promptScope == 0) &&
+		(agentClaim || (prior != nil && prior.agentClaim))
 	// Replacing the active tab's own pending selection (X->Y->Y) must not drop the
 	// hide it still owes: the tab it hid can stay visible until that hide lands.
 	// Only the debt crosses, under b.mu; the prior owner keeps its own tickets,
 	// and its activation is never read here.
 	var owedKey cef.BrowserKey
 	var owedID string
-	if prior := target.selection; prior != nil && old == target.Handle {
+	if prior != nil && old == target.Handle {
 		owedKey, owedID = prior.hideKey, prior.hideID
 	}
 	state := target.selection
@@ -96,10 +100,6 @@ func (b *browserWiring) switchTab(ctx context.Context, tabID string) error {
 		target.selection = state
 	}
 	b.mu.Unlock()
-	if takeover {
-		b.log.Info("browser tab switch superseded an agent selection", "module", string(seam.ModuleBrowser), "receipt", true,
-			"tab_id", tabID, "agent_claim", agentClaim, "cause", "agent_claim_operation_ended")
-	}
 	if inherited {
 		b.log.Info("browser tab switch carried an unresolved hide", "module", string(seam.ModuleBrowser), "receipt", true,
 			"tab_id", tabID, "hide_key", owedKey.String(), "hide_tab_id", owedID, "agent_claim", agentClaim)
@@ -109,11 +109,7 @@ func (b *browserWiring) switchTab(ctx context.Context, tabID string) error {
 	if err != nil {
 		return err
 	}
-	if old != target.Handle {
-		// A reselection of the tab already shown never leaves it, so a search
-		// open there is the operator's to keep.
-		b.stopFindOnTabChange(old)
-	}
+	b.stopFindOnTabChange(old)
 	b.mu.Lock()
 	current, visible, host, handle := b.activeTabID == tabID && b.attached, b.stageVisible, b.adapter.host, b.activeHandle
 	b.mu.Unlock()
