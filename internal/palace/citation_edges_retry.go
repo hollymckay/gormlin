@@ -10,11 +10,9 @@ package palace
 // when that outage recovers.
 
 import (
-	"path/filepath"
 	"sort"
 	"time"
 
-	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -51,7 +49,6 @@ type citationRetryState struct {
 	cause    string
 	since    time.Time
 	warned   bool
-	told     string // the sentence on the page for this outage, withdrawn when it ends
 	// settledAt and sweepFrom are the citation clean point and an owed sweep
 	// (citation_edges_sweep.go).
 	settledAt time.Time
@@ -199,7 +196,6 @@ func (s *Store) retryPendingCitationsLocked() int {
 func (s *Store) citationRetryOutcomeLocked(left int, cause, detail string, now time.Time) {
 	c := &s.cite
 	if left == 0 {
-		diag.Withdraw(s.log, c.told)
 		if c.warned && s.log != nil {
 			s.log.Info("palace citation edges recovered", "module", string(seam.ModulePalaceCitations), "operation", "citation_edges_retry",
 				"receipt", true, "cause", c.cause, "attempts", c.attempts, "outage_ms", now.Sub(c.since).Milliseconds())
@@ -218,31 +214,11 @@ func (s *Store) citationRetryOutcomeLocked(left int, cause, detail string, now t
 		"attempts", c.attempts, "pending_sources", left, "pending_ms", now.Sub(c.since).Milliseconds()}
 	if !c.warned && (c.attempts >= citationRetryWarnAttempts || now.Sub(c.since) >= citationRetryWarnAfter) {
 		c.warned = true
-		sentence := s.citationFileSentence()
-		diag.Withdraw(nil, c.told) // an outage that moved to another file
-		c.told = sentence
 		s.log.Warn("palace citation edges still pending; retrying until they land", append(args,
-			diag.PersonCan, sentence)...)
+			"operator_action", "make the named Palace database readable again (restore or unlock its .gob file); the store keeps retrying and logs when it recovers")...)
 		return
 	}
 	s.log.Debug("palace citation edges retry pass left sources pending", args...)
-}
-
-// citationFileSentence names the Memory Bank file the oldest pending source is
-// in, which is the one the person has to make readable.
-func (s *Store) citationFileSentence() string {
-	var oldest *citationPendingRow
-	for _, row := range s.cite.pending {
-		if oldest == nil || row.Since.Before(oldest.Since) {
-			row := row
-			oldest = &row
-		}
-	}
-	file := "Memory Bank file"
-	if oldest != nil {
-		file = "Memory Bank file " + filepath.Join(s.dir, oldest.Source.Database+".gob")
-	}
-	return "Make the " + file + " readable again: restore it or close whatever holds it open. Links between memories wait until then."
 }
 
 func (s *Store) oldestCitationPending(now time.Time) time.Time {

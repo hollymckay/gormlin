@@ -25,7 +25,7 @@ func KeyUnreadableSentence(account string) string {
 // ClaudeSignInEndedSentence is what the person is told when a request finds
 // the Claude sign-in of an account expired or refused for good.
 func ClaudeSignInEndedSentence(account string) string {
-	return "Sign in to Claude again for \"" + account + "\" in Admin > Providers. Its sign-in has expired, so requests through that account fail."
+	return "Sign in again in Claude Code for \"" + account + "\", then send your message again. Its sign-in has expired, so requests through that account fail."
 }
 
 // KeysTold and ClaudeTold remember what each source was last told, so the
