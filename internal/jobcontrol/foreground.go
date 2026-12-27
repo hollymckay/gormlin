@@ -95,9 +95,10 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 			"decision", "principal_denied", "effect", "no waiter was read")
 		return seam.JobForegroundResult{}, problem(seam.CodeJobMissing, "job target was not found")
 	}
-	// quotaTried is independent of moveTried: the output quota move is its own
-	// single attempt, and quotaErr is what it answered (never nil once tried).
-	ownerDone, moveTried, quotaTried := false, false, false
+	// The single quota attempt is independent of moveTried. Keep the exact
+	// execution through the reread: its fast fence may not be durable yet.
+	ownerDone, moveTried := false, false
+	var quotaExecution *execution
 	var quotaErr error
 	batch := batchMove{done: seam.BatchFirstDone(ctx)}
 	poll := time.NewTicker(rootExitPoll)
@@ -105,21 +106,24 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 	for {
 		waiter, err := repo.ReadWaiter(ctx, target)
 		if err != nil {
-			if quotaTried {
+			if quotaExecution != nil {
+				quotaErr = quotaExecution.quotaFenceError("", quotaErr)
 				err = a.quotaRereadFailed(ctx, target, "waiter", quotaErr, err)
 			}
 			return seam.JobForegroundResult{}, err
 		}
 		if waiter.State != seam.JobWaiterAttached || job.State == seam.JobTerminal {
 			status, err := a.Status(ctx, actor, target.JobTarget)
-			if err != nil && quotaTried {
+			if err != nil && quotaExecution != nil {
+				quotaErr = withQuotaFence(quotaErr, waiter.FenceReason)
 				err = a.quotaRereadFailed(ctx, target, "status", quotaErr, err)
 			}
 			return seam.JobForegroundResult{Status: status, Waiter: waiter}, err
 		}
-		if quotaTried {
+		if quotaExecution != nil {
 			// After an attempted move the call never goes back to waiting, even
 			// on a typed refusal: nothing is promised to settle the waiter.
+			quotaErr = quotaExecution.quotaFenceError(waiter.FenceReason, quotaErr)
 			return seam.JobForegroundResult{}, a.quotaMoveUnsettled(ctx, target, waiter, quotaErr)
 		}
 		e := a.lookup(target.JobTarget)
@@ -155,11 +159,9 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 				// the durable waiter is reread above before anything else is
 				// decided: settled (moved, ended, fenced) returns that status,
 				// still attached ends the wait with the move's answer.
-				if !quotaTried {
-					if err := a.moveForQuota(ctx, actor, waiter, e); err != nil {
-						quotaTried, quotaErr = true, err
-						break wait
-					}
+				if err := a.moveForQuota(ctx, actor, waiter, e); err != nil {
+					quotaExecution, quotaErr = e, err
+					break wait
 				}
 				// Move, don't block: root gone with descendants alive past the
 				// grace, a message waits, or the other calls of the batch are done.

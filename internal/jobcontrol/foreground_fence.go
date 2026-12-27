@@ -48,7 +48,7 @@ func (a *Authority) fenceForeground(e *execution, target seam.JobWaiterIdentity,
 	// is one-way per execution: the first transfer attempt or the first fast
 	// fence wins it, exactly one fence may act while it is unclaimed, and no
 	// failure or competing claim later undoes the winner.
-	claimed := e.claimFastFence()
+	claimed := e.claimFastFence(cause)
 	acted, killed, killMS := claimed, termPending, int64(0)
 	if acted {
 		e.recordMu.RLock() // Settlement waits for the record below, then reads it.
@@ -76,7 +76,7 @@ func (a *Authority) fenceForeground(e *execution, target seam.JobWaiterIdentity,
 			// reopen moves while the winner's kill or record is still pending. After
 			// the release, replay and terminal outcomes reach the Jobs writer.
 			if claimed {
-				e.fenceRecorded()
+				e.fenceRecorded(fence.Waiter.FenceReason)
 			}
 			if fence.Applied && fence.Action != nil {
 				a.executeCancel(seam.JobCancelAdmission{Job: fence.Job, Action: *fence.Action})

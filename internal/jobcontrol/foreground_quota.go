@@ -81,10 +81,37 @@ func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor
 	answer := fmt.Errorf("move foreground job %s (attempt %s, waiter %s) after output quota loss (%d bytes dropped): the move was answered %q (action state %q, refusal %q)",
 		e.job.JobID, e.job.JobAttemptID, waiter.WaiterID, coverage.DroppedBytes, disposition, admission.Action.State, admission.Refusal)
 	if admission.Refusal == seam.JobDetachRefusedDeadline {
-		// The execution timed out during the move, independently of ctx.
+		// This includes a deadline claimed but not yet recorded.
 		return errors.Join(answer, context.DeadlineExceeded)
 	}
-	return answer
+	return withQuotaFence(answer, admission.Waiter.FenceReason)
+}
+
+// A move can fail even before it reaches the gate. If the reread failed or
+// still shows an unfenced attachment, the fast fence may be the only evidence
+// of why the wait ended. Never infer expiry from the clock after a possible
+// transfer, or substitute a pending fence for a settled waiter's own outcome.
+func (e *execution) quotaFenceError(reason string, moveErr error) error {
+	if reason == "" {
+		e.claimMu.Lock()
+		reason = e.fenceReason
+		e.claimMu.Unlock()
+	}
+	return withQuotaFence(moveErr, reason)
+}
+
+func withQuotaFence(err error, reason string) error {
+	switch reason {
+	case seam.JobFenceExecutionDeadline:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return errors.Join(err, context.DeadlineExceeded)
+		}
+	case seam.JobFenceParentCancelled:
+		if !errors.Is(err, context.Canceled) {
+			return errors.Join(err, context.Canceled)
+		}
+	}
+	return err
 }
 
 // A failed reread says nothing about whether the process is still running.
@@ -100,9 +127,6 @@ func (a *Authority) quotaRereadFailed(ctx context.Context, target seam.JobWaiter
 // quotaMoveUnsettled is the error when the reread after an attempted quota
 // move still shows the waiter attached: the wait ends rather than resume.
 func (a *Authority) quotaMoveUnsettled(ctx context.Context, target seam.JobWaiterIdentity, waiter seam.JobWaiter, moveErr error) error {
-	if waiter.FenceReason == seam.JobFenceExecutionDeadline && !errors.Is(moveErr, context.DeadlineExceeded) {
-		moveErr = errors.Join(moveErr, context.DeadlineExceeded)
-	}
 	a.Logger.Warn("foreground wait ends: the output quota move did not settle", "receipt", true, "job_id", target.JobID,
 		"job_attempt_id", target.JobAttemptID, "waiter_id", target.WaiterID, "waiter_state", waiter.State, "cause", moveErr.Error(),
 		"fence_reason", waiter.FenceReason, "context_error", ctx.Err(), "effect", "the wait ended with the waiter last observed attached")

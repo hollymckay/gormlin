@@ -52,20 +52,27 @@ func (a *Authority) detachGate(ctx context.Context, repo seam.ForegroundJobRepos
 	if e.waiter != target {
 		return a.detachRefusedBeforeWrite(ctx, command, "waiter_mismatch", "the live execution is not the named foreground waiter")
 	}
-	// Directly before the one-way claim: a context that already ended cannot
-	// write, and claiming first would cost a waiting fast fence its kill-first path.
-	if err := ctx.Err(); err != nil {
+	claim, reason, err := e.claimTransfer(ctx)
+	if err != nil {
 		return a.detachRefusedBeforeWrite(ctx, command, "context_ended", err.Error())
 	}
-	// A move may have spent the rest of the time limit qualifying the
-	// actor. Don't take the first claim from a late watcher. Repeats under
-	// writerFirst still need the writer (including replay after transfer).
-	if !e.executionDeadline.IsZero() && !time.Now().Before(e.executionDeadline) && e.foregroundClaim.Load() == unclaimed {
+	switch claim {
+	case fenceFirst:
+		refusal := seam.JobDetachRefusedCancel
+		if reason == seam.JobFenceExecutionDeadline {
+			refusal = seam.JobDetachRefusedDeadline
+		}
+		// Correlate by request alone; no job or waiter in this reply.
+		a.Logger.Info("foreground move not applied", "receipt", true, "command_id", command.CommandID, "decision", "fast_fence_claimed",
+			"cause", reason, "refusal", refusal, "effect", "no transfer was attempted")
+		return nil, refusal, nil
+	case unclaimed:
 		// An end or stop may already be durable even without a move claim.
 		// Only those irreversible decisions can go to the writer unclaimed.
 		job, err := a.Store.Get(ctx, target.JobTarget)
 		if err != nil {
-			return a.detachRefusedBeforeWrite(ctx, command, "job_unreadable", err.Error())
+			_, _, refused := a.detachRefusedBeforeWrite(ctx, command, "job_unreadable_after_deadline", err.Error())
+			return nil, "", errors.Join(refused, context.DeadlineExceeded)
 		}
 		if job.State == seam.JobTerminal || job.CancelRequested || job.ShutdownRequested {
 			return e, "", nil
@@ -76,14 +83,28 @@ func (a *Authority) detachGate(ctx context.Context, repo seam.ForegroundJobRepos
 			"refusal", seam.JobDetachRefusedDeadline, "effect", "no transfer was attempted or claimed")
 		return nil, seam.JobDetachRefusedDeadline, nil
 	}
-	if !e.allowTransfer() {
-		// The claim does not distinguish a deadline from a parent cancellation.
-		// Correlate by the request alone, without disclosing the job.
-		a.Logger.Info("foreground move not applied", "receipt", true, "command_id", command.CommandID, "decision", "fast_fence_claimed",
-			"cause", "a parent cancellation or deadline is stopping the job", "effect", "no transfer was attempted")
-		return nil, seam.JobDetachRefusedCancel, nil
-	}
 	return e, "", nil
+}
+
+// claimTransfer serializes the first move with claimFastFence. The clock
+// sample under claimMu decides eligibility; an expired move leaves the fast
+// path unclaimed. A prior writer still decides repeats and uncertain writes,
+// and independently checks the deadline at the actual transfer.
+func (e *execution) claimTransfer(ctx context.Context) (uint32, string, error) {
+	done := ctx.Done() // no context callbacks under claimMu
+	e.claimMu.Lock()
+	now := time.Now()
+	select {
+	case <-done:
+		e.claimMu.Unlock()
+		return unclaimed, "", ctx.Err()
+	default:
+	}
+	defer e.claimMu.Unlock()
+	if e.foregroundClaim == unclaimed && (e.executionDeadline.IsZero() || now.Before(e.executionDeadline)) {
+		e.foregroundClaim = writerFirst
+	}
+	return e.foregroundClaim, e.fenceReason, nil
 }
 
 func (a *Authority) detachRefusedBeforeWrite(ctx context.Context, command seam.JobDetachCommand, decision, cause string) (*execution, seam.JobDetachRefusal, error) {
