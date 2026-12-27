@@ -126,6 +126,17 @@ type LiveControlBegin struct {
 	WaiterID  OpaqueID          `json:"waiter_id,omitempty"`
 }
 
+// SteerItem is a steer as the inbox item it is delivered as, whether the running
+// turn takes it now or it waits in the queue: the operator's from a surface, else
+// the calling agent's.
+func (b LiveControlBegin) SteerItem() InboxItem {
+	item := InboxItem{ItemID: b.CommandID, Origin: InboxOriginAgent, SourceRef: string(b.Actor.StandingAgentID), Content: TextContent(b.Text)}
+	if b.Actor.Endpoint != nil {
+		item.Origin, item.SourceRef = InboxOriginOperator, ""
+	}
+	return item
+}
+
 type LiveControlCommand struct {
 	OperationID   OpaqueID           `json:"operation_id"`
 	TraceID       OpaqueID           `json:"trace_id"`

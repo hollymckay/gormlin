@@ -10,7 +10,21 @@ import (
 // InboxContent is the model input of one delivered batch. A batch carrying
 // two or more child results opens with their digest (inbox_digest.go).
 func InboxContent(items []InboxItem) Content {
+	return InboxPart(items, len(items) > 1, false)
+}
+
+// InboxPart is InboxContent for part of a turn. An item from anyone but the
+// operator has a line that names its author; the operator's has one when the
+// turn is shared, that is, when it holds more than this one message. follows
+// says that text stands before the part.
+func InboxPart(items []InboxItem, shared, follows bool) Content {
 	var content Content
+	add := func(text string, host bool) {
+		if follows || len(content.Blocks) > 0 {
+			text = "\n\n" + text
+		}
+		content.Blocks = append(content.Blocks, ContentBlock{Type: ContentBlockText, Text: text, HostPromptMetadata: host})
+	}
 	var imageFailures []string
 	imageFailuresAdded := false
 	addImageFailures := func() {
@@ -28,7 +42,7 @@ func InboxContent(items []InboxItem) Content {
 			note.WriteString(line)
 			note.WriteByte('\n')
 		}
-		content.Blocks = append(content.Blocks, ContentBlock{Type: ContentBlockText, Text: note.String(), HostPromptMetadata: true})
+		add(note.String(), true)
 	}
 	if digest, ok := ChildResultDigest(items); ok {
 		content.Blocks = append(content.Blocks, digest)
@@ -45,13 +59,19 @@ func InboxContent(items []InboxItem) Content {
 			if item.EditedBy != "" {
 				label += " Edited by the operator."
 			}
-			content.Blocks = append(content.Blocks, ContentBlock{Type: ContentBlockText, Text: label + "\n"})
-		} else if item.Origin != "operator" || item.SourceRef != "" {
-			label := fmt.Sprintf("Message from %s (inbox item %s)", item.SourceRef, item.ItemID)
+			add(label+"\n", false)
+		} else if item.Origin != InboxOriginOperator || item.SourceRef != "" {
+			source := item.SourceRef
+			if item.Origin == InboxOriginGoal {
+				source = "goal " + source
+			}
+			label := fmt.Sprintf("Message from %s (inbox item %s)", source, item.ItemID)
 			if item.EditedBy != "" {
 				label += "; edited by the operator"
 			}
-			content.Blocks = append(content.Blocks, ContentBlock{Type: ContentBlockText, Text: label + ":\n"})
+			add(label+":\n", false)
+		} else if shared {
+			add(fmt.Sprintf("Message from the operator (inbox item %s):\n", item.ItemID), false)
 		}
 
 		content.Blocks = append(content.Blocks, item.Content.Blocks...)

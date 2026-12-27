@@ -7,10 +7,10 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// steerNow targets the running provider turn. Only an explicit DAG ruling
+// steerNow gives text to the running provider turn. Only an explicit DAG ruling
 // answers a hold. Return false for the caller to queue a correction only
 // when we know the provider did not take it.
-func (a *Authority) steerNow(ctx context.Context, req seam.LiveControlBegin) (seam.LiveControlCommand, bool) {
+func (a *Authority) steerNow(ctx context.Context, req seam.LiveControlBegin, text string) (seam.LiveControlCommand, bool) {
 	operation := req.Target.OperationID
 	a.mu.Lock()
 	prior, replay := a.steersNow[req.CommandID]
@@ -39,7 +39,7 @@ func (a *Authority) steerNow(ctx context.Context, req seam.LiveControlBegin) (se
 		return seam.LiveControlCommand{}, false
 	}
 	native, applyErr := handle.Apply(ctx, seam.ProviderLiveCommand{CommandID: req.CommandID, Expected: current.Provider,
-		Action: seam.ProviderLiveSteer, Text: req.Text}, func(context.Context) error { return nil })
+		Action: seam.ProviderLiveSteer, Text: text}, func(context.Context) error { return nil })
 	switch {
 	case native.Acknowledged:
 		log.Info("steer delivered", "receipt", true, "control_command_id", req.CommandID, "delivery", "provider_turn",

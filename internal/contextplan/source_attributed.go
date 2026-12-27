@@ -27,7 +27,7 @@ func rowsFor(view string) sourceRows {
 	if view == SourceViewAttributed || view == SourceViewOnce {
 		renderer := attributedRenderer{once: view == SourceViewOnce}
 		return sourceRows{entry: renderer.entry,
-			turns: func(ts []seam.WorkingTurn) any { return renderer.turns(ts, AuthorUnknown, nil) }}
+			turns: func(ts []seam.WorkingTurn) any { return renderer.turns(ts, AuthorUnknown) }}
 	}
 	return sourceRows{entry: sourceEntry, turns: sourceTurns}
 }
@@ -45,11 +45,14 @@ func (r attributedRenderer) entry(e seam.TranscriptEntry) any {
 	} else if !e.CreatedAt.IsZero() {
 		out["at"] = e.CreatedAt.UTC().Format(time.RFC3339)
 	}
+	if len(e.InboxItems) > 0 {
+		author = AuthorUnknown // each item's blocks name their own; the lines between are the host's
+	}
 	if e.WorkingTurns != nil {
-		out["turn_data"] = r.turns(e.WorkingTurns.Turns, author, e.InboxItems)
+		out["turn_data"] = r.turns(e.WorkingTurns.Turns, author)
 	} else {
-		out["user_data"] = r.data(e.Input, inboxBlockAuthors(e.InboxItems, author))
-		out["assistant_data"] = r.data(derefContent(e.Response), func(int) string { return AuthorAssistant })
+		out["user_data"] = r.data(e.Input, author)
+		out["assistant_data"] = r.data(derefContent(e.Response), AuthorAssistant)
 	}
 	return out
 }
@@ -73,99 +76,43 @@ func InputAuthor(p *seam.TranscriptProvenance) string {
 // assistant's; in user rows the accepted input (sequence 0) is inputAuthor's,
 // tool results are tool_result, inbox deliveries are their origin's, and any
 // other block is unknown.
-func (r attributedRenderer) turns(ts []seam.WorkingTurn, inputAuthor string, items []seam.InboxItem) any {
+func (r attributedRenderer) turns(ts []seam.WorkingTurn, inputAuthor string) any {
 	rows := make([]any, 0, len(ts))
 	for _, t := range ts {
-		author := func(int) string { return AuthorAssistant }
-		if t.Role != seam.WorkingTurnAssistant {
-			author = userBlockAuthor(t, inputAuthor)
-			if t.Sequence == 0 && len(items) > 0 {
-				itemAuthor := inboxBlockAuthors(items, inputAuthor)
-				author = func(i int) string {
-					if t.Content.Blocks[i].Type == seam.ContentBlockToolResult {
-						return AuthorToolResult
-					}
-					return itemAuthor(i)
-				}
-			}
+		author := AuthorUnknown
+		if t.Role == seam.WorkingTurnAssistant {
+			author = AuthorAssistant
+		} else if t.Sequence == 0 {
+			author = inputAuthor
 		}
 		rows = append(rows, map[string]any{"sequence": t.Sequence, "role": t.Role, "quoted_data": r.data(t.Content, author)})
 	}
 	return rows
 }
 
-// inboxBlockAuthors follows InboxContent's layout, including its host-only
-// digest and combined image notice. Those host blocks are not operator text.
-func inboxBlockAuthors(items []seam.InboxItem, fallback string) func(int) string {
-	var authors []string
-	if _, ok := seam.ChildResultDigest(items); ok {
-		authors = append(authors, AuthorUnknown)
-	}
-	imagePending, imageAdded := false, false
-	for _, item := range items {
-		if item.IsHostImageNote() {
-			imagePending = true
-			continue
-		}
-		if imagePending && !imageAdded {
-			authors = append(authors, AuthorUnknown)
-			imageAdded = true
-		}
-		author := fallback
-		if item.Origin != "" {
-			author = originAuthor(item.Origin)
-		}
-		if item.AgentMessage != nil || item.Origin != seam.InboxOriginOperator || item.SourceRef != "" {
-			authors = append(authors, author)
-		}
-		for range item.Content.Blocks {
-			authors = append(authors, author)
-		}
-	}
-	if imagePending && !imageAdded {
-		authors = append(authors, AuthorUnknown)
-	}
-	return func(i int) string {
-		if i < len(authors) {
-			return authors[i]
-		}
-		return fallback
-	}
-}
-
-// originAuthor names an inbox delivery's author: the operator, else inbox:<origin>.
-func originAuthor(origin seam.InboxOrigin) string {
-	if origin == seam.InboxOriginOperator {
+// blockAuthor names who wrote a block, from the block itself, else rest.
+func blockAuthor(b seam.ContentBlock, rest string) string {
+	switch {
+	case rest == AuthorAssistant:
+		return rest
+	case b.Type == seam.ContentBlockToolResult:
+		return AuthorToolResult
+	case b.InboxOrigin == seam.InboxOriginOperator:
 		return AuthorOperator
+	case b.InboxOrigin != "":
+		return "inbox:" + string(b.InboxOrigin)
 	}
-	return "inbox:" + string(origin)
+	return rest
 }
 
-func userBlockAuthor(t seam.WorkingTurn, inputAuthor string) func(int) string {
-	return func(i int) string {
-		if t.Content.Blocks[i].Type == seam.ContentBlockToolResult {
-			return AuthorToolResult
-		}
-		for _, link := range t.ControlLinks {
-			if link.InboxBlockCount > 0 && i >= link.InboxBlockStart && i < link.InboxBlockStart+link.InboxBlockCount {
-				return originAuthor(link.InboxOrigin)
-			}
-		}
-		if t.Sequence == 0 {
-			return inputAuthor
-		}
-		return AuthorUnknown
-	}
-}
-
-func (r attributedRenderer) data(c seam.Content, author func(int) string) []map[string]string {
+func (r attributedRenderer) data(c seam.Content, rest string) []map[string]string {
 	out := make([]map[string]string, 0, len(c.Blocks))
-	for i, b := range c.Blocks {
+	for _, b := range c.Blocks {
 		if r.once {
 			b = resultOnce(b)
 		}
 		if row := textData(seam.Content{Blocks: []seam.ContentBlock{b}}); len(row) == 1 {
-			row[0]["author"] = author(i)
+			row[0]["author"] = blockAuthor(b, rest)
 			out = append(out, row[0])
 		}
 	}

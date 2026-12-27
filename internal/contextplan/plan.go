@@ -45,7 +45,7 @@ func Project(req seam.DispatchRequest, cp *seam.ContextCheckpoint) (seam.Dispatc
 // ProjectWithCompatibility reports why a checkpoint was usable or skipped.
 // An unusable checkpoint never removes any source covered by that record.
 func ProjectWithCompatibility(req seam.DispatchRequest, cp *seam.ContextCheckpoint) (seam.DispatchRequest, contextsummary.Result, error) {
-	out := labelInboxItems(projectChildContent(req))
+	out := labelInputs(projectChildContent(req))
 	if cp == nil {
 		if !HistoryFloorCovered(req.History, nil) {
 			return seam.DispatchRequest{}, contextsummary.Result{}, historyFloorError(req.History, nil)
@@ -77,23 +77,30 @@ func ProjectWithCompatibility(req seam.DispatchRequest, cp *seam.ContextCheckpoi
 
 func projectChildContent(r seam.DispatchRequest) seam.DispatchRequest {
 	r.Command.Input = childreport.CompactProviderView(r.Command.Input)
-	r.Command.InboxBatch = append([]seam.InboxItem(nil), r.Command.InboxBatch...)
-	for i := range r.Command.InboxBatch {
-		r.Command.InboxBatch[i].Content = childreport.CompactProviderView(r.Command.InboxBatch[i].Content)
-	}
+	r.Command.InboxBatch = compactItems(r.Command.InboxBatch)
 	r.History.Entries = append([]seam.TranscriptEntry(nil), r.History.Entries...)
 	for i := range r.History.Entries {
 		r.History.Entries[i] = compactEntry(r.History.Entries[i])
-		r.History.Entries[i].InboxItems = append([]seam.InboxItem(nil), r.History.Entries[i].InboxItems...)
-		for j := range r.History.Entries[i].InboxItems {
-			r.History.Entries[i].InboxItems[j].Content = childreport.CompactProviderView(r.History.Entries[i].InboxItems[j].Content)
-		}
+		r.History.Entries[i].InboxItems = compactItems(r.History.Entries[i].InboxItems)
 	}
 	if r.WorkingTurns != nil {
 		s := compactSequence(*r.WorkingTurns)
 		r.WorkingTurns = &s
 	}
 	return r
+}
+
+// compactItems and compactSequence put the author on each inbox block before the
+// projection replaces blocks, so the final blocks carry it whatever their number.
+func compactItems(items []seam.InboxItem) []seam.InboxItem {
+	items = append([]seam.InboxItem(nil), items...)
+	for i := range items {
+		items[i].Content = childreport.CompactProviderView(items[i].Content)
+		for j := range items[i].Content.Blocks {
+			items[i].Content.Blocks[j].InboxOrigin = items[i].Origin
+		}
+	}
+	return items
 }
 
 func compactEntry(e seam.TranscriptEntry) seam.TranscriptEntry {
@@ -111,7 +118,13 @@ func compactEntry(e seam.TranscriptEntry) seam.TranscriptEntry {
 func compactSequence(s seam.WorkingTurnSequence) seam.WorkingTurnSequence {
 	s.Turns = append([]seam.WorkingTurn(nil), s.Turns...)
 	for i := range s.Turns {
-		s.Turns[i].Content = childreport.CompactProviderView(s.Turns[i].Content)
+		blocks := append([]seam.ContentBlock(nil), s.Turns[i].Content.Blocks...)
+		for _, link := range s.Turns[i].ControlLinks {
+			for j := link.InboxBlockStart; j < min(link.InboxBlockStart+link.InboxBlockCount, len(blocks)); j++ {
+				blocks[j].InboxOrigin = link.InboxOrigin
+			}
+		}
+		s.Turns[i].Content = childreport.CompactProviderView(seam.Content{Blocks: blocks})
 	}
 	return s
 }

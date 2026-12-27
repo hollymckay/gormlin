@@ -32,6 +32,20 @@ func ProvenanceOf(origin *AcceptedOrigin) *TranscriptProvenance {
 	return &TranscriptProvenance{Kind: TranscriptSourceHuman, Transport: origin.Transport}
 }
 
+// HostInputLabel is the line the model reads above an input that came without
+// an inbox item and that the operator did not write; empty for the operator's.
+func HostInputLabel(p *TranscriptProvenance) string {
+	switch {
+	case p == nil || p.Kind == TranscriptSourceHuman:
+		return ""
+	case p.ProducerKind == DAGRunWorkProducerKind:
+		return "Message from Jobs run " + string(p.ProducerResourceID) + ":\n"
+	case p.ProducerKind == MessageWorkProducerKind:
+		return "Message from " + string(p.StandingAgentID) + ", the agent that started this conversation:\n"
+	}
+	return "Message from Host:\n"
+}
+
 // TranscriptProvenance is the sanitized source projection exposed to the
 // transcript surface. Raw origin JSON, endpoint details, and input bodies
 // stay inside the conversation authority.
