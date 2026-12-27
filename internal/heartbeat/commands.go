@@ -89,30 +89,61 @@ func (s *Store) Delete(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 	return nil
 }
 
-// Update replaces one schedule's settings; configRevision is as for Create.
+// Update merges the settings a command names into one saved schedule; a nil field
+// is unchanged. An edit therefore cannot overwrite what an older form snapshot
+// held: the saved target, binding and route stay as they are, timing arrives as
+// one whole choice (interval, cron or trigger) only when it changed, and the
+// pause reason stays unless this command names Enabled. It merges onto the item
+// as it is now saved, under the lock that saves it, so a pause that landed since
+// the caller's read is kept. configRevision is as for Create: the configuration
+// revision the caller qualified the saved agent against; a pause-only command
+// qualified nothing, so it keeps the revision saved at the moment it applies.
 func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.HeartbeatScheduleUpdate, configRevision uint64) (out seam.HeartbeatSchedule, err error) {
 	if err = s.valid(); err != nil || !validID(principal) || !validID(cmd.ScheduleID) {
 		return out, errors.New("heartbeat: update identity is invalid")
 	}
-	if cmd.NextDueAt != nil && cmd.NextDueAt.IsZero() {
-		return out, errors.New("heartbeat: next due time is invalid")
+	// Count the timing fields the command carries, not their values: an empty or
+	// zero field is still a supplied choice, so interval_seconds 0 beside a cron
+	// is two choices and is refused rather than read as the cron alone.
+	supplied := 0
+	for _, given := range []bool{cmd.IntervalSeconds != nil, cmd.Cron != nil, cmd.Trigger != nil} {
+		if given {
+			supplied++
+		}
 	}
-	timing, err := NewTiming(cmd.IntervalSeconds, cmd.Cron, cmd.Trigger)
-	if err != nil {
-		return out, err
+	timingGiven := supplied > 0
+	if supplied > 1 {
+		s.log.Info("heartbeat.schedule_update_refused", "receipt", true, "schedule_id", cmd.ScheduleID, "timing_fields_supplied", supplied, "cause", "an update carries one whole timing choice, not several")
+		return out, errors.New("heartbeat: a schedule has exactly one of interval_seconds, cron or trigger, not more")
 	}
-	if timing.IsTrigger() && cmd.NextDueAt != nil {
-		return out, errors.New("heartbeat: next_due_at cannot be set on a trigger schedule; only a notice makes it due")
+	if !timingGiven && cmd.Prompt == nil && cmd.Enabled == nil {
+		return out, errors.New("heartbeat: update names no setting to change")
 	}
-	due := time.Now().UTC()
-	if cmd.NextDueAt != nil {
-		due = cmd.NextDueAt.UTC()
+	fields := make([]string, 0, 3)
+	if timingGiven {
+		fields = append(fields, "timing")
 	}
-	if timing.IsTrigger() {
-		due = time.Time{} // not due, unless a notice already waits (below)
+	if cmd.Prompt != nil {
+		fields = append(fields, "prompt")
 	}
-	if err = validateScheduleInput(cmd.StandingAgentID, cmd.Destination, cmd.Binding, cmd.RouteModel, configRevision, timing, cmd.Prompt, due); err != nil {
-		return out, err
+	if cmd.Enabled != nil {
+		fields = append(fields, "enabled")
+	}
+	// Validate the whole timing before taking the lock: exactly one nonempty
+	// choice replaces the saved timing entire.
+	var edited Timing
+	if timingGiven {
+		var interval int64
+		var cron string
+		if cmd.IntervalSeconds != nil {
+			interval = *cmd.IntervalSeconds
+		}
+		if cmd.Cron != nil {
+			cron = *cmd.Cron
+		}
+		if edited, err = NewTiming(interval, cron, cmd.Trigger); err != nil {
+			return out, err
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -123,34 +154,95 @@ func (s *Store) Update(_ context.Context, principal seam.OpaqueID, cmd seam.Hear
 	if err != nil {
 		return out, err
 	}
-	if cmd.NextDueAt == nil {
-		// The same timing keeps its due time, as Pause all does: a notice that
-		// waits on a trigger schedule is still there on Resume.
-		due = item.NextDueAt
-		if item.IntervalSeconds != cmd.IntervalSeconds || item.Cron != cmd.Cron || !reflect.DeepEqual(item.Trigger, timing.Trigger()) {
+	prompt, enabled := item.Prompt, item.Enabled
+	if cmd.Prompt != nil {
+		prompt = *cmd.Prompt
+	}
+	if cmd.Enabled != nil {
+		enabled = *cmd.Enabled
+	}
+	timing, due, dueCause := Timing{}, item.NextDueAt, "kept"
+	if timingGiven {
+		timing = edited
+		if !sameTiming(item, edited) {
 			// The timing changed: the old due time no longer means anything.
-			if due, err = timing.First(time.Now()); err != nil {
+			if due, err = edited.First(time.Now()); err != nil {
 				return out, err
 			}
-			due = due.UTC()
+			due, dueCause = due.UTC(), "first_after_retime"
 		}
+	} else if timing, err = NewTiming(item.IntervalSeconds, item.Cron, item.Trigger); err != nil {
+		// A saved schedule that no longer reads back as one timing is not
+		// merged onto; the caller sees the cause of the refusal.
+		return out, err
+	}
+	if PauseOnly(cmd) {
+		// A lone pause qualified nothing, so it has no revision of its own to
+		// write: the one saved now stands, even if a qualified save landed
+		// after the caller read the schedule.
+		configRevision = item.ExpectedConfigRevision
+	}
+	if err = validateScheduleInput(item.StandingAgentID, item.Destination, item.Binding, item.RouteModel, configRevision, timing, prompt, due); err != nil {
+		return out, err
 	}
 	previous := *item
-	item.PausedBy = ""
-	if !cmd.Enabled {
-		item.PausedBy = seam.HeartbeatPausedByOperator
+	item.Prompt, item.Enabled = prompt, enabled
+	if cmd.Enabled != nil {
+		// Only an explicit Enabled decides why the schedule is off: an edit
+		// that leaves it unnamed keeps Pause all's reason, so Resume all
+		// still finds the schedule.
+		item.PausedBy = ""
+		if !enabled {
+			item.PausedBy = seam.HeartbeatPausedByOperator
+		}
 	}
-	item.Revision++
-	item.StandingAgentID, item.Destination, item.Binding, item.RouteModel = cmd.StandingAgentID, cmd.Destination, cmd.Binding, cmd.RouteModel
-	item.ExpectedConfigRevision, item.IntervalSeconds, item.Cron, item.Prompt, item.Enabled = configRevision, cmd.IntervalSeconds, cmd.Cron, cmd.Prompt, cmd.Enabled
-	item.Trigger = timing.Trigger()
+	if timingGiven {
+		applyTiming(item, timing)
+	}
+	item.ExpectedConfigRevision = configRevision
 	item.NextDueAt, item.UpdatedAt = due, time.Now().UTC()
+	item.Revision++
 	s.alertsMoved = s.alertsMoved || item.BadRun != nil // the alert names the prompt
 	if err = s.persistLocked(); err != nil {
 		*item = previous
+		s.log.Error("heartbeat.schedule_update_failed", "schedule_id", cmd.ScheduleID, "fields", fields, "cause", err.Error(), "effect", "schedule unchanged; edit not saved")
 		return out, err
 	}
-	s.log.Info("heartbeat.schedule_updated", append(append([]any{"schedule_id", item.ScheduleID, "revision", item.Revision, "enabled", item.Enabled}, timingFields(item)...),
-		"next_due_at", item.NextDueAt, "command_id", cmd.CommandID)...)
+	s.log.Info("heartbeat.schedule_updated", append(append([]any{"schedule_id", item.ScheduleID, "revision", item.Revision, "fields", fields, "enabled", item.Enabled, "paused_by", item.PausedBy}, timingFields(item)...),
+		"next_due_at", item.NextDueAt, "due", dueCause, "command_id", cmd.CommandID)...)
 	return s.scheduleView(item), nil
+}
+
+// PauseOnly reports whether a command asks for nothing but a pause: an explicit
+// disable with no setting to save. Such a command is neither qualified nor
+// stamped with a configuration revision.
+func PauseOnly(cmd seam.HeartbeatScheduleUpdate) bool {
+	return cmd.Enabled != nil && !*cmd.Enabled && cmd.Prompt == nil && cmd.IntervalSeconds == nil && cmd.Cron == nil && cmd.Trigger == nil
+}
+
+// applyTiming writes t's one whole choice onto a schedule, saved in the form
+// NewTiming normalized it to.
+func applyTiming(item *seam.HeartbeatSchedule, t Timing) {
+	interval, cron := int64(t.interval/time.Second), ""
+	if t.cron != nil {
+		cron = t.cron.expr
+	}
+	item.IntervalSeconds, item.Cron, item.Trigger = interval, cron, t.Trigger()
+}
+
+// sameTiming reports whether a saved schedule already carries t, compared in
+// normalized form. A retime that names the same choice keeps the due time, so a
+// trigger's waiting notice survives an edit that repeats its timing.
+func sameTiming(item *seam.HeartbeatSchedule, t Timing) bool {
+	saved, err := NewTiming(item.IntervalSeconds, item.Cron, item.Trigger)
+	if err != nil {
+		return false
+	}
+	if saved.interval != t.interval || (saved.cron == nil) != (t.cron == nil) {
+		return false
+	}
+	if saved.cron != nil && saved.cron.expr != t.cron.expr {
+		return false
+	}
+	return reflect.DeepEqual(saved.Trigger(), t.Trigger())
 }

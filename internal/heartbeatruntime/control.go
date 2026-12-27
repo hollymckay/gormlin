@@ -3,52 +3,51 @@ package heartbeatruntime
 import (
 	"context"
 
-	"github.com/jeffpierce/gormlin/internal/config"
+	"github.com/jeffpierce/gormlin/internal/heartbeat"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 func (s *Service) Update(ctx context.Context, endpoint seam.SurfaceEndpoint, cmd seam.HeartbeatScheduleUpdate) (seam.HeartbeatSchedule, error) {
-	// A plain pause must still work if the saved Palace definition is held.
-	// Read before the writer only to decide whether preparation is needed;
-	// Update and the comparison below recheck the schedule under the writer.
-	before, err := s.Store.Read(ctx, endpoint.PrincipalID, cmd.ScheduleID)
+	// The saved schedule owns the target: an update carries settings only, so
+	// the request can neither move the schedule to another agent nor rewrite the
+	// conversation it runs in. Read the saved item for its agent and for the
+	// revision it was last qualified at; the store merges under its own lock.
+	saved, err := s.Store.Read(ctx, endpoint.PrincipalID, cmd.ScheduleID)
 	if err != nil {
 		s.logScheduleItem(seam.ConfigItemEdit, cmd.CommandID, cmd.ScheduleID, 0, 0, itemOutcome(err), err)
 		return seam.HeartbeatSchedule{}, err
 	}
-	pausing := !cmd.Enabled && sameScheduleTarget(before, cmd)
-	{
-		current := cmd
-		var prepared *config.PreparedStandingAgent
-		// A pause keeps the revision the schedule was last qualified at; any other
-		// save is qualified against the live revision.
-		revision := before.ExpectedConfigRevision
-		if !pausing {
-			snapshot, ready, route, e := s.scheduleChoice(ctx, cmd.StandingAgentID, cmd.RouteModel)
-			if e != nil {
-				return seam.HeartbeatSchedule{}, e
+	revision := saved.ExpectedConfigRevision
+	if heartbeat.PauseOnly(cmd) {
+		// A pause only disables the schedule, so there is no setting to qualify
+		// and it must still work while the saved Palace definition is held. The
+		// store keeps whatever revision is saved when the pause applies, so this
+		// earlier read is not written back over a save that qualified meanwhile.
+		s.Logger.Info("heartbeat.update_pause_skips_qualification", "module", "heartbeat", "receipt", true, "schedule_id", cmd.ScheduleID, "agent_id", saved.StandingAgentID,
+			"cause", "a pause-only update keeps the saved qualification")
+	} else {
+		// Qualify the saved agent against the conversation its Main is now, not
+		// the destination the schedule was created with (main_destination.go).
+		// A held definition refuses the save and leaves the schedule as it was.
+		snapshot, prepared, _, e := s.scheduleChoice(ctx, saved.StandingAgentID, nil)
+		if e == nil {
+			var main seam.ConversationCoordinate
+			if main, e = s.currentMain(ctx, saved.StandingAgentID); e == nil {
+				e = s.qualifyTarget(ctx, prepared, saved.StandingAgentID, main)
 			}
-			revision, current.RouteModel, prepared = snapshot.Revision, route, ready
 		}
-		existing, e := s.Store.ReadSchedule(ctx, endpoint.PrincipalID, cmd.ScheduleID)
 		if e != nil {
+			s.Logger.Info("heartbeat.update_refused", "module", "heartbeat", "receipt", true, "schedule_id", cmd.ScheduleID, "agent_id", saved.StandingAgentID, "cause", e.Error())
 			return seam.HeartbeatSchedule{}, e
 		}
-		if !pausing {
-			// Qualify before saving: a refused target must leave the schedule as it was.
-			qualify := s.qualifySchedule
-			if existing.StandingAgentID == current.StandingAgentID && existing.Destination.ConversationID == current.Destination.ConversationID {
-				qualify = s.qualifyTarget
-			}
-			if e = qualify(ctx, prepared, current.StandingAgentID, current.Destination); e != nil {
-				s.Logger.Info("heartbeat.update_refused", "module", "heartbeat", "receipt", true, "schedule_id", cmd.ScheduleID, "cause", e.Error())
-				return seam.HeartbeatSchedule{}, e
-			}
-		}
-		saved, e := s.Store.Update(ctx, endpoint.PrincipalID, current, revision)
-		s.logScheduleItem(seam.ConfigItemEdit, cmd.CommandID, cmd.ScheduleID, before.Revision, saved.Revision, itemOutcome(e), e)
-		return s.returned(saved, e)
+		revision = snapshot.Revision
 	}
+	updated, err := s.Store.Update(ctx, endpoint.PrincipalID, cmd, revision)
+	s.logScheduleItem(seam.ConfigItemEdit, cmd.CommandID, cmd.ScheduleID, saved.Revision, updated.Revision, itemOutcome(err), err)
+	if err != nil {
+		return updated, err
+	}
+	return s.returned(s.withMain(ctx, updated), nil)
 }
 
 // Delete removes one schedule by id. A schedule already gone is a success:
@@ -69,21 +68,6 @@ func (s *Service) PauseAll(ctx context.Context, endpoint seam.SurfaceEndpoint) (
 
 func (s *Service) ResumeAll(ctx context.Context, endpoint seam.SurfaceEndpoint) (seam.HeartbeatBulkResult, error) {
 	return s.Store.ResumeAll(ctx, endpoint.PrincipalID)
-}
-
-func sameScheduleTarget(existing seam.HeartbeatSchedule, cmd seam.HeartbeatScheduleUpdate) bool {
-	return existing.StandingAgentID == cmd.StandingAgentID && sameBinding(existing.Binding, cmd.Binding) && sameRouteModel(existing.RouteModel, cmd.RouteModel)
-}
-
-func sameRouteModel(a, b *seam.RouteModelCoordinate) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	return *a == *b
-}
-
-func sameBinding(a, b seam.WorkBindingIntent) bool {
-	return a.ModelBindingID == b.ModelBindingID && a.AccountID == b.AccountID && a.RouteInstanceID == b.RouteInstanceID && a.RouteTypeID == b.RouteTypeID && a.VendorModelID == b.VendorModelID && a.ExecutionMode == b.ExecutionMode && a.CredentialReferenceID == b.CredentialReferenceID && a.CredentialSourceID == b.CredentialSourceID && a.BillingLaneID == b.BillingLaneID
 }
 
 func (s *Service) List(ctx context.Context, endpoint seam.SurfaceEndpoint, cursor string, limit int) (seam.HeartbeatSchedulePage, error) {
