@@ -105,7 +105,7 @@ func (a *Authority) dispatchUsageAttempt(ctx context.Context, job *dispatchJob, 
 	hydrated, inputErr := req, error(nil)
 	var images imageReplayReport
 	if !resumingPrepared {
-		hydrated, images, inputErr = a.hydrateImages(ctx, adapter, req, job.providerRejectedImages)
+		hydrated, images, inputErr = a.hydrateImages(withLargeImagesRefused(ctx, job.largeImagesRefused), adapter, req, job.providerRejectedImages)
 	}
 	if inputErr != nil {
 		if preparationCancelled(ctx, inputErr) {

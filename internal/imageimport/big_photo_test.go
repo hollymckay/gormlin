@@ -11,7 +11,7 @@ import (
 
 // A 48-megapixel phone photo used to be refused with "image dimensions exceed
 // the supported limit" (Jeff, 2026-11-25). It is attached now: scaled to the
-// model's 2048 px and turned upright from its EXIF orientation.
+// 2000 px a chat takes and turned upright from its EXIF orientation.
 func TestBigSidewaysPhoneJPEGIsAttachedUpright(t *testing.T) {
 	const w, h = 8064, 6048 // 48 MP, stored sideways with orientation 6
 	src := image.NewRGBA(image.Rect(0, 0, w, h))
@@ -33,8 +33,8 @@ func TestBigSidewaysPhoneJPEGIsAttachedUpright(t *testing.T) {
 	if p == nil || !p.Converted || p.Orientation != 6 {
 		t.Fatalf("not converted with orientation: %+v", p)
 	}
-	// Sideways 8064x6048 displays as portrait: 2048 tall, 1536 wide.
-	if info.width != 1536 || info.height != 2048 || len(p.Data) > 5<<20 || info.mediaType != "image/jpeg" {
+	// Sideways 8064x6048 displays as portrait: 2000 tall, 1500 wide.
+	if info.width != 1500 || info.height != 2000 || len(p.Data) > 5<<20 || info.mediaType != "image/jpeg" {
 		t.Fatalf("got %s %dx%d %d bytes", info.mediaType, info.width, info.height, len(p.Data))
 	}
 }

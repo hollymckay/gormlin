@@ -244,7 +244,7 @@ func (f *Family) screenshot(ctx context.Context, operationID, toolCallID string,
 	if f.Objects == nil {
 		return tools.ToolResult{}, newError(CodeCapture, "screenshot", "object store is unavailable", nil)
 	}
-	jpegBytes, err := screenshotJPEG(captured.PNG)
+	jpegBytes, sent, err := screenshotJPEG(captured.PNG)
 	if err != nil {
 		return tools.ToolResult{}, newError(CodeCapture, "screenshot", "screenshot JPEG encoding failed", err)
 	}
@@ -267,9 +267,11 @@ func (f *Family) screenshot(ctx context.Context, operationID, toolCallID string,
 	execution := tools.ExecutionContextFrom(ctx)
 
 	// Origin, object digest, capture path and timing are in the log line below.
-	meta, jsonErr := tools.JSONResult(map[string]any{
-		"action": "screenshot", "uri": uri, "width": captured.Width, "height": captured.Height,
-	})
+	fields := map[string]any{"action": "screenshot", "uri": uri, "width": sent.X, "height": sent.Y}
+	if sent.X != captured.Width || sent.Y != captured.Height {
+		fields["captured_width"], fields["captured_height"] = captured.Width, captured.Height
+	}
+	meta, jsonErr := tools.JSONResult(fields)
 	if jsonErr != nil {
 		return tools.ToolResult{}, jsonErr
 	}
@@ -277,6 +279,7 @@ func (f *Family) screenshot(ctx context.Context, operationID, toolCallID string,
 	audit := []any{"module", FamilyModule, "action", "screenshot",
 		"receipt", true, "operation_id", operationID, "tool_call_id", toolCallID,
 		"capture_path", captured.Metadata.Source, "capture", captured.Metadata,
+		"width", sent.X, "height", sent.Y, "captured_width", captured.Width, "captured_height", captured.Height,
 		"accepted_origin", execution.AcceptedOrigin, "standing_agent_id", execution.StandingAgentID,
 		"config_revision", execution.ConfigRevision, "elapsed_ms", time.Since(start).Milliseconds()}
 	if tied {

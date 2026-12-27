@@ -16,6 +16,10 @@ import (
 const maxAnthropicImageBytes = 7_500_000
 const maxAnthropicImageBase64 = 10_000_000
 
+// maxAnthropicLargeImageRequest is the number of images and documents above
+// which a request may not carry an image over 2000 pixels a side (same page).
+const maxAnthropicLargeImageRequest = 20
+
 type apiImageSource struct {
 	Type      string `json:"type"`
 	MediaType string `json:"media_type"`
@@ -78,6 +82,17 @@ func supportedImageMediaType(mediaType string) bool {
 // SupportsImageInput lets message authority decide whether transient image
 // hydration is safe for this adapter before paid dispatch begins.
 func (*Adapter) SupportsImageInput() bool { return true }
+
+// ManyImagesLimit declares maxAnthropicLargeImageRequest to the message
+// authority, which leaves large earlier images out above it.
+func (*Adapter) ManyImagesLimit() int { return maxAnthropicLargeImageRequest }
+
+// SendsToolResultMedia reports whether an object in a tool result goes out as
+// media and so counts to that limit: only an image does, and none in an error
+// result (translateToolResultContent, textOnlyErrorResult). The rest is text.
+func (*Adapter) SendsToolResultMedia(block seam.ContentBlock, isError bool) bool {
+	return block.Type == seam.ContentBlockImage && !isError
+}
 
 // DeliversAssistantImagesFor: the Messages API takes images from the user
 // only. An earlier generated image is decided per block by

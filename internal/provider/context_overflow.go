@@ -35,20 +35,25 @@ func StatedTokens(message string, patterns ...*regexp.Regexp) *int64 {
 // context-window rejection. label is the provider's display name (OpenAI,
 // Anthropic, Gemini, Ollama); model is the selected vendor model id.
 func ContextOverflowError(source, label, model string, overflow seam.ContextOverflow) seam.TypedError {
-	message := label + " rejected this request because " + OverflowCause(label, model, overflow) +
-		". Compact the conversation (/compact summarize) or start a new one."
+	next := ". Compact the conversation (/compact summarize) or start a new one."
+	if overflow.LimitKind == seam.OverflowKindImageSize {
+		next = ". Make the pictures smaller than 2000 pixels a side, or start a new conversation with fewer of them."
+	}
+	message := label + " rejected this request because " + OverflowCause(label, model, overflow) + next
 	return seam.NewContextOverflowError(source, overflow, message)
 }
 
 // OverflowCause names what the conversation exceeded, in Gormlin's words:
-// the context window (with any stated numbers), the request byte limit, or
-// the per-request image and document-page limit.
+// the context window (with any stated numbers), the request byte limit,
+// the per-request image and document-page limit, or the picture size limit.
 func OverflowCause(label, model string, overflow seam.ContextOverflow) string {
 	switch overflow.LimitKind {
 	case seam.OverflowKindRequestBytes:
 		return "the request is larger than " + label + "'s request size limit"
 	case seam.OverflowKindMediaCount:
 		return "the conversation carries more images or document pages than " + label + " accepts in one request"
+	case seam.OverflowKindImageSize:
+		return "it carries pictures that are too large, not too many: " + label + " accepts only smaller pictures in a request with many of them"
 	}
 	return "the conversation is longer than " + ModelPossessive(model) + " context window" + OverflowNumbers(overflow)
 }

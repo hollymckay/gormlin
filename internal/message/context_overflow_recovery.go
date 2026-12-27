@@ -102,8 +102,9 @@ func (a *Authority) dispatchRecoveringOverflow(ctx context.Context, job *dispatc
 	first, firstErr = a.redispatchForNativeThreadSeed(ctx, job, adapter, req, guard, wrapped, first, firstErr)
 	first, guard, firstErr = a.recoverImageRejection(ctx, job, adapter, req, wrapped, guard, first, firstErr)
 	first, guard, firstErr = a.recoverImageReplayRejection(ctx, job, adapter, req, wrapped, guard, first, firstErr)
+	first, guard, firstErr = a.recoverImageSizeRejection(ctx, job, adapter, req, wrapped, guard, first, firstErr)
 	overflow, overflowed := seam.ContextOverflowOf(first.Failure, firstErr)
-	if !overflowed || job.policySuspended || ctx.Err() != nil {
+	if !overflowed || overflow.LimitKind == seam.OverflowKindImageSize || job.policySuspended || ctx.Err() != nil {
 		return first, firstErr
 	}
 	recovery := &contextOverflowRecovery{overflow: overflow, rejected: overflowRejection(job)}

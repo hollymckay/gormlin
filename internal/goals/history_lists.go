@@ -103,7 +103,7 @@ var histLists = []histList{
 	listOf("unallocated", false, false, func(h *goalHistory) *[]unallocatedRecord { return &h.Unallocated }),
 	listOf("children", true, false, func(h *goalHistory) *[]childRecord { return &h.Children }),
 	listOf("cancellations", true, false, func(h *goalHistory) *[]seam.GoalCancellationObservation { return &h.Cancellations }),
-	listOf("accounting", true, false, func(h *goalHistory) *[]seam.GoalAccountingSnapshot { return &h.Accounting }),
+	listOf(accountingList, false, false, func(h *goalHistory) *[]seam.GoalAccountingSnapshot { return &h.Accounting }),
 	listOf("repairs", false, false, func(h *goalHistory) *[]seam.GoalUsageAttributionRepair { return &h.Repairs }),
 	listOf("efficiency_acceptances", false, false, func(h *goalHistory) *[]seam.GoalEfficiencyAcceptanceEvent { return &h.Acceptances }),
 	listOf("efficiency_assessments", false, false, func(h *goalHistory) *[]seam.GoalEfficiencyAssessment { return &h.Assessments }),
