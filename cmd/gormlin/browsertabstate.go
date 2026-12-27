@@ -41,6 +41,11 @@ type browserTabState struct {
 	lastGetURL                                                          string
 	initialReplayURL                                                    string
 	initialReplayAccepted, initialReplayObserved, initialReplayCanceled bool
+	// deferred is the live address a close-replay intends, while its native
+	// dispatch is still pending; nil once it lands or the tab is frozen.
+	// frozenBasis is the saved restore basis carried by a frozen close snapshot.
+	deferred    *deferredTabNavigation
+	frozenBasis string
 	// reopenSlot is 1 + the strip position the tab closed from, 0 when unknown
 	// (a closed tab restored from the saved layout): reopen puts it back there.
 	reopenSlot int
@@ -68,6 +73,17 @@ type browserTabState struct {
 	reopenSource     seam.OpaqueID // identifies one process-local final-Home snapshot, not its live tab
 	reopenAttempt    seam.OpaqueID // one claimed ordered snapshot; retained until native acceptance/refusal
 	bookmark         tabBookmark   // the address-bar star, read from the bookmarks store (browserbookmark.go)
+}
+
+// deferredTabNavigation is one pending close-replay dispatch: the saved tuple
+// chosen for the tab and the ticket that owns it. The pointer identity is the
+// authority; it is never mutated after publication.
+type deferredTabNavigation struct {
+	key    cef.BrowserKey
+	url    string
+	title  string
+	basis  string
+	ticket *cef.DispatchTicket
 }
 
 // agentTitle is empty until the page has reported its own: Title is still that
