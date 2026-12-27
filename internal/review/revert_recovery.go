@@ -60,7 +60,9 @@ func (h *Host) reconcileRevert(ctx context.Context, endpoint seam.SurfaceEndpoin
 		if e != nil {
 			return e
 		}
-		proposal = row.Proposal
+		if proposal, e = h.book.wholeProposal(row); e != nil {
+			return e
+		}
 		if proposal.RunSet != nil {
 			return nil
 		}
