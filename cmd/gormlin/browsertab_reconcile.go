@@ -36,7 +36,7 @@ func (b *browserWiring) reconcileClosedTabExactLocked(handle cef.Handle, expecte
 	b.cancelFaviconReadLocked(tab)
 	tab.FaviconURL = cef.ReplaceFaviconAsset(tab.FaviconURL, nil)
 	tab.faviconSource = ""
-	closed := *tab
+	closed := freezeCloseReplayLocked(tab)
 	closed.homeIntent, closed.adoption, closed.creation = nil, nil, nil
 	closed.selection = nil
 	closed.reuseIntent = nil
