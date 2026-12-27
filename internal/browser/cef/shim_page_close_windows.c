@@ -95,6 +95,8 @@ static int finish_if_ready(int handle, uint64_t browser_key, int at_shell_notice
     shim_page_close_destroy_retry_asked(handle, browser_key);
     return 0;
   }
+  /* Chromium calls a page ready 0.5 s after it was asked, also while its question waits for the person. */
+  if (slot != NULL && shim_jsdialog_leave_open(slot->browser_id)) return 0;
   hwnd = page_window(handle, &ready);
   if (!ready) return 0;
   if (!shim_page_close_destroy_asked(handle, browser_key) &&

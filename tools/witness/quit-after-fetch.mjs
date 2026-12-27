@@ -3,8 +3,11 @@
 import http from 'node:http';
 import { sendPrompt, report, untilLine, untilTrue } from './scenarios.mjs';
 
-// The listener makes the browser ask the page before it closes it.
+// The listener makes the browser ask the page before it closes it. The first page is large, so that taking it down
+// lasts longer than asking for the close: without the fix every such close was lost on Linux and Windows.
 const page = (title, body = '') => `<!doctype html><title>${title}</title><p>${title}</p><script>addEventListener('beforeunload', () => {});</script>${body}`;
+const LARGE = `<script>for (let i = 0; i < 60000; i++) document.body.append(document.createElement('p'), 'x');
+  setTimeout(() => location.replace('/next'), 300);</script><img src="/never">`;
 const FETCHES = 3;
 
 export async function quitAfterFetch(ctx) {
@@ -13,7 +16,7 @@ export async function quitAfterFetch(ctx) {
     if (req.url === '/never') return; // the picture never arrives: the page is still loading when it replaces itself
     if (req.url === '/tab') tabLoads++;
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
-      .end(req.url === '/first' ? page('first', `<script>setTimeout(() => location.replace('/next'), 300)</script><img src="/never">`) : page(req.url.slice(1)));
+      .end(req.url === '/first' ? page('first', LARGE) : page(req.url.slice(1)));
   });
   await new Promise((up) => server.listen(0, '127.0.0.1', up));
   const site = `http://127.0.0.1:${server.address().port}`;

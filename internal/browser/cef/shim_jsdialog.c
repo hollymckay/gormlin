@@ -261,6 +261,11 @@ void shim_jsdialog_leave_profile(uint64_t generation) {
     if (shim_jsdialog_respond(ids[i], 1, NULL, 0)) goCefJSDialogReset(handles[i], ids[i], 5);
 }
 
+int shim_jsdialog_leave_open(int browser_id) {
+  dialog_t* d = dialog_by_browser(browser_id);
+  return d != NULL && d->close_prompt;
+}
+
 /* The browser is closing: its dialog can no longer be answered. */
 void shim_jsdialog_browser_closed(int browser_id) {
   dialog_t* d = dialog_by_browser(browser_id);

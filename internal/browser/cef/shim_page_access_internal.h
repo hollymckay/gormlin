@@ -106,6 +106,7 @@ void shim_page_permission_withdraw_prompt(cef_browser_t* browser,
 void shim_page_permission_browser_closed(int browser_id);
 /* shim_jsdialog.c: page JavaScript dialogs held for the shell. */
 void shim_jsdialog_browser_closed(int browser_id);
+int shim_jsdialog_leave_open(int browser_id); /* the page asks Leave or Stay and has no answer yet */
 /* A tab page's beforeunload prompt (Leave this page?) was raised, or the person
  * declined it (Stay). A quit waiting on the pages lets that page be shown while
  * it asks, and a Stay cancels the quit. Per system: shim_page_close_windows.c,
