@@ -1,5 +1,7 @@
 package main
 
+// boot.go covers startup sequence.
+
 import (
 	"context"
 	"errors"
@@ -17,55 +19,29 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-const (
-	logFileName = "gormlin.log.jsonl"
-)
-
-// boot runs the startup route in order, emitting a receipt=true line after
+// bootWithProfile runs the startup route in order, emitting a receipt=true line after
 // every stage: diag sinks -> config seed -> homes open -> config authority ->
 // {stores (jobs settle, usage, transcripts + standing main), window prelude,
 // login environment} run together -> window (runWindow: message authority,
 // lanes, shell, bridge, host.ready) -> run -> orderly reverse shutdown.
 // --dump-transcript and --no-window take the headless path instead, where
-// the message authority is not constructed. Any failure exits non-zero with
+// the message authority is not constructed; --browser-mcp also takes no
+// single-instance claim and runs on its own root (headless_root.go), removed
+// after a confirmed shutdown, and on Linux owns its process's session bus
+// address and descendants (browser_mcp_process_linux.go). Any failure exits non-zero with
 // the typed cause named on stderr through the diag sinks; nothing is
 // swallowed.
-func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) int {
+func bootWithProfile(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error, selectProfile func(context.Context, cliFlags, *slog.Logger) (cliFlags, bootProfile, string, error)) int {
 	bootStarted := time.Now().UTC()
 	bootClock.mark("boot-entry") // main() to here: flag parsing, console, CEF gate
 	var openedHomes *homes.Homes
 	ctx, stop, quitReceipt := notifyBootQuit(withBootWindowLifetime(platformBootContext(), !flags.noWindow && !flags.dumpTranscript))
 	defer stop()
 
-	// The stderr sink exists before anything that can fail, so an induced
-	// failure (an unwritable data root, observation 9) still reports its
-	// typed cause through a diag sink rather than a bare panic. It is
-	// asynchronous and bounded (diag.AsyncSink): a parent that stops draining
-	// the pipe costs dropped stderr lines, never a blocked goroutine — the
-	// synchronous version froze the shell's STA thread on its first receipt
-	// and hung the process.
-	stderrSink := diag.NewAsyncSink(diag.NewStderrSink(stderr), diag.DefaultStderrQueueCapacity)
-	ring := diag.NewRing()
-	sessionID := string(seam.NewOpaqueID())
-	ringHandler := diag.NewRingHandler(ring)
-	earlyLog := diag.NewEarlyBuffer(diag.DefaultEarlyBufferLimit) // into the file once it opens (boot_hold.go)
-	earlyHandler := diag.New(stderrSink, ringHandler, earlyLog.Handler())
-	applyLaunchLevel(earlyHandler, flags)
-	early := slog.New(earlyHandler).With("session_id", sessionID)
-
-	// Resolve the clicked notification's profile before any profile writes.
-	var activationErr error
-	flags, activationErr = notificationProfileFlags(flags, early)
-	if activationErr != nil {
-		return failBoot(ctx, early, linkProfileStage(activationErr), activationErr, nil, nil, stderrSink, flags)
-	}
-	// Resolve the effective bootstrap identity before opening writable state.
-	if flags.dumpTranscript && flags.adoptProfileFrom != "" {
-		return failBoot(ctx, early, "profile-adoption", errors.New("--dump-transcript cannot adopt a profile; run adoption separately"), nil, nil, stderrSink, flags)
-	}
-	profile, err := prepareBootProfile(ctx, flags, early)
+	stderrSink, ring, sessionID, ringHandler, earlyLog, early := earlyBootLog(flags, stderr)
+	flags, profile, stage, err := selectProfile(ctx, flags, early)
 	if err != nil {
-		return failBoot(ctx, early, "profile-adoption", err, nil, nil, stderrSink, flags)
+		return failBoot(ctx, early, stage, err, nil, nil, stderrSink, flags)
 	}
 	bootClock.mark("profile-prep")
 	defer func() {
@@ -73,11 +49,29 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 			_ = profile.instance.Close()
 		}
 	}()
-	cfg, sources, err := resolveBootConfig(flags, profile, early)
-	if err != nil {
-		return failBoot(ctx, early, "config-seed", err, nil, nil, stderrSink, flags)
+	cfg, sources, private, textRoot, stage, err := seedBootRoots(flags, profile, early)
+	if textRoot != nil {
+		defer textRoot.Close()
 	}
-	bootClock.mark("config-resolve")
+	if err != nil {
+		if private == nil {
+			return failBoot(ctx, early, stage, err, nil, nil, stderrSink, flags)
+		}
+		return failBoot(ctx, early, stage, err, nil, nil, stderrSink, flags, private.releaser(early))
+	}
+	var bound *browserMCPProfileBinding
+	if private != nil {
+		if flags.browserMCPProfile != "" {
+			if bound, err = browserMCPServiceProfile(flags.browserMCPProfile, textRoot); err != nil {
+				return failBoot(ctx, early, "browser-mcp-profile", err, nil, nil, stderrSink, flags, private.releaser(early))
+			}
+		}
+		flags.dataRoot, flags.dataRootFromProfile, profile.root = private.path, false, private.path
+		if cfg, sources, err = resolveBootConfig(flags, profile, early); err != nil {
+			return failBoot(ctx, early, "config-seed", err, nil, nil, stderrSink, flags, private.releaser(early))
+		}
+	}
+	releaseRoot := private.releaser(early) // after every writer of the root: the closers run once the file log closes
 	launchRoot := cfg.DataRoot
 	flags.bootDataRoot = launchRoot
 	if flags.dumpTranscript {
@@ -90,7 +84,7 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 	instance, forwarded, err := claimPreparedInstance(ctx, flags, profile, launchRoot, early)
 	if err != nil {
 		reportProfileAdoption(early, profile)
-		return failBoot(ctx, early, "single-instance", err, nil, nil, stderrSink, flags)
+		return failBoot(ctx, early, "single-instance", err, nil, nil, stderrSink, flags, releaseRoot)
 	}
 	bootClock.mark("single-instance-claim") // includes waiting for a restarted owner to release the profile
 	defer func() {
@@ -113,12 +107,12 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 	logsDir := filepath.Join(launchRoot, "logs")
 	logPath := filepath.Join(logsDir, logFileName)
 	if err := os.MkdirAll(logsDir, 0o755); err != nil {
-		return failBoot(ctx, early, "diag-sinks", err, nil, nil, stderrSink, flags)
+		return failBoot(ctx, early, "diag-sinks", err, nil, nil, stderrSink, flags, releaseRoot)
 	}
 	initialFileSink, err := diag.NewRetainedFileSink(logPath, "json", diag.DefaultLogFileMaxBytes,
 		diag.MaxLogRetentionBudgetBytes, diag.MaxLogRetentionAge) // the saved budget and age apply at config-authority (logging_config.go)
 	if err != nil {
-		return failBoot(ctx, early, "diag-sinks", err, nil, nil, stderrSink, flags)
+		return failBoot(ctx, early, "diag-sinks", err, nil, nil, stderrSink, flags, releaseRoot)
 	}
 	fileSink := diag.NewFileSinkSlot(initialFileSink, "json", logPath)
 	handler := diag.New(stderrSink, fileSink.Handler(), ringHandler)
@@ -126,6 +120,7 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 	handler.HoldBelowFloor(diag.DefaultBootHoldLimit) // until the configured level is read (boot_hold.go)
 	handler.SetModules(flags.debugModules)
 	log := slog.New(handler).With("session_id", sessionID)
+	releaseRoot = private.releaser(log)
 	replayEarlyLog(log, earlyLog, fileSink.Handler())
 	quitReceipt(log) // into the file log: a signal that came earlier is buffered until here
 	diagnostics := diaghost.New(ring, sessionID, logPath)
@@ -157,7 +152,7 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 	// files live under the data root; nothing is read until used.
 	l, err := homes.Open(cfg.DataRoot, log)
 	if err != nil {
-		return failBoot(ctx, log, "homes-open", err, nil, fileSink, stderrSink, flags)
+		return failBoot(ctx, log, "homes-open", err, nil, fileSink, stderrSink, flags, releaseRoot)
 	}
 	openedHomes = l
 	log.Info("boot receipt", "module", "cli", "receipt", true, "stage", "homes-open", "data_root", cfg.DataRoot)
@@ -165,7 +160,7 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 
 	authority, startConfig, stopConfig, err := openLiveConfig(ctx, l, cfg, flags, profile.options, log, handler, loggingConsumer{slot: fileSink, diagnostics: diagnostics})
 	if err != nil {
-		return failBoot(ctx, log, "config-authority", err, l, fileSink, stderrSink, flags)
+		return failBoot(ctx, log, "config-authority", err, l, fileSink, stderrSink, flags, releaseRoot)
 	}
 	bootClock.mark("config-authority")
 	defer stopConfig()
@@ -185,18 +180,18 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 			stopConfig()
 		}
 		abandonBootWindowPrelude(prelude, log)
-		return failBoot(ctx, log, stageErr.stage, stageErr.err, l, fileSink, stderrSink, flags)
+		return failBoot(ctx, log, stageErr.stage, stageErr.err, l, fileSink, stderrSink, flags, releaseRoot)
 	}
 	usageStore, transcripts, st := stores.usage, stores.transcripts, stores.standing
 	if err := registerBootDiagnostics(diagnostics, sessionID, bootStarted, cfg, sources, gate, l, logsDir); err != nil {
 		drainStores()
 		abandonBootWindowPrelude(prelude, log)
-		return failBoot(ctx, log, "diagnostic-wiring", err, l, fileSink, stderrSink, flags)
+		return failBoot(ctx, log, "diagnostic-wiring", err, l, fileSink, stderrSink, flags, releaseRoot)
 	}
 	if err := registerDurabilityDiagnostics(diagnostics, l, transcripts, authority); err != nil {
 		drainStores()
 		abandonBootWindowPrelude(prelude, log)
-		return failBoot(ctx, log, "diagnostic-wiring", err, l, fileSink, stderrSink, flags)
+		return failBoot(ctx, log, "diagnostic-wiring", err, l, fileSink, stderrSink, flags, releaseRoot)
 	}
 
 	if flags.dumpTranscript || flags.noWindow {
@@ -205,16 +200,22 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 		runCtx, stopRun := withRunDeadline(ctx, flags.exitAfterSeconds)
 		defer stopRun()
 		closeOwner := releaseInstance(instance, log)
-		err := runHeadless(runCtx, flags, stdout, l, usageStore, authority, startConfig, st.ConversationID, instance, log)
+		var err error
+		if private != nil { // the browser-MCP run: no providers, outbound MCP clients, Palace, tool face or listener
+			browser, compose := browserMCPEngine(gate)
+			err = runOwnedBrowserMCP(runCtx, browser, private.path, os.Stdin, stdout, log, withBrowserProfile(withBrowserTextRoot(compose, textRoot), bound), private.awaitConfirmation())
+		} else {
+			err = runHeadless(runCtx, flags, stdout, l, usageStore, authority, startConfig, st.ConversationID, instance, log)
+		}
 		stopConfig()
 		if err != nil {
 			if exitDeadlineExpired(runCtx, flags.exitAfterSeconds) && err == context.DeadlineExceeded {
 				log.Info("boot receipt", "module", "cli", "receipt", true, "stage", "run-complete", "reason", "exit-after-seconds")
-				return shutdown(log, l, fileSink, stderrSink, closeOwner)
+				return shutdown(log, l, fileSink, stderrSink, closeOwner, releaseRoot)
 			}
-			return failBoot(ctx, log, "headless", err, l, fileSink, stderrSink, flags, closeOwner)
+			return failBoot(ctx, log, "headless", err, l, fileSink, stderrSink, flags, closeOwner, releaseRoot)
 		}
-		return shutdown(log, l, fileSink, stderrSink, closeOwner)
+		return shutdown(log, l, fileSink, stderrSink, closeOwner, releaseRoot)
 	}
 	if gate.EngineMissing {
 		cause := gateErr
