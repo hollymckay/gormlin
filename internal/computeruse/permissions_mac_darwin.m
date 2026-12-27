@@ -149,7 +149,7 @@ static void cuPermBuild(int granted) {
 // Shows the window above Gormlin's main window once that window exists: a child window stays in
 // front of its parent and still goes behind System Settings when the operator is working there.
 static void cuPermShow(int granted, int attempt) {
-  if (cuPermWindow || !cuPermOpen) return;
+  if (!cuPermOpen) return;
   NSWindow *parent = nil;
   for (NSWindow *window in [NSApp windows]) {
     if ([window isVisible] && [window canBecomeMainWindow] && !window.parentWindow) { parent = window; break; } // a web page has a window of its own
@@ -158,7 +158,7 @@ static void cuPermShow(int granted, int attempt) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ cuPermShow(granted, attempt + 1); });
     return;
   }
-  cuPermBuild(granted);
+  if (cuPermWindow) cuPermApply(granted); else cuPermBuild(granted);
   if (parent) {
     NSRect frame = parent.frame, own = cuPermWindow.frame;
     [cuPermWindow setFrameOrigin:NSMakePoint(NSMidX(frame) - own.size.width / 2, NSMidY(frame) - own.size.height / 2)];

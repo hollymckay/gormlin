@@ -59,8 +59,6 @@ func newComputerUse(dataRoot string, log *slog.Logger) (*computeruse.Service, er
 	}
 	// Off the boot path: reading the macOS permissions must never hold up the window.
 	go computeruse.ResetStaleOSPermissions(log)
-	service.SetFirstNeeded(func() {
-		computeruse.RequestOSPermissions(log)
-	})
+	service.SetNeeded(func() { computeruse.RequestOSPermissions(log) })
 	return service, nil
 }

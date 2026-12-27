@@ -43,13 +43,14 @@ func ResetStaleOSPermissions(log *slog.Logger) {
 	}
 }
 
-// RequestOSPermissions runs when computer use is first needed. When a permission it needs is
-// missing, it opens Gormlin's permissions window and
+// RequestOSPermissions runs when an agent starts to use the computer. While Screen Recording or
+// Accessibility is missing it opens Gormlin's permissions window, also after an earlier Not now, and
 // keeps the rows current until every one is granted, the person closes the window, or the poll
 // limit is reached.
 func RequestOSPermissions(log *slog.Logger) {
 	exe, granted, ok := readPermissions(log, "computer use needed")
-	if !ok || granted == permAll {
+	const must = PermScreenRecording | PermAccessibility // Input Monitoring is only for Escape: missing alone it opens nothing
+	if !ok || granted&must == must || C.cu_mac_permission_window_open() != 0 {
 		return
 	}
 	log.Info("computer use permissions window shown", "module", "computer", "receipt", true)
