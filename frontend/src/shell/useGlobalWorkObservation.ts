@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { reportActiveUIEvent } from '../diagnostic/uiEvent';
 import { subscribePushedRead } from '../bridge/stateTopic';
 import { bridgeFailureText } from '../bridge/bridgeFailureText';
@@ -8,6 +8,10 @@ import type { HostClient, HostReady } from '../bridge/client';
 import { withLiveOperations, type ConversationController } from './conversationControllerState';
 import type { ActiveWorkItem } from '../bridge/generated/globalWork.gen';
 import { sameGlobalWorkCounts } from './globalWorkCountsProjection';
+
+/** The host's list of running turns, asked for again when a turn is admitted: the pushed read can be up to a second
+ * behind. `asked` holds the turns admitted since, until the host has answered. */
+export interface TurnQuestions { readonly asked: ReadonlySet<string>; readonly ask: (operationID: string) => void }
 
 /** Joins the host's qualified current-work snapshot to retained controllers.
  * A failed read keeps the last snapshot on screen and is reported once per
@@ -23,6 +27,14 @@ export function useGlobalWorkObservation(client: HostClient, ready: HostReady | 
     countsRef.current = value;
     setCounts(value);
   }, []);
+  const asked = useRef(new Set<string>()); const reader = useRef<() => Promise<void>>();
+  const [, answered] = useState(0);
+  const ask = useCallback((operationID: string) => {
+    if (reader.current === undefined) return;
+    asked.current.add(operationID);
+    void reader.current().finally(() => { asked.current.delete(operationID); answered((count) => count + 1); });
+  }, []);
+  const turns = useMemo<TurnQuestions>(() => ({ asked: asked.current, ask }), [ask]);
   const apply = useCallback((value: HostReady['global_work_counts'] | undefined) => {
     const observations = (value?.operations ?? []) as readonly ActiveWorkItem[];
     write((items) => {
@@ -71,10 +83,11 @@ export function useGlobalWorkObservation(client: HostClient, ready: HostReady | 
       return pending;
     };
     const stop = subscribePushedRead(client, 'global_work', read, { minGapMs: 1000 });
-    return () => { disposed = true; stop(); };
+    reader.current = read;
+    return () => { disposed = true; reader.current = undefined; stop(); };
   }, [apply, client, observeCounts, ready]);
   useEffect(() => {
     if (ready !== null) apply(counts);
   }, [apply, controllers, counts, ready]);
-  return { counts };
+  return { counts, turns };
 }

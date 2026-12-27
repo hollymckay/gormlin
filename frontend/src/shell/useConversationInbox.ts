@@ -4,7 +4,7 @@ import type { HostClient } from '../bridge/client';
 import type { InboxItem } from '../bridge/conversationInboxClient';
 import type { ContentBlock } from '../bridge/generated/conversationInbox.gen';
 import type { RouteModelChoice } from '../bridge/routeModelChoiceClient';
-import { runningOperation, scopeOf, type ConversationController } from './conversationControllerState';
+import { runningTurn, scopeOf, type ConversationController } from './conversationControllerState';
 import { hasComposerBusy } from './composerBusy';
 import type { ConversationJournal } from './useConversationJournal';
 import type { ComposerImage } from './composerTypes';
@@ -18,6 +18,7 @@ import { inboxText, restoredInboxImages, returnUndeliveredMessage } from './pend
 import { noteGoneMessage } from './goneInboxMessage';
 import { escapeAfterHold, logStopRequest } from './inboxEscape';
 import { useStopNotes } from './useStopNotes';
+import type { TurnQuestions } from './useGlobalWorkObservation';
 
 export interface PendingInboxChip {
   readonly item: InboxItem; readonly held: boolean; readonly submitting?: boolean; readonly error?: string;
@@ -46,11 +47,10 @@ function failSendAgain(intents: Map<string, SendAgainIntent>, itemID: string): v
 }
 
 export function useConversationInbox(client: HostClient, journal: ConversationJournal,
-  activeID: MutableRefObject<string | null>, announce?: Announce, holdMS = BUSY_SEND_HOLD_MS) {
+  activeID: MutableRefObject<string | null>, turns: TurnQuestions, announce?: Announce, holdMS = BUSY_SEND_HOLD_MS) {
   const { current, mutate, poll } = journal;
   const held = useRef(new Map<string, Held>());
   const sendAgainIntents = useRef(new Map<string, SendAgainIntent>());
-  const awaiting = useRef(new Set<string>());
   const [, rerender] = useState(0);
   const changed = () => rerender((revision) => revision + 1);
   const refreshing = useRef(new Set<string>());
@@ -67,7 +67,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
       const items = await client.conversationInboxList(scope);
       for (const item of items) observeSendAgainItem(sendAgainIntents.current, item);
       for (const item of items) if (item.state === 'delivered' && item.operation_id
-        && ['pending', 'preparing'].includes((current.current[id]?.inbox ?? []).find((row) => row.item_id === item.item_id)?.state ?? '')) awaiting.current.add(item.operation_id);
+        && ['pending', 'preparing'].includes((current.current[id]?.inbox ?? []).find((row) => row.item_id === item.item_id)?.state ?? '')) turns.ask(item.operation_id);
       const previous = new Map((current.current[id]?.inbox ?? []).map((item) => [item.item_id, item.state]));
       const settled = items.some((item) => ['delivered', 'failed'].includes(item.state)
         && ['pending', 'preparing'].includes(previous.get(item.item_id) ?? ''));
@@ -84,7 +84,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
       void client.uiEvent({ level: cause === 'reply-timeout' ? 'info' : 'warn', event: 'conversation.inbox.read_failed', surface: 'chat', conversation_id: id,
         cause }).catch(() => undefined);
     } finally { refreshing.current.delete(id); if (again.current.delete(id)) void refresh(id); }
-  }, [announce, client, current, mutate]);
+  }, [announce, client, current, mutate, turns]);
   // Inbox changes arrive as host pushes. The only other read is the first one for a hydrated conversation; a failed
   // read is not retried on a timer (the next push, or the next action that refreshes, reads again).
   useEffect(() => subscribeStateTopic(client, 'conversation.inbox', (scope) => { void refresh(scope); }), [client, refresh]);
@@ -128,7 +128,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
         return;
       }
       observeSendAgainItem(sendAgainIntents.current, item);
-      if (item.state === 'delivered' && item.operation_id) awaiting.current.add(item.operation_id);
+      if (item.state === 'delivered' && item.operation_id) turns.ask(item.operation_id);
       const destination = item.conversation_id;
       if (current.current[destination]?.hydrated) {
         held.current.delete(itemID);
@@ -162,10 +162,10 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
       announce?.(message ? 'assertive' : 'polite', message ?? 'Message pending. You can retry this message.');
       void refresh(id);
     }
-  }, [announce, client, current, mutate, poll, refresh]);
+  }, [announce, client, current, mutate, poll, refresh, turns]);
   const composerBusy = (controller: ConversationController | null | undefined): boolean => hasComposerBusy(controller,
     controller !== undefined && controller !== null && [...held.current.values()].some((local) =>
-      local.chip.item.conversation_id === controller.id && local.phase === 'submitting'), awaiting.current);
+      local.chip.item.conversation_id === controller.id && local.phase === 'submitting'), turns.asked);
   // `target` names a conversation shown outside Chat (a Board pane); without it the active tab is meant.
   const send = useCallback((text: string, interrupt = false, sendAgain?: SendAgainIntent, target?: string): string | null => {
     const id = sendAgain?.conversationId ?? target ?? activeID.current; const controller = id === null ? undefined : current.current[id];
@@ -202,7 +202,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
   }, [activeID, announce, client, current, holdMS, mutate, submit]);
   const sendStop = useCallback(async (id: string, intent: 'stop' | 'interrupt', cause: string) => {
     logStopRequest(client, id, intent, cause); // Stop needs no attachment scope and no hydrated controller: nothing to wait for.
-    const reply = await client.conversationStop(id, intent, runningOperation(current.current[id])?.operationId ?? undefined, (miss) => reportControlMiss(client, id, 'conversation.stop.v1', miss)); void poll(id); void refresh(id); return reply;
+    const reply = await client.conversationStop(id, intent, runningTurn(current.current[id]), (miss) => reportControlMiss(client, id, 'conversation.stop.v1', miss)); void poll(id); void refresh(id); return reply;
   }, [client, current, poll, refresh]);
   const { stop, notes: stopNotes } = useStopNotes(current, activeID, composerBusy, sendStop);
   const interrupt = useCallback(async (target?: string) => {

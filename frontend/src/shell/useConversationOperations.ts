@@ -8,6 +8,7 @@ import type { BrowserAnswerPrimePreparation, BrowserAnswerPrimeState } from '../
 import { mergeNoticeHistory } from './conversationNotices';
 import { causeTypeOf } from '../bridge/refusalCause';
 import { attachEvent } from './attachTimeline';
+import type { TurnQuestions } from './useGlobalWorkObservation';
 
 type Announce = (level: 'polite' | 'assertive', text: string) => void;
 type TerminalResult = (envelope: Record<string, unknown>) => void;
@@ -19,7 +20,7 @@ function observedChoiceRevision(item: ConversationController): number | undefine
     ? item.modelChoiceRevision : undefined;
 }
 export function useConversationOperations(client: HostClient, journal: ConversationJournal,
-  activeID: MutableRefObject<string | null>, ready: HostReady | null, announce?: Announce,
+  activeID: MutableRefObject<string | null>, ready: HostReady | null, turns: TurnQuestions, announce?: Announce,
   onTerminalResult?: TerminalResult, onAcceptedInput?: AcceptedInput) {
   // Keep the admitted scope with the operation. Looking up the current
   // conversation coordinate after another turn has advanced could retarget a
@@ -38,6 +39,7 @@ export function useConversationOperations(client: HostClient, journal: Conversat
     announce?.('assertive', text);
   }, [announce, mutate]);
   const consume = useCallback(async (id: string, operationID: string, handle: OperationHandle) => {
+    turns.ask(operationID);
     let resultSeen = false;
     try {
       for await (const item of handle) {
@@ -53,7 +55,7 @@ export function useConversationOperations(client: HostClient, journal: Conversat
       }
     } catch { /* Durable replay owns recovery of missed page delivery. */ }
     if (!resultSeen) void poll(id);
-  }, [announce, ingest, onTerminalResult, poll]);
+  }, [announce, ingest, onTerminalResult, poll, turns]);
   const send = useCallback((text: string, browserContext?: { conversationId?: string }): string | null => {
     const id = browserContext?.conversationId ?? activeID.current; const item = id === null ? undefined : current.current[id];
     const routeChoice = item?.selectedRouteModel ?? null;

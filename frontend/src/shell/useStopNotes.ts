@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type MutableRefObject } from 'react';
 import { STOP_UNCONFIRMED } from '../bridge/conversationInboxClient';
 import type { ConversationStopReply } from '../bridge/generated/conversationInbox.gen';
-import { operationState, runningOperation, type ConversationController } from './conversationControllerState';
+import { operationState, runningTurn, type ConversationController } from './conversationControllerState';
 import { typedErrorOf } from './transcriptModel';
 
 /** The newest Stop press, in one line under the message box. `operation` is the turn it is for. */
@@ -23,7 +23,7 @@ export function useStopNotes(current: MutableRefObject<Controllers>, activeID: M
   const stop = async (target?: string, cause = 'stop_control'): Promise<void> => {
     const id = target ?? activeID.current; if (!id) return;
     if (cause === 'escape' && !busy(current.current[id])) { await send(id, 'stop', cause); return; } // Esc in an idle chat says nothing.
-    const pressedAt = performance.now(); const operation = runningOperation(current.current[id])?.operationId ?? undefined;
+    const pressedAt = performance.now(); const operation = runningTurn(current.current[id]);
     setNotes((all) => ({ ...all, [id]: { text: 'Stopping.', state: 'stopping', pressedAt, operation } }));
     setTimeout(() => update(id, pressedAt, { text: STOP_UNCONFIRMED, state: 'unconfirmed' }), UNCONFIRMED_AFTER_MS);
     try {

@@ -130,21 +130,20 @@ export function withLiveOperations(item: ConversationController, observations: r
   return before === after ? item : mergeControllerFrames({ ...item, liveOperations }, [], true);
 }
 
-/** The turn a Stop press is for: the one the host reports at work, else the newest unfinished one. A held operation
- * stays busy only while fresh host activity proves its exact operation is still waiting on this host. Historical held
- * projections never keep Stop enabled. */
-export function runningOperation(item: ConversationController | null | undefined): LocalOperation | undefined {
-  const live = new Map(item?.liveOperations.map((operation) => [operation.operation_id, operation.state]));
-  const liveState = (operation: LocalOperation) => live.get(operation.operationId ?? '');
-  const active = item?.operations.filter((operation) => ['requested', 'pending', 'cancelling'].includes(operation.state)
-    || (operation.state === 'held' && liveState(operation) === 'operator_wait')) ?? [];
-  return active.find((operation) => ![undefined, 'queued'].includes(liveState(operation))) ?? active[active.length - 1];
+const ENDED = ['completed', 'failed', 'cancelled', 'interrupted'];
+/** The turn at work here, and so the one a Stop press is for: the host's own list of running turns says which, never the
+ * loaded messages. The list can be a moment old, so a turn whose end has already arrived is left out. */
+export function runningTurn(item: ConversationController | null | undefined): string | undefined {
+  const live = item?.liveOperations.filter((operation) => !ENDED.includes(operationState(item, operation.operation_id) ?? '')) ?? [];
+  return (live.find((operation) => operation.state !== 'queued') ?? live[live.length - 1])?.operation_id;
 }
 
-export const hasActiveConversationWork = (item: ConversationController | null | undefined): boolean => runningOperation(item) !== undefined;
+/** A turn is at work, or one asked for on this page is on its way to the host. */
+export const hasActiveConversationWork = (item: ConversationController | null | undefined): boolean =>
+  runningTurn(item) !== undefined || item?.localOperations.some((operation) => operation.state === 'requested') === true;
 
 /** How far one operation is, from its live row or, once it is saved history, from there. */
-export const operationState = (item: ConversationController | undefined, operationID: string | undefined) =>
+export const operationState = (item: ConversationController | null | undefined, operationID: string | undefined) =>
   [...item?.operations ?? [], ...item?.history?.groups.flatMap((group) => group.terminals) ?? []].find((operation) => operation.operationId === operationID)?.state;
 
 export function frameFromEnvelope(operationId: string, raw: unknown): ConversationFrame | null {
