@@ -57,9 +57,11 @@ func (a *Authority) controlInboxSteer(ctx context.Context, store steerStore, req
 			UnderlyingCause: seam.UnderlyingCause{Source: "internal/message", Type: seam.CauseTaskOver}})
 	}
 	waiting := a.waitingCommands(ctx, req.Actor, operation)
-	if len(waiting) > 0 {
+	// What the model reads, with its author's line, as the queue would deliver it.
+	text, fits := steerText([]seam.InboxItem{req.SteerItem()})
+	if len(waiting) > 0 && fits {
 		// A native turn has no tool boundary of the host's: its provider takes the text.
-		if command, delivered := a.steerNow(ctx, req); delivered {
+		if command, delivered := a.steerNow(ctx, req, text); delivered {
 			return a.noteSteerNow(command, a.moveCommands(ctx, req.Actor, operation, waiting)), nil
 		}
 	}

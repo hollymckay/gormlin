@@ -73,7 +73,8 @@ func BoundUTF8(s string, max int) (string, bool) {
 }
 
 // CompactProviderView recognizes the host-owned child-result envelope in each
-// text block. Once recognized, it always returns a bounded safe projection.
+// text block. Once recognized, it always returns a bounded safe projection,
+// whose blocks have the author of the block they replace.
 func CompactProviderView(content seam.Content) seam.Content {
 	out := seam.Content{Blocks: make([]seam.ContentBlock, 0, len(content.Blocks))}
 	for _, block := range content.Blocks {
@@ -82,8 +83,11 @@ func CompactProviderView(content seam.Content) seam.Content {
 			continue
 		}
 		if compact, images, recognized := projectEnvelope([]byte(block.Text)); recognized {
-			out.Blocks = append(out.Blocks, seam.ContentBlock{Type: seam.ContentBlockText, Text: compact})
-			out.Blocks = append(out.Blocks, images...)
+			out.Blocks = append(out.Blocks, seam.ContentBlock{Type: seam.ContentBlockText, Text: compact, InboxOrigin: block.InboxOrigin})
+			for _, image := range images {
+				image.InboxOrigin = block.InboxOrigin
+				out.Blocks = append(out.Blocks, image)
+			}
 		} else {
 			out.Blocks = append(out.Blocks, block)
 		}

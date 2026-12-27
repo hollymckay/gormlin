@@ -141,6 +141,7 @@ type ContentBlock struct {
 	ProviderPhase           string             `json:"provider_phase,omitempty"`
 	HostPromptMetadata      bool               `json:"-"` // Transient host note; cache prefixes end before it.
 	HostGoalControlMetadata bool               `json:"-"` // Detached lifecycle projection, never saved content.
+	InboxOrigin             InboxOrigin        `json:"-"` // Who wrote this inbox block; set on a detached prompt view, never saved.
 	ProviderPart            *ProviderPartState `json:"provider_part,omitempty"`
 	Text                    string             `json:"text,omitempty"`
 	// Data carries the bytes in-process (e.g. a decoded image payload) for an

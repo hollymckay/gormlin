@@ -101,22 +101,18 @@ func (s *Store) SubmitInboxControl(ctx context.Context, req seam.LiveControlBegi
 	}
 	sequence := f.nextInboxSequence()
 	now := time.Now().UTC()
-	itemOrigin, source := seam.InboxOriginAgent, string(req.Actor.StandingAgentID)
-	if req.Actor.Endpoint != nil {
-		itemOrigin, source = "operator", ""
-	}
-	content := seam.TextContent(req.Text)
+	item := req.SteerItem()
 	cmd := seam.SendCommand{Envelope: seam.Envelope{SchemaVersion: seam.SchemaSendCommand}, CommandID: req.CommandID,
 		StandingAgentID: accepted.StandingAgentID, ConversationID: accepted.ConversationID, ConversationHeadID: accepted.ConversationHeadID,
 		ExpectedConversationGeneration: accepted.ExpectedConversationGeneration, MessageID: seam.NewOpaqueID(), MessageGeneration: seam.FirstMessageGeneration,
-		Input: content, Stream: true, ModelBindingID: accepted.SelectedBinding.ModelBindingID, ExecutionMode: accepted.SelectedBinding.ExecutionMode}
+		Input: item.Content, Stream: true, ModelBindingID: accepted.SelectedBinding.ModelBindingID, ExecutionMode: accepted.SelectedBinding.ExecutionMode}
 	if accepted.SelectedRouteModel != nil {
 		choice := accepted.SelectedRouteModel.RouteModelIntent
 		cmd.RouteModel = &choice
 		cmd.ModelBindingID = ""
 	}
-	item := seam.InboxItem{ItemID: req.CommandID, ConversationID: accepted.ConversationID, Origin: itemOrigin, SourceRef: source, Content: content,
-		State: "pending", Revision: 1, ArrivalSequence: sequence, CreatedAt: now, Send: &cmd}
+	item.ConversationID, item.State, item.Revision = accepted.ConversationID, seam.InboxStatePending, 1
+	item.ArrivalSequence, item.CreatedAt, item.Send = sequence, now, &cmd
 	// The public control receipt keeps its read/history surface, while the
 	// actual pending and delivery state lives in the common inbox.
 	target := req.Target
