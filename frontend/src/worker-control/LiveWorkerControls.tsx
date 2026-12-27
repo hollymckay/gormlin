@@ -19,6 +19,10 @@ function outcome(action: string, result?: LiveControlResult, state?: string): st
   if (action === 'stop' && (result?.terminal_observed || result?.issued)) return 'Stopped';
   if (action === 'stop' && result?.local_cancellation_requested) return 'Stopping';
   if (action === 'steer' && result?.reason === 'jobs_task_over') return reasonText(result.reason);
+  // The execution deadline bars the move before any writer runs. Say what
+  // happened to the command, not which disposition carried the refusal: the
+  // already_stopping disposition would imply the worker is being stopped.
+  if (action === 'detach' && result?.reason === 'execution_deadline_before_detach') return 'Command reached its time limit and was not moved';
   switch (result?.disposition) {
     case 'nothing_running_host_starting': return 'Nothing is running yet';
     case 'already_stopping': return 'Already stopping';
