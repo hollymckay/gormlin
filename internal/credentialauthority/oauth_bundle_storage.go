@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/secretstore"
 )
 
@@ -141,7 +142,7 @@ func (s *OAuthBundleStore) oauthWriteFailure(p *oauthPending) {
 	if p.failed {
 		s.log.Debug("Claude refreshed session retention retry", args...)
 	} else {
-		s.log.Warn("Claude refreshed session could not be saved", args...)
+		s.log.Warn("Claude refreshed session could not be saved", append(args, diag.PersonCan, "Free disk space or make Gormlin's data folder writable. A renewed Claude sign-in could not be saved, so you may have to sign in again after a restart.")...)
 		p.failed = true
 	}
 }

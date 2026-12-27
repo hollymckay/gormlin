@@ -186,7 +186,8 @@ func (a *Authority) persistLocked(cfg Config, joined ...map[string]any) error {
 	sections[settingsSection] = stored
 	if err := a.homes.Settings.WriteSections(sections); err != nil {
 		committed = false
-		a.log.Error("configuration persist failed", "module", "config", "revision", a.revision, "cause", err.Error())
+		a.log.Error("configuration persist failed", "module", "config", "revision", a.revision, "cause", err.Error(),
+			diag.PersonCan, "Free disk space or make Gormlin's settings folder writable. Your last settings change was not saved.")
 		return err
 	}
 	committed = true

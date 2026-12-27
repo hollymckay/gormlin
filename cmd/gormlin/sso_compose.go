@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/jeffpierce/gormlin/internal/browser/securesignout"
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/seam"
 	"github.com/jeffpierce/gormlin/internal/sso"
 )
@@ -43,7 +44,8 @@ func (w *windowStartup) composeSSO(d windowDeps, browser *browserWiring) *sso.Au
 	switch {
 	case err != nil:
 		log.Warn("sso: reach gate wired; secure_browsing settings are invalid, so secure tabs reach nothing until they are fixed", "effect", "secure_tabs_reach_nothing",
-			"receipt", true, "cause", sso.CauseConfigInvalid, "error", err.Error())
+			"receipt", true, "cause", sso.CauseConfigInvalid, "error", err.Error(),
+			diag.PersonCan, "Fix the secure browsing settings in gormlin.json. Secure tabs cannot reach any site until then.")
 	case policy.Configured():
 		log.Info("sso: reach gate wired", "receipt", true, "issuer", policy.Issuer())
 	default:

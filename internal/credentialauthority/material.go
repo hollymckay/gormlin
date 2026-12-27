@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"runtime"
 
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/homes"
 	"github.com/jeffpierce/gormlin/internal/secretstore"
 )
@@ -110,7 +111,8 @@ func (s *ProtectedMaterialStore) readAPIKey(ctx context.Context, sourceID, accou
 	}
 	payload, wasProtected, err := unprotectProviderMaterial(protected)
 	if err != nil {
-		slog.Default().Error("provider material could not be opened", "effect", "the saved key cannot be read, so requests through this account fail until it is re-entered", "module", "credential", "source_id", sourceID, "account_id", accountID, "store", secretstore.Method(), "cause", err.Error())
+		slog.Default().Error("provider material could not be opened", "effect", "the saved key cannot be read, so requests through this account fail until it is re-entered", "module", "credential", "source_id", sourceID, "account_id", accountID, "store", secretstore.Method(), "cause", err.Error(),
+			diag.PersonCan, "Enter the API key again: Admin > Providers. Gormlin cannot read the key it saved for this account.")
 		zeroMaterial(protected)
 		return nil, fmt.Errorf("protected provider material unavailable: %w", err)
 	}

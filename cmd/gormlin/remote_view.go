@@ -11,6 +11,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/jeffpierce/gormlin/internal/assets"
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/lanui"
 )
 
@@ -67,10 +68,16 @@ func (v *remoteView) run() {
 	v.server = server
 	v.mu.Unlock()
 	var listen net.ListenConfig
+	asked := false // the person is told once; the retries stay in the log only
 	for v.ctx.Err() == nil {
 		listener, err := listen.Listen(v.ctx, "tcp", v.address)
 		if err != nil {
-			v.w.log.Error("remote listener failed; retrying", "module", "cli", "address", v.address, "cause", err)
+			args := []any{"module", "cli", "address", v.address, "cause", err}
+			if !asked {
+				asked = true
+				args = append(args, diag.PersonCan, "Free "+v.address+" or start Gormlin on another address. Phones and other computers cannot open Gormlin until then.")
+			}
+			v.w.log.Error("remote listener failed; retrying", args...)
 			select {
 			case <-v.ctx.Done():
 				return

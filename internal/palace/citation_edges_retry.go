@@ -13,6 +13,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -215,7 +216,7 @@ func (s *Store) citationRetryOutcomeLocked(left int, cause, detail string, now t
 	if !c.warned && (c.attempts >= citationRetryWarnAttempts || now.Sub(c.since) >= citationRetryWarnAfter) {
 		c.warned = true
 		s.log.Warn("palace citation edges still pending; retrying until they land", append(args,
-			"operator_action", "make the named Palace database readable again (restore or unlock its .gob file); the store keeps retrying and logs when it recovers")...)
+			diag.PersonCan, "Make the Memory Bank file readable again: restore it or close whatever holds it open. Links between memories wait until then.")...)
 		return
 	}
 	s.log.Debug("palace citation edges retry pass left sources pending", args...)

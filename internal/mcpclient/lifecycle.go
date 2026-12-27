@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -265,8 +266,12 @@ func (m *Manager) finishPreparationFailure(p *preparation, err error) (seam.MCPS
 		if retry {
 			effect = "MCP server unavailable; one automatic retry is scheduled"
 		}
-		m.log.Warn("mcp client connection preparation failed", "module", "mcp.client", "operation_id", p.operationID,
-			"server", p.config.Name, "generation", p.generation, "config_revision", p.revision, "cause", cause, "effect", effect)
+		args := []any{"module", "mcp.client", "operation_id", p.operationID,
+			"server", p.config.Name, "generation", p.generation, "config_revision", p.revision, "cause", cause, "effect", effect}
+		if !retry { // a scheduled retry may still fix it, so only the last failure asks for action
+			args = append(args, diag.PersonCan, "Check the connector "+p.config.Name+": Admin > Integrations > MCP servers. It did not start.")
+		}
+		m.log.Warn("mcp client connection preparation failed", args...)
 		if retry {
 			m.scheduleTimeoutRetry(p, p.intent)
 		}
