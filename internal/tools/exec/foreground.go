@@ -187,7 +187,7 @@ func compactForeground(job seam.JobRecord, observation seam.JobForegroundResult)
 		result.Condition, result.Descendants = seam.JobRootExitedDescendantsRunning, notice.Descendants
 		code := notice.RootExitCode
 		result.ExitCode = &code
-		result.Notice = rootExitNotice(job, observation.Waiter, *notice) + " " + result.Notice
+		result.Notice = strings.TrimSpace(rootExitNotice(job, *notice) + " " + result.Notice)
 	}
 	if status.Job.State == seam.JobTerminal {
 		result.Status = "terminal"

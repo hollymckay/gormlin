@@ -2,6 +2,7 @@ package jobcontrol
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -77,29 +78,36 @@ func (a *Authority) moveForQuota(ctx context.Context, actor seam.JobControlActor
 			append(fields, "disposition", disposition, "action_state", admission.Action.State, "refusal", admission.Refusal,
 				"effect", "nothing was moved by this request; the durable waiter is reread before the wait decides")...)
 	}
-	return fmt.Errorf("move foreground job %s (attempt %s, waiter %s) after output quota loss (%d bytes dropped): the move was answered %q (action state %q, refusal %q)",
+	answer := fmt.Errorf("move foreground job %s (attempt %s, waiter %s) after output quota loss (%d bytes dropped): the move was answered %q (action state %q, refusal %q)",
 		e.job.JobID, e.job.JobAttemptID, waiter.WaiterID, coverage.DroppedBytes, disposition, admission.Action.State, admission.Refusal)
+	if admission.Refusal == seam.JobDetachRefusedDeadline {
+		// The execution timed out during the move, independently of ctx.
+		return errors.Join(answer, context.DeadlineExceeded)
+	}
+	return answer
 }
 
-// quotaRereadFailed is the error when the durable waiter cannot be reread after
-// an attempted quota move: both the move's answer and the reread failure
-// survive, with the ids, because nothing now says where the call stands.
-func (a *Authority) quotaRereadFailed(target seam.JobWaiterIdentity, moveErr, readErr error) error {
-	a.Logger.Warn("foreground wait ends: the waiter could not be reread after the output quota move", "receipt", true, "job_id", target.JobID,
-		"job_attempt_id", target.JobAttemptID, "waiter_id", target.WaiterID, "move_cause", moveErr.Error(), "reread_cause", readErr.Error(),
-		"effect", "whether the call was moved is unknown; the job keeps running")
-	return fmt.Errorf("foreground job %s (attempt %s, waiter %s): reread after the output quota move failed (%w); the move: %w",
-		target.JobID, target.JobAttemptID, target.WaiterID, readErr, moveErr)
+// A failed reread says nothing about whether the process is still running.
+func (a *Authority) quotaRereadFailed(ctx context.Context, target seam.JobWaiterIdentity, read string, moveErr, readErr error) error {
+	a.Logger.Warn("foreground wait ends: reread after the output quota move failed", "receipt", true, "job_id", target.JobID,
+		"job_attempt_id", target.JobAttemptID, "waiter_id", target.WaiterID, "read", read,
+		"move_cause", moveErr.Error(), "reread_cause", readErr.Error(), "context_error", ctx.Err(),
+		"effect", "the wait ended without a current job status")
+	return withForegroundContext(ctx, fmt.Errorf("foreground job %s (attempt %s, waiter %s): %s reread after the output quota move failed (%w); the move: %w",
+		target.JobID, target.JobAttemptID, target.WaiterID, read, readErr, moveErr))
 }
 
 // quotaMoveUnsettled is the error when the reread after an attempted quota
 // move still shows the waiter attached: the wait ends rather than resume.
-func (a *Authority) quotaMoveUnsettled(target seam.JobWaiterIdentity, waiter seam.JobWaiter, moveErr error) error {
+func (a *Authority) quotaMoveUnsettled(ctx context.Context, target seam.JobWaiterIdentity, waiter seam.JobWaiter, moveErr error) error {
+	if waiter.FenceReason == seam.JobFenceExecutionDeadline && !errors.Is(moveErr, context.DeadlineExceeded) {
+		moveErr = errors.Join(moveErr, context.DeadlineExceeded)
+	}
 	a.Logger.Warn("foreground wait ends: the output quota move did not settle", "receipt", true, "job_id", target.JobID,
 		"job_attempt_id", target.JobAttemptID, "waiter_id", target.WaiterID, "waiter_state", waiter.State, "cause", moveErr.Error(),
-		"effect", "the waiter reread attached after the move; the job is still running and its output beyond the quota was dropped")
-	return fmt.Errorf("foreground job %s (attempt %s, waiter %s) is still attached after the output quota move (reread waiter state %q): %w",
-		target.JobID, target.JobAttemptID, target.WaiterID, waiter.State, moveErr)
+		"fence_reason", waiter.FenceReason, "context_error", ctx.Err(), "effect", "the wait ended with the waiter last observed attached")
+	return withForegroundContext(ctx, fmt.Errorf("foreground job %s (attempt %s, waiter %s) was still attached on reread after the output quota move (waiter state %q): %w",
+		target.JobID, target.JobAttemptID, target.WaiterID, waiter.State, moveErr))
 }
 
 // liveOutputCoverage reads a live execution's in-memory output coverage without

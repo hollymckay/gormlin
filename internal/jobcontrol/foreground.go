@@ -56,7 +56,7 @@ func (a *Authority) StartForeground(ctx, parentLifetime context.Context, intent 
 	}
 	launchCtx, cancel := context.WithCancel(context.Background())
 	e := &execution{job: admission.Job, launchCancel: cancel, ready: make(chan struct{}), done: make(chan struct{}), transferred: make(chan struct{}),
-		waiter: admission.Waiter.JobWaiterIdentity}
+		waiter: admission.Waiter.JobWaiterIdentity, executionDeadline: admission.Waiter.ExecutionDeadline}
 	a.mu.Lock()
 	a.live[e.job.JobTarget] = e
 	a.wg.Add(1)
@@ -106,18 +106,21 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 		waiter, err := repo.ReadWaiter(ctx, target)
 		if err != nil {
 			if quotaTried {
-				err = a.quotaRereadFailed(target, quotaErr, err)
+				err = a.quotaRereadFailed(ctx, target, "waiter", quotaErr, err)
 			}
 			return seam.JobForegroundResult{}, err
 		}
 		if waiter.State != seam.JobWaiterAttached || job.State == seam.JobTerminal {
 			status, err := a.Status(ctx, actor, target.JobTarget)
+			if err != nil && quotaTried {
+				err = a.quotaRereadFailed(ctx, target, "status", quotaErr, err)
+			}
 			return seam.JobForegroundResult{Status: status, Waiter: waiter}, err
 		}
 		if quotaTried {
 			// After an attempted move the call never goes back to waiting, even
 			// on a typed refusal: nothing is promised to settle the waiter.
-			return seam.JobForegroundResult{}, a.quotaMoveUnsettled(target, waiter, quotaErr)
+			return seam.JobForegroundResult{}, a.quotaMoveUnsettled(ctx, target, waiter, quotaErr)
 		}
 		e := a.lookup(target.JobTarget)
 		if e == nil || ownerDone {
@@ -138,6 +141,15 @@ func (a *Authority) WaitForeground(ctx context.Context, actor seam.JobControlAct
 				// call must not claim a move, or its fence loses kill-first.
 				if err := ctx.Err(); err != nil {
 					return seam.JobForegroundResult{}, err
+				}
+				// An explicit timeout can expire with the caller still live. Leave
+				// the claim to watchForeground, even if its timer hasn't run yet.
+				if deadline := waiter.ExecutionDeadline; !deadline.IsZero() && !time.Now().Before(deadline) {
+					poll.Stop()
+					a.Logger.Info("foreground moves skipped", "receipt", true, "job_id", target.JobID,
+						"job_attempt_id", target.JobAttemptID, "waiter_id", target.WaiterID, "execution_deadline", deadline,
+						"decision", "execution_deadline_reached", "effect", "waiting for the foreground outcome")
+					continue
 				}
 				// The job's own output quota dropped bytes: one move attempt, then
 				// the durable waiter is reread above before anything else is

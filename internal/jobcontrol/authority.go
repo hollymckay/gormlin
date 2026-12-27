@@ -68,6 +68,7 @@ type execution struct {
 	ready, done              chan struct{}
 	transferred              chan struct{}
 	waiter                   seam.JobWaiterIdentity // a foreground job's waiter; zero for background
+	executionDeadline        time.Time              // immutable admission deadline, only while attached
 	transferOnce             sync.Once
 	readyOnce                sync.Once
 	shutdown                 atomic.Bool

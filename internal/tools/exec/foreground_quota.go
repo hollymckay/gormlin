@@ -22,9 +22,9 @@ func hasQuotaLoss(coverage *seam.JobOutputCoverage) bool {
 
 // noteQuotaLoss says in the result that the job's output hit its quota, however
 // the call ended: moved and still running, or already ended. The dropped bytes
-// are gone for good; only what was kept before the limit can be read, from
-// cursor zero. live is true when the waiter was moved and the job is still
-// running; the result then carries no output preview at all (the preview is not
+// are gone for good. A live move starts reading at zero; a terminal preview
+// may instead supply a resume cursor. live is true for a transferred waiter
+// whose job is not terminal; the result carries no output preview (it is not
 // read), so the caller skips it. For an ended job the preview is still read, and
 // this notice stands even when that read fails.
 func noteQuotaLoss(ctx context.Context, result *ForegroundResult, target seam.JobTarget, observation seam.JobForegroundResult) (live bool) {
@@ -36,13 +36,14 @@ func noteQuotaLoss(ctx context.Context, result *ForegroundResult, target seam.Jo
 	result.Truncated = true
 	result.OutputLossReasons = append([]string(nil), coverage.LossReasons...)
 	result.OutputReadAction = outputRoute{Cursor: 0}.readAction(target)
-	notice := fmt.Sprintf("This job reached its output limit (%s) and %d bytes of its output were dropped; they cannot be read. "+
-		"Only the output kept before the limit can be read, with the jobs tool from cursor 0 (see output_read_action).", quotaLossReason, coverage.DroppedBytes)
+	notice := fmt.Sprintf("This job reached its output limit (%s). %d bytes of output were dropped and cannot be read.", quotaLossReason, coverage.DroppedBytes)
 	decision := "job_quota_notice_with_preview"
 	if live {
 		result.OutputState, result.OutputTailUnobserved = "lost", true
 		decision = "job_quota_bypass_preview"
-		notice += " The result above does not include its output. If you did not intend to leave the job running in the background, cancel it with the jobs tool, action cancel, using this job_id."
+		notice += " No preview is included. Inspect retained output with the jobs tool from cursor 0 (see output_read_action). If unintended and still running, cancel the job with the jobs tool, action cancel, using this job_id."
+	} else {
+		notice += " Use output_read_action to inspect retained output and gaps, or start at cursor 0 with the jobs tool to read from the beginning."
 	}
 	result.Notice = strings.TrimSpace(result.Notice + " " + notice)
 	slog.InfoContext(ctx, "exec foreground output quota loss noted", "module", "tools.exec", "operation_id", string(tools.ExecutionContextFrom(ctx).OperationID),
