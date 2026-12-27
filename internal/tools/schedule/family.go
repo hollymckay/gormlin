@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -72,7 +73,7 @@ func Handler(cfg Config) tools.RichHandler {
 		case "create":
 			out, err = create(ctx, cfg, agent, p)
 		case "update":
-			out, err = update(ctx, cfg, p)
+			out, err = update(ctx, cfg, log, p)
 		case "delete":
 			out, err = remove(ctx, cfg, p)
 		case "pause_all":
@@ -170,49 +171,70 @@ func remove(ctx context.Context, cfg Config, p request) (any, error) {
 	return map[string]any{"deleted": id}, nil
 }
 
-func update(ctx context.Context, cfg Config, p request) (any, error) {
+// update sends the settings the call names and nothing else. The saved
+// schedule keeps its standing agent, target, binding and route, and a call
+// with no timing leaves the saved timing alone.
+func update(ctx context.Context, cfg Config, log *slog.Logger, p request) (any, error) {
 	if p.ScheduleID == "" {
 		return nil, errors.New("update needs schedule_id")
 	}
-	s, err := cfg.Control.Read(ctx, cfg.Endpoint, seam.OpaqueID(p.ScheduleID))
-	if err != nil {
-		return nil, err
-	}
-	cmd := seam.HeartbeatScheduleUpdate{CommandID: seam.NewOpaqueID(), ScheduleID: s.ScheduleID,
-		StandingAgentID: s.StandingAgentID, Destination: s.Destination, Binding: s.Binding, RouteModel: s.RouteModel,
-		IntervalSeconds: s.IntervalSeconds, Cron: s.Cron, Trigger: s.Trigger, Prompt: s.Prompt, Enabled: s.Enabled}
-	if p.triggerGiven() {
-		if cmd.Trigger, err = triggerFrom(p, s.Trigger); err != nil {
+	id := seam.OpaqueID(p.ScheduleID)
+	cmd := seam.HeartbeatScheduleUpdate{CommandID: seam.NewOpaqueID(), ScheduleID: id}
+	fields := make([]string, 0, 4)
+	switch {
+	case p.triggerGiven():
+		// Read only for the trigger's partial defaults: a trigger_* argument the
+		// call leaves out keeps the saved trigger's value.
+		saved, err := cfg.Control.Read(ctx, cfg.Endpoint, id)
+		if err != nil {
 			return nil, err
 		}
-		cmd.IntervalSeconds, cmd.Cron = 0, ""
-	} else if p.IntervalSeconds != nil || p.Cron != nil {
-		// Setting a clock timing replaces a saved trigger, as one clock timing replaces the other.
-		cmd.Trigger = nil
-	}
-	if p.IntervalSeconds != nil {
-		cmd.IntervalSeconds = *p.IntervalSeconds
-		if p.Cron == nil {
-			cmd.Cron = ""
+		trigger, err := triggerFrom(p, saved.Trigger)
+		if err != nil {
+			return nil, err
 		}
-	}
-	if p.Cron != nil {
-		cmd.Cron = *p.Cron
-		if p.IntervalSeconds == nil {
-			cmd.IntervalSeconds = 0
+		cmd.Trigger, fields = trigger, append(fields, "trigger")
+	case p.IntervalSeconds != nil && p.Cron != nil:
+		return nil, errors.New("timing is exactly one of interval_seconds or cron")
+	case p.IntervalSeconds != nil:
+		if *p.IntervalSeconds <= 0 {
+			return nil, errors.New("interval_seconds must be greater than 0")
 		}
+		cmd.IntervalSeconds, fields = p.IntervalSeconds, append(fields, "interval_seconds")
+	case p.Cron != nil:
+		if strings.TrimSpace(*p.Cron) == "" {
+			return nil, errors.New("cron must not be empty")
+		}
+		cmd.Cron, fields = p.Cron, append(fields, "cron")
 	}
 	if p.Prompt != nil {
-		cmd.Prompt = seam.TextContent(*p.Prompt)
+		prompt := seam.TextContent(*p.Prompt)
+		cmd.Prompt, fields = &prompt, append(fields, "prompt")
 	}
 	if p.Enabled != nil {
-		cmd.Enabled = *p.Enabled
+		enabled := *p.Enabled
+		cmd.Enabled, fields = &enabled, append(fields, "enabled")
 	}
+	log.Info("schedule update sends named fields only", "schedule_id", id, "fields", fields, "timing", timingName(cmd))
 	saved, err := cfg.Control.Update(ctx, cfg.Endpoint, cmd)
 	if err != nil {
 		return nil, err
 	}
 	return viewOf(saved), nil
+}
+
+// timingName says which timing the patch replaces, or "unchanged" when the
+// call named none.
+func timingName(cmd seam.HeartbeatScheduleUpdate) string {
+	switch {
+	case cmd.Trigger != nil:
+		return "trigger"
+	case cmd.IntervalSeconds != nil:
+		return "interval_seconds"
+	case cmd.Cron != nil:
+		return "cron"
+	}
+	return "unchanged"
 }
 
 func errorResult(message string) tools.ToolResult {

@@ -124,20 +124,20 @@ type HeartbeatScheduleDelete struct {
 	ScheduleID OpaqueID `json:"schedule_id"`
 }
 
-// HeartbeatScheduleUpdate, like Create, carries no configuration revision.
+// HeartbeatScheduleUpdate patches one saved schedule: it names the settings its
+// caller edited and leaves every other one as saved. A nil field is unchanged;
+// Enabled tells an explicit false from an absent one. No timing means the saved
+// timing stays, and exactly one nonempty valid timing replaces the whole timing.
+// Like Create it carries no configuration revision, and no target or provenance:
+// the saved schedule keeps its own target, binding and route.
 type HeartbeatScheduleUpdate struct {
-	CommandID       OpaqueID               `json:"command_id"`
-	ScheduleID      OpaqueID               `json:"schedule_id"`
-	StandingAgentID OpaqueID               `json:"standing_agent_id"`
-	Destination     ConversationCoordinate `json:"destination"`
-	Binding         WorkBindingIntent      `json:"binding,omitzero"`
-	RouteModel      *RouteModelCoordinate  `json:"route_model,omitempty"`
-	IntervalSeconds int64                  `json:"interval_seconds,omitempty"` // exactly one of IntervalSeconds, Cron or Trigger
-	Cron            string                 `json:"cron,omitempty"`
-	Trigger         *HeartbeatTrigger      `json:"trigger,omitempty"`
-	Prompt          Content                `json:"prompt"`
-	Enabled         bool                   `json:"enabled"`
-	NextDueAt       *time.Time             `json:"next_due_at,omitempty"` // refused for trigger schedules
+	CommandID       OpaqueID          `json:"command_id"`
+	ScheduleID      OpaqueID          `json:"schedule_id"`
+	IntervalSeconds *int64            `json:"interval_seconds,omitempty"` // exactly one of IntervalSeconds, Cron or Trigger when one is set
+	Cron            *string           `json:"cron,omitempty"`
+	Trigger         *HeartbeatTrigger `json:"trigger,omitempty"`
+	Prompt          *Content          `json:"prompt,omitempty"`
+	Enabled         *bool             `json:"enabled,omitempty"`
 }
 
 type HeartbeatScheduleClaim struct {

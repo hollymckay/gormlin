@@ -6,9 +6,6 @@ import type {
 
 type Request = (kind: string, schema: string, payload: Record<string, unknown>, replies: readonly string[], deadlineMs?: number) => Promise<unknown>;
 
-/** The fields a schedule's settings share between create, update and read-back. */
-export type HeartbeatSettings = Omit<HeartbeatScheduleCreate, 'command_id' | 'first_due_at'>;
-
 // Replies come from Gormlin's own host and are typed by the generated wire layer
 // (go run ./tools/wiregen), so they are not re-validated here. A reply that lacks
 // the one body its action promises is a host fault and is surfaced as one.

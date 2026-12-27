@@ -179,16 +179,11 @@ export interface HeartbeatSchedulePage {
 export interface HeartbeatScheduleUpdate {
   readonly command_id: string;
   readonly schedule_id: string;
-  readonly standing_agent_id: string;
-  readonly destination: ConversationCoordinate;
-  readonly binding?: WorkBindingIntent;
-  readonly route_model?: RouteModelCoordinate;
   readonly interval_seconds?: number;
   readonly cron?: string;
   readonly trigger?: HeartbeatTrigger;
-  readonly prompt: Content;
-  readonly enabled: boolean;
-  readonly next_due_at?: string;
+  readonly prompt?: Content;
+  readonly enabled?: boolean;
 }
 
 export interface HeartbeatTrigger {
