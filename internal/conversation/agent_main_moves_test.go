@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/jeffpierce/gormlin/internal/config"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -12,7 +13,7 @@ import (
 func TestAMessageFollowsTheAgentsMain(t *testing.T) {
 	for name, move := range map[string]func(context.Context, *Store, seam.OpaqueID, seam.OpaqueID) error{
 		"selected": func(ctx context.Context, _ *Store, _, to seam.OpaqueID) error {
-			_, _, err := hub.setRoute(ctx, "agent", to)
+			_, _, err := hub.setRoute(ctx, StandingAgentID, to)
 			return err
 		},
 		"archived": func(ctx context.Context, s *Store, from, _ seam.OpaqueID) error {
@@ -22,11 +23,19 @@ func TestAMessageFollowsTheAgentsMain(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
-			s, from, to := rehomeFixture(t)
-			if _, _, err := hub.setRoute(ctx, "agent", from.ConversationID); err != nil {
+			s, _, _ := rehomeFixture(t)
+			settings, err := config.OpenAuthorityWithOptions(ctx, s.homes, config.Defaults().WithDataRoot(t.TempDir()), config.InitialSeedOptions{}, s.log)
+			if err != nil {
 				t.Fatal(err)
 			}
-			sent, err := s.SendMainMessage(ctx, ctx, "person", "sender", "agent", "the work is done", "normal")
+			t.Cleanup(settings.Close)
+			s.standingAuthority = settings
+			from, fromErr := createRootWithTitleSource(ctx, StandingAgentID, "Main", "manual")
+			to, toErr := createRootWithTitleSource(ctx, StandingAgentID, "Other", "manual")
+			if _, _, err := hub.setRoute(ctx, StandingAgentID, from.ConversationID); err != nil || fromErr != nil || toErr != nil {
+				t.Fatal(err, fromErr, toErr)
+			}
+			sent, err := s.SendMainMessage(ctx, ctx, "person", "sender", StandingAgentID, "the work is done", "normal")
 			if err != nil || sent.ConversationID != from.ConversationID {
 				t.Fatalf("send: %+v %v", sent, err)
 			}
@@ -38,7 +47,7 @@ func TestAMessageFollowsTheAgentsMain(t *testing.T) {
 					t.Fatalf("the former Main still has %+v %v", left, err)
 				}
 			}
-			main, err := s.ReadAgentRoute(ctx, "agent")
+			main, err := s.ReadAgentRoute(ctx, StandingAgentID)
 			if err != nil || main.Target.ConversationID == from.ConversationID {
 				t.Fatalf("Main did not move: %+v %v", main, err)
 			}

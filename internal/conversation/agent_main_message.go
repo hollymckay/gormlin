@@ -104,20 +104,24 @@ func (s *Store) moveToMain(ctx context.Context, item seam.InboxItem) error {
 	defer flush()
 	for {
 		main, err := hub.route(string(mainOwner(item)))
-		if errors.Is(err, errNotFound) || (err == nil && main.conversation == item.ConversationID) {
+		if errors.Is(err, errNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
+		to := s.rolloverTarget(ctx, main.conversation) // a rollover may have continued Main
+		if to == item.ConversationID {
+			return nil
+		}
 		// The leases keep both chats from being archived or rolled over.
-		lease, err := s.homes.ConversationLifecycle().Acquire(ctx, string(item.ConversationID), string(main.conversation))
+		lease, err := s.homes.ConversationLifecycle().Acquire(ctx, string(item.ConversationID), string(to))
 		if err != nil {
 			return err
 		}
 		if now, err := hub.route(string(mainOwner(item))); err == nil && now.conversation == main.conversation {
 			defer lease.Release()
-			return s.moveWaitingItem(ctx, item.ItemID, item.ConversationID, main.conversation)
+			return s.moveWaitingItem(ctx, item.ItemID, item.ConversationID, to)
 		}
 		lease.Release() // Main moved again
 	}
