@@ -163,7 +163,13 @@ int shim_key_event(int handle, int type, int windows_key_code,
   e.modifiers = (uint32_t)modifiers;
   e.character = character;
   e.unmodified_character = unmodified_character;
+#if defined(__linux__)
+  shim_linux_agent_key(1);
+#endif
   h->send_key_event(h, &e);
+#if defined(__linux__)
+  shim_linux_agent_key(0);
+#endif
   release_ref(&h->base);
   return 1;
 }

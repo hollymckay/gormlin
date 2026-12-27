@@ -22,6 +22,9 @@
  * on a US layout, so a character that needs another layout or a compose
  * sequence arrives wrong in the shell while the pointer rests over a page. */
 static int keys_to_shell; /* the page whose keys go to the shell, 0 when none */
+static int agent_key;    /* the agent's own key is being sent: it is for the page, wherever the pointer rests */
+
+void shim_linux_agent_key(int on) { agent_key = on; }
 
 static Display* route_display(void) {
   return p_cef_get_xdisplay ? p_cef_get_xdisplay() : NULL;
@@ -36,7 +39,7 @@ int shim_linux_page_key_to_shell(int handle, const cef_key_event_t* event) {
   cef_browser_t* browser;
   cef_browser_host_t* host;
   if (!dpy || !state || !state->browser || !shell ||
-      g_shell_handle <= 0 || event == NULL) return 0;
+      g_shell_handle <= 0 || event == NULL || agent_key) return 0;
   XGetInputFocus(dpy, &focus, &revert);
   if (shim_linux_focus_is_under(dpy, focus, state->browser) ||
       !shim_linux_focus_is_under(dpy, focus, shell)) {

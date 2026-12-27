@@ -53,6 +53,7 @@ int shim_linux_pointer_pressed_in_page(int handle);
 /* 1 when this page's key went to the shell instead (shim_linux_key_route.c).
  * Include after shim_internal.h, which brings the CEF key event type. */
 int shim_linux_page_key_to_shell(int handle, const cef_key_event_t* event);
+void shim_linux_agent_key(int on); /* around the agent's own key: it is never the person's */
 #endif
 
 #endif

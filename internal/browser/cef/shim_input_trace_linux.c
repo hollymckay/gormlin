@@ -3,6 +3,7 @@
 #include "shim_linux_private.h"
 #include "shim_views_private.h"
 #include "shim_input_trace_linux.h"
+#include "shim_window_return.h"
 #include <dlfcn.h>
 
 /* XInput2 declarations, mirrored from <X11/extensions/XI2.h> and
@@ -167,6 +168,8 @@ int shim_input_trace_linux_poll(shim_input_trace_event_t* out, int cap) {
     int role = trace_target(kind, &handle, &native);
     XSetErrorHandler(previous);
     if (!role || g_trace_x_error) continue;
+    /* The person pressed inside a page: the keys that follow are the page's. */
+    if (kind == 1 && role == 2) shim_linux_page_takes_keyboard(handle);
     out[n].kind = kind;
     out[n].role = role;
     out[n].handle = handle;
