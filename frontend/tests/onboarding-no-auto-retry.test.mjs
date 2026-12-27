@@ -68,7 +68,7 @@ for (const { field, first, next, choose, retry, follow, owner: makeOwner } of pr
     let reads = 0;
     let ids = 0;
     const owner = makeOwner({
-      readConfig: async () => ({ revision: ++reads, accounts: [], general: { [field]: '' } }),
+      readConfig: async () => ({ revision: ++reads, accounts: [{ account_id: 'acct-synthetic' }], general: { [field]: '' } }),
       applyConfig: async (command) => {
         calls.push(command);
         if (calls.length === 1) throw refusal;
@@ -110,7 +110,7 @@ test('an explicit save rejection is shown and only Retry sends a new command', B
   const calls = [];
   let ids = 0;
   const owner = new OnboardingStateOwner({ client: {
-    readConfig: async () => ({ revision: 1, accounts: [], general: { onboarding: '' } }),
+    readConfig: async () => ({ revision: 1, accounts: [{ account_id: 'acct-synthetic' }], general: { onboarding: '' } }),
     applyConfig: async (command) => {
       calls.push(command);
       return calls.length === 1 ? { outcome: 'rejected', error_code: 'ERR-CONFIG-INVALID', resulting_revision: null }
@@ -165,4 +165,29 @@ test('an open first run stays through its own new account and ends only on finis
       assert.equal(state.phase, 'workspace', end);
     });
   }
+});
+
+// Closing the app after the first account must not end setup: the open first run is saved before an account can be added.
+test('an open first run is saved as in progress, goes on after a restart, and an answer replaces a failed mark', BOUND, async () => {
+  const run = async (view, refusals, body) => {
+    const calls = [];
+    const owner = new OnboardingStateOwner({ client: { readConfig: async () => structuredClone(view),
+      applyConfig: async ({ patch }) => { calls.push(patch.general.onboarding); if (calls.length <= refusals) throw refusal;
+        return { outcome: 'applied', resulting_revision: view.revision + calls.length }; } }, report: () => undefined });
+    await withOwner(owner, async () => {
+      let state; owner.start((next) => { state = next; }); owner.setReady(true); await wait(0);
+      await body(owner, () => state, calls);
+    });
+  };
+  const fresh = { revision: 1, accounts: [], general: { onboarding: '' } };
+  await run(fresh, 0, async (_owner, state, calls) => { assert.deepEqual(calls, ['in_progress']); assert.equal(state().unmarked, false); });
+  await run({ ...fresh, accounts: [{ account_id: 'acct-synthetic' }], general: { onboarding: 'in_progress' } }, 0, async (_owner, state, calls) => {
+    assert.equal(state().phase, 'setup'); assert.deepEqual(calls, []);
+  });
+  await run(fresh, 1, async (owner, state, calls) => {
+    assert.equal(state().unmarked, true); assert.match(state().error, /could not be saved/);
+    owner.finish('skipped'); await wait(0);
+    assert.deepEqual(calls, ['in_progress', 'in_progress', 'skipped']);
+    assert.equal(state().phase, 'workspace'); assert.equal(state().preference, 'skipped');
+  });
 });

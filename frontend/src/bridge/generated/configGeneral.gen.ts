@@ -99,6 +99,6 @@ export interface GeneralSettings {
   readonly about_database?: string;
 }
 
-export type OnboardingPreference = '' | 'completed' | 'skipped';
+export type OnboardingPreference = '' | 'completed' | 'skipped' | 'in_progress';
 
 export type PageAccessibilityPolicy = '' | 'auto' | 'none';

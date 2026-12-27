@@ -26,12 +26,14 @@ import './setup-conversation.css';
 export interface OnboardingWizardProps {
   readonly client: HostClient; readonly topology: ProviderTopologyObservation; readonly ready?: HostReady | null;
   readonly accessibility: PageAccessibilityController; readonly modelDefault: ModelDefaultController;
+  /** First run is saved as in progress; unmarked while that save is still to come, which holds connecting an account. */
+  readonly firstRun: { readonly inProgress: boolean; readonly unmarked: boolean };
   readonly onSkip?: () => void; readonly onOpenGormlin?: () => Promise<void> | void;
 }
 /** Conditional questions use the same provider/setup actions available in Admin. */
-export function OnboardingWizard({ client, topology, ready, accessibility, modelDefault, onSkip, onOpenGormlin }: OnboardingWizardProps) {
+export function OnboardingWizard({ client, topology, ready, accessibility, modelDefault, firstRun, onSkip, onOpenGormlin }: OnboardingWizardProps) {
   useOnboardingInputObservation(client);
-  const flow = useOnboardingFlow(client, topology, ready, modelDefault);
+  const flow = useOnboardingFlow(client, topology, ready, modelDefault, firstRun);
   const ollama = useOllamaSetup(client);
   const primary = usePrimaryAgentFields(client, flow.step === 'model');
   const person = usePersonName(client, flow.step === 'model');
@@ -68,7 +70,9 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
     : flow.step === 'provider' && flow.account.route.id === 'openai-chatgpt' && !flow.chosenAccount ? 'Continue with ChatGPT' : 'Continue';
   const disabled = flow.step === 'provider' ? flow.busy || !flow.canContinueProvider
     : flow.step === 'model' ? !flow.modelId || !flow.models.observed || primary.saving || person.saving || person.problem !== ''
-      : onOpenGormlin === undefined && flow.step !== 'ollama';
+      : flow.step !== 'ollama' && (onOpenGormlin === undefined || modelDefault.persisting);
+  // Setup ends only with the chosen model saved; Skip does not wait for it.
+  const modelWait = flow.step !== 'done' || !modelDefault.persisting ? '' : modelDefault.error ? 'The starting model is not saved yet' : 'Saving the starting model';
   return <div className="onboarding setup" aria-label="Gormlin first-run setup">
     <aside className="onboarding__rail">
       <img className="onboarding__mark" src={raccoon} alt="" />
@@ -82,8 +86,8 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       <div className="onboarding__content">
         {flow.error && <OnboardingStateRow state={stateFor('failed')} line={flow.error} live="alert" retry={{ run: flow.retry }} />}
         {flow.account.connectError && <OnboardingStateRow state={flow.account.connectErrorState ?? stateFor('failed')} line={flow.account.connectError} live="alert" />}
-        {modelDefault.error && <OnboardingStateRow state={stateFor('unavailable')} line={modelDefault.error} live="alert" retry={{ run: modelDefault.read }} />}
-        {modelDefault.persisting && <OnboardingStateRow state={stateFor('loading')} line="Saving the starting model" />}
+        {modelDefault.error && <OnboardingStateRow state={stateFor('unavailable')} line={modelDefault.error} live="alert" retry={{ run: modelDefault.read, label: 'Try again' }} />}
+        {modelDefault.persisting && !modelDefault.error && <OnboardingStateRow state={stateFor('loading')} line="Saving the starting model" />}
         {flow.step === 'provider' && <OnboardingProviderQuestion account={flow.account} compat={flow.compat} busy={flow.busy} heading={heading} selectedAccount={flow.chosenAccount}
           otherAccounts={flow.existingAccounts} onSetUpAnother={flow.declineExisting} onVerify={() => void flow.continueProvider()} canVerify={flow.canContinueProvider} />}
         {flow.step === 'model' && <>
@@ -103,7 +107,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       </div>
       <footer className="onboarding__footer">
         <button type="button" onClick={onSkip} disabled={onSkip === undefined}>Skip setup</button>
-        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : footNote(designStep, flow.connected !== null, pendingReview)}</span>
+        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : modelWait || footNote(designStep, flow.connected !== null, pendingReview)}</span>
         {flow.step !== 'accessibility' || !accessibilityCurrent ? <button type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
       </footer>
     </main>

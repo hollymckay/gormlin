@@ -91,8 +91,8 @@ func (c Config) validateBase() error {
 	if c.LoggingRetentionDays < minLoggingRetentionDays || c.LoggingRetentionDays > maxLoggingRetentionDays {
 		return &FieldError{Field: "LoggingRetentionDays", Reason: "must be between 1 and 3650 days"}
 	}
-	if c.Onboarding != "" && c.Onboarding != "completed" && c.Onboarding != "skipped" {
-		return &FieldError{Field: "Onboarding", Reason: "must be empty, completed, or skipped"}
+	if !seam.ValidOnboardingPreference(seam.OnboardingPreference(c.Onboarding)) {
+		return &FieldError{Field: "Onboarding", Reason: "must be empty, completed, skipped, or in_progress"}
 	}
 	if err := validatePersonName(c.PersonName); err != nil {
 		return err

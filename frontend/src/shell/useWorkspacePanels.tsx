@@ -106,6 +106,7 @@ export function useWorkspacePanels({ host, usage, enabled, activeSurface, onSele
  {setup.modelDefault.error && <OnboardingStateRow state={stateFor('failed')} line={setup.modelDefault.error} live="alert" retry={{ run: setup.modelDefault.read }} />} </>;
   const onboarding = setup.phase === 'setup' ? <><OnboardingWizard client={host.client}
     topology={host.providerTopology} ready={host.activeReady} accessibility={setup.accessibility} modelDefault={setup.modelDefault}
+    firstRun={{ inProgress: setup.preference === 'in_progress', unmarked: setup.unmarked }}
     onSkip={() => void leaveSetup('skipped')} onOpenGormlin={() => leaveSetup('completed')} />
     {setup.error && <OnboardingStateRow state={stateFor('failed')} line={setup.error} live="alert" retry={{ run: setup.retry }} />} </> : null;
   // The alert notice moved off the chat stage to the top of the Board; a hold alert would only repeat the holds inbox beneath it.
