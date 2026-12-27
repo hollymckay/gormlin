@@ -31,10 +31,11 @@ func (s *Store) stopReachesNextTurn(p *WorkProducer, origin, operation seam.Opaq
 }
 
 // TaskStopped reports whether the Jobs task this conversation worked on was
-// stopped. A stop of this process counts before its result is captured; the
-// saved result says so after a restart.
+// stopped and no turn has started here since: only the person's message starts
+// one, and from then on this is an ordinary chat. A stop of this process counts
+// before its result is captured; the saved result says so after a restart.
 func (s *Store) TaskStopped(ctx context.Context, conversation seam.OpaqueID) bool {
-	admissions, _, err := s.ReadGoalChildAdmissions(ctx, conversation)
+	admissions, chats, err := s.ReadGoalChildAdmissions(ctx, conversation)
 	if err != nil {
 		return false
 	}
@@ -43,10 +44,21 @@ func (s *Store) TaskStopped(ctx context.Context, conversation seam.OpaqueID) boo
 		return false
 	}
 	return slices.ContainsFunc(admissions, func(a seam.ChildAdmission) bool {
-		return a.Producer.Kind == seam.DAGRunWorkProducerKind && (requireNoWorkOperatorStop(ctx, a.WorkOriginID) != nil ||
-			slices.ContainsFunc(st.originResults(a.WorkOriginID), func(r seam.ChildResultObservation) bool {
-				return r.Outcome == seam.OutcomeCancelled && r.Source.Kind != childSourceConversation
-			}))
+		if a.Producer.Kind != seam.DAGRunWorkProducerKind {
+			return false
+		}
+		work.mu.Lock()
+		stopped := work.stops[a.WorkOriginID].receipt.CreatedAt
+		work.mu.Unlock()
+		for _, r := range st.originResults(a.WorkOriginID) {
+			if r.Outcome == seam.OutcomeCancelled && r.Source.Kind != childSourceConversation {
+				stopped = r.SourceObservedAt
+			}
+		}
+		return !stopped.IsZero() && !slices.ContainsFunc(chats, func(chat seam.OpaqueID) bool {
+			lines, _ := s.workReplayWindow(ctx, chat) // a chat that cannot be read stays held
+			return slices.ContainsFunc(lines, func(l transcriptFileLine) bool { return l.Kind == "admission" && l.At.After(stopped) })
+		})
 	})
 }
 
