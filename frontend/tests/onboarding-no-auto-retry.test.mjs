@@ -148,3 +148,21 @@ test('first run shows only when there is no marker and no provider account', BOU
     });
   }
 });
+
+// A fresh install: connecting the first account must not close the setup that is adding it.
+test('an open first run stays through its own new account and ends only on finish, skip or another window', BOUND, async () => {
+  for (const end of ['finish', 'elsewhere']) {
+    const view = { revision: 1, accounts: [], general: { onboarding: '' } };
+    const owner = new OnboardingStateOwner({ client: { readConfig: async () => structuredClone(view),
+      applyConfig: async () => ({ outcome: 'applied', resulting_revision: 9 }) }, report: () => undefined });
+    await withOwner(owner, async () => {
+      let state; owner.start((next) => { state = next; }); owner.setReady(true); await wait(0);
+      assert.equal(state.phase, 'setup');
+      view.accounts = [{ account_id: 'acct-synthetic' }]; owner.configChanged(); await wait(0);
+      assert.equal(state.phase, 'setup', 'the account made on page 1 does not end setup');
+      if (end === 'finish') owner.finish('completed'); else { view.general.onboarding = 'completed'; owner.configChanged(); }
+      await wait(0);
+      assert.equal(state.phase, 'workspace', end);
+    });
+  }
+});

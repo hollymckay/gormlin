@@ -23,7 +23,8 @@ interface Dependencies {
 const terminal = (value: OnboardingPreference): boolean => value === 'completed' || value === 'skipped';
 /** First run is done when its marker says so, or when the provider graph already holds an account: a profile that
  * predates the plain-file homes lost its marker with the ledger (deleted, nothing imported; the project lead, 2026-10-27), and its
- * accounts are the evidence that setup happened. Only a profile with no account and no marker gets first run. */
+ * accounts are the evidence that setup happened. Only a profile with no account and no marker gets first run.
+ * This decides whether first run opens. Once open it adds an account itself, so only its own end closes it (firstRun). */
 const setupDone = (current: { readonly preference: OnboardingPreference; readonly accounts: number }): boolean =>
   terminal(current.preference) || current.accounts > 0;
 function classifiedCause(value: unknown): string {
@@ -48,6 +49,8 @@ export class OnboardingStateOwner {
   private queued?: OnboardingChoice;
   private workspace = false;
   private opened = false;
+  /** First run is on screen: it stays until the person finishes or skips it, here or in another window. */
+  private firstRun = false;
   private refresh = false;
   private alive = false;
   private ready = false;
@@ -59,7 +62,7 @@ export class OnboardingStateOwner {
   private readonly mint: () => string;
   constructor(dependencies: Dependencies) { this.dependencies = dependencies; this.mint = dependencies.mint ?? (() => crypto.randomUUID()); }
   snapshot(): OnboardingState {
-    return { phase: this.opened ? 'setup' : this.workspace ? 'workspace' : this.current ? setupDone(this.current) ? 'workspace' : 'setup' : 'checking',
+    return { phase: this.opened || this.firstRun ? 'setup' : this.workspace ? 'workspace' : this.current ? setupDone(this.current) ? 'workspace' : 'setup' : 'checking',
       error: this.error, revision: this.current?.revision, preference: this.current?.preference, persisting: this.pending !== undefined };
   }
   start(listener: (state: OnboardingState) => void): void { this.alive = true; this.epoch += 1; this.working = false; this.rerun = false; this.listener = listener; this.publish(); void this.run(); }
@@ -86,7 +89,7 @@ export class OnboardingStateOwner {
   }
   open(): void { this.opened = true; this.refresh = true; this.publish(); void this.run(); }
   finish(choice: OnboardingChoice): void {
-    this.workspace = true; this.opened = false;
+    this.workspace = true; this.opened = false; this.firstRun = false;
     // A new explicit choice queues behind an unknown prior command. Never lose
     // the identity needed to reconcile a possibly committed write.
     if (this.pending) this.queued = choice;
@@ -113,7 +116,11 @@ export class OnboardingStateOwner {
     const view: ConfigView = await this.dependencies.client.readConfig();
     if (!this.valid(epoch)) return false;
     this.current = { revision: view.revision, preference: view.general.onboarding, accounts: view.accounts.length };
-    if (!terminal(this.current.preference) && this.current.accounts > 0 && !this.accountReported) {
+    const wasFirstRun = this.firstRun;
+    this.firstRun = !terminal(this.current.preference) && !this.workspace && (this.firstRun || this.current.accounts === 0);
+    if (this.firstRun !== wasFirstRun) this.report(this.firstRun ? 'onboarding.first_run_opened' : 'onboarding.first_run_ended_elsewhere', undefined,
+      { accounts: this.current.accounts, marker: this.current.preference || 'absent' });
+    if (!this.firstRun && !terminal(this.current.preference) && this.current.accounts > 0 && !this.accountReported) {
       // Why first run did not show: once per session, with the evidence that stood in for the missing marker.
       this.accountReported = true;
       this.report('onboarding.marker_absent_accounts_present', undefined, { accounts: this.current.accounts, marker: this.current.preference || 'absent' });
