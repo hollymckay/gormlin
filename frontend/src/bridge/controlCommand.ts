@@ -11,16 +11,16 @@ export interface ControlMiss {
   readonly retrying: boolean;
 }
 
-/** Runs one idempotent control command with a bounded wait. A missing reply is reported, the command is sent once
- * more, and a second miss fails with plain text (`notReached`) the caller shows. Any other failure is the host's
- * own answer and is thrown unchanged. */
-export async function runControl<R>(send: (deadlineMs: number) => Promise<R>, notReached: string, onMiss?: (miss: ControlMiss) => void): Promise<R> {
+/** Runs one control command with a bounded wait. A missing reply is reported, the command is sent once more, and a
+ * second miss fails with plain text (`notReached`) the caller shows. A command that could act twice passes one
+ * attempt. Any other failure is the host's own answer and is thrown unchanged. */
+export async function runControl<R>(send: (deadlineMs: number) => Promise<R>, notReached: string, onMiss?: (miss: ControlMiss) => void, attempts = 2): Promise<R> {
   const started = Date.now();
   for (let attempt = 1; ; attempt += 1) {
     try { return await send(CONTROL_DEADLINE_MS); }
     catch (error) {
       if ((error as { code?: unknown } | null)?.code !== 'reply-timeout') throw error;
-      const retrying = attempt < 2;
+      const retrying = attempt < attempts;
       onMiss?.({ attempt, elapsed_ms: Date.now() - started, cause: 'reply-timeout', retrying });
       if (!retrying) throw { ...failure('control-not-reached', 'gormlin.bridge.v1', null, notReached), delivery: 'uncertain' as const };
     }

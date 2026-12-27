@@ -44,7 +44,8 @@ const levelLabel = (level: string): string => level === 'provider_default' ? 'Mo
 export function OnboardingModelQuestion({ route, models, modelId, busy, onModel, primary, person, heading }: OnboardingModelQuestionProps) {
   const empty = models.observed && models.choices.length === 0;
   const noneFits = models.choices.length > 0 && preferredChoice(models.choices) === '';
-  const reuseNote = models.inventory ? modelInventoryReuseText(models.inventory) : undefined;
+  // Setup itself starts two reads of a new account's list; that the second joined the first tells a person nothing.
+  const reuseNote = models.inventory && models.inventory.served_from !== 'coalesced' ? modelInventoryReuseText(models.inventory) : undefined;
   const levels = primary.level && !LEVELS.includes(primary.level) ? [primary.level, ...LEVELS] : LEVELS;
   const locked = busy || primary.saving || person.saving;
   const agentName = primary.name.trim() || 'your agent';

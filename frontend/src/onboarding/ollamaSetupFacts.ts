@@ -17,10 +17,6 @@ export function ollamaSetupAction(state: LocalModelSetupState | undefined): 'ins
   return undefined;
 }
 
-export function ollamaSetupContinueLabel(action: ReturnType<typeof ollamaSetupAction>): 'Decline and continue' | 'Continue' {
-  return action ? 'Decline and continue' : 'Continue';
-}
-
 // Only these bridge codes prove refusal before setup admission.
 export function definiteStartRefusal(value: unknown): boolean {
   if (value === null || typeof value !== 'object' || !('code' in value)) return false;
