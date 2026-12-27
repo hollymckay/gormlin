@@ -182,7 +182,7 @@ func (s *Store) Read(ctx context.Context, query seam.JobOutputQuery) (seam.JobOu
 	}
 	projected, err := read(ctx, query.JobTarget, window)
 	if err != nil {
-		return seam.JobOutputPage{}, err
+		return seam.JobOutputPage{Coverage: coverage}, err // coverage only: this page still failed
 	}
 	segments := projected.segments
 
