@@ -28,6 +28,7 @@ import { goalPauseJob, goalStopWorker } from './goal-control.mjs';
 import { childLabels } from './child-labels.mjs';
 import { archiveMonths } from './archive-months.mjs';
 import { composer, firstDay, setupShown, setupWalk } from './first-day.mjs';
+import { subagentReport, jobsLaterTurn } from './subagent-report.mjs';
 import { compactBrief } from './compact-brief.mjs';
 import { phase1Queue, phase1Stop, phase1Fetch, phase1Checkpoint, phase1Stall, phase1FetchId, phase1Escape, phase1QueueSibling, phase1Progress } from './phase1.mjs';
 
@@ -43,6 +44,8 @@ scenarios['goal-pause-job'] = goalPauseJob;
 scenarios['goal-stop-worker'] = goalStopWorker;
 scenarios['child-labels'] = childLabels;
 scenarios['archive-months'] = archiveMonths;
+scenarios['subagent-report'] = subagentReport;
+scenarios['jobs-later-turn'] = jobsLaterTurn;
 scenarios['compact-brief'] = compactBrief;
 scenarios['phase1-queue'] = phase1Queue;
 scenarios['phase1-stop'] = phase1Stop;

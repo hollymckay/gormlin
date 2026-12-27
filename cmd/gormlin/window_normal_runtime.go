@@ -99,7 +99,10 @@ func (c *normalComposition) runtime(ctx context.Context) error {
 	configureUsageActivity(w.store, c.d.usage, c.normal.authority)
 	attachTrayStatus(w.ctx, w.sh, c.globalWork, c.normal.stateHub)
 	sub.mark("global_work_and_tray")
-	w.registry.MustMountFamily(tools.JobsFamily, tools.Member{Prefix: "worker_", Def: toolsworkercontrol.Definition(), Handler: toolsworkercontrol.Handler(c.normal.authority)})
+	workerControl := toolsworkercontrol.Handler(c.normal.authority)
+	w.registry.MustMountFamily(tools.JobsFamily, tools.Member{Prefix: "worker_", Def: toolsworkercontrol.Definition(), Handler: workerControl})
+	// worker_stop stops the whole worker, so it does not take job_id or waiter_id: one command is worker_detach or cancel.
+	w.registry.MustMountFamily(tools.JobsFamily, tools.Member{Prefix: "worker_", Only: []string{"stop"}, Fields: []string{"operation_id", "usage_attempt_id", "text", "command_id", "limit"}, Def: toolsworkercontrol.Definition(), Handler: workerControl})
 	c.normal.imports = imageimport.New(w.ctx, w.objects, w.log)
 	c.normal.browser = newBrowserWiring(d.gate, w.sh, w.log)
 	// Retain a desktop paint reported while provider composition was still running.

@@ -106,8 +106,8 @@ func readAndCloseSidecar(file io.ReadCloser, rel string) (data []byte, err error
 
 // sidecarReadReceipt records one ReadSidecar: how long it waited for and held the jobs-home mutex (placement only),
 // how long the file read and the decode took outside it, how many placements it needed (2 = the file moved or is
-// absent), and the outcome. Warn when the wait passed lockSlow (the holder's "jobs home lock held long" line names
-// who made it wait); Debug when the call took lockNoted or more, needed a second placement, or failed.
+// absent), and the outcome. Debug when the wait passed lockSlow, the call took lockNoted or more, needed a second
+// placement, or failed.
 func (s *Store) sidecarReadReceipt(id, ext string, attempts, size int, wait, held, read, decode, elapsed time.Duration, err error) {
 	attrs := []any{"module", "jobs", "job_id", id, "ext", ext, "caller", callerOutsideJobfiles(), "attempts", attempts, "bytes", size,
 		"lock_wait_us", wait.Microseconds(), "lock_held_us", held.Microseconds(), "read_us", read.Microseconds(),
@@ -115,10 +115,7 @@ func (s *Store) sidecarReadReceipt(id, ext string, attempts, size int, wait, hel
 	if err != nil {
 		attrs = append(attrs, "cause", err.Error(), "missing", errors.Is(err, os.ErrNotExist))
 	}
-	switch {
-	case wait > lockSlow:
-		s.log.Warn("job sidecar read", append(attrs, "effect", "this read waited for another holder of the jobs-home mutex")...)
-	case elapsed >= lockNoted || attempts > 1 || err != nil:
+	if wait > lockSlow || elapsed >= lockNoted || attempts > 1 || err != nil {
 		s.log.Debug("job sidecar read", attrs...)
 	}
 }

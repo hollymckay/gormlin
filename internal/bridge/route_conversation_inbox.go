@@ -43,13 +43,8 @@ func isInboxSchema(schema string) bool {
 // turn by the send that queued it or by the pump when the running turn ends.
 type inboxAuthority interface {
 	SubmitInbox(context.Context, seam.InboxSubmit) (seam.InboxItem, error)
-	StopConversation(context.Context, seam.AttachmentCoordinate, seam.InboxStopIntent) (seam.CancelOutcome, error)
-}
-
-// stopDecider is the authority's Stop that also names the operation it found
-// and the intent it applied, so the stop receipt can say what was decided.
-type stopDecider interface {
-	StopConversationDecided(context.Context, seam.AttachmentCoordinate, seam.InboxStopIntent) (seam.CancelOutcome, seam.OpaqueID, seam.InboxStopIntent, error)
+	// StopConversation also names the operation it stopped and the intent it applied, for the reply and the stop receipt.
+	StopConversation(ctx context.Context, coord seam.AttachmentCoordinate, intent seam.InboxStopIntent, asked seam.OpaqueID) (seam.CancelOutcome, seam.OpaqueID, seam.InboxStopIntent, error)
 }
 
 func conversationInboxRequest(ctx context.Context, env Envelope, deps Deps, log *slog.Logger) (any, error) {

@@ -60,7 +60,7 @@ func finishesTask(call seam.ToolCall) bool {
 // The caller holds childCloseoutMu, so results of one origin are judged in order.
 func (s *Store) judgeTaskTurn(ctx context.Context, st *childState, obs seam.ChildResultObservation, facts seam.TaskTurnFacts) (seam.ChildResultObservation, error) {
 	if s.taskTurns == nil || obs.Producer.Kind != seam.DAGRunWorkProducerKind || obs.CloseoutRolloverCommandID != "" ||
-		(obs.Source.Kind != childSourceProvider && obs.Source.Kind != childSourceConversation && obs.Source.Kind != childSourceRestart) {
+		(obs.Source.Kind != childSourceProvider && obs.Source.Kind != childSourceRestart) {
 		return obs, nil
 	}
 	facts.Earlier, facts.SteeredBy = st.originResults(obs.ChildWorkOriginID), s.steeredBy(obs)

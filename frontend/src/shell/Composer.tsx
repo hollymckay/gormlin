@@ -7,6 +7,7 @@ import './Composer.css';
 import './ComposerControls.css';
 import './ComposerCompact.css';
 import './ComposerChip.css';
+import './ComposerStop.css';
 import type { ComposerBinding } from './composerTypes';
 import type { ComposerImage, ImageChooserCapture } from './composerTypes';
 import type { ComposerManualRoute, ComposerModelOption } from './useComposerModelOptions';
@@ -25,6 +26,7 @@ import { inputMethodOwnsKey } from '../primitives/keyboard/inputMethodKey';
 export type { ComposerProps, ComposerFocusObservation } from './composerInterface';
 import { DEFAULT_PLACEHOLDER, imageInputNotes, type ComposerProps, type ComposerFocusObservation } from './composerInterface';
 import { ComposerQueueJump } from './ComposerQueueJump';
+import { ComposerStopNote } from './ComposerStopNote';
 import { ComposerField } from './composer/ComposerField';
 import { pasteImages } from './composer/composerPaste';
 import type { FieldStructure } from './composer/composerFieldTypes';
@@ -112,6 +114,7 @@ export const Composer = memo(function Composer({
   const hasReadyImage = images.some((image) => image.state === 'ready' && image.canonical !== undefined);
   const hasBlockedImage = images.some((image) => image.state !== 'ready' || image.canonical === undefined);
   const hasFailedImage = images.some((image) => image.state === 'failed' || image.state === 'aborted');
+  const stopping = inbox?.stopNote?.state === 'stopping';
   const stopAction = inbox?.busy === true && !hasText && images.length === 0 && onStop !== undefined;
   const needsModel = !selectedRouteModel && !modelChoicePending && !inbox?.busy && !(images.length === 0 && runsInShell(draft));
   const modelNeeded = useModelNeeded(needsModel);
@@ -242,13 +245,14 @@ export const Composer = memo(function Composer({
               chooserCapture.current = null; event.target.value = '';
             }} />
             {besideSend}
-            <ComposerQueueJump visible={interruptHint} canSendNow={!sendDisabled} onSendNow={() => commitSend(true)} onStop={onStop} />
+            <ComposerQueueJump visible={interruptHint} canSendNow={!sendDisabled} stopping={stopping} onSendNow={() => commitSend(true)} onStop={onStop} />
             <button
               type="button"
               className="gormlinComposer__iconButton gormlinComposer__send target-size"
               aria-label={stopAction ? 'Stop current chat' : inbox?.busy ? 'Send message to the running agent' : 'Send message'}
               title={stopAction ? 'Stop' : sendDisabled && sendReason !== undefined ? sendReason : interruptHint ? `Send: ${interruptHintText}` : 'Send'}
               aria-describedby={sendDescribedBy}
+              data-stopping={stopAction && stopping ? '' : undefined}
               disabled={sendDisabled}
               onClick={() => stopAction ? onStop?.() : commitSend()}
             >
@@ -261,6 +265,7 @@ export const Composer = memo(function Composer({
         </div>
 
         {hintText !== '' ? <p className="gormlinComposer__hint" id={hintId}>{hintText}</p> : null}
+        <ComposerStopNote note={inbox?.stopNote} />
         {modelNeeded.shown && <ModelNeededNotice step={modelStep} />}
         {fieldNote}
         <ComposerImageChips images={images} onRemove={onRemoveImage ?? (() => undefined)} />
