@@ -94,7 +94,7 @@ export function useBoardPanes({ host, compact, stageTab, openStage, announce, re
       onStop={() => { void host.inbox.stop(id); }} />;
   };
 
-  const context: BoardPaneContextValue = { enabled: !compact, placements: state.placements, panes: state.panes, register: state.register,
+  const context: BoardPaneContextValue = { enabled: !compact, placements: state.placements, panes: state.panes, register: state.register, drag: drag.store,
     place: state.place, giveBack: state.giveBack, beginTabDrag: drag.begin, renderConversation };
   return { context, store: drag.store };
 }

@@ -27,8 +27,10 @@ const boundRun seam.OpaqueID = "bound-run"
 // Git capture and written by the real sidecar writer, and a run artifact
 // store that reads it through the review book.
 type boundFixture struct {
-	store  *Store
-	stored review.Snapshot
+	store   *Store
+	stored  review.Snapshot
+	homes   *homes.Homes
+	reviews *review.Store
 }
 
 func newBoundFixture(t *testing.T, path string, before, after []byte) *boundFixture {
@@ -59,8 +61,11 @@ func newBoundFixture(t *testing.T, path string, before, after []byte) *boundFixt
 	}
 	created := time.Now().UTC().Add(-time.Hour)
 	body, _ := json.Marshal(map[string]any{"run_id": boundRun, "principal": "p", "state": "running", "revision": 1,
-		"created_at": created.Format(time.RFC3339Nano), "title": "bound fixture"})
-	if err := h.Jobs.Write(jobfiles.Job{ID: string(boundRun), Kind: "dag", State: jobfiles.StateRunning, CreatedAt: created, Body: body}); err != nil {
+		"created_at": created.Format(time.RFC3339Nano), "title": "bound fixture",
+		"parent":         seam.ConversationCoordinate{ConversationID: "chat", StandingAgentID: "agent", HeadID: "head", Generation: 1},
+		"parent_binding": map[string]any{"binding": seam.WorkBindingIntent{ModelBindingID: "binding"}}})
+	if err := h.Jobs.Write(jobfiles.Job{ID: string(boundRun), Kind: "dag", State: jobfiles.StateRunning, CreatedAt: created, Body: body,
+		Owner: jobfiles.Owner{ConversationID: "chat", StandingAgentID: "agent"}}); err != nil {
 		t.Fatal(err)
 	}
 	file := struct {
@@ -77,10 +82,11 @@ func newBoundFixture(t *testing.T, path string, before, after []byte) *boundFixt
 	if err != nil {
 		t.Fatal(err)
 	}
+	reviews := review.NewStore(h, runs, log)
 	store := NewStore(h, objectStore, nil, nil, nil, log)
-	store.SetRunSources(OwnedRunSources{Runs: runs, Reviews: review.NewStore(h, runs, log), Log: log})
+	store.SetRunSources(OwnedRunSources{Runs: runs, Reviews: reviews, Log: log})
 	store.mem.putSnapshot("p", catalogSnapshot{RunID: boundRun, SnapshotID: "snap-bound"})
-	return &boundFixture{store: store, stored: snapshot}
+	return &boundFixture{store: store, stored: snapshot, homes: h, reviews: reviews}
 }
 
 // open asks for the version the way the catalog lists it: the location is
