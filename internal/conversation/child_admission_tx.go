@@ -98,7 +98,7 @@ func (s *Store) admitChildPrepared(ctx context.Context, producer *WorkProducer, 
 	if grantErr != nil {
 		return out, grantErr
 	}
-	if err = s.freezeChildOperatorCeiling(operatorGrant, cmd.ChildStandingAgentID, cmd.ExpectedConfigRevision); err != nil {
+	if err = s.freezeChildOperatorCeiling(operatorGrant, cmd.ChildStandingAgentID); err != nil {
 		return out, err
 	}
 	if err = validateStandingAgent(ctx, cmd.ChildStandingAgentID); err != nil {

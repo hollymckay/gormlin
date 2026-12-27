@@ -83,10 +83,10 @@ const schemaTemplate = `{
       "items": {"type": "object", "additionalProperties": false, "required": ["step", "status"], "properties": {"step": {"type": "integer", "minimum": 1}, "status": {"type": "string", "enum": ["pending", "in_progress", "done"]}}}
     },
     "summary": {"type": "string", "description": "progress/complete only: what was done, or the result."},
-    "evidence_refs": {"type": "array", "items": {"type": "string"}, "description": "progress/complete only: references supporting the report (commit, receipt, job id, file). complete needs at least one."},
-    "blocker_kind": {"type": "string", "description": "block only: the kind of blocker."},
+    "evidence_refs": {"type": "array", "items": {"type": "string"}, "description": "progress/complete only: references supporting the report (commit, receipt, job id, file). Optional."},
+    "blocker_kind": {"type": "string", "description": "block only: the kind of blocker. Optional."},
     "blocker_cause": {"type": "string", "description": "block only: the concrete cause."},
-    "blocker_needs": {"type": "string", "description": "block only, required: what you need from the operator to continue."},
+    "blocker_needs": {"type": "string", "description": "block only: what you need from the operator to continue. Optional."},
     "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "read only: maximum number of returned goals."},
     "cursor": {"type": "string", "description": "read only: next_cursor from the previous goal-list page (history has its own cursor)."},
     "view": {"type": "string", "enum": ["current", "detail"], "description": "read only: current (default) returns each goal's state, latest progress and budgets. detail with goal_id returns its saved history in pages; without goal_id, a list of goals to pick from."},
@@ -127,7 +127,7 @@ func Definition() tools.ToolDefinition {
 		"You may pause or stop your own goal, and resume a pause you made yourself. Resuming a pause the operator made, resuming a blocked or budget-exhausted goal, and revising anything other than steps need a clear request from the operator in the current input. The operator can pause, resume or stop any goal, and a stopped goal stays stopped (stop cancels the goal's running work at once). " +
 		"A saved Resume succeeds when a continuation is already running or is waiting to continue. If a saved command's follow-up needs attention, the receipt includes follow_up_failure with the cause. Read the goal for its current state. " +
 		"Create omits goal_id. Every other action takes the exact goal_id from the goal context or a returned goal view; read only if you don't have it. goal_revision is optional and only recorded: commands apply to the latest state in order. " +
-		"progress takes a summary, optional step_updates and evidence_refs; block takes blocker_kind, blocker_cause and blocker_needs (what you need from the operator); complete takes a result summary and at least one evidence_refs entry. tag (goal_id, job_id) adds an already-running command job or Jobs run to the goal. move (goal_id, optional move_to_conversation_id, default this conversation) attaches the goal to another chat of the same agent when the operator asks in the current input; an active goal continues there, the same way Resume works. " +
+		"progress takes a summary, optional step_updates and evidence_refs; block takes blocker_cause (the sentence the goal's owner reads), with blocker_kind and blocker_needs optional; complete takes a result summary, with evidence_refs optional. tag (goal_id, job_id) adds an already-running command job or Jobs run to the goal. move (goal_id, optional move_to_conversation_id, default this conversation) attaches the goal to another chat of the same agent when the operator asks in the current input; an active goal continues there, the same way Resume works. " +
 		"read returns this conversation's goals. For saved history use view=detail with goal_id and follow history.next_cursor (passed as history.cursor) until complete; the outer next_cursor pages the goal list. A large record arrives as JSON fragments with offsets and a SHA-256; if record_changed is true, drop the earlier fragments and restart at offset 0."}
 }
 

@@ -164,7 +164,9 @@ func applyState(c seam.GoalCommand, state seam.GoalState, blocker string) (seam.
 		// Already admitted work may report after an operator pauses or stops it.
 		return state, blocker, nil
 	case seam.GoalBlockAction:
-		if c.Blocker == nil || c.Blocker.Kind == "" || c.Blocker.Cause == "" {
+		// The cause is the one sentence the goal's owner reads; a kind and what
+		// the blocker needs are optional.
+		if c.Blocker == nil || c.Blocker.Cause == "" {
 			return state, blocker, refuse(seam.CodeJobInvalid, "goals: block action needs a cause")
 		}
 		raw, _ := json.Marshal(c.Blocker)
