@@ -4,7 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -148,41 +147,5 @@ func (f *cancelRouteFixture) control(t *testing.T, reply seam.WorkerRosterStopRe
 	}
 	if f.realStops != 1 {
 		t.Fatalf("route did not reach the conversation stop authority: calls=%d", f.realStops)
-	}
-}
-
-// savedResponse is the response a Stop got: kept for the sweep, then in the run file.
-func (f *cancelRouteFixture) savedResponse(t *testing.T) string {
-	t.Helper()
-	kept := f.service.flight.response(f.attemptID) // first: the sweep records it before it drops it
-	if kept != "" {
-		return kept
-	}
-	snapshot, err := f.service.QueryDAG(context.Background(), seam.DAGQuery{RunID: f.runID})
-	if err != nil || snapshot.Run == nil {
-		t.Fatalf("read run: %v", err)
-	}
-	return snapshot.Run.Tasks[0].Attempts[0].CancelResponse
-}
-
-func (f *cancelRouteFixture) assertDelivered(t *testing.T, response string, cancelCalls int, operation seam.OpaqueID, cause string) {
-	t.Helper()
-	f.messages.mu.Lock()
-	calls, gotOperation := f.messages.calls, f.messages.operation
-	f.messages.mu.Unlock()
-	if calls != cancelCalls || (operation != "" && gotOperation != operation) {
-		t.Fatalf("message cancel calls=%d operation=%q, want calls=%d operation=%q", calls, gotOperation, cancelCalls, operation)
-	}
-	if got := f.savedResponse(t); got != response {
-		t.Fatalf("saved delivery response=%q, want %q", got, response)
-	}
-	f.logs.mu.Lock()
-	log := f.logs.buf.String()
-	f.logs.mu.Unlock()
-	if !strings.Contains(log, `msg="DAG stop delivered to attempt"`) || strings.Contains(log, `msg="DAG stop not delivered to attempt"`) {
-		t.Fatalf("delivery receipt missing or refusal still logged:\n%s", log)
-	}
-	if cause != "" && !strings.Contains(log, "cause="+cause) {
-		t.Fatalf("delivery log omitted cause %q:\n%s", cause, log)
 	}
 }
