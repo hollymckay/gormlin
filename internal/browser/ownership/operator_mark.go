@@ -1,6 +1,10 @@
 package ownership
 
-import "github.com/jeffpierce/gormlin/internal/seam"
+import (
+	"fmt"
+
+	"github.com/jeffpierce/gormlin/internal/seam"
+)
 
 // operatorMark is the person's browser control that acted while an agent
 // drove the browser (gormlin:189). The person's control is never refused; the
@@ -13,15 +17,27 @@ type operatorMark struct {
 	revision  uint64
 }
 
+// errOperatorTookOver stops an action already in flight at its next native
+// unit, so the rest of a multi-unit input (the remaining keys of a password)
+// does not land after the person took the page. The mark itself stays for the
+// operation's next browser tool call to take (TakeOperatorMark).
+func errOperatorTookOver() error { return fmt.Errorf("browser ownership: operator_took_over") }
+
 // MarkOperatorActed records the person's control against the operation that
 // holds or is acquiring browser input, and returns that operation (empty when
-// no agent was driving). A newer control replaces an untaken mark.
+// no agent was driving). A newer control replaces an untaken mark. The same
+// control on the same tab adds nothing: the untaken mark already says it, and
+// one mark per keystroke or click would bury the receipt.
 func (a *Authority) MarkOperatorActed(control, tabID string) seam.OpaqueID {
 	a.mu.Lock()
 	s := a.state
 	if s.Owner == nil || (s.State != seam.BrowserOwnerAgent && s.State != seam.BrowserOwnerTransition) {
 		a.mu.Unlock()
 		return ""
+	}
+	if mark := a.tookOver; mark != nil && mark.operation == s.Owner.OperationID && mark.tabID == tabID && mark.control == control {
+		a.mu.Unlock()
+		return mark.operation
 	}
 	mark := operatorMark{operation: s.Owner.OperationID, control: control, tabID: tabID, revision: s.Revision}
 	a.tookOver = &mark

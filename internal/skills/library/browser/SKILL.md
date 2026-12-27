@@ -33,7 +33,7 @@ One tool, `browser`, one `action` per call. Besides the page actions it carries 
 ## Typed errors
 - `ERR-TOOL-UNKNOWN`: bad arguments or unknown action. Fix the call.
 - `ERR-TOOL-DENIED`: browser ownership is not yours (for example the operator took the wheel or stopped the agent). Do not retry in a loop; tell the operator. Only the human restores a revoked grant.
-- `operator_took_over`: the person used the browser (a toolbar click, a keyboard shortcut, a tab change, a link opened in a new tab, a dialog answer) while you were driving it, so this action was not done. The page may not be the one you read: `read_page` (or `list_tabs`) again, then act. It is reported once; the next action goes ahead.
+- `operator_took_over`: the person used the browser (a click or a key in the page, a toolbar click, a keyboard shortcut, a tab change, a link opened in a new tab, a dialog answer) while you were driving it, so this action was not done. The page may not be the one you read: `read_page` (or `list_tabs`) again, then act. It is reported once; the next action goes ahead.
 - `ERR-BROWSER-TARGET` with a hazard (covered, off-viewport, disabled): the element is not safe to drive. Scroll or dismiss what covers it, then re-read.
 - `ERR-BROWSER-DIALOG`: the page is blocked in a JavaScript dialog; read it with `list_tabs`, answer with `handle_dialog`, then retry.
 - `ERR-BROWSER-CAPTURE`: the screenshot came back unusable; report it, do not claim you saw the page.

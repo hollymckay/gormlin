@@ -131,6 +131,14 @@ func (a *Authority) guard(revision uint64, op seam.OpaqueID) func() error {
 		if s.State != "agent" || s.Revision != revision || s.Owner == nil || s.Owner.OperationID != op || s.ExpiresAt == nil || !time.Now().Before(*s.ExpiresAt) || done(a.ownerDone) {
 			return revoked()
 		}
+		// The person acted in the page while this operation drives it, so the
+		// rest of the action stops here, at its next native unit (operator_mark.go,
+		// errOperatorTookOver): the mark waits for the next browser tool call.
+		// This guard is not given a tab, so a click in a tab other than the one
+		// the action drives stops it too; it is refused, never done elsewhere.
+		if mark := a.tookOver; mark != nil && mark.operation == op {
+			return errOperatorTookOver()
+		}
 		return nil
 	}
 }

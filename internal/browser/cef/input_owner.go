@@ -124,7 +124,7 @@ func (h *Host) setInputOwnerContext(ctx context.Context, handle Handle, agentLab
 			h.log.Warn("cef.input_owner.failed", "effect", "input_ownership_not_applied", "module", moduleBrowser, "handle", handle, "agent", agentLabel != "", "native_status", rc, "native_stage", cause.Stage, "win32_error", cause.Win32)
 			return &DispatchError{Code: "native_input_owner_unavailable", EffectStarted: true, Cause: cause}
 		}
-		h.log.Info("cef.input_owner.applied", "module", moduleBrowser, "handle", handle, "agent", agentLabel != "", "physical_input_enabled", agentLabel == "")
+		h.log.Info("cef.input_owner.applied", "module", moduleBrowser, "handle", handle, "agent", agentLabel != "")
 		applied = true
 		h.logOwnerPresentation(handle, "owner_applied")
 		return nil

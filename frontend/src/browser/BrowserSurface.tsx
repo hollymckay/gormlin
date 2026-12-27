@@ -40,7 +40,7 @@ function ownerIndicator(state: BrowserControlApi['state']['input_owner']['state'
 
 function inputOwnerStatus(state: BrowserControlApi['state']['input_owner']['state']): string {
   if (state === 'human') return 'Human input is restored.';
-  if (state === 'agent') return 'An agent currently controls input.';
+  if (state === 'agent') return 'An agent is driving.';
   if (state === 'transition') return 'Input ownership is changing.';
   return 'Browser input is unavailable.';
 }
@@ -100,7 +100,7 @@ export function BrowserSurface({ hostRef, attachedNote, browser, onAsk, answer, 
   // Loading is announced, never laid out: a row that comes and goes with the page's loading state resizes the page each time.
   const loadingAnnouncement = !answerSelected && state.loading ? 'Loading…' : '';
   const ownerLabel = owner.state === 'human' ? 'Human controls input'
-    : owner.state === 'agent' ? 'Agent controls input'
+    : owner.state === 'agent' ? 'Agent is driving'
       : owner.state === 'transition' ? 'Input ownership changing'
         : 'Browser input unavailable';
   // The owner arrives as a standing-agent id, which is not a name: the agent is named from the configuration's
