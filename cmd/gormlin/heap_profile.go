@@ -109,6 +109,8 @@ func writeHeapProfile(log *slog.Logger, logsDir string, at int) {
 	log.Info("boot receipt", "module", "cli", "receipt", true, "stage", "heap-profile", "path", path, "at_seconds", at,
 		"elapsed_ms_since_process_start", bootClock.sinceProcessStart().Milliseconds(),
 		"heap_alloc_before_gc_bytes", before.HeapAlloc, "heap_alloc_after_gc_bytes", after.HeapAlloc,
+		"heap_idle_before_gc_bytes", before.HeapIdle, "heap_idle_after_gc_bytes", after.HeapIdle,
+		"heap_released_before_gc_bytes", before.HeapReleased, "heap_released_after_gc_bytes", after.HeapReleased,
 		"heap_inuse_after_gc_bytes", after.HeapInuse, "heap_sys_bytes", after.HeapSys, "heap_objects_after_gc", after.HeapObjects,
 		"took_ms", time.Since(started).Milliseconds())
 }
