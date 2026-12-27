@@ -13,6 +13,16 @@ static BOOL contains_view(NSView *root, uintptr_t target) {
   return NO;
 }
 
+// What a picture of a window with its child windows covers: a child counts
+// even where it sticks out and shows nothing. In full screen the hidden title
+// bar is such a child, 44 points above the screen, and the picture was refused.
+static NSRect with_children(NSWindow *window) {
+  NSRect all = [window frame];
+  for (NSWindow *child in [window childWindows])
+    if ([child isVisible]) all = NSUnionRect(all, with_children(child));
+  return all;
+}
+
 // This function is called only through CEF Host.DoContext. AppKit view
 // traversal never runs on an arbitrary cgo thread.
 mac_snapshot_t mac_snapshot(uintptr_t target, uint32_t owner_pid) {
@@ -47,7 +57,9 @@ mac_snapshot_t mac_snapshot(uintptr_t target, uint32_t owner_pid) {
         NSMaxY(viewScreen) > NSMaxY(frame) + 1) {
       out.error = "view_geometry"; return out;
     }
-    NSScreen *main = [NSScreen mainScreen];
+    // The first screen is the one WindowServer counts from; mainScreen is the
+    // one with the active window, wrong as soon as that is the other screen.
+    NSScreen *main = [[NSScreen screens] firstObject];
     if (main == nil) { out.error = "display_unavailable"; return out; }
     NSRect mainFrame = [main frame];
     CGRect cgMain = CGDisplayBounds(CGMainDisplayID());
@@ -88,6 +100,10 @@ mac_snapshot_t mac_snapshot(uintptr_t target, uint32_t owner_pid) {
       out.error = matches == 0 ? "window_id_unresolved" : "window_id_ambiguous";
       return out;
     }
+    out.is_child = [found parentWindow] != nil;
+    NSRect cover = out.is_child ? frame : with_children(found);
+    out.cover_x = NSMinX(cover); out.cover_y = NSMinY(cover);
+    out.cover_w = NSWidth(cover); out.cover_h = NSHeight(cover);
     out.frame_x = NSMinX(frame); out.frame_y = NSMinY(frame);
     out.frame_w = NSWidth(frame); out.frame_h = NSHeight(frame);
     out.view_x = NSMinX(viewScreen); out.view_y = NSMinY(viewScreen);
