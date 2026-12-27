@@ -161,8 +161,8 @@ func (b *browserWiring) resumeSavedTabs(ctx context.Context, host *cef.Host, s *
 			row.deferred = false
 			if !s.onlyIfEmpty {
 				row.deferred = deferSavedTab(b.tabs[o.Handle], row.saved, s.activeID)
+				b.retainStartupTab(row.saved.ID, row.key, row.deferred)
 			}
-			b.retainStartupTab(row.saved.ID, row.key, row.deferred)
 			found := false
 			for _, handle := range b.tabOrder {
 				found = found || handle == o.Handle
