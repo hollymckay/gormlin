@@ -32,9 +32,9 @@ function startingModelRow(starting: StartingModelController): ReviewRow | null {
 function memoryRow(ollama: OllamaSetupController, choice: MemoryChoice): ReviewRow | null {
   const page = memoryPage(ollama);
   if (page === 'running') return { ok: false, what: 'Ollama is being set up. When that is done, Gormlin also finds things by meaning.' };
-  if (page === 'ready') return { ok: true, what: 'Gormlin finds things in its memory by exact words and by meaning.' };
+  if (page === 'ready') return { ok: true, what: 'Gormlin finds things in its memory by exact words. What it needs to find them by meaning is there too.' };
   const failure = memoryFailure(ollama, choice);
-  if (failure) return { ok: false, what: 'Ollama is not set up. You can try again later in Admin.', note: failure };
+  if (failure) return { ok: false, what: 'The search setup did not finish. You can try again later in Admin.', note: failure };
   const state = ollama.reply?.setup_state;
   if (choice === undefined && (!state || state.embedding_state === 'remote')) return null;
   return { ok: true, what: `${choice === 'later' ? 'You chose not now: ' : ''}Gormlin finds things in its memory by exact words. You can add finding by meaning later in Admin.` };

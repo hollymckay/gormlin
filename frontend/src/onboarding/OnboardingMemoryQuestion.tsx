@@ -48,11 +48,10 @@ export function OnboardingMemoryQuestion({ setup, choice, heading, onInstall, on
       line={setup.error ? 'Gormlin could not check this right now. You can do it later in Admin.' : 'Checking what is already on this computer'} />}
     {failure && <OnboardingStateRow state={stateFor('failed')} line={`That did not work. ${failure}`} live="alert" />}
     {page === 'ask' && state && <>
-      {action === 'install' && <p>For this, a free program named Ollama is installed on this computer. {size ? `Ollama is downloaded, and then ${size} more for the search.` : 'Ollama is downloaded, and then a model for the search.'}</p>}
+      {action === 'install' && <p>For this, a free program named Ollama is installed on this computer. {size ? `Ollama is downloaded, and then ${size} more for the search.` : 'Ollama is downloaded, and then a model for the search.'} Ollama then runs on this computer and does the search there.</p>}
       {action === 'pull' && <p>Ollama is already there. Only one download is missing{size ? `, ${size}` : ''}.</p>}
       {action === 'start' && <p>Ollama is already on this computer, but it is not running. Gormlin starts it and downloads what is still missing{size ? `, at most ${size}` : ''}.</p>}
-      <p>{state.endpoint_scope === 'local' ? 'The search runs on your computer. Nothing is sent out for it.' : `The search runs on your own Ollama server, ${setup.reply?.endpoint}.`}</p>
-      <p>Everything else works without it. You can also do this later in Admin.</p>
+      <p>You can use Gormlin without it. You can also do this later in Admin.</p>
       <details><summary>Exactly what happens</summary><ul>
         {action === 'install' && state.install_effects.map((effect) => <li key={effect}>{effect}</li>)}
         {action === 'install' && state.minimum_os && <li>Requires {state.platform === 'darwin' ? 'macOS' : state.platform} {state.minimum_os} or later.</li>}
@@ -68,6 +67,6 @@ export function OnboardingMemoryQuestion({ setup, choice, heading, onInstall, on
       <p>You can continue. This goes on by itself while Gormlin is open.</p>
       <div className="setup__actions"><button type="button" disabled={setup.starting || setup.cancelling} onClick={() => void setup.cancel()}>Stop</button></div>
     </>}
-    {page === 'ready' && <OnboardingStateRow state={stateFor('completed')} line="Gormlin now also finds things by meaning." />}
+    {page === 'ready' && <OnboardingStateRow state={stateFor('completed')} line="The download is finished. Gormlin uses it to find things by meaning." />}
   </section>;
 }
