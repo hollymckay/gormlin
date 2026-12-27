@@ -15,7 +15,7 @@ export function objectDownloadURI(uri: string | undefined, filename = ''): strin
   const download = new URL(href);
   download.searchParams.set('download', '1');
   const base = filename.split('.')[0].toUpperCase();
-  if (filename && filename.length <= 120 && filename.trim() === filename && /^[A-Za-z0-9 ._-]+$/.test(filename)
+  if (filename && new TextEncoder().encode(filename).length <= 120 && filename.trim() === filename && !/[\p{Cc}/\\]/u.test(filename)
     && filename !== '.' && filename !== '..' && !filename.endsWith('.')
     && !/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/.test(base)) download.searchParams.set('filename', filename);
   return download.href;

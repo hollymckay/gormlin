@@ -28,6 +28,7 @@ import { childLabels } from './child-labels.mjs';
 import { archiveMonths } from './archive-months.mjs';
 import { composer, firstDay, setupShown, setupWalk } from './first-day.mjs';
 import { compactBrief } from './compact-brief.mjs';
+import { boardClose, dagShortId, execMissingFolder, fileNameDownload } from './small-2.mjs';
 import { phase1Queue, phase1Stop, phase1Fetch, phase1Checkpoint, phase1Stall, phase1FetchId, phase1Escape, phase1QueueSibling, phase1Progress } from './phase1.mjs';
 
 scenarios['first-day'] = firstDay;
@@ -42,6 +43,10 @@ scenarios['goal-stop-worker'] = goalStopWorker;
 scenarios['child-labels'] = childLabels;
 scenarios['archive-months'] = archiveMonths;
 scenarios['compact-brief'] = compactBrief;
+scenarios['board-close'] = boardClose;
+scenarios['file-name-download'] = fileNameDownload;
+scenarios['exec-missing-folder'] = execMissingFolder;
+scenarios['dag-short-id'] = dagShortId;
 scenarios['phase1-queue'] = phase1Queue;
 scenarios['phase1-stop'] = phase1Stop;
 scenarios['phase1-fetch'] = phase1Fetch;

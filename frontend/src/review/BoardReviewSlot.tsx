@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArtifactViewer } from '../artifacts/ArtifactViewer';
-import { artifactClosed, artifactOpened } from '../artifacts/artifactHelpers';
+import { artifactOpened } from '../artifacts/artifactHelpers';
 import { useArtifactSurface } from '../artifacts/artifactSurface';
 import { useStableReceipt } from '../artifacts/useStableReceipt';
 import { ReviewPane, type ReviewAttributionProjection } from './ReviewPane';
@@ -37,16 +37,15 @@ export function BoardReviewSlot({ model, projection, onSelectRetained, onClose }
     opened.current = selection.nonce;
     artifactOpened(selection.receipt, 'board_slot', selection.cause);
   }, [viewerShown, selection, artifact]);
-  const closeArtifact = (cause: string): void => {
+  const closeArtifact = (): void => {
     if (!artifact || !surface) return;
-    artifactClosed(artifact, 'board_slot', cause);
     surface.clear();
     returnFocusAfterClose(selection?.opener ?? null);
   };
   const closeReview = onClose ? () => { onClose(); returnFocusAfterClose(null); } : undefined;
-  const escape = viewerShown ? () => closeArtifact('escape') : pending ? closeReview : undefined;
+  const escape = viewerShown ? closeArtifact : pending ? closeReview : undefined;
   const viewer = artifact && client ? <div className="boardArtifactSlot__viewer">
-    <div className="boardArtifactSlot__bar"><button type="button" onClick={() => closeArtifact('close_button')}>Close</button></div>
+    <div className="boardArtifactSlot__bar"><button type="button" onClick={closeArtifact}>Close</button></div>
     <ArtifactViewer key={artifact.id} receipt={artifact} client={client} surface="board_slot" />
   </div> : null;
   if (!pending || !viewer) return <SlotCloseScope onEscape={escape}><ReviewPane model={model} projection={projection} onSelectRetained={onSelectRetained} onClose={closeReview} emptyState={viewer ?? undefined} /></SlotCloseScope>;

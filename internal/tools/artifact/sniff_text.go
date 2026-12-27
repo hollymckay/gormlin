@@ -25,12 +25,10 @@ func sniffText(data []byte, name string, ext detected, known bool, familyHint, k
 	sample := data[:min(len(data), 8192)]
 	s := strings.TrimSpace(strings.TrimPrefix(string(sample), "\ufeff"))
 	lower := strings.ToLower(s)
-	// An explicit .txt name is the caller's answer: no content guess below may
-	// rename it, so it is checked before every one of them.
+	// An explicit .txt name is the caller's answer: the markdown and CSV guesses
+	// below (a comma and a newline, a leading "- ") must not rename it.
 	plainTxt := strings.EqualFold(filepath.Ext(name), ".txt")
 	switch {
-	case plainTxt:
-		return detected{"text", "text/plain", ".txt", ""}
 	case htmlDocument(lower):
 		return extensions[".html"]
 	case firstElement(lower) == "svg":
@@ -61,9 +59,9 @@ func sniffText(data []byte, name string, ext detected, known bool, familyHint, k
 			d = ext
 		}
 		return d
-	case strings.HasPrefix(s, "# ") || strings.Contains(s, "\n## ") || strings.HasPrefix(s, "- ") || strings.HasPrefix(s, "* "):
+	case !plainTxt && (strings.HasPrefix(s, "# ") || strings.Contains(s, "\n## ") || strings.HasPrefix(s, "- ") || strings.HasPrefix(s, "* ")):
 		return extensions[".md"]
-	case strings.Contains(s, ",") && strings.Contains(s, "\n"):
+	case !plainTxt && strings.Contains(s, ",") && strings.Contains(s, "\n"):
 		return extensions[".csv"]
 	default:
 		media, _, err := mime.ParseMediaType(http.DetectContentType(data[:min(len(data), 512)]))
