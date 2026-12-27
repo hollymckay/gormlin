@@ -71,10 +71,13 @@ func (a *Authority) fenceForeground(e *execution, target seam.JobWaiterIdentity,
 			acted = false
 		}
 		if err == nil {
-			// The durable fence is recorded, so a later move to the background may
-			// be admitted again from here on: replay and terminal outcomes after a
-			// recorded fence must keep reaching the Jobs writer.
-			e.fenceRecorded()
+			// Only the fence that won the claim releases it, and only once its own
+			// durable record landed: a competing fence that wrote first must not
+			// reopen moves while the winner's kill or record is still pending. After
+			// the release, replay and terminal outcomes reach the Jobs writer.
+			if claimed {
+				e.fenceRecorded()
+			}
 			if fence.Applied && fence.Action != nil {
 				a.executeCancel(seam.JobCancelAdmission{Job: fence.Job, Action: *fence.Action})
 			} else if killed == termRequested {
