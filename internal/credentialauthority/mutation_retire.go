@@ -80,6 +80,9 @@ func (a *Authority) retireSource(ctx context.Context, request RetireSourceReques
 		}
 		receipt.SourceRevision, receipt.Outcome = next, "retired"
 	}
+	// Nobody can repair an account that was removed, so its rows leave Diagnostics.
+	KeysTold.Over(a.log, source.SourceID)
+	ClaudeTold.Over(a.log, source.SourceID)
 	a.log.Info("credential source retired", "source_id", source.SourceID, "account_id", source.AccountID, "reason", request.Reason, "outcome", receipt.Outcome)
 	return receipt, nil
 }

@@ -29,7 +29,7 @@ Other entries in Admin open from elsewhere in Gormlin too (the setup wizard, the
 - Click a section name to open it. The open section is highlighted.
 - The rail also works from the keyboard. Tab moves into the rail once; the up and down arrow keys, Home and End move between sections; Enter or Space opens the focused one.
 - **Providers** shows a number badge: how many provider accounts exist.
-- **Diagnostics** shows a red badge with the number of errors you have not yet seen (for example `3`). Opening Diagnostics marks the errors it shows as seen.
+- **Diagnostics** shows a red badge with the number of problems you have not yet seen (for example `3`). Opening Diagnostics marks the problems it shows as seen.
 - A small dot beside **General** or **Agents** means that section holds edits you have not saved.
 
 ## Search settings
