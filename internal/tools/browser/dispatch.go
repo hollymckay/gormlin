@@ -24,7 +24,8 @@ func (f *Family) Dispatch(ctx context.Context, call tools.ToolCall) (result tool
 	if !ok || action == "" {
 		return tools.ToolResult{}, newError(CodeUnknown, "", "browser action is required", nil)
 	}
-	if !knownAction(action) {
+	signal, _ := ctx.Value(takeoverKey{}).(RequestTakeover)
+	if !knownAction(action) || (action == takeoverAction && signal == nil) {
 		return tools.ToolResult{}, newError(CodeUnknown, action, fmt.Sprintf("unknown browser action %q", action), nil)
 	}
 	if action == "scroll" {
@@ -102,6 +103,12 @@ func (f *Family) Dispatch(ctx context.Context, call tools.ToolCall) (result tool
 		}
 	}
 
+	if action == takeoverAction {
+		if err := takeoverReason(params); err != nil {
+			return tools.ToolResult{}, newError(CodeUnknown, action, err.Error(), err)
+		}
+		return f.requestTakeover(ctx, params, signal)
+	}
 	if err := f.operatorTookOver(ctx, action); err != nil {
 		return tools.ToolResult{}, err
 	}
@@ -199,7 +206,7 @@ func (f *Family) Dispatch(ctx context.Context, call tools.ToolCall) (result tool
 
 func knownAction(action string) bool {
 	switch action {
-	case "navigate", "new_tab", "read_page", "read_accessibility_tree", "audit_accessibility", "measure_contrast", "click_selector", "type_into_selector", "scroll", "screenshot", "back", "forward", "reload", "stop", "home", "list_tabs", "switch_tab", "close_tab", "select_option", "evaluate", "handle_dialog", "batch":
+	case "navigate", "new_tab", "read_page", "read_accessibility_tree", "audit_accessibility", "measure_contrast", "click_selector", "type_into_selector", "scroll", "screenshot", "back", "forward", "reload", "stop", "home", "list_tabs", "switch_tab", "close_tab", "select_option", "evaluate", "handle_dialog", "batch", takeoverAction:
 		return true
 	default:
 		return false

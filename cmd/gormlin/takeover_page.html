@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Gormlin takeover</title>
+<style>
+body { margin: 0; font: 14px sans-serif; background: #222; color: #eee; }
+form, p { margin: 1em; }
+img { display: block; max-width: 100%; }
+</style>
+</head>
+<body>
+<form id="prompt" autocomplete="off">
+<label for="credential">Operator credential</label>
+<input id="credential" type="password" autocomplete="off" required>
+<button type="submit">Take over</button>
+</form>
+<p id="status"></p>
+<img id="view" alt="">
+<script>
+(function () {
+  var form = document.getElementById("prompt");
+  var input = document.getElementById("credential");
+  var status = document.getElementById("status");
+  var view = document.getElementById("view");
+  var shown = null;
+  form.addEventListener("submit", function (event) {
+    event.preventDefault();
+    var bytes = new TextEncoder().encode(input.value);
+    input.value = "";
+    var raw = "";
+    for (var i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+    var offer = "credential." + btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    var socket = new WebSocket("ws://" + location.host + "/frames" + location.search, ["gormlin.takeover.v1", offer]);
+    socket.binaryType = "blob";
+    form.hidden = true;
+    status.textContent = "Connecting.";
+    socket.onopen = function () { status.textContent = "Connected."; };
+    socket.onmessage = function (message) {
+      var next = URL.createObjectURL(message.data);
+      view.src = next;
+      if (shown !== null) URL.revokeObjectURL(shown);
+      shown = next;
+    };
+    socket.onclose = function () { status.textContent = "Disconnected. Ask for a new takeover link."; };
+  });
+})();
+</script>
+</body>
+</html>
