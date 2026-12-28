@@ -62,33 +62,33 @@ export async function webPopups(ctx) {
   await new Promise((up) => server.listen(0, '127.0.0.1', up));
   const home = `http://127.0.0.1:${server.address().port}/`;
   const t0 = ctx.log.mark();
-  const act = (args) => sendPrompt(ctx, `WITNESS_CALLS ${JSON.stringify([{ name: 'browser', args }])}`);
   const answers = () => fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter((l) => l.includes('"tool-result"') && l.includes('call_wit_browser_')).map((l) => JSON.parse(l).content);
-  // Does one thing in the browser; answers what the agent was told of it.
+  // The agent does one thing in the browser; answers what it was told of it.
   const ask = async (args) => {
     const before = answers().length;
-    await act(args);
+    await sendPrompt(ctx, `WITNESS_CALLS ${JSON.stringify([{ name: 'browser', args }])}`);
     await untilTrue(() => answers().length > before, 30000, `an answer to ${args.action}`);
     return answers()[before];
   };
   const step = async (args, answer) => {
     told.length = 0;
-    await act(args);
+    await ask(args);
     await untilTrue(() => told.includes(answer), 30000, answer);
   };
   const start = () => step({ action: 'navigate', url: home }, 'start open');
 
-  // What is open: the tabs, the one that shows, the page windows the app knows of, and the windows on the screen.
-  const look = async () => {
+  // What is open: the tabs, the one that shows, the page windows the app opened since t and has not closed, and the windows
+  // on the screen.
+  const look = async (t) => {
     const tabs = await ask({ action: 'list_tabs' });
-    const popups = ctx.log.after(t0).filter((r) => r.msg === 'browser popup');
+    const popups = ctx.log.after(t).filter((r) => r.msg === 'browser popup');
     const count = (kind) => popups.filter((r) => r.kind === kind).length;
     return { tabs: tabs.match(/"loading":/g)?.length, shows: /"active_tab_id":"([^"]+)"/.exec(tabs)?.[1], windows: count('popup_opened') - count('popup_closed'), screen: mac ? [] : xWindows(ctx.display) };
   };
   const same = (a, b) => a.tabs === b.tabs && a.shows === b.shows && a.windows === b.windows && a.screen.length === b.screen.length;
-  const back = async (id, before) => {
+  const back = async (id, before, t) => {
     let now;
-    const ok = await untilTrue(async () => same(before, now = await look()), 8000, 'the page as before').then(() => true, () => false);
+    const ok = await untilTrue(async () => same(before, now = await look(t)), 8000, 'the page as before').then(() => true, () => false);
     if (!ok) console.log(`${id}: before ${JSON.stringify(before)}\n${id}: now ${JSON.stringify(now)}`);
     return ok;
   };
@@ -107,35 +107,36 @@ export async function webPopups(ctx) {
     for (const [id, file] of [['file-plain', 'plain.txt'], ['file-zip', 'archive.zip'], ['file-dmg', 'program.dmg'], ['file-made', 'made.txt'], ['file-tab', 'tab.txt'],
       ['file-window', 'window.txt'], ['slow-tab', 'slowtab.txt'], ['slow-window', 'slowwindow.txt']]) {
       await start();
-      const before = await look(), t = ctx.log.mark();
-      await act({ action: 'click_selector', selector: `#${id}` });
+      const t = ctx.log.mark(), before = await look(t);
+      await ask({ action: 'click_selector', selector: `#${id}` });
       await untilLine(ctx, t, listed, 30000);
-      needed[`${id} leaves nothing open${file.startsWith('slow') ? ', while the file still comes' : ''}`] = await back(id, before) && (!file.startsWith('slow') || running(t));
+      needed[`${id} leaves nothing open${file.startsWith('slow') ? ', while the file still comes' : ''}`] = await back(id, before, t) && (!file.startsWith('slow') || running(t));
       await arrived(id, file, t);
     }
 
     // The tab a file still comes from is closed.
-    const first = await look();
-    await step({ action: 'new_tab', url: home }, 'start open');
     let t = ctx.log.mark();
+    const first = await look(t);
+    await step({ action: 'new_tab', url: home }, 'start open');
+    t = ctx.log.mark();
     await ask({ action: 'click_selector', selector: '#slow-here' });
     await untilLine(ctx, t, listed, 30000);
-    await ask({ action: 'close_tab', tab_id: (await look()).shows });
-    needed['a tab closes while its file still comes'] = await back('slow-here', first) && running(t);
+    await ask({ action: 'close_tab', tab_id: (await look(t)).shows });
+    needed['a tab closes while its file still comes'] = await back('slow-here', first, t) && running(t);
     await arrived('slow-here', 'slowhere.txt', t);
 
     // The same with a page that asks first: Stay keeps the tab, Leave closes it.
     await step({ action: 'new_tab', url: `${home}asks` }, 'asks open');
-    const asks = await look();
     t = ctx.log.mark();
+    const asks = await look(t);
     await ask({ action: 'click_selector', selector: '#slow-asks' });
     await untilLine(ctx, t, listed, 30000);
     const question = await ask({ action: 'close_tab', tab_id: asks.shows });
     await ask({ action: 'handle_dialog', dialog_action: 'dismiss' });
-    needed['a page that asks is asked, and Stay keeps its tab'] = /close_waits_on_dialog/.test(question) && await back('slow-asks stay', asks);
+    needed['a page that asks is asked, and Stay keeps its tab'] = /close_waits_on_dialog/.test(question) && await back('slow-asks stay', asks, t);
     await ask({ action: 'close_tab', tab_id: asks.shows });
     await ask({ action: 'handle_dialog', dialog_action: 'accept' });
-    needed['Leave closes it while its file still comes'] = await back('slow-asks leave', first) && running(t);
+    needed['Leave closes it while its file still comes'] = await back('slow-asks leave', first, t) && running(t);
     await arrived('slow-asks', 'slowasks.txt', t);
 
     await start();
