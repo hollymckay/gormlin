@@ -125,17 +125,24 @@ func (a *Authority) watchExpiry(gen uint64, expiry time.Time, every time.Duratio
 	}
 }
 
-// policyRefreshed ends the session when the settings now name another provider or client: a hand edit on disk
-// ends it as a save in Admin does. The settings store calls it after each refresh from disk.
+// policyRefreshed ends the session and a pending sign-in when the settings now name another provider or client: a
+// hand edit on disk ends them as a save in Admin does. Settings that are no longer valid end a pending sign-in, which
+// Admin could not show any more. The settings store calls it after each refresh from disk.
 func (a *Authority) policyRefreshed() {
+	a.mu.Lock()
 	policy, err := a.Policy()
-	if err != nil {
+	// A sign-in that starts after this policy check must not end with the old session.
+	if s := a.session; err == nil && s != nil && (policy.issuer != s.issuer || policy.clientID != s.clientID) {
+		finish := a.endSessionLocked(EndConfigChanged, EndConfigChanged, true)
+		a.mu.Unlock()
+		finish()
 		return
 	}
-	a.mu.Lock()
-	s, gen := a.session, a.gen
+	p := a.pending
+	ended := p != nil && (err != nil || policy.issuer != p.issuer || policy.clientID != p.clientID) &&
+		a.claimFailureLocked(p, EndConfigChanged, signInCancelled)
 	a.mu.Unlock()
-	if s != nil && (policy.issuer != s.issuer || policy.clientID != s.clientID) {
-		a.endSession(gen, EndConfigChanged, "config_changed", true)
+	if ended {
+		a.signInFailed(p, EndConfigChanged, signInCancelled)
 	}
 }
