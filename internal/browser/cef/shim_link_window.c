@@ -1,6 +1,8 @@
 //go:build windows || darwin || linux
 
 #include "shim_internal.h"
+#include "shim_link_referrer.h"
+#include "shim_utf16.h"
 #include "include/capi/cef_task_capi.h"
 
 /* Shift+click on a link: a window of its own, as in every browser. The page has
@@ -32,8 +34,7 @@ static void open_window(shim_lifecycle_browser_t* from, const cef_string_t* url,
   shim_lifecycle_browser_t* e = context
       ? shim_lifecycle_reserve(0, from->kind, from->profile, opener_id, popup_id) : NULL;
   if (e == NULL) { refused(handle, opener_id, popup_id, url); return; }
-  e->link_ticket = ticket;
-  uint64_t window = shim_lifecycle_window_reserve(SHIM_WINDOW_POPUP);
+  uint64_t token = e->token, window = shim_lifecycle_window_reserve(SHIM_WINDOW_POPUP);
   cef_client_t* client = window ? shim_lifecycle_client(shim_client(), e) : NULL;
   if (client == NULL) {
     if (window) shim_lifecycle_window_retire(window);
@@ -57,11 +58,13 @@ static void open_window(shim_lifecycle_browser_t* from, const cef_string_t* url,
   settings.size = sizeof(settings);
   settings.background_color = 0xFFFFFFFF; /* web default canvas */
   int made = 0;
+  cef_string_t blank; /* the link is loaded once the browser stands, with its referrer */
+  shim_set_str(&blank, SHIM_UTF16_LITERAL("about:blank"), 11);
 #if defined(__APPLE__)
   e->popup_width = LINK_WINDOW_W;
   e->popup_height = LINK_WINDOW_H;
   context->base.base.add_ref(&context->base.base);
-  made = shim_mac_link_window_create(e, client, url, &settings, extra, context);
+  made = shim_mac_link_window_create(e, client, &blank, &settings, extra, context);
 #else
   cef_popup_features_t size;
   cef_window_info_t wi;
@@ -74,7 +77,7 @@ static void open_window(shim_lifecycle_browser_t* from, const cef_string_t* url,
   size.widthSet = size.heightSet = 1;
   if (shim_popup_frame_prepare(handle, opener_id, popup_id, &size, &wi, &error)) {
     context->base.base.add_ref(&context->base.base);
-    cef_browser_t* browser = p_cef_browser_host_create_browser_sync(&wi, client, url, &settings, extra, context);
+    cef_browser_t* browser = p_cef_browser_host_create_browser_sync(&wi, client, &blank, &settings, extra, context);
     made = browser != NULL;
     if (browser) browser->base.release(&browser->base);
   } else {
@@ -85,6 +88,8 @@ static void open_window(shim_lifecycle_browser_t* from, const cef_string_t* url,
   if (!made) {
     refused(handle, opener_id, popup_id, url);
     shim_lifecycle_popup_aborted(opener_id, popup_id);
+  } else if ((e = shim_lifecycle_find(token)) != NULL && e->browser != NULL) {
+    shim_link_referrer_load(e->browser, url, ticket);
   }
 }
 

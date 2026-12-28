@@ -189,8 +189,10 @@ int shim_load_url(int handle, const unsigned short* url, int len) {
 
 int shim_load_link(int handle, const unsigned short* url, int len, int ticket) {
   cef_browser_t* br = shim_table_get(handle);
-  if (br != NULL) shim_link_referrer_bind(ticket, br->get_identifier(br));
-  return shim_load_url(handle, url, len);
+  if (br == NULL || url == NULL || len <= 0) return 0;
+  cef_string_t u;
+  shim_set_str(&u, url, len);
+  return shim_link_referrer_load(br, &u, ticket);
 }
 
 int shim_go_back(int handle) {

@@ -8,7 +8,6 @@
 #include "shim_navigation_private.h"
 #include "shim_ext.h"
 #include "shim_page_access_internal.h"
-#include "shim_link_referrer.h"
 #include "include/capi/cef_task_capi.h"
 
 extern int goCefSiteCheck(int browser_id, int private_scope, int hop,
@@ -58,7 +57,6 @@ static cef_return_value_t CEF_CALLBACK site_before_resource_load(
     cef_frame_t* frame, cef_request_t* request, cef_callback_t* callback) {
   shim_site_request_t* site = &((shim_site_handler_t*)self)->site;
   int redirected = site->loads++ > 0, verdict = SHIM_SITE_ALLOW;
-  if (!redirected && site->hop == SHIM_SITE_NAVIGATION && request != NULL) shim_link_referrer_apply(site->browser_id, request);
   if (shim_site_active() && request != NULL && callback != NULL) {
     cef_string_userfree_t url = request->get_url(request);
     if (url != NULL) {

@@ -1,21 +1,23 @@
 //go:build windows || darwin || linux
 
 /* The referrer of a link the person opened in a tab or window of its own.
- * Gormlin loads that address itself, so the page's referrer has to be put on
- * the first request. The click notes the page's address and referrer policy
- * under a number (UI thread); the new browser takes the number before it loads;
- * its main frame's request for that address takes the referrer (IO thread), and
- * CEF applies the policy to it. The policy is the one the page's own response
- * asked for. CEF tells neither a <meta name="referrer"> nor a link's own
- * rel="noreferrer" or referrerpolicy. */
+ * Gormlin loads that address itself, and CEF's own load call takes no referrer.
+ * Chromium's Page.navigate does, and keeps it with the page as a clicked link
+ * does: a reload sends it again and document.referrer has it. Chromium applies
+ * the policy. The click notes the page's address and referrer policy under a
+ * number, and the new browser loads the link with that number. The policy is
+ * the one the page's own response asked for: CEF tells neither a
+ * <meta name="referrer"> nor a link's own rel="noreferrer" or referrerpolicy. */
 #include "shim_navigation_private.h"
 #include "shim_link_referrer.h"
+#include "shim_utf16.h"
+#include "shim_webmcp.h"
 #include "shim_webrtc.h"
 
 enum { LINKS = 32, POLICIES = 64 }; /* the oldest is written over */
 typedef struct { unsigned short* s; int n; } text_t;
-static struct { int ticket, browser_id; text_t url, referrer; cef_referrer_policy_t policy; } links[LINKS];
-static struct { int browser_id; text_t url; cef_referrer_policy_t policy; } policies[POLICIES];
+static struct { int ticket; text_t url, referrer; const char* policy; } links[LINKS]; /* UI thread */
+static struct { int browser_id; text_t url; const char* policy; } policies[POLICIES]; /* under held */
 static int next_ticket, next_policy;
 static LONG held;
 
@@ -45,19 +47,19 @@ static int web(const cef_string_t* s) {
                        shim_utf16_has_prefix((const unsigned short*)s->str, (int)s->length, "https://"));
 }
 
-/* The last policy of the list that is known, as the standard says. */
-static cef_referrer_policy_t policy_of(const cef_string_t* header) {
-  static const struct { const char* name; cef_referrer_policy_t policy; } known[] = {
-    {"no-referrer", REFERRER_POLICY_NO_REFERRER},
-    {"no-referrer-when-downgrade", REFERRER_POLICY_CLEAR_REFERRER_ON_TRANSITION_FROM_SECURE_TO_INSECURE},
-    {"origin", REFERRER_POLICY_ORIGIN},
-    {"origin-when-cross-origin", REFERRER_POLICY_ORIGIN_ONLY_ON_TRANSITION_CROSS_ORIGIN},
-    {"same-origin", REFERRER_POLICY_CLEAR_REFERRER_ON_TRANSITION_CROSS_ORIGIN},
-    {"strict-origin", REFERRER_POLICY_ORIGIN_CLEAR_ON_TRANSITION_FROM_SECURE_TO_INSECURE},
-    {"strict-origin-when-cross-origin", REFERRER_POLICY_REDUCE_REFERRER_GRANULARITY_ON_TRANSITION_CROSS_ORIGIN},
-    {"unsafe-url", REFERRER_POLICY_NEVER_CLEAR_REFERRER},
+/* The last policy of the list that is known, as the standard says, in Page.navigate's word for it. */
+static const char* policy_of(const cef_string_t* header) {
+  static const char* const known[][2] = {
+    {"no-referrer", "noReferrer"},
+    {"no-referrer-when-downgrade", "noReferrerWhenDowngrade"},
+    {"origin", "origin"},
+    {"origin-when-cross-origin", "originWhenCrossOrigin"},
+    {"same-origin", "sameOrigin"},
+    {"strict-origin", "strictOrigin"},
+    {"strict-origin-when-cross-origin", "strictOriginWhenCrossOrigin"},
+    {"unsafe-url", "unsafeUrl"},
   };
-  cef_referrer_policy_t found = REFERRER_POLICY_REDUCE_REFERRER_GRANULARITY_ON_TRANSITION_CROSS_ORIGIN; /* Chromium's own */
+  const char* found = "strictOriginWhenCrossOrigin"; /* Chromium's own */
   char word[40];
   int n = 0, length = header != NULL ? (int)header->length : 0;
   for (int i = 0; i <= length; i++) {
@@ -65,7 +67,7 @@ static cef_referrer_policy_t policy_of(const cef_string_t* header) {
     if (c == ',') {
       word[n < (int)sizeof(word) ? n : 0] = 0;
       for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++)
-        if (strcmp(word, known[k].name) == 0) found = known[k].policy;
+        if (strcmp(word, known[k][0]) == 0) found = known[k][1];
       n = 0;
     } else if (c != ' ' && c != '\t' && n < (int)sizeof(word)) {
       word[n++] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c < 128 ? c : '?');
@@ -97,54 +99,63 @@ int shim_link_referrer_note(cef_browser_t* browser, cef_frame_t* frame, const ce
   int ticket = 0;
   if (web(page) && web(url)) {
     int id = browser_id(browser), n = bare(page);
+    const char* policy = policy_of(NULL);
     take();
-    cef_referrer_policy_t policy = policy_of(NULL);
     for (int back = 1; back <= POLICIES && back <= next_policy; back++) {
       int i = (next_policy - back) % POLICIES;
       if (policies[i].browser_id != id || !same(&policies[i].url, page, n)) continue;
       policy = policies[i].policy;
       break;
     }
+    leave();
     ticket = ++next_ticket;
     int i = ticket % LINKS;
     links[i].ticket = ticket;
-    links[i].browser_id = 0;
     links[i].policy = policy;
-    put(&links[i].url, url, bare(url));
+    put(&links[i].url, url, (int)url->length);
     put(&links[i].referrer, page, n);
-    leave();
   }
   if (page != NULL) p_cef_string_userfree_utf16_free(page);
   return ticket;
 }
 
-void shim_link_referrer_bind(int ticket, int browser_id) {
-  if (ticket <= 0) return;
-  take();
-  if (links[ticket % LINKS].ticket == ticket) links[ticket % LINKS].browser_id = browser_id;
-  leave();
+static int set(cef_dictionary_value_t* params, const char* name, const unsigned short* s, int n) {
+  unsigned short key[32];
+  cef_string_t k, v;
+  int length = 0;
+  while (name[length] != 0 && length < 32) { key[length] = (unsigned char)name[length]; length++; }
+  shim_set_str(&k, key, length);
+  shim_set_str(&v, s, n);
+  return params->set_string(params, &k, &v);
 }
 
-void shim_link_referrer_apply(int browser_id, cef_request_t* request) {
-  cef_string_userfree_t url = request->get_url(request);
-  int n = bare(url);
-  text_t referrer = {0};
-  cef_referrer_policy_t policy = REFERRER_POLICY_DEFAULT;
-  take();
-  for (int i = 0; i < LINKS; i++) {
-    if (links[i].ticket == 0 || links[i].browser_id != browser_id || browser_id <= 0 || !same(&links[i].url, url, n)) continue;
-    referrer = links[i].referrer; /* once: a reload keeps its own */
-    policy = links[i].policy;
-    links[i].referrer.s = NULL;
-    links[i].referrer.n = links[i].ticket = 0;
-    break;
+static int set_word(cef_dictionary_value_t* params, const char* name, const char* word) {
+  unsigned short s[32];
+  int n = 0;
+  while (word[n] != 0 && n < 32) { s[n] = (unsigned char)word[n]; n++; }
+  return set(params, name, s, n);
+}
+
+int shim_link_referrer_load(cef_browser_t* browser, const cef_string_t* url, int ticket) {
+  int i = ticket % LINKS, loads = 0;
+  if (ticket <= 0 || links[i].ticket != ticket || !same(&links[i].url, url, (int)url->length)) {
+    cef_frame_t* frame = browser->get_main_frame(browser);
+    if (frame == NULL) return 0;
+    frame->load_url(frame, url);
+    frame->base.release(&frame->base);
+    return 1;
   }
-  leave();
-  if (referrer.n > 0) {
-    cef_string_t page;
-    shim_set_str(&page, referrer.s, referrer.n);
-    request->set_referrer(request, &page, policy);
+  cef_browser_host_t* host = browser->get_host(browser);
+  cef_dictionary_value_t* params = p_cef_dictionary_value_create != NULL ? p_cef_dictionary_value_create() : NULL;
+  if (host != NULL && params != NULL && set(params, "url", url->str, (int)url->length) &&
+      set(params, "referrer", links[i].referrer.s, links[i].referrer.n) &&
+      set_word(params, "referrerPolicy", links[i].policy) && set_word(params, "transitionType", "link")) {
+    cef_string_t method;
+    shim_set_str(&method, SHIM_UTF16_LITERAL("Page.navigate"), 13);
+    loads = host->execute_dev_tools_method(host, 0, &method, params) != 0; /* CEF adopts params */
+  } else if (params != NULL) {
+    params->base.release(&params->base);
   }
-  free(referrer.s);
-  if (url != NULL) p_cef_string_userfree_utf16_free(url);
+  if (host != NULL) host->base.release(&host->base);
+  return loads;
 }

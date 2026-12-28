@@ -3,7 +3,6 @@
 #include "shim_internal.h"
 #include "shim_presentation_trace.h"
 #include "shim_secure_capture.h"
-#include "shim_link_referrer.h"
 #include "shim_ext.h"
 #if defined(__APPLE__)
 #include "shim_mac_popup_window.h"
@@ -125,7 +124,6 @@ int shim_popup_after_created(cef_browser_t* browser) {
   shim_lifecycle_browser_t* entry=shim_lifecycle_find_browser(browser);
   int ours = entry && entry->popup_id >= 0; /* a link's own window is no popup for CEF */
   if (browser == NULL || (!ours && !browser->is_popup(browser))) return 0;
-  if (ours) shim_link_referrer_bind(entry->link_ticket, entry->browser_id);
   host = browser->get_host(browser);
   opener = host != NULL ? host->get_opener_identifier(host) : -1;
   if (host != NULL) host->base.release(&host->base);
