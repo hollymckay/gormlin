@@ -43,6 +43,7 @@ typedef struct shim_lifecycle_browser {
  /* shim_download_keep.c. leaving: its page gives way to about:blank, closing is set too. kept: off the screen and
   * closed for Go, alive for its download. download_placed: Go was told of its first download. */
  int leaving, kept, download_placed;
+ int download_form; /* shim_download.c: the download on its way answers a form (POST) */
  int operator_close; /* the operator closed this popup's window; read with closing */
  /* Secure DevTools on Windows/Linux is a child of a Gormlin-owned frame. */
  int secure_devtools;

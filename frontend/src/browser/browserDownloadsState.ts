@@ -35,7 +35,7 @@ function interruptWords(reason: number): string {
     case 21: return 'the network timed out';
     case 34: case 36: return 'the server refused it';
     case 41: return 'Gormlin closed during the download';
-    case 60: return 'the connection ended before the whole file was there'; // Gormlin's own (browser_download_follow.go)
+    case 60: return 'the page closed before the file was complete. Download it again from the site'; // Gormlin's own (shim_download.c)
   }
   if (reason >= 1 && reason < 20) return 'the file could not be saved';
   if (reason >= 20 && reason < 30) return 'the network connection failed';

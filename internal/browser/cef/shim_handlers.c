@@ -189,7 +189,7 @@ static void CEF_CALLBACK on_before_close(cef_life_span_handler_t* self,
   shim_lifecycle_browser_t* entry = shim_lifecycle_find_browser(browser);
   int kept = entry != NULL && entry->kept; /* closed for Go already (shim_download_keep.c) */
   if (!kept && shim_lifecycle_phase == SHIM_LIFE_RUNNING)
-    shim_download_browser_gone(browser->get_identifier(browser));
+    shim_download_browser_gone(browser);
   if (h != 0) {
     shim_shell_retire(h, 1);
     if (!kept) shim_presentation_event(SHIM_PRESENTATION_PAGE_CLOSED, h);

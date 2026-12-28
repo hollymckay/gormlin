@@ -30,8 +30,8 @@ func (b *browserWiring) installDownloadTarget(settings *config.Authority) {
 			source = "system_downloads"
 		}
 		dir, err := downloadfolder.Folder(configured)
-		path := ""
-		if err == nil {
+		path := browserDownloadNames.Path(id) // asked for again after its page closed itself: the same file
+		if err == nil && path == "" {
 			path, err = browserDownloadNames.Pick(dir, suggested, id)
 		}
 		if err != nil {

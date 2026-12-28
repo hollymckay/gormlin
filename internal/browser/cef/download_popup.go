@@ -27,14 +27,15 @@ func goCefDownloadPopup(owner, browserID C.int, epoch, browser, profile C.ulongl
 			Browser: permissionProfile(uint64(epoch), uint64(browser), uint64(profile), int(kind), Handle(owner)).Browser}})
 }
 
-// EventDownloadUnfollowed: the page a running download came from closed itself.
-// The download goes on, and CEF says nothing more of it. Go-only.
-const EventDownloadUnfollowed EventKind = 75
-
-//export goCefDownloadUnfollowed
-func goCefDownloadUnfollowed(handle C.int, id C.uint) {
+// goCefDownloadAgain is the receipt of a download whose page closed itself
+// while it ran, which cuts it off: it is asked for again from browserID, and 0
+// says that it cannot be (shim_download.c).
+//
+//export goCefDownloadAgain
+func goCefDownloadAgain(handle C.int, id C.uint, browserID C.int) {
 	if h := getActiveHost(); h != nil {
-		h.dispatchEvent(Event{Handle: Handle(handle), Kind: EventDownloadUnfollowed, Download: DownloadInfo{ID: uint32(id)}})
+		h.log.Info("cef.download.its_page_closed", "module", moduleBrowser, "receipt", true, "handle", int(handle),
+			"download_id", uint32(id), "asked_again", browserID != 0, "from_browser_id", int(browserID))
 	}
 }
 

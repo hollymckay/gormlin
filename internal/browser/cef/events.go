@@ -132,8 +132,6 @@ func (k EventKind) String() string {
 		return "secure_refusal"
 	case EventDownloadRefused:
 		return "download_refused"
-	case EventDownloadUnfollowed:
-		return "download_unfollowed"
 	case EventDownloadPopup:
 		return "download_popup"
 	default:
