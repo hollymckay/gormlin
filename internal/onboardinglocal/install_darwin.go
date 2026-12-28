@@ -193,6 +193,10 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) (
 	if _, err := runOwnedCommand(ctx, m, op, "/usr/bin/codesign", "--verify", "--deep", "--strict", copyPath); err != nil {
 		return &Error{Cause: "installer_signature_invalid"}
 	}
+	// The copy was made in a folder only this account may open. In /Applications every account of this Mac needs it.
+	if err := os.Chmod(copyPath, 0755); err != nil {
+		return &Error{Cause: "install_copy_failed"}
+	}
 	if err := unix.RenameatxNp(unix.AT_FDCWD, copyPath, unix.AT_FDCWD, target, unix.RENAME_EXCL); err != nil {
 		if errors.Is(err, unix.EEXIST) {
 			return &Error{Cause: "install_target_exists"}
