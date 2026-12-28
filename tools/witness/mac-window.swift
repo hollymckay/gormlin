@@ -104,14 +104,15 @@ func place(_ part: String, _ lines: [VNRecognizedTextObservation]) -> CGPoint? {
 }
 
 // Looks at the whole screen until the answer is there. What it saw stays in <name>.png. macOS may ask at any time whether
-// the app may look for devices on the network: a person answers that, and clicks once more if the question took the click.
+// the app, or GitHub's own service on its Macs, may look for devices on the network: a person answers that, and clicks once
+// more if the question took the click.
 func look<T>(_ name: String, _ what: String, _ answer: ([VNRecognizedTextObservation]) -> T?) -> T {
   var last = "nothing", asked = false
   let found = until(40, "\(name): \(what); last seen: \(last)") { () -> T? in
     guard let image = picture(screen, "\(name).png") else { return nil }
     let lines = textLines(image)
     last = words(lines)
-    if place("find devices", lines) != nil, let no = place("t Allow", lines) {
+    if place("on local networks", lines) != nil, let no = place("t Allow", lines) {
       print("\(name): macOS asks about devices on the local network; answered Don't Allow")
       press(no)
       asked = true
