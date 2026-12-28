@@ -25,6 +25,7 @@ typedef struct shim_slot_t {
   cef_registration_t* ax_registration;
   unsigned long long document_revision; /* main frame navigation fence */
   int file_frames_seen; /* a frame here has shown a file: URL */
+  int find_search;      /* the search the find bar asked for last (shim_find.c) */
   int popup_opener;     /* tab handle whose page opened this tab, else 0 */
   struct shim_page_canvas_state* page_canvas;
   void* owner_state;       /* platform-native owner state */

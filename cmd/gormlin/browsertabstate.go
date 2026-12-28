@@ -52,10 +52,10 @@ type browserTabState struct {
 	// untouchedHome: this tab is the Home that replaced a closed last tab and has
 	// shown nothing else since; reopen reuses it instead of adding a second tab.
 	untouchedHome  bool
-	find           *seam.BrowserFind // the tab's search in the find bar, nil when it has none; it stays while another tab shows
-	homeIntent     *tabHomeIntent    // ordinary final-Home intent; never a native-close witness
-	homeSettlement *tabHomeIntent    // one unresolved old snapshot, independent of future navigation authority
-	homePrompt     *tabHomeIntent    // bounded exact prompt binding until answer/reset/document progress
+	find           *tabFind       // the tab's search in the find bar, nil when it has none; it stays while another tab shows
+	homeIntent     *tabHomeIntent // ordinary final-Home intent; never a native-close witness
+	homeSettlement *tabHomeIntent // one unresolved old snapshot, independent of future navigation authority
+	homePrompt     *tabHomeIntent // bounded exact prompt binding until answer/reset/document progress
 	homeAddressSeq uint64
 	pinVersion     uint64
 	heldCause      string // why the shell gets a neutral label, "" while it gets the real one (browsersecure_withheld.go)

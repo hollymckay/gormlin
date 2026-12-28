@@ -9,6 +9,13 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
+// tabFind is one tab's search in the find bar. search numbers what Chromium was
+// asked last; an answer to anything before that is dropped.
+type tabFind struct {
+	bridge.BrowserFind
+	search int
+}
+
 // findInPage searches the active tab. next true goes to a match: the first one
 // of a new text, the next or previous one of the same text. next false only
 // counts and marks them (the bar was opened with the last text in it). An empty
@@ -23,16 +30,21 @@ func (b *browserWiring) findInPage(ctx context.Context, query string, forward, n
 	if query == "" {
 		tab.find = nil
 	} else if tab.find == nil || tab.find.Query != query {
-		tab.find = &bridge.BrowserFind{Query: query}
+		tab.find = &tabFind{BrowserFind: bridge.BrowserFind{Query: query}}
+	}
+	b.chrome.findSearch++
+	search := b.chrome.findSearch
+	if tab.find != nil {
+		tab.find.search = search
 	}
 	b.mu.Unlock()
-	if err := b.adapter.host.Find(ctx, handle, query, forward, next); err != nil {
+	if err := b.adapter.host.Find(ctx, handle, search, query, forward, next); err != nil {
 		b.log.Warn("browser find failed", "effect", "find_in_page_not_performed", "module", string(seam.ModuleBrowser), "handle", handle,
 			"forward", forward, "next", next, "error", err)
 		return err
 	}
 	b.log.Debug("browser find issued", "module", string(seam.ModuleBrowser), "handle", handle,
-		"forward", forward, "next", next, "query_len", len(query))
+		"search", search, "forward", forward, "next", next, "query_len", len(query))
 	b.postState()
 	return nil
 }
@@ -86,13 +98,13 @@ func (b *browserWiring) endFindOnNewDocument(handle cef.Handle) {
 func (b *browserWiring) observeFindResult(ev cef.Event) {
 	count, active, done := ev.Find.Count, ev.Find.ActiveOrdinal, ev.Find.Final
 	b.log.Debug("browser find result", "module", string(seam.ModuleBrowser), "handle", ev.Handle,
-		"identifier", ev.Find.Identifier, "count", count, "active", active, "final", done)
+		"search", ev.Find.Search, "count", count, "active", active, "final", done)
 	if !done && active == 0 {
 		return // a count on its way, before the match is chosen: it would flash "0 of 1" at every letter
 	}
 	b.mu.Lock()
 	tab := b.tabs[ev.Handle]
-	if tab == nil || tab.find == nil {
+	if tab == nil || tab.find == nil || ev.Find.Search != tab.find.search {
 		b.mu.Unlock()
 		return
 	}

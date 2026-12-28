@@ -111,12 +111,9 @@ func (b *browserWiring) switchTab(ctx context.Context, tabID string) error {
 	}
 	b.mu.Lock()
 	current, visible, host, handle := b.activeTabID == tabID && b.attached, b.stageVisible, b.adapter.host, b.activeHandle
-	searching := current && b.findCopyLocked() != nil
 	b.mu.Unlock()
-	if searching {
-		_ = b.focusShellForField(ctx, "open_find", tabID) // its find bar shows again and takes the keyboard; a failure is logged there
-	} else if current {
-		_ = b.focusNativeTab(ctx, host, handle, tabID, "human_tab_activation", visible)
+	if current {
+		b.focusShownTab(ctx, host, handle, tabID, "human_tab_activation", visible)
 	}
 	b.saveLibrary()
 	return nil

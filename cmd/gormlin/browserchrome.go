@@ -24,6 +24,7 @@ const (
 type browserChromeState struct {
 	downloads    []bridge.BrowserDownload // oldest first
 	lastProgress time.Time
+	findSearch   int // numbers the find bar's searches, of all tabs
 	// zoomSeenHandle is the active tab whose zoom was last read for the chrome.
 	zoomSeenHandle cef.Handle
 }
@@ -42,7 +43,7 @@ func (b *browserWiring) findCopyLocked() *bridge.BrowserFind {
 	if tab == nil || tab.find == nil {
 		return nil
 	}
-	f := *tab.find
+	f := tab.find.BrowserFind
 	return &f
 }
 
