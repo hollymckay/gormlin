@@ -187,10 +187,18 @@ func (m *Manager) signOutLocked(ctx context.Context, op string) (seam.MS365Statu
 			m.cause = "sign_out_failed: the sign-in helper has not stopped yet; press Cancel sign-in again"
 			return m.snapshotLocked(), errors.New(m.cause)
 		}
-	}
-	if _, ok := m.layout.installedVersion(); !ok || !m.settings.configured() {
+	} else if _, ok := m.layout.installedVersion(); !ok || !m.settings.configured() {
 		m.state, m.account = "", ""
 		return m.snapshotLocked(), nil
+	}
+	err := m.clearCacheLocked(ctx, op)
+	return m.snapshotLocked(), err
+}
+
+func (m *Manager) clearCacheLocked(ctx context.Context, op string) error {
+	if m.life.Err() != nil {
+		m.state, m.cause = "error", "sign_out_failed: Gormlin is shutting down before the cache could be cleared"
+		return errors.New(m.cause)
 	}
 	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
 	defer cancel()
@@ -198,18 +206,18 @@ func (m *Manager) signOutLocked(ctx context.Context, op string) (seam.MS365Statu
 	if res.err != nil || res.exit != 0 {
 		m.state, m.cause = "error", "sign_out_failed: exit "+strconv.Itoa(res.exit)+": "+redactLine(lastLine(res.stderr))
 		m.log.Warn("ms365 sign-out failed", "module", "mcp.ms365", "operation_id", op, "cause", m.cause)
-		return m.snapshotLocked(), errors.New(m.cause)
+		return errors.New(m.cause)
 	}
 	for _, name := range []string{m.layout.TokenCache(), m.layout.SelectedAccount()} {
 		if err := os.Remove(name); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			m.state, m.cause = "error", "sign_out_incomplete: the server signed out but "+filepath.Base(name)+" could not be removed: "+err.Error()
 			m.log.Warn("ms365 sign-out left a credential file", "module", "mcp.ms365", "operation_id", op, "file", filepath.Base(name), "cause", err.Error())
-			return m.snapshotLocked(), errors.New(m.cause)
+			return errors.New(m.cause)
 		}
 	}
 	m.state, m.account, m.cause = "signed_out", "", ""
 	m.log.Info("ms365 signed out", "module", "mcp.ms365", "receipt", true, "operation_id", op, "effect", "server cache cleared by the server's --logout")
-	return m.snapshotLocked(), nil
+	return nil
 }
 
 func (m *Manager) snapshotLocked() seam.MS365Status {

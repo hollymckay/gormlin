@@ -153,7 +153,10 @@ func (m *Manager) settleSignIn(ctx context.Context, id uint64, op string, res ch
 	}
 	m.cancelIn = nil
 	if ctx.Err() != nil {
-		m.state, m.account, m.cause = "signed_out", "", "sign_in_cancelled"
+		// The request stopped waiting before the helper exited. It may have written credentials on its way out.
+		if m.clearCacheLocked(m.life, op) == nil {
+			m.cause = "sign_in_cancelled"
+		}
 		m.log.Info("ms365 sign-in cancelled", "module", "mcp.ms365", "operation_id", op, "cause", ctx.Err().Error())
 		return true
 	}

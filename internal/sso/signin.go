@@ -22,6 +22,7 @@ type pendingSignIn struct {
 	loop                   *loopback // nil until the listener is bound
 	ctx                    context.Context
 	cancel                 context.CancelCauseFunc
+	failure                error // under a.mu; success also cancels ctx
 }
 
 // SignIn starts the authorization code + PKCE flow and opens the authorize
@@ -30,17 +31,19 @@ type pendingSignIn struct {
 // waits as long as the person needs: only the callback, a cancel or Gormlin's
 // shutdown ends it.
 func (a *Authority) SignIn(ctx context.Context) error {
+	a.mu.Lock()
 	policy, err := a.Policy()
 	if err != nil {
+		a.mu.Unlock()
 		return err
 	}
 	if !policy.Configured() {
+		a.mu.Unlock()
 		return errors.New("sso_not_configured: save an issuer and client ID first")
 	}
 	p := &pendingSignIn{op: string(seam.NewOpaqueID()), issuer: policy.issuer, clientID: policy.clientID,
 		state: randomToken(), nonce: randomToken(), verifier: randomToken()}
 	p.ctx, p.cancel = context.WithCancelCause(a.cfg.Lifetime)
-	a.mu.Lock()
 	if held := a.pending; held != nil {
 		a.mu.Unlock()
 		p.cancel(nil)
@@ -73,12 +76,30 @@ func (a *Authority) SignIn(ctx context.Context) error {
 	a.mu.Unlock()
 	a.log.Info("sso.sign_in.started", "receipt", true, "op_id", p.op, "issuer", p.issuer,
 		"authorization_origin", originText(entry.authorization), "redirect_port", loop.port())
+	openCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(p.ctx, cancel)
 	go a.awaitCallback(p)
-	if err := a.cfg.Open(ctx, authorizeURL(entry.authorization, p, loop.redirectURI)); err != nil {
-		p.cancel(fmt.Errorf("secure_tab_open_failed: %w", err))
-		return fmt.Errorf("secure_tab_open_failed: %w", err)
+	if p.ctx.Err() == nil {
+		err = a.cfg.Open(openCtx, authorizeURL(entry.authorization, p, loop.redirectURI))
 	}
-	return nil
+	stop()
+	cancel()
+
+	// A remembered account can finish before Open returns. Its result wins even if Open reports cancellation.
+	a.mu.Lock()
+	var cause, detail string
+	if p.ctx.Err() != nil {
+		cause, detail = causeText(p.ctx), signInCancelled
+	} else if err != nil {
+		cause, detail = "secure_tab_open_failed", err.Error()
+	}
+	ended := cause != "" && a.claimFailureLocked(p, cause, detail)
+	failure := p.failure
+	a.mu.Unlock()
+	if ended {
+		a.signInFailed(p, cause, detail)
+	}
+	return failure
 }
 
 func authorizeURL(endpoint string, p *pendingSignIn, redirectURI string) string {
@@ -158,6 +179,13 @@ func (a *Authority) awaitCallback(p *pendingSignIn) {
 		a.mu.Unlock()
 		return // cancelled while exchanging; failSignIn already reported it
 	}
+	if p.ctx.Err() != nil {
+		cause := causeText(p.ctx)
+		a.claimFailureLocked(p, cause, signInCancelled)
+		a.mu.Unlock()
+		a.signInFailed(p, cause, signInCancelled)
+		return
+	}
 	a.pending = nil
 	gen := a.installLocked(s)
 	a.mu.Unlock()
@@ -189,6 +217,7 @@ func (a *Authority) claimFailureLocked(p *pendingSignIn, cause, detail string) b
 	}
 	a.pending = nil
 	a.cause = cause + ": " + detail
+	p.failure = errors.New(a.cause)
 	a.changed()
 	return true
 }
