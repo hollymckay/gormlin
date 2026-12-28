@@ -43,10 +43,18 @@ static int link_window(const popup_t* p) {
   return e != NULL && e->popup_id >= 0 && (e->popup_id & SHIM_LINK_WINDOW_ID) != 0;
 }
 
+/* The link's own window this one is, or was opened from; NULL for a tab's popup. */
+static popup_t* own_window(popup_t* p) {
+  while (p != NULL && !link_window(p)) p = popup_find(p->opener_browser_id);
+  return p;
+}
+
 /* The tab this window's questions and downloads are shown with. A link's own window whose tab has closed goes to any other
- * tab of its profile. */
+ * tab of its profile, and the popups it opened with it. */
 static int owner_of(popup_t* p) {
-  if (p->opener_handle != 0 || !link_window(p)) return p->opener_handle;
+  popup_t* own = own_window(p);
+  if (own != NULL && own != p) return p->opener_handle = owner_of(own);
+  if (own == NULL || p->opener_handle != 0) return p->opener_handle;
   for (shim_lifecycle_browser_t* e = shim_lifecycle_browsers; e != NULL; e = e->next)
     if (e->handle > 0 && e->browser != NULL && e->kind == SHIM_CONTEXT_CONTENT && !e->retired && !e->closing && !e->kept &&
         !shim_ext_is_control(e->handle)) return p->opener_handle = e->handle;
@@ -93,7 +101,7 @@ static void emit_opened(cef_browser_t* browser, int opener_handle, int opener, i
   if (n >= 0) {
     shim_set_str(&target, buf, n);
     shim_emit_event(opener_handle, SHIM_EV_POPUP_OPENED, &target,
-                    (id & 0xffffff) | ((popup_id < 0 ? 2 : popup_id & SHIM_LINK_WINDOW_ID ? 4 : 1) << 24));
+                    (id & 0xffffff) | ((popup_id < 0 ? 2 : own_window(popup_find(id)) ? 4 : 1) << 24));
     return;
   }
   frame = browser->get_main_frame(browser);
@@ -291,7 +299,7 @@ void shim_popup_close_all(void) {
   for(popup_t* p;(p=popup_next(cursor))!=NULL;) {cursor=p->key;close_popup(p,1);}
 }
 
-/* The tab stays (final tab goes Home) but its popups close with it. Returns
+/* The tab stays (final tab goes Home) but its popups close with it; a link's own window stays. Returns
  * how many popup closes were issued. CEF UI thread only. */
 int shim_popup_close_for_opener(int handle) {
   int n = 0;
@@ -303,7 +311,7 @@ int shim_popup_close_for_opener(int handle) {
   uint64_t cursor=0;
   for(popup_t* p;(p=popup_next(cursor))!=NULL;) {
     cursor=p->key;
-    if(p->opener_handle!=handle || p->closing)continue;
+    if(p->opener_handle!=handle || p->closing || own_window(p))continue;
     close_popup(p,1);n++;
   }
   return n;

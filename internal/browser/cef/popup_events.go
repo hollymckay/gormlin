@@ -51,7 +51,7 @@ type PopupInfo struct {
 	Generation SecureGeneration
 	// URLSource names where popup_opened's URL came from.
 	URLSource string
-	// Standalone: a link's own window (Shift+click). It stays when the tab it came from closes.
+	// Standalone: a link's own window (Shift+click), or one opened from it. It stays when the tab it came from closes.
 	Standalone bool
 	TrackedAt  int // refused: popups already tracked at the cap
 	// WindowError is set on a refusal because Gormlin's popup window could
