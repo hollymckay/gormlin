@@ -135,13 +135,15 @@ async function walk(ctx, seen) {
     seen['no second sign-in page was opened'] = opened().length === 1;
 
     // Continue and then Cancel, both while the connection is down: no page opens after the cancel.
+    const cancelling = log.mark();
     await drop('cancelled while down', async () => {
       await next.click();
       await waiting.click();
-      seen['a cancelled sign-in does not wait for the connection'] = await waiting.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false);
+      seen['a cancelled sign-in does not wait for the connection'] = await page.getByRole('button', { name: /^(Cancel connection|Requesting cancellation)/ }).waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false);
       seen['it is not shown as a failure'] = await page.locator('.setup__row--failed').count() === 0;
     }, false);
     seen['a sign-in cancelled while down opens no page'] = opened().length === 1;
+    seen['nor does it reach the app'] = !log.after(cancelling).some((r) => /^provider route enrollment/.test(r.msg || ''));
 
     // The app is restarted while a sign-in waits: that one is over, and only the person starts another.
     await untilTrue(() => next.isEnabled(), 15000, 'Continue after the cancel');
@@ -208,11 +210,15 @@ async function walk(ctx, seen) {
   await untilTrue(() => next.isEnabled(), 15000, 'Continue on page 2, a third time');
   await drop('gone back while Continue waits', async () => {
     await next.click();
+    seen['Continue waits for the connection'] = await next.isDisabled();
     await step('AI service').click();
     await service.selectOption('claude-api');
   }, false);
   seen['what the page read by itself is no error either'] = !/disconnected|connection to Gormlin/.test(await page.locator('.onboarding__content').innerText());
+  seen['a Continue left behind says nothing about the other service'] = await page.getByText('Setup could not confirm this step').count() === 0;
   seen['a Continue left behind does not move setup'] = await service.isVisible() && await service.inputValue() === 'claude-api';
+
+  seen['the name pressed on before going back is saved'] = (await settings()).general.person_name === 'Another Name';
 
   // Admin: the app saves, and its answer is lost with the connection. The page asks for it again; nothing failed.
   await page.getByRole('button', { name: 'Skip setup', exact: true }).click();
