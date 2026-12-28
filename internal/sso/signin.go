@@ -20,14 +20,15 @@ type pendingSignIn struct {
 	state, nonce, verifier string
 	entry                  *providerEntry
 	loop                   *loopback // nil until the listener is bound
-	deadline               time.Time
 	ctx                    context.Context
 	cancel                 context.CancelCauseFunc
 }
 
 // SignIn starts the authorization code + PKCE flow and opens the authorize
 // URL in a secure tab. It returns once the tab was asked to open; the
-// callback completes the sign-in. One sign-in may be pending at a time.
+// callback completes the sign-in. One sign-in may be pending at a time. It
+// waits as long as the person needs: only the callback, a cancel or Gormlin's
+// shutdown ends it.
 func (a *Authority) SignIn(ctx context.Context) error {
 	policy, err := a.Policy()
 	if err != nil {
@@ -44,7 +45,7 @@ func (a *Authority) SignIn(ctx context.Context) error {
 		a.mu.Unlock()
 		p.cancel(nil)
 		a.log.Info("sso: sign-in refused", "op_id", p.op, "cause", "sign_in_pending", "pending_op_id", held.op)
-		return fmt.Errorf("sign_in_pending: a sign-in is already waiting until %s; cancel it or finish it first", held.deadline.Local().Format(time.TimeOnly))
+		return errors.New("sign_in_pending: a sign-in is already waiting; cancel it or finish it first")
 	}
 	a.pending = p
 	a.changed()
@@ -67,12 +68,11 @@ func (a *Authority) SignIn(ctx context.Context) error {
 		a.failSignIn(p, causeText(p.ctx), "the sign-in was cancelled before the tab opened")
 		return fmt.Errorf("sign_in_cancelled: %s", causeText(p.ctx))
 	}
-	p.entry, p.loop, p.deadline = entry, loop, a.now().Add(SignInTimeout)
+	p.entry, p.loop = entry, loop
 	a.loops[loop] = struct{}{} // its origin is reachable until it closes
 	a.mu.Unlock()
 	a.log.Info("sso.sign_in.started", "receipt", true, "op_id", p.op, "issuer", p.issuer,
-		"authorization_origin", originText(entry.authorization), "redirect_port", loop.port(),
-		"deadline", p.deadline.UTC().Format(time.RFC3339))
+		"authorization_origin", originText(entry.authorization), "redirect_port", loop.port())
 	go a.awaitCallback(p)
 	if err := a.cfg.Open(ctx, authorizeURL(entry.authorization, p, loop.redirectURI)); err != nil {
 		p.cancel(fmt.Errorf("secure_tab_open_failed: %w", err))
@@ -109,14 +109,9 @@ func (a *Authority) CancelSignIn(reason string) {
 }
 
 func (a *Authority) awaitCallback(p *pendingSignIn) {
-	timer := time.NewTimer(p.deadline.Sub(a.now()))
-	defer timer.Stop()
 	var cb callback
 	select {
 	case cb = <-p.loop.callbacks:
-	case <-timer.C:
-		a.failSignIn(p, "sign_in_timeout", fmt.Sprintf("no callback within %s", SignInTimeout))
-		return
 	case <-p.loop.overflow:
 		a.failSignIn(p, "loopback_stray_requests", fmt.Sprintf("the listener received %d requests that were not the callback", maxStrayRequests))
 		return

@@ -229,7 +229,7 @@ A person reaches the sites of every role they hold. The identity provider's own 
 
 ### Signing in
 
-Press **Sign in** in Admin. Gormlin opens the provider's sign-in page in a secure tab and switches you to the Browser; finish it there. The sign-in times out after 5 minutes; **Cancel sign-in** stops it earlier. When it completes, Admin shows your name, username, roles, when the token expires (renewed automatically) and the sites you can reach.
+Press **Sign in** in Admin. Gormlin opens the provider's sign-in page in a secure tab and switches you to the Browser; finish it there. It has no time limit; **Cancel sign-in** stops it. When it completes, Admin shows your name, username, roles, when the token expires (renewed automatically) and the sites you can reach.
 
 The session stays alive in the background. Gormlin renews it before it expires, and across a restart it renews from a sealed copy of the refresh token. If renewal fails for good you are signed out and the status line changes. **Sign out** clears it and removes the sealed copy. Changing the issuer or client ID signs you out. However the sign-in ends, open secure tabs, their popups and DevTools go off screen at once and close without asking to leave, and their cookies and the sealed cookie jar are cleared. A plain page in each tab's place says you were signed out.
 

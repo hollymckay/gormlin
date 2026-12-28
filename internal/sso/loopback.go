@@ -20,8 +20,6 @@ const (
 	CallbackPath          = "/sso/callback"
 	RegisteredRedirectURI = "http://127.0.0.1" + CallbackPath
 	resultPath            = "/sso/result"
-	// SignInTimeout bounds one pending sign-in.
-	SignInTimeout     = 5 * time.Minute
 	resultWait        = 30 * time.Second
 	maxStrayRequests  = 16
 	maxCallbackHeader = 16 << 10

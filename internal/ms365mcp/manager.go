@@ -16,10 +16,7 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-const (
-	signInTimeout = 6 * time.Minute
-	verifyTimeout = 30 * time.Second
-)
+const verifyTimeout = 30 * time.Second
 
 // Manager implements seam.MS365Gateway. It never holds a token: the server's
 // own cache does, and verify asks the server whether it can use it.
@@ -184,7 +181,9 @@ func (m *Manager) signOutLocked(ctx context.Context, op string) (seam.MS365Statu
 		m.state, m.account = "", ""
 		return m.snapshotLocked(), nil
 	}
-	res := m.runServer(ctx, verifyTimeout, "--logout")
+	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
+	defer cancel()
+	res := m.runServer(ctx, "--logout")
 	if res.err != nil || res.exit != 0 {
 		m.state, m.cause = "error", "sign_out_failed: exit "+strconv.Itoa(res.exit)+": "+redactLine(lastLine(res.stderr))
 		m.log.Warn("ms365 sign-out failed", "module", "mcp.ms365", "operation_id", op, "cause", m.cause)

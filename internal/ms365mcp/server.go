@@ -15,19 +15,18 @@ import (
 
 // serverRun runs one of the pinned server's one-shot flags unsandboxed (the
 // host, not an agent, runs it) with the same environment and scope flags as
-// the running server, so a sign-in lands in the cache the server reads.
-func (m *Manager) runServer(ctx context.Context, timeout time.Duration, flag string) childResult {
+// the running server, so a sign-in lands in the cache the server reads. ctx
+// alone bounds the run: a sign-in waits as long as the person needs.
+func (m *Manager) runServer(ctx context.Context, flag string) childResult {
 	tc, err := m.resolveToolchain(false)
 	if err != nil {
 		return childResult{exit: -1, err: err}
 	}
-	cctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 	args := append([]string{m.layout.Entry(), flag}, scopeArgs()...)
 	if flag == "--login" {
 		args = append(args, "--auth-browser")
 	}
-	return runChild(cctx, m.layout.Root, tc.node, args, helperEnv(envList(m.layout.serverEnv(m.settings))...))
+	return runChild(ctx, m.layout.Root, tc.node, args, helperEnv(envList(m.layout.serverEnv(m.settings))...))
 }
 
 type loginReport struct {
@@ -65,7 +64,9 @@ func (m *Manager) refreshLocked(ctx context.Context, op string) {
 		m.state, m.account = "signed_out", "" // a failed sign-in's cause stays visible until the next action
 		return
 	}
-	res := m.runServer(ctx, verifyTimeout, "--verify-login")
+	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
+	defer cancel()
+	res := m.runServer(ctx, "--verify-login")
 	report, ok := parseReport(res.stdout)
 	switch {
 	case res.err != nil:
@@ -82,7 +83,9 @@ func (m *Manager) refreshLocked(ctx context.Context, op string) {
 }
 
 func (m *Manager) loadScopesLocked(ctx context.Context) {
-	res := m.runServer(ctx, verifyTimeout, "--list-permissions")
+	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
+	defer cancel()
+	res := m.runServer(ctx, "--list-permissions")
 	var out struct {
 		Permissions []string `json:"permissions"`
 	}
@@ -121,15 +124,14 @@ func (m *Manager) signInLocked(op string) (seam.MS365Status, error) {
 	m.cancelIn, m.state, m.cause, m.account = cancel, "signing_in", "", ""
 	m.signInID++
 	m.log.Info("ms365 sign-in starting", "module", "mcp.ms365", "receipt", true, "operation_id", op, "client_id", m.settings.ClientID,
-		"tenant_id", m.settings.TenantID, "decision", "system browser via the pinned server's --auth-browser loopback redirect",
-		"timeout_s", int(signInTimeout.Seconds()))
+		"tenant_id", m.settings.TenantID, "decision", "system browser via the pinned server's --auth-browser loopback redirect")
 	go m.finishSignIn(ctx, cancel, m.signInID, op)
 	return m.snapshotLocked(), nil
 }
 
 func (m *Manager) finishSignIn(ctx context.Context, cancel context.CancelFunc, id uint64, op string) {
 	defer cancel()
-	res := m.runServer(ctx, signInTimeout, "--login")
+	res := m.runServer(ctx, "--login")
 	m.publishSignIn(ctx, id, op, res)
 }
 
