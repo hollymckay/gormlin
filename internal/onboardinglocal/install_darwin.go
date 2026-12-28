@@ -128,6 +128,9 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 			if ctx.Err() != nil {
 				break
 			}
+			if !stagingRemoved {
+				<-time.After(250 * time.Millisecond) // a detach that fails at once is not repeated in a tight loop
+			}
 		}
 		if !stagingRemoved {
 			m.log.Warn("Ollama installer mount detach remains unconfirmed", "module", "onboarding.local",
