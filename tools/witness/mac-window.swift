@@ -137,9 +137,10 @@ func look<T>(_ name: String, _ what: String, _ answer: ([VNRecognizedTextObserva
 
 func click(_ at: CGPoint) { clicked = at; press(at) }
 
+// Then the pointer goes to the title bar: over a link the page shows its address, which can cover the text looked for.
 func press(_ at: CGPoint) {
-  for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-    CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: at, mouseButton: .left)!.post(tap: .cghidEventTap)
+  for (type, to) in [(CGEventType.mouseMoved, at), (.leftMouseDown, at), (.leftMouseUp, at), (.mouseMoved, CGPoint(x: screen.midX, y: screen.minY + 38))] {
+    CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: to, mouseButton: .left)!.post(tap: .cghidEventTap)
     usleep(100_000)
   }
 }
