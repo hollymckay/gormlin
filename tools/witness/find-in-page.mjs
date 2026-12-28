@@ -21,11 +21,12 @@ const PAGES = {
 
 export async function findInPage(ctx) {
   if (mac) { console.log('find-in-page: Linux only, xdotool presses the keys'); return; }
+  const states = {}; // what each page said last; a page in the background goes on reporting
   let state = {};
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req.setEncoding('utf8')) body += chunk;
-    if (req.url === '/state') { state = JSON.parse(body); return res.end(); }
+    if (req.url === '/state') { const said = JSON.parse(body); Object.assign(states[said.page] ??= {}, said); return res.end(); }
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[req.url] || '');
   });
   await new Promise((up) => server.listen(0, '127.0.0.1', up));
@@ -36,7 +37,8 @@ export async function findInPage(ctx) {
   // Opens a page in a tab of its own, as a link from another program does, and clicks into it.
   const open = async (name) => {
     spawn(path.join(ctx.pkg, 'gormlin'), ['--data-root', ctx.dataRoot, `http://127.0.0.1:${server.address().port}/${name}`], { env, stdio: 'ignore' });
-    await untilTrue(() => state.page === name, 30000, `the page ${name}`);
+    await untilTrue(() => states[name], 30000, `the page ${name}`);
+    state = states[name];
     await sleep(1500);
     const [, id] = /(\d+)/.exec(x('search', '--onlyvisible', '--name', '^Gormlin$'));
     const [, left, top, width, height] = /X=(-?\d+)\s+Y=(-?\d+)[\s\S]*WIDTH=(\d+)\s+HEIGHT=(\d+)/.exec(x('getwindowgeometry', '--shell', id)).map(Number);
