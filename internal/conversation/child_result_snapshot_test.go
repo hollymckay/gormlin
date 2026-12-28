@@ -53,7 +53,7 @@ func TestReadChildResultObservationRestoresEarlierRunFromSnapshot(t *testing.T) 
 	}
 	notify := func() {}
 	job := jobfiles.Job{ID: string(origin), Kind: childJobKind, Title: "earlier child", State: jobfiles.StateRunning,
-		Owner:     jobfiles.Owner{ConversationID: string(parent.ConversationID), StandingAgentID: parent.StandingAgentID},
+		Owner:     jobfiles.Owner{ConversationID: string(parent.ConversationID), StandingAgentID: string(child.StandingAgentID)},
 		CreatedAt: time.Now().UTC(), Body: body}
 	if created, werr := h.Jobs.WriteIfAbsentDeferred(job, &notify); werr != nil || !created {
 		t.Fatalf("write the earlier child job: created=%v err=%v", created, werr)
