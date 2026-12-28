@@ -51,6 +51,8 @@ func (a *Authority) noticeImageOnce(ctx context.Context, req seam.DispatchReques
 	}
 	recorded, err := store.RecordConversationNotice(noticeCtx, coord, seam.ConversationNotice{
 		Code: code, Message: message, AnchorOperationID: req.Command.OperationID,
+		// The generation this turn ends in, so the notice folds only after a later turn has ended.
+		Generation: int64(req.Command.ExpectedConversationGeneration) + 1,
 	}, seam.NewOpaqueID())
 	if err != nil {
 		return "not_shown", "notice_record_failed", err

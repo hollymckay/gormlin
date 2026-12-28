@@ -2,7 +2,7 @@
 // large that one save takes seconds, as on a slow or busy disk.
 //   send-after-access: Plan is on, the person chooses Full access and presses Send at once: the message is answered with
 //     Full access. A message whose work folder is gone then comes back into the box with the reason on the screen.
-//     It is still there after a reload.
+//     It is still there after a reload, and a second window keeps what the person typed there.
 //   send-without-access: the choice cannot be saved, and a message edited during a save.
 //   send-during-save: another window saves a setting of its own while the message is sent; the message is delivered.
 import { execFileSync } from 'node:child_process';
@@ -66,12 +66,24 @@ export async function sendAfterAccess(ctx) {
   await sendInto(ctx, 'send-after-access', () => choose(page, /^Full/));
 
   fs.rmSync(project, { recursive: true });
+  // A second window of the same chat, in which the person has typed something of their own.
+  const own = 'my own words in the second window';
+  const other = await (await page.context().browser().newContext()).newPage();
+  await other.goto(page.url());
+  await other.getByRole('button', { name: /^Selected model for next message: .*witness-model/ }).waitFor({ timeout: 60000 });
+  await composer(other).fill(own);
   const text = 'a message without a work folder';
   await sendPrompt(ctx, text);
   await untilTrue(async () => (await composer(page).innerText()).includes(text), 60000, 'the message is back in the box');
   const reason = page.getByText(/^Your message was not sent and is back in the message box\. The selected workspace is unavailable\./);
   await reason.waitFor({ timeout: 10000 }).catch(() => {});
   await ctx.shot('back-with-reason');
+  await untilTrue(async () => (await composer(other).innerText()).includes(text), 15000, 'the text in the second window').catch((e) => console.log(e.message));
+  await other.screenshot({ path: path.join(path.dirname(ctx.mockLog), 'second-window.png') });
+  const second = (await composer(other).innerText()).trim();
+  console.log(`second window: ${JSON.stringify(second)}`);
+  requireAll('second-window', { 'what the person typed there is still there': second.includes(own) });
+  await other.close();
   requireAll('back-with-reason', { 'the screen says why': await reason.isVisible() });
   await page.reload();
   await composer(page).waitFor({ timeout: 60000 });
