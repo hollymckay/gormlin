@@ -175,12 +175,16 @@ func (m *Manager) configureLocked(ctx context.Context, req seam.MS365ActionReque
 
 func (m *Manager) signOutLocked(ctx context.Context, op string) (seam.MS365Status, error) {
 	if m.cancelIn != nil {
+		// The helper writes the same cache that --logout clears. Until it has stopped, the sign-in stays pending:
+		// another sign-in is refused, and pressing Cancel again waits for it again.
 		m.cancelIn()
-		m.cancelIn = nil
-		select { // the helper writes the same cache that --logout clears
+		stop, cancel := context.WithTimeout(ctx, verifyTimeout)
+		defer cancel()
+		select {
 		case <-m.helperEnd:
-		case <-ctx.Done():
-			m.state, m.cause = "error", "sign_out_failed: the sign-in helper has not stopped: "+ctx.Err().Error()
+			m.cancelIn = nil
+		case <-stop.Done():
+			m.cause = "sign_out_failed: the sign-in helper has not stopped yet; press Cancel sign-in again"
 			return m.snapshotLocked(), errors.New(m.cause)
 		}
 	}

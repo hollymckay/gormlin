@@ -170,10 +170,14 @@ func (a *Authority) endSession(gen uint64, end, cause string, removeSealed bool)
 	a.session, a.cause = nil, cause
 	a.gen++
 	a.changed()
+	// The browser retires every secure tab with the session, the tab of a sign-in under way included, so that
+	// sign-in ends here too. Under this lock it either has replaced the session already or never will.
+	pending := a.pending
+	ended := a.claimFailureLocked(pending, cause, signInCancelled)
 	a.mu.Unlock()
-	// The browser retires every secure tab with the session, the tab of a sign-in under way included: say so,
-	// or that sign-in would wait for a tab that is gone.
-	a.CancelSignIn(cause)
+	if ended {
+		a.signInFailed(pending, cause, signInCancelled)
+	}
 	a.sessionEnding(end) // before the vault: the browser hides first
 	removed := false
 	if removeSealed {
