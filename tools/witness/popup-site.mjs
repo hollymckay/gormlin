@@ -14,7 +14,7 @@ const PAGES = {
     <p><a href="#" id="small">Open a small window</a> <a class="second" href="/file/menufile.txt">Menu file</a></p>
     <p><a id="made" download="madefile.txt">Save what the page made</a> <a class="second" href="#" id="sign">Sign in</a></p>
     <p><a href="/file/newtab.txt" target="_blank">Save from a new tab</a> <a class="second" href="/apart">Shift page</a></p>
-    <p><a href="#" id="own">Save from an own window</a></p><script>
+    <p><a href="#" id="own">Save from an own window</a> <a class="second" href="#" id="placed">Placed one</a></p><script>
     let closed = 0;
     const open = (id, url) => document.getElementById(id).onclick = (e) => {
       e.preventDefault();
@@ -26,6 +26,7 @@ const PAGES = {
       window.open('/signin', 'signin', 'width=500,height=600');
       onmessage = (m) => { document.getElementById('heading').textContent = 'Signed in as ' + m.data; };
     };
+    document.getElementById('placed').onclick = (e) => { e.preventDefault(); window.open('/apart', 'placed', 'width=400,height=200,left=60,top=300'); };
     open('small', '/small'); open('own', '/file/windowfile.txt');
     document.getElementById('made').href = URL.createObjectURL(new Blob(['bytes of madefile.txt']));</script>`),
   '/second': page('Second', 'This is the second page', '<p><a href="/third" target="_blank">Open the third page</a></p>'),

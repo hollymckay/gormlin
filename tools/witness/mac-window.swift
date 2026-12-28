@@ -282,6 +282,13 @@ func need(_ count: Int, _ when: String) throws {
   _ = try until(10, "\(count) windows \(when), there are \(windows())") { windows() == count ? true : nil }
 }
 
+func press(middle at: CGPoint) {
+  for type in [CGEventType.mouseMoved, .otherMouseDown, .otherMouseUp] {
+    CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: at, mouseButton: .center)!.post(tap: .cghidEventTap)
+    usleep(100_000)
+  }
+}
+
 // Presses the close button of the small window, which is as wide as the page asked for.
 func closeSmallWindow(_ width: CGFloat) throws {
   guard let small = appWindows().first(where: { $0.frame.width == width })?.frame else { try fail("no window \(width) wide, as the page asked for: \(appWindows())") }
@@ -319,6 +326,15 @@ step("a small window, closed by its button") {
   heading = "Windows closed: \(closed)"
   try see("8-closed-by-its-button", [heading], gone: ["This is the small window"])
   try need(usual, "after its button closed the small one")
+}
+
+step("a small window where the page asked for it") {
+  click(try onFirstPage("8-before-placed", "Placed one"))
+  try see("8-placed", ["This page stands apart"])
+  guard let at = appWindows().first(where: { $0.frame.width == 400 })?.frame else { try fail("no window 400 wide: \(appWindows())") }
+  if abs(at.minX - 60) > 2 || abs(at.minY - 300) > 2 { try fail("it stands at \(at.minX), \(at.minY), asked for was 60, 300") }
+  try closeSmallWindow(400)
+  try need(usual, "after the placed one was closed")
 }
 
 // A sign-in as with Google, on a stand-in for it: a small window goes to another site, the person agrees there, and the
@@ -403,6 +419,12 @@ step("Command+click on a page") {
   press(try onFirstPage("18-before-command-click", "Shift page"), holding: .maskCommand)
   try see("18-tab-beside", ["Apart", heading, "Shift page", address], gone: ["This page stands apart"])
   try need(usual, "after Command+click")
+}
+
+step("middle click on a page") {
+  press(middle: try onFirstPage("18-before-middle-click", "Shift page"))
+  try see("18-tab-by-middle-click", ["Apart", heading, "Shift page", address], gone: ["This page stands apart"])
+  _ = try look("18-one-tab-more", "one tab more than the \(tabs) hidden before") { hidden($0) > tabs ? () : nil }
 }
 
 // Quitting does not wait for a file that is still on its way.

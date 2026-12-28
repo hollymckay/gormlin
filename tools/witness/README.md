@@ -63,7 +63,7 @@ it, and looks at the screen until the app's own window shows the interface (its 
 link in that tab that opens another (the app's address bar must show each), and a link that opens a small window with its
 title and in the size the page asked for, closed once by the page and once with its close button. It signs in as with Google, on a
 stand-in: a small window goes to another site, "Continue" is clicked there, and the first page is signed in with the window gone
-(the real Google is not asked). Shift+click opens a window. Eight files (three ordinary links, one the page made, one behind a new tab, one behind a window
+(the real Google is not asked). Shift+click opens a window, a small window stands where the page asked, middle click opens a tab. Eight files (three ordinary links, one the page made, one behind a new tab, one behind a window
 of its own, one clicked with Cmd that takes 10 s, one opened from the page's menu) must be in `~/Downloads` with their bytes and be listed by Cmd+J; after the last four the page the link was on must
 be on the screen again, with no tab more in the strip and no window. A ninth file comes slowly from a new tab: the page is back while it comes,
 its row counts on, stops at Pause, goes on at Resume and ends as Done. A page clicked with Cmd opens in a tab beside. It keeps a picture of
