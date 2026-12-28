@@ -30,6 +30,7 @@ export function memoryFailure(setup: OllamaSetupController, choice: MemoryChoice
 const MODEL_SIZE: Readonly<Record<string, string>> = { 'qwen3-embedding:0.6b': 'about 640 MB' };
 
 const STAGES: Readonly<Record<string, string>> = { install_download: 'Downloading Ollama', install_launch: 'Starting Ollama', reconnect: 'Starting Ollama', pull: 'Downloading what the search needs', verify: 'Checking that it is there' };
+const MISSING = { install: 'Ollama is not installed.', pull: 'Ollama is installed. One download is missing.', start: 'Ollama is installed but not running.' } as const;
 const BUTTONS = { install: 'Install Ollama', pull: 'Download it', start: 'Start Ollama' } as const;
 
 /** Setup's one question about finding by meaning. Admin shows the same setup with its technical words (OllamaSetupPanel).
@@ -45,7 +46,7 @@ export function OnboardingMemoryQuestion({ setup, choice, heading, onInstall, on
   const percent = operation?.stage === 'pull' && operation.total > 0 ? `, ${Math.min(100, Math.floor((operation.completed / operation.total) * 100))}%` : '';
   return <section className={heading ? 'setup__question' : 'setup__question setup__offer'} aria-label={heading ? undefined : 'Ollama'}>
     {heading ? <h2 ref={heading} tabIndex={-1}>Should Gormlin also find things by meaning?</h2>
-      : page === 'ask' && <div role="status"><h3>{action === 'start' ? 'Ollama is installed but not running.' : 'Ollama is not installed.'}</h3></div>}
+      : page === 'ask' && <div role="status"><h3>{action && MISSING[action]}</h3></div>}
     <p>Gormlin keeps notes in its memory and finds them by exact words. It can also find them by meaning: you ask about the car, and it finds the note about the Volvo.</p>
     {page === 'checking' && <OnboardingStateRow state={stateFor(setup.error ? 'unavailable' : 'loading')}
       line={setup.error ? 'Gormlin could not check this right now. You can do it later in Admin.' : 'Checking what is already on this computer'} />}
