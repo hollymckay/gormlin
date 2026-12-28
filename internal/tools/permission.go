@@ -74,9 +74,6 @@ func settleAdmittedPermission(ctx context.Context, authority PermissionAuthority
 	boundID := verdict.ConversationApprovalID()
 	// With several scopes the yes counts for the rules and scopes it was shown.
 	if verdict.Outcome == toolperm.Ask && (execution.OperatorGrant != nil || len(req.Scopes) > 1) {
-		if err := checkOperatorGrant(ctx, execution); err != nil {
-			return refusalOf(call.ID, "operator_grant_revoked", "The operator’s permissions changed while this action waited. No action was taken.")
-		}
 		live := inheritedVerdict(ctx, execution, authority, req, authority.Evaluate(req))
 		if live.Outcome == toolperm.Deny {
 			return settlePermission(ctx, authority, execution, call, req, live)

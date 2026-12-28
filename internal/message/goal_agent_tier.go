@@ -18,22 +18,12 @@ func capAgentGoalTier(op *opState, snapshot seam.GoalExecutionSnapshot, log *slo
 	if op == nil {
 		return
 	}
-	authority := snapshot.AgentAuthority
-	if authority == nil {
-		// A snapshot persisted before AgentAuthority existed still carries
-		// the agent's create as its activation receipt.
-		if r := snapshot.ActivationReceipt; r != nil && r.Action == seam.GoalCreate {
-			authority = r.AgentAuthority
-		}
-	}
-	if authority == nil {
+	authority := agentGoalAuthority(snapshot)
+	set, capped := agentGoalTier(&snapshot)
+	if !capped {
 		return
 	}
-	set, current := authority.PermissionTier, op.permissionTier.Tier
-	if !set.Valid() {
-		// The create was validated, so this is a damaged record: fail closed.
-		set = seam.PermissionTierPlan
-	}
+	current := op.permissionTier.Tier
 	decision := "within"
 	if tierRank(current) > tierRank(set) {
 		decision = "capped"
@@ -51,6 +41,36 @@ func capAgentGoalTier(op *opState, snapshot seam.GoalExecutionSnapshot, log *slo
 		return
 	}
 	log.Debug("message: agent-set goal turn access mode", attrs...)
+}
+
+// agentGoalAuthority is who set the goal, when an agent did. A snapshot
+// persisted before AgentAuthority existed still carries the agent's create as
+// its activation receipt.
+func agentGoalAuthority(snapshot seam.GoalExecutionSnapshot) *seam.GoalAgentAuthority {
+	if snapshot.AgentAuthority != nil {
+		return snapshot.AgentAuthority
+	}
+	if r := snapshot.ActivationReceipt; r != nil && r.Action == seam.GoalCreate {
+		return r.AgentAuthority
+	}
+	return nil
+}
+
+// agentGoalTier is the tier an agent-set goal was created in, the most its
+// turns may have.
+func agentGoalTier(snapshot *seam.GoalExecutionSnapshot) (seam.PermissionTier, bool) {
+	if snapshot == nil {
+		return "", false
+	}
+	authority := agentGoalAuthority(*snapshot)
+	if authority == nil {
+		return "", false
+	}
+	if !authority.PermissionTier.Valid() {
+		// The create was validated, so this is a damaged record: fail closed.
+		return seam.PermissionTierPlan, true
+	}
+	return authority.PermissionTier, true
 }
 
 func tierRank(t seam.PermissionTier) int {

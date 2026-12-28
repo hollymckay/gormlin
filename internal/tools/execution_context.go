@@ -6,16 +6,26 @@ import (
 	"time"
 )
 
+// Access is what a running turn may do now, and in which folder. Grant is what
+// a helper started from this call is given.
+type Access struct {
+	Tier          seam.ResolvedPermissionTier
+	WorkspaceRoot string
+	Grant         *seam.OperatorGrantSnapshot
+}
+
 // ExecutionContext carries host-stamped operation provenance to tool adapters.
 // Tool arguments cannot replace these coordinates.
 type ExecutionContext struct {
 	OperationID seam.OpaqueID
+	// CurrentAccess reads the turn's access and folder. Registry.Run puts them
+	// into PermissionTier, WorkspaceRoot and OperatorGrant before every call.
+	CurrentAccess func() (Access, error)
 	// Exact host-admitted provider request that produced this tool call.
 	UsageAttemptID          seam.OpaqueID
 	ConfigRevision          seam.ConfigRevision
 	PermissionTier          seam.ResolvedPermissionTier
 	OperatorGrant           *seam.OperatorGrantSnapshot
-	CheckOperatorGrant      func(context.Context, *seam.OperatorGrantSnapshot) error
 	RecheckActionPermission func(context.Context) error
 	ToolCallID              string
 	AcceptedOrigin          *seam.AcceptedOrigin

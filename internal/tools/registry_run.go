@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/jeffpierce/gormlin/internal/seam"
+	"github.com/jeffpierce/gormlin/internal/workspace"
 )
 
 func (r *Registry) run(ctx context.Context, call ToolCall) (result ToolResult, err error) {
@@ -20,8 +21,15 @@ func (r *Registry) run(ctx context.Context, call ToolCall) (result ToolResult, e
 	}
 	execution := ExecutionContextFrom(ctx)
 	execution.ToolCallID = call.ID
-	if err := checkOperatorGrant(ctx, execution); err != nil {
-		return errorToolResultFromError(call.ID, err), nil
+	if execution.CurrentAccess != nil {
+		access, err := execution.CurrentAccess()
+		if err != nil {
+			return errorToolResultFromError(call.ID, err), nil
+		}
+		execution.PermissionTier, execution.WorkspaceRoot, execution.OperatorGrant = access.Tier, access.WorkspaceRoot, access.Grant
+		if access.WorkspaceRoot != "" {
+			ctx = workspace.Override(ctx, access.WorkspaceRoot)
+		}
 	}
 	ctx = WithExecutionContext(ctx, execution)
 	var workspaceRoots []string

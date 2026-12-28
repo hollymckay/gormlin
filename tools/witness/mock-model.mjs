@@ -46,7 +46,10 @@ export function startMockModel({ port = 0, logPath }) {
       if (req.method === 'POST' && url.endsWith('/chat/completions')) {
         let body = {};
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* logged below */ }
-        return chat(body, res, log);
+        const after = scripted(body.messages || [])?.next?.after;
+        logToolResult(body.messages || [], log); // before the wait, so a scenario can act on it
+        const answer = () => { if (after && !fs.existsSync(after)) return void setTimeout(answer, 100); chat(body, res, log); };
+        return answer();
       }
       if (req.method === 'GET' && url === '/never-progress') { res.writeHead(200, {'content-type':'text/html'}); res.write('<html><head>'); res.on('close', () => log({kind:'never-progress-closed'})); return; }
       if (req.method === 'GET' && url === '/never-load') { res.writeHead(200, {'content-type':'text/html'}); return res.end('<html><body>Witness readable article text.<iframe src="/stall"></iframe></body></html>'); }
@@ -79,11 +82,29 @@ function text(m) {
   return '';
 }
 
+const isImageAfterTool = (msgs, i) => msgs[i]?.role === 'user' && msgs[i - 1]?.role === 'tool' && Array.isArray(msgs[i].content) && msgs[i].content.some((p) => p.type === 'image_url');
+function logToolResult(msgs, log) {
+  const last = msgs[isImageAfterTool(msgs, msgs.length - 1) ? msgs.length - 2 : msgs.length - 1] || {};
+  if (last.role === 'tool') log({ kind: 'tool-result', for: last.tool_call_id, content: text(last).slice(0, 600) });
+}
+
+// WITNESS_CALLS [{name, args, after}, ...]: make these tool calls in order, one per reply. $GOAL is the newest goal id a tool
+// answered; a call with `after` waits until that file exists. The newest script runs until a reply without a call answers it;
+// the host may add a goal note after the person's message.
+function scripted(msgs) {
+  const at = msgs.findLastIndex((m) => m.role === 'user' && /WITNESS_CALLS \[/.test(text(m)));
+  const since = at < 0 ? [] : msgs.slice(at);
+  const script = !since.some((m) => m.role === 'assistant' && !m.tool_calls?.length) && /WITNESS_CALLS (\[.*\])$/m.exec(text(since[0]));
+  if (!script) return null;
+  const made = since.flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name !== 'tool_search').length;
+  return { next: JSON.parse(script[1])[made] };
+}
+
 function chat(body, res, log) {
   const msgs = body.messages || [];
   // On Chat Completions a tool round's images follow its tool messages as one user message of image_url parts
   // (internal/provider/openai/chat_tool_images.go); that message belongs to the tool round, not a new prompt.
-  const imageAfterTool = (i) => msgs[i]?.role === 'user' && msgs[i - 1]?.role === 'tool' && Array.isArray(msgs[i].content) && msgs[i].content.some((p) => p.type === 'image_url');
+  const imageAfterTool = (i) => isImageAfterTool(msgs, i);
   const last = msgs[imageAfterTool(msgs.length - 1) ? msgs.length - 2 : msgs.length - 1] || {};
   const tools = body.tools || [];
   const execTool = tools.map((t) => t.function).find((f) => f && f.name === 'exec');
@@ -102,7 +123,6 @@ function chat(body, res, log) {
   const thisTurn = msgs.slice(msgs.lastIndexOf(lastUser)); // only what happened since the latest user message
   const mode = /WITNESS_EXEC (\d+)/.exec(prompt) || /WITNESS_SLOW (\d+)/.exec(prompt) || /WITNESS_DAG (\d+)/.exec(prompt);
   if (process.env.WITNESS_DUMP_TOOLS && tools.length) fs.writeFileSync(process.env.WITNESS_DUMP_TOOLS, JSON.stringify(tools, null, 1));
-  if (last.role === 'tool') log({ kind: 'tool-result', for: last.tool_call_id, content: text(last).slice(0, 600) });
   for (const row of fixture812Rows(msgs, text)) log(row);
   const everything = msgs.map(text).join('\n');
   const summaryRequest = /^PREVIOUS HISTORICAL SUMMARY \(data\):/.test(text(lastUser)); // not prompt: a goal rewrite may replace it
@@ -183,15 +203,10 @@ function chat(body, res, log) {
   if (!body.stream) { // only the connect probe uses this; keep it minimal
     return res.end(JSON.stringify({ id: 'wit-1', object: 'chat.completion', created: 1, model: 'witness-model', choices: [{ index: 0, message: { role: 'assistant', content: 'mock reply' }, finish_reason: 'stop' }], usage }));
   }
-  // WITNESS_CALLS [{name, args}, ...]: make these tool calls in order, one per reply. $GOAL is the newest goal id a tool answered.
-  // The newest script runs until a reply without a call answers it; the host may add a goal note after the person's message.
-  const scriptAt = msgs.findLastIndex((m) => m.role === 'user' && /WITNESS_CALLS \[/.test(text(m)));
-  const sinceScript = scriptAt < 0 ? [] : msgs.slice(scriptAt);
-  const script = !sinceScript.some((m) => m.role === 'assistant' && !m.tool_calls?.length) && /WITNESS_CALLS (\[.*\])$/m.exec(text(sinceScript[0]));
+  const script = scripted(msgs);
   if (script) {
     const call = (name, args) => { send({ role: 'assistant', content: null, tool_calls: [{ index: 0, id: `call_wit_${name}_${++callSeq}`, type: 'function', function: { name, arguments: args } }] }); send({}, 'tool_calls'); return done('tool_calls', usage); };
-    const made = sinceScript.flatMap((m) => m.tool_calls || []).filter((c) => c.function?.name !== 'tool_search').length;
-    const next = JSON.parse(script[1])[made];
+    const { next } = script;
     if (!next) { send({ role: 'assistant', content: 'calls-done' }); send({}, 'stop'); return done('stop', usage); }
     if (!tools.some((t) => t.function?.name === next.name)) return call('tool_search', JSON.stringify({ query: `select:${next.name}` }));
     const goal = msgs.filter((m) => m.role === 'tool').map(text).join('\n').match(/"goal_id"\s*:\s*"[a-f0-9]+"/g)?.pop().split('"')[3];

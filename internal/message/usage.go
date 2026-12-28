@@ -88,6 +88,7 @@ func (a *Authority) dispatchUsageAttempt(ctx context.Context, job *dispatchJob, 
 		prepared = *job.policyPendingRequest
 		job.policyPendingRequest = nil
 		prepared.Binding, prepared.RouteModel, prepared.Credential = req.Binding, req.RouteModel, req.Credential
+		prepared.PermissionTier, prepared.WorkspaceRoot = req.PermissionTier, req.WorkspaceRoot
 	} else {
 		prepared, prepareErr = a.prepareProviderContext(ctx, job, adapter, req)
 	}

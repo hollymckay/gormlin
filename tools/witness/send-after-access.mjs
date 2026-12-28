@@ -23,7 +23,7 @@ const calls = (...list) => `WITNESS_CALLS ${JSON.stringify(list)}`;
 const published = (r) => r.msg === 'configuration published';
 const refusal = (r) => r.msg === 'conversation.inbox.delivery' && r.state === 'failed';
 
-async function choose(page, tier) {
+export async function choose(page, tier) {
   await page.getByRole('button', { name: /^Permission tier:/ }).click();
   await page.getByRole('option', { name: tier }).click();
 }

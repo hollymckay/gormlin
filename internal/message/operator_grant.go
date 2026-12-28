@@ -94,7 +94,11 @@ func (a *Authority) admitOperatorGrant(ctx context.Context, cmd seam.SendCommand
 	if principal == "" {
 		return nil, nil // Local test/synthetic turns without a trusted host endpoint have no delegable grant.
 	}
-	root := selected.Path
+	return a.captureOwnGrant(ctx, principal, cmd.ConversationID, cmd.StandingAgentID, *tier, selected.Path)
+}
+
+// captureOwnGrant is the grant of a chat's own turn: what its helpers are given.
+func (a *Authority) captureOwnGrant(ctx context.Context, principal, conversation, agent seam.OpaqueID, tier seam.ResolvedPermissionTier, root string) (*seam.OperatorGrantSnapshot, error) {
 	if root != "" {
 		canonical, err := filepath.EvalSymlinks(root)
 		if err != nil {
@@ -102,14 +106,10 @@ func (a *Authority) admitOperatorGrant(ctx context.Context, cmd seam.SendCommand
 		}
 		root = canonical
 	}
-	captured, err := a.captureOperatorGrant(ctx, seam.OperatorGrantSnapshot{
-		PrincipalID: principal, ConversationID: cmd.ConversationID, StandingAgentID: cmd.StandingAgentID,
-		PermissionTier: *tier, PermissionCeiling: tier.Tier, WorkspaceRoot: root,
+	return a.captureOperatorGrant(ctx, seam.OperatorGrantSnapshot{
+		PrincipalID: principal, ConversationID: conversation, StandingAgentID: agent,
+		PermissionTier: tier, PermissionCeiling: tier.Tier, WorkspaceRoot: root,
 	})
-	if err != nil {
-		return nil, err
-	}
-	return captured.Clone(), nil
 }
 
 func isChildDispatch(cmd seam.SendCommand) bool {
@@ -135,22 +135,4 @@ func operatorGrantFailure(err error) seam.TypedError {
 		Retryability: seam.RetryNever, Fallback: seam.FallbackNever, Resumption: seam.ResumptionNone,
 		Presentation: seam.PresentationUserAction, Message: message,
 		UnderlyingCause: seam.UnderlyingCause{Source: "message.operator_grant", Type: cause, Message: err.Error()}}
-}
-
-// checkWorkOperatorGrant is for delegated work, whose grant names the chat that
-// started it. A chat's own message is not refused because its access or folder
-// changed after it was sent.
-func (a *Authority) checkWorkOperatorGrant(ctx context.Context, job *dispatchJob) *seam.TypedError {
-	if job.op.operatorGrant == nil || job.op.operatorGrant.ConversationID == job.op.conversationID {
-		return nil
-	}
-	if a.checkOperatorGrant == nil {
-		failure := operatorGrantFailure(errors.New("operator grant recheck authority unavailable"))
-		return &failure
-	}
-	if err := a.checkOperatorGrant(ctx, job.op.operatorGrant.Clone()); err != nil {
-		failure := operatorGrantFailure(err)
-		return &failure
-	}
-	return nil
 }

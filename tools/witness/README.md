@@ -101,6 +101,7 @@ exactly the page sits in its pane, the Dock, and typing.
 | `send-during-save` | the same slow save, of a setting another window changes, and Send in this one | the message is delivered |
 | `send-without-access` | an access choice whose save fails, with Send at once, then Retry; then Ctrl+Enter during a slow save and Edit | the message does not go and says why, and goes on Retry; while it is edited nothing goes, then only the edited text |
 | `image-notice` | a picture sent to a model that takes pictures, then two messages to one that does not | the notice stands open after its own turn, and is folded after the later one |
+| `access-in-turn` | the access chip and the default folder (in `gormlin.json`, which the app follows) while a turn runs, then the chip while a helper runs | the same turn writes after Project, writes in the new folder after the change, reads and writes nothing after Plan, runs a command after Full access; the helper goes on after Plan, reads, writes nothing more and answers; a message that waited on a usage limit goes on with the access and folder chosen while it waited |
 
 `node tools/witness/permissions.mjs <absolute package dir>` is a separate run for permission rules: it adds Ask
 and Deny rules in Admin, answers the Ask card (Always allow, Allow once, Deny, and Always allow after a second
