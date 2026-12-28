@@ -73,8 +73,10 @@ func (s *Store) listRetained(ctx context.Context, kind string) (retainedListing,
 	return out, nil
 }
 
-// visitRetained visits every listed entry in listing order, home by home.
-func (s *Store) visitRetained(ctx context.Context, listing retainedListing, kind string, withArchive bool, visit func(RetainedEntry) error, counts *RetainedScanCounts) error {
+// visitRetained visits every listed entry in listing order, home by home. checked, when not nil, names the reads of
+// hot child files its caller already validated: those are answered from envelope and sequence alone, without a body
+// (keptScanLocked), so the visitor gets a body only for a kept full read or for what this scan read itself.
+func (s *Store) visitRetained(ctx context.Context, listing retainedListing, kind string, withArchive bool, checked func(id string, readSeq uint64) bool, visit func(RetainedEntry) error, counts *RetainedScanCounts) error {
 	listed := make(map[string]struct{}, len(listing.placedIn))
 	for i, folder := range listing.folders {
 		archived := homeArchived(folder)
@@ -108,12 +110,16 @@ func (s *Store) visitRetained(ctx context.Context, listing retainedListing, kind
 			}
 			counts.Listed++
 			listed[scanKey(folder, id)] = struct{}{}
-			item, ok := s.resolveRetained(folder, id, entry, listing.placedIn[strings.ToLower(id)] > 1, kind, withArchive, counts)
+			item, ok := s.resolveRetained(folder, id, entry, listing.placedIn[strings.ToLower(id)] > 1, kind, withArchive, checked, counts)
 			if !ok {
 				continue
 			}
 			if kind == "" || item.Job.Kind == kind {
-				item.Job.Body = append([]byte(nil), item.Job.Body...)
+				// The visitor owns its entry: detach a body kept by an earlier full read, and hand on unchanged one
+				// this scan read (or one a checked read answered for without a body). The kept entry is never edited.
+				if !unsharedScanBody(item) {
+					item.Job.Body = append([]byte(nil), item.Job.Body...)
+				}
 			} else {
 				item.Job.Body = nil
 			}
@@ -128,6 +134,13 @@ func (s *Store) visitRetained(ctx context.Context, listing retainedListing, kind
 	return nil
 }
 
+// unsharedScanBody is true when the entry's Body is no kept entry's array, so the visitor may keep the slice:
+// ReadSeq 0 means this scan read the file and kept nothing of it, and a validation-only entry (validatedOnly) is
+// kept with its envelope and sequence but no body, so only a full kept read still shares its body here.
+func unsharedScanBody(item RetainedEntry) bool {
+	return item.ReadSeq == 0 || item.validatedOnly
+}
+
 // resolveRetained answers one listed entry: from the envelope a scan kept when
 // the file still has the identity it was read with, and otherwise by reading
 // the file. The store lock is held only for the kept-entry check and the scan
@@ -135,10 +148,13 @@ func (s *Store) visitRetained(ctx context.Context, listing retainedListing, kind
 // shares delete access, so a writer can still rename over it and the reader sees
 // one whole version). A file written after `since` is noted in scanChanged and is
 // not kept. A file of another kind than the scan asked for is read only for its
-// envelope fields (the first few KB), however large its body is. ok is false
+// envelope fields (the first few KB), however large its body is. checked, when
+// not nil, names reads of hot child files its caller already validated: a kept
+// entry is then answered for it without its body, and a read this scan keeps is
+// kept for that answer alone (keepScanLocked). ok is false
 // when the file is gone from both homes. A scan that does not read the archive (withArchive false) leaves a file that
 // moved into the archive after it was listed unopened and counts it in counts.ArchivedSkipped.
-func (s *Store) resolveRetained(folder, id string, listed os.DirEntry, bothHomes bool, kind string, withArchive bool, counts *RetainedScanCounts) (item RetainedEntry, ok bool) {
+func (s *Store) resolveRetained(folder, id string, listed os.DirEntry, bothHomes bool, kind string, withArchive bool, checked func(id string, readSeq uint64) bool, counts *RetainedScanCounts) (item RetainedEntry, ok bool) {
 	var info fs.FileInfo
 	if !bothHomes {
 		info, _ = listed.Info()
@@ -146,7 +162,7 @@ func (s *Store) resolveRetained(folder, id string, listed os.DirEntry, bothHomes
 	heldFrom := time.Now()
 	s.mu.Lock()
 	if info != nil {
-		if kept, found := s.keptScanLocked(folder, id, info, kind); found {
+		if kept, found := s.keptScanLocked(folder, id, info, kind, checked); found {
 			s.mu.Unlock()
 			counts.Kept++
 			counts.LockHeld += time.Since(heldFrom)
@@ -180,7 +196,7 @@ func (s *Store) resolveRetained(folder, id string, listed os.DirEntry, bothHomes
 	item = raw.decode(folder, id)
 	heldFrom = time.Now()
 	s.mu.Lock()
-	if s.scanChanged[id] <= since && !s.keepScanLocked(folder, id, info, &item) { // not changed since the bytes were read
+	if s.scanChanged[id] <= since && !s.keepScanLocked(folder, id, info, &item, checked != nil) { // not changed since the bytes were read
 		counts.NotKept++
 	}
 	s.mu.Unlock()
