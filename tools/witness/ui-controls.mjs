@@ -35,7 +35,7 @@ import { subagentReport, jobsLaterTurn } from './subagent-report.mjs';
 import { compactBrief } from './compact-brief.mjs';
 import { workFolder } from './work-folder.mjs';
 import { boardClose, dagShortId, execMissingFolder, fileNameDownload } from './small-2.mjs';
-import { sendAfterAccess, sendDuringSave, sendWithoutAccess } from './send-after-access.mjs';
+import { imageNotice, sendAfterAccess, sendDuringSave, sendWithoutAccess } from './send-after-access.mjs';
 import { heartbeatEditPause } from './heartbeat-edit-pause.mjs';
 import { phase1Queue, phase1Stop, phase1Fetch, phase1Checkpoint, phase1Stall, phase1FetchId, phase1Escape, phase1QueueSibling, phase1Progress } from './phase1.mjs';
 
@@ -66,6 +66,7 @@ scenarios['heartbeat-edit-pause'] = heartbeatEditPause;
 scenarios['send-after-access'] = sendAfterAccess;
 scenarios['send-during-save'] = sendDuringSave;
 scenarios['send-without-access'] = sendWithoutAccess;
+scenarios['image-notice'] = imageNotice;
 scenarios['phase1-queue'] = phase1Queue;
 scenarios['phase1-stop'] = phase1Stop;
 scenarios['phase1-fetch'] = phase1Fetch;

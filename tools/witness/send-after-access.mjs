@@ -4,12 +4,14 @@
 //     Full access. A message whose work folder is gone then comes back into the box with the reason on the screen.
 //     It is still there after a reload, and a second window keeps what the person typed there.
 //   send-without-access: the choice cannot be saved, and a message edited during a save.
+//   image-notice: a picture sent to a model that takes pictures, then two messages to one that does not: the notice that the
+//     picture is not sent stands open after the turn it belongs to, and is folded once the later turn has ended.
 //   send-during-save: another window saves a setting of its own while the message is sent; the message is delivered.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { composer } from './first-day.mjs';
-import { admin } from './local-model.mjs';
+import { admin, connectModel } from './local-model.mjs';
 import { requireAll, sendPrompt, untilLine, untilTrue } from './scenarios.mjs';
 
 const BALLAST = 80 << 20; // bytes of settings.json that every save reads, encodes and writes again
@@ -103,6 +105,43 @@ export async function sendDuringSave(ctx) {
   await other.getByLabel('Arguments, one per line').fill('--witness');
   await sendInto(ctx, 'send-during-save', () => save.click());
   await other.close();
+}
+
+export async function imageNotice(ctx) {
+  const { page } = ctx;
+  await connectModel(page, ctx.mock.port, 'openrouter', 'witness-pictures-not-a-secret'); // one key connects one account
+  const pick = async (which) => {
+    await page.getByRole('button', { name: /^Selected model for next message/ }).click();
+    await page.locator('.gormlinComposer__modelChoice').filter({ hasText: 'witness-model', ...which }).first().click();
+  };
+  const turn = async (text) => {
+    const replies = await page.getByText('mock reply', { exact: true }).count();
+    await sendPrompt(ctx, text);
+    await untilTrue(async () => await page.getByText('mock reply', { exact: true }).count() > replies, 60000, `the reply to "${text}"`);
+    await page.getByRole('button', { name: 'Stop current chat' }).waitFor({ state: 'hidden', timeout: 30000 });
+  };
+  await pick({ hasNotText: 'Image input not reported' });
+  const mark = ctx.log.mark();
+  const picture = path.join(path.dirname(ctx.mockLog), '01-setup-1-start.png');
+  const chooser = page.waitForEvent('filechooser', { timeout: 10000 });
+  await page.getByRole('button', { name: /^Attach file/ }).first().click();
+  await (await chooser).setFiles(picture);
+  await untilLine(ctx, mark, (r) => r.msg === 'image import reply' && r.state === 'ready', 60000);
+  await turn('a message with a picture');
+  await ctx.shot('picture-sent');
+  await pick({ hasText: /witness-model[^]*Image input not reported/ });
+  const notice = page.getByText(/images in this conversation are not sent to it/).first();
+  const folded = page.getByText('Earlier notice', { exact: true });
+  await turn('the first message to the other model');
+  await page.reload(); // the page reads the chat as it is after that turn
+  await page.getByText('the first message to the other model').first().waitFor({ timeout: 60000 });
+  const open = await notice.waitFor({ timeout: 15000 }).then(() => true, () => false);
+  await ctx.shot('notice-after-its-turn');
+  requireAll('notice-after-its-turn', { 'the notice is on the screen': open, 'it is not folded': await folded.count() === 0 });
+  await turn('the second message to the other model');
+  const foldedLater = await folded.first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+  await ctx.shot('notice-after-a-later-turn');
+  requireAll('notice-after-a-later-turn', { 'the notice is folded': foldedLater });
 }
 
 // The access choice cannot be saved: the message sent after it does not go, and says why. Then a message is edited while its

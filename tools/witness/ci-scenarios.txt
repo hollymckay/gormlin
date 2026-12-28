@@ -48,3 +48,4 @@ heartbeat-edit-pause
 send-after-access
 send-during-save
 send-without-access
+image-notice

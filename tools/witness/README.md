@@ -100,6 +100,7 @@ exactly the page sits in its pane, the Dock, and typing.
 | `send-after-access` | with a settings file so large that a save takes seconds: Full access chosen in a chat that is in Plan, Send at once; then Send with the work folder gone | the message is delivered and its command runs with Full access; the message that comes back into the box has its reason in the chat, and is still in the box after a reload |
 | `send-during-save` | the same slow save, of a setting another window changes, and Send in this one | the message is delivered |
 | `send-without-access` | an access choice whose save fails, with Send at once, then Retry; then Ctrl+Enter during a slow save and Edit | the message does not go and says why, and goes on Retry; while it is edited nothing goes, then only the edited text |
+| `image-notice` | a picture sent to a model that takes pictures, then two messages to one that does not | the notice stands open after its own turn, and is folded after the later one |
 
 `node tools/witness/permissions.mjs <absolute package dir>` is a separate run for permission rules: it adds Ask
 and Deny rules in Admin, answers the Ask card (Always allow, Allow once, Deny, and Always allow after a second

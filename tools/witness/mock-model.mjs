@@ -39,7 +39,7 @@ export function startMockModel({ port = 0, logPath }) {
       if (req.method === 'GET' && url.endsWith('/models')) {
         log({ kind: 'models' });
         res.setHeader('content-type', 'application/json');
-        return res.end(JSON.stringify({ object: 'list', data: [{ id: 'witness-model', object: 'model' }] }));
+        return res.end(JSON.stringify({ object: 'list', data: [{ id: 'witness-model', object: 'model', architecture: { input_modalities: ['text', 'image'] } }] }));
       }
       if (req.method === 'POST' && url.endsWith('/chat/completions')) {
         let body = {};
