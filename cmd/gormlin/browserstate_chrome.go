@@ -15,6 +15,8 @@ func (b *browserWiring) routeChromeEvent(ev cef.Event) bool {
 		b.observeFavicon(ev)
 	case cef.EventDownload:
 		b.observeDownload(ev)
+	case cef.EventDownloadPopup:
+		b.settleBlankPopup(ev.Handle, ev.DownloadPopup, causeDownloadPopup) // its row in the Downloads list says the rest
 	case cef.EventDownloadRefused:
 		// The existing browser chrome mode notice is visible on every tab,
 		// including when a refused pending download has no tab handle yet.

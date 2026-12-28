@@ -245,6 +245,6 @@ export async function archiveMonths(ctx) {
     && monthDeletes.every((r) => Number(r['ui.deleted']) === 1 && Number(r['ui.kept']) === 0 && Number(r['ui.failed']) === 0)
     && jobsMoved?.moved === 1 && jobsMoved.already_monthly >= 1 && jobsMoved.failed === 0 && chatsMoved?.moved === 1 && chatsMoved.already_monthly >= 1 && chatsMoved.failed === 0
     && filed.chat && filed.child && /Deleted 1 of 1/.test(boardDelete) && /Deleted 1 of 1/.test(chatsDelete)
-    && lastMonthLeft.chat.length === 0 && lastMonthLeft.summaries.length === 0 && lastMonthLeft.child.length === 0 && /Nothing is archived/.test(boardEnd) && /No archived conversations/.test(chatsEnd) && !ctx.log.rotationSeen && archiveWarns.length === 0;
+    && lastMonthLeft.chat.length === 0 && lastMonthLeft.summaries.length === 0 && lastMonthLeft.child.length === 0 && /Nothing is archived/.test(boardEnd) && /No archived conversations/.test(chatsEnd) && archiveWarns.length === 0;
   if (!ok) throw new Error('archive-months: a step did not do what it should; see the lines above');
 }

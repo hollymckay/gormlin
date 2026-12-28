@@ -17,7 +17,7 @@ func newPlatformInstaller() platformInstaller { return windowsInstaller{} }
 
 func (windowsInstaller) observe(_ context.Context, _ *Manager, _ *operation) installObservation {
 	obs := installObservation{platform: "windows", state: "missing", available: true,
-		effects: []string{"Download the official signed Ollama installer.", "Install Ollama in your Windows user account without administrator privileges.", "Start Ollama for this user and pull the configured embedding model."}}
+		effects: []string{"Download the official signed Ollama installer.", "Install Ollama in your Windows user account without administrator privileges.", "Start Ollama now and whenever Gormlin starts, and pull the configured embedding model."}}
 	local := os.Getenv("LOCALAPPDATA")
 	if local == "" {
 		obs.state, obs.available, obs.cause = "unavailable", false, "install_location_unavailable"
@@ -25,7 +25,7 @@ func (windowsInstaller) observe(_ context.Context, _ *Manager, _ *operation) ins
 	}
 	obs.appPath = existingExecutable(filepath.Join(local, "Programs", "Ollama", "ollama.exe"), filepath.Join(local, "Ollama", "ollama.exe"))
 	if obs.appPath != "" {
-		obs.state = "installed"
+		obs.state, obs.place = "installed", filepath.Dir(obs.appPath)
 	}
 	return obs
 }

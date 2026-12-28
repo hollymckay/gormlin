@@ -71,7 +71,7 @@ func (b *browserWiring) openContextMenuItemTab(ev cef.Event) {
 				"receipt", true, "handle", ev.Handle, "item", causeViewSource, "reason", refused)
 			return
 		}
-		b.openPageMenuTab(ev.Handle, target, causeViewSource, ev.ContextTarget)
+		b.openPageMenuTab(ev.Handle, target, causeViewSource, ev.ContextTarget, false, 0)
 		return
 	}
 	prefix := ""
@@ -90,7 +90,7 @@ func (b *browserWiring) openContextMenuItemTab(ev cef.Event) {
 			"receipt", true, "handle", ev.Handle, "item", causeSearchSelection, "reason", refused)
 		return
 	}
-	b.openPageMenuTab(ev.Handle, target, causeSearchSelection, origin.Of(prefix))
+	b.openPageMenuTab(ev.Handle, target, causeSearchSelection, origin.Of(prefix), false, 0)
 }
 
 // viewTabSource opens the source of the tab at handle in a new tab, for the

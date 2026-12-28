@@ -243,7 +243,7 @@ void shim_content_close_left_shell(int handle) { fence_queued_close(handle, ORIG
 /* A live page browser Gormlin did not detach whose window is gone or no longer
  * under the shell is mid-teardown and has no expectation yet. */
 static int content_tearing_down(HWND shell) {
-  for (int handle = shim_table_next(0); handle; handle = shim_table_next(handle)) {
+  for (int handle = shim_native_next(0); handle; handle = shim_native_next(handle)) {
     shim_slot_t* slot = shim_slot_get(handle);
     cef_browser_host_t* host;
     HWND hwnd;

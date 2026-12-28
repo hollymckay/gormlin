@@ -17,8 +17,10 @@ type Listing = { readonly state: 'loading' | 'success' | 'failed';
   readonly reuseNote?: string; readonly accountID: string; readonly referenceID: string; readonly typeID: string; readonly scope: string };
 const failureLine = (error: unknown) => adminErrorText(error, 'Model inventory was not reached.');
 
-export function ProviderAccountModels({ client, row, revision, refreshTopology }: {
+export function ProviderAccountModels({ client, row, revision, signIns, refreshTopology }: {
   readonly client: HostClient; readonly row: ProviderAccountRow; readonly revision: number;
+  /** How often the person has signed this account in on this page. */
+  readonly signIns: number;
   readonly refreshTopology: () => Promise<unknown>;
 }) {
   const [listings, setListings] = useState<Readonly<Record<string, Listing>>>({});
@@ -80,6 +82,11 @@ export function ProviderAccountModels({ client, row, revision, refreshTopology }
   useEffect(() => {
     void Promise.all(row.routes.filter(item => item.active).map(item => find(item)));
   }, [row.account.account_id, scope]);
+
+  // The sign-in has just read the list again; show that one instead of the one before it.
+  useEffect(() => {
+    if (signIns > 0) void Promise.all(row.routes.filter(item => item.active).map(item => find(item)));
+  }, [signIns]);
 
   return <div className="providerAccounts__models">
     {row.routes.map((routeRow) => {

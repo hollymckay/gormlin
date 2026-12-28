@@ -30,12 +30,20 @@ static int frames_popups(int opener_browser_id) {
   return shim_popup_has_frame(opener_browser_id);
 }
 
-/* A tab disposition from a page tab, or from a popup a page tab owns. */
-static int popup_as_tab(int handle, cef_window_open_disposition_t disposition) {
+/* The kind of page a browser shows: its tab's, or for a window that has none open its own. 0: no page. */
+int shim_page_kind(cef_browser_t* browser, int handle) {
   shim_slot_t* slot = handle != 0 ? shim_slot_get(handle) : NULL;
-  if (!SHIM_POPUP_TABS || !slot || !shim_kind_is_page(slot->context_kind) ||
-      shim_ext_is_control(handle)) return 0;
-  return slot->context_kind == SHIM_CONTEXT_PRIVATE ||
+  shim_lifecycle_browser_t* e = handle == 0 && browser != NULL ? shim_lifecycle_find_browser(browser) : NULL;
+  int kind = slot != NULL ? slot->context_kind : e != NULL && e->popup.browser != NULL ? e->kind : 0;
+  return shim_kind_is_page(kind) && !(handle != 0 && shim_ext_is_control(handle)) ? kind : 0;
+}
+
+/* A tab disposition from a page tab, or from a window that shows a page. A window
+ * the page gives a size (a sign-in) is a small window, as in every browser. */
+static int popup_as_tab(cef_browser_t* browser, int handle, cef_window_open_disposition_t disposition) {
+  int kind = shim_page_kind(browser, handle);
+  if (kind == 0) return 0;
+  return kind == SHIM_CONTEXT_PRIVATE ||
       disposition == CEF_WOD_NEW_FOREGROUND_TAB || disposition == CEF_WOD_NEW_BACKGROUND_TAB;
 }
 
@@ -50,7 +58,7 @@ static int CEF_CALLBACK on_before_popup(
   int opener = browser != NULL ? browser->get_identifier(browser) : -1;
   int handle = opener_tab_handle(opener);
   int no_js = no_javascript_access != NULL && *no_javascript_access != 0;
-  int as_tab = popup_as_tab(handle, target_disposition);
+  int as_tab = popup_as_tab(browser, handle, target_disposition);
   unsigned int frame_error = 0;
   (void)self; (void)frame; (void)target_frame_name; (void)client;
   /* aux: popup id (20 bits), gesture, no_javascript_access, as_tab, disposition. */

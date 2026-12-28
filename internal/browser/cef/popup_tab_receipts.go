@@ -1,4 +1,4 @@
-//go:build windows || darwin
+//go:build windows || darwin || linux
 
 package cef
 
@@ -9,8 +9,8 @@ import "C"
 
 import "log/slog"
 
-// Receipts from shim_popup_tab_windows.c: a page's tab-disposition popup that
-// CEF creates at the stage and the shim adopts as a Gormlin tab.
+// Receipts from shim_popup_tab_{windows.c,darwin.m,linux.c}: a page's popup
+// that CEF creates at the stage and the shim adopts as a Gormlin tab.
 
 var (
 	tabMatches = map[int]string{1: "root_shell", 2: "opener_pending_order", 3: "no_pending_request", 4: "exact_lifecycle_popup_no_widget"}

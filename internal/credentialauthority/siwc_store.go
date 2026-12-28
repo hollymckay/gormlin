@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -22,6 +23,8 @@ const siwcMaxSessionBytes = 64 << 10
 type siwcRow struct {
 	SourceID string `json:"source_id"`
 	Blob     string `json:"blob"`
+	// Email is what Admin shows; it is outside the blob so that showing it opens no secret.
+	Email string `json:"email,omitempty"`
 }
 type siwcDocument struct {
 	HostID string    `json:"host_id"`
@@ -120,8 +123,6 @@ func (s *SIWCStore) hostID(doc *siwcDocument) error {
 	return s.homes.Settings.Write(siwcSection, *doc)
 }
 
-var errSIWCMissing = errors.New("SIWC session missing")
-
 func (s *SIWCStore) load(doc siwcDocument, sourceID string) (siwc.Session, error) {
 	for _, row := range doc.Rows {
 		if row.SourceID != sourceID {
@@ -143,7 +144,7 @@ func (s *SIWCStore) load(doc siwcDocument, sourceID string) (siwc.Session, error
 		}
 		return session, nil
 	}
-	return siwc.Session{}, errSIWCMissing
+	return siwc.Session{}, errors.New("SIWC session missing")
 }
 
 func (s *SIWCStore) save(doc siwcDocument, sourceID string, session siwc.Session) error {
@@ -166,7 +167,7 @@ func (s *SIWCStore) save(doc siwcDocument, sourceID string, session siwc.Session
 	for i := range doc.Rows {
 		if doc.Rows[i].SourceID == sourceID {
 			replaced := doc.Rows[i].Blob
-			doc.Rows[i].Blob = blob
+			doc.Rows[i].Blob, doc.Rows[i].Email = blob, session.Email()
 			if err := s.homes.Settings.Write(siwcSection, doc); err != nil {
 				return err
 			}
@@ -178,7 +179,7 @@ func (s *SIWCStore) save(doc siwcDocument, sourceID string, session siwc.Session
 	if len(doc.Rows) >= siwcMaxRows {
 		return errors.New("SIWC session row limit exceeded")
 	}
-	doc.Rows = append(doc.Rows, siwcRow{SourceID: sourceID, Blob: blob})
+	doc.Rows = append(doc.Rows, siwcRow{SourceID: sourceID, Blob: blob, Email: session.Email()})
 	return s.homes.Settings.Write(siwcSection, doc)
 }
 
@@ -187,13 +188,13 @@ func (s *SIWCStore) SignIn(ctx context.Context, sourceID string, open func(strin
 	if ctx == nil || ctx.Err() != nil || sourceID == "" || len(sourceID) > 256 || open == nil {
 		return errors.New("SIWC sign-in requires a live context, source ID and browser opener")
 	}
-	hostID, prior, err := s.registration(ctx, sourceID)
+	hostID, existed, err := s.registration(ctx, sourceID)
 	if err != nil {
 		return errors.Join(ErrSIWCStore, err)
 	}
 	waiting, done := siwcWait(ctx)
 	defer done()
-	session, err := siwcSignIn(waiting, hostID, prior, open)
+	session, err := siwcSignIn(waiting, hostID, open)
 	if err != nil {
 		return err
 	}
@@ -201,7 +202,7 @@ func (s *SIWCStore) SignIn(ctx context.Context, sourceID string, open func(strin
 	if !session.CanUseDirect() {
 		return ErrSIWCPlanAccess
 	}
-	if err := s.saveSignIn(waiting, sourceID, prior, session); err != nil {
+	if err := s.saveSignIn(waiting, sourceID, existed, session); err != nil {
 		return errors.Join(ErrSIWCSave, err)
 	}
 	return nil
@@ -210,36 +211,49 @@ func (s *SIWCStore) SignIn(ctx context.Context, sourceID string, open func(strin
 // siwcSignIn is the network half of SignIn; tests replace the person and OpenAI.
 var siwcSignIn = siwc.SignIn
 
-// registration reads what a sign-in starts from, creating the host ID on first use.
-func (s *SIWCStore) registration(ctx context.Context, sourceID string) (string, *siwc.Session, error) {
+func (d siwcDocument) has(sourceID string) bool {
+	return slices.ContainsFunc(d.Rows, func(row siwcRow) bool { return row.SourceID == sourceID })
+}
+
+// Emails returns the address each source's ChatGPT account last named, by source ID.
+func (s *SIWCStore) Emails() (map[string]string, error) {
+	doc, err := s.read()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(doc.Rows))
+	for _, row := range doc.Rows {
+		out[row.SourceID] = row.Email
+	}
+	return out, nil
+}
+
+// registration reads what a sign-in starts from, creating the host ID on first use:
+// the host ID and whether this source has a saved session. The session itself is not
+// opened, so one that is refused, expired or unreadable never blocks its replacement.
+func (s *SIWCStore) registration(ctx context.Context, sourceID string) (string, bool, error) {
 	siwcMu.Lock()
 	defer siwcMu.Unlock()
 	unlock, err := s.acquire(ctx)
 	if err != nil {
-		return "", nil, err
+		return "", false, err
 	}
 	defer unlock()
 	doc, err := s.read()
 	if err != nil {
-		return "", nil, err
+		return "", false, err
 	}
 	if err = s.hostID(&doc); err != nil {
-		return "", nil, err
+		return "", false, err
 	}
-	prior, err := s.load(doc, sourceID)
-	if err == nil {
-		return doc.HostID, &prior, nil
-	}
-	if errors.Is(err, errSIWCMissing) {
-		return doc.HostID, nil, nil
-	}
-	return "", nil, err
+	return doc.HostID, doc.has(sourceID), nil
 }
 
 // saveSignIn stores a finished sign-in in the document as it is now, which other
 // sources may have changed while the person signed in. An attempt a newer one ended is
-// refused under the lock, so it never replaces what the newer one saved.
-func (s *SIWCStore) saveSignIn(ctx context.Context, sourceID string, prior *siwc.Session, session siwc.Session) error {
+// refused under the lock, so it never replaces what the newer one saved. The person
+// chose the ChatGPT account, so neither its email nor its user ID is compared.
+func (s *SIWCStore) saveSignIn(ctx context.Context, sourceID string, existed bool, session siwc.Session) error {
 	siwcMu.Lock()
 	defer siwcMu.Unlock()
 	unlock, err := s.acquire(ctx)
@@ -257,16 +271,8 @@ func (s *SIWCStore) saveSignIn(ctx context.Context, sourceID string, prior *siwc
 	if err != nil {
 		return err
 	}
-	// Compared with what is saved now, not with what was saved when the page opened.
-	current, err := s.load(doc, sourceID)
-	if prior != nil && errors.Is(err, errSIWCMissing) {
+	if existed && !doc.has(sourceID) {
 		return errors.New("SIWC source was removed during sign-in")
-	}
-	if err != nil && !errors.Is(err, errSIWCMissing) {
-		return err // what is saved cannot be compared, so it is not replaced
-	}
-	if err == nil && current.Subject != session.Subject {
-		return fmt.Errorf("%w: another ChatGPT account is saved for this source", siwc.ErrIdentity)
 	}
 	return s.save(doc, sourceID, session)
 }
@@ -317,9 +323,6 @@ func (s *SIWCStore) Refresh(ctx context.Context, sourceID string) (siwc.Session,
 	next, err := siwc.Refresh(ctx, prior)
 	if err != nil {
 		return siwc.Session{}, err
-	}
-	if next.Subject != prior.Subject || next.ClientID != prior.ClientID {
-		return siwc.Session{}, errors.New("SIWC refresh identity changed")
 	}
 	if err = s.save(doc, sourceID, next); err != nil {
 		return siwc.Session{}, err

@@ -5,6 +5,7 @@ import type { ProviderAccountAction } from '../bridge/generated/providers.gen';
 import { providerKeyGuidance } from '../providers/providerKeyGuidance';
 import { StatusIndicator } from '../primitives/status-indicator/StatusIndicator';
 import { stateFor } from '../state-vocab';
+import { publishRouteModelInventory } from '../bridge/routeModelInventoryEvents';
 import { adminErrorText } from './adminErrorText';
 import { enrollmentFailureLine } from './providerAddAccount';
 import { accountReceiptLines, type AccountSource } from './providerAccountSource';
@@ -20,9 +21,9 @@ import type { ProviderAccountRow } from './providerAccounts';
 
 type Choice = '' | ProviderAccountAction;
 
-export function ProviderAccountActions({ client, row, source, onChanged }: {
+export function ProviderAccountActions({ client, row, source, onChanged, onSignedIn }: {
   readonly client: HostClient; readonly row: ProviderAccountRow; readonly source: AccountSource;
-  readonly onChanged: () => Promise<unknown>;
+  readonly onChanged: () => Promise<unknown>; readonly onSignedIn: () => Promise<unknown>;
 }) {
   const id = useId();
   const [choice, setChoice] = useState<Choice>('');
@@ -77,8 +78,14 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
       setWaiting(false);
       if (source.siwc) {
         if (reply.state !== 'signed_in') throw new Error('ChatGPT reauthorization was not confirmed.');
-        setSignIn('ChatGPT account reauthorized.');
-        await onChanged();
+        setSignIn('Signed in to ChatGPT. This account keeps its chats, settings and usage.');
+        // A failed model list outlives the sign-in that caused it, so read it again; a new failure is said on the account line.
+        for (const { route } of row.routes.filter((item) => item.route.enabled)) {
+          const models = await client.listSourceModels({ command_id: crypto.randomUUID(), account_id: row.account.account_id,
+            route_instance_id: route.route_instance_id, force: true }).catch(() => undefined);
+          if (models?.inventory_observed) publishRouteModelInventory(models);
+        }
+        await onSignedIn();
       } else {
         setSignIn(`Codex sign-in opened for ${reply.sign_in_location}. Finish in the browser; the account picks the new sign-in up within a few seconds.`);
       }

@@ -140,9 +140,12 @@ func (m *Manager) setupMetadata(endpoint, model string, revision uint64, obs ins
 	if scope == "external" {
 		obs.state, obs.available, cause = "not_applicable", false, ""
 	}
+	if scope != "local" || ownedEndpointCause(obs.platform, endpoint) != "" {
+		obs.place = "" // Gormlin does not start the Ollama at this address
+	}
 	return &seam.LocalModelSetupState{Platform: seam.LocalModelPlatform(obs.platform), EndpointScope: seam.LocalModelEndpointScope(scope), InstallState: seam.LocalModelInstallState(obs.state),
 		DaemonState: "pending", EmbeddingState: "pending", ConfiguredModel: model, Cause: cause,
-		MinimumOS: obs.minimumOS, AppPath: obs.appPath, InstallAvailable: scope == "local" && obs.available,
+		MinimumOS: obs.minimumOS, AppPath: obs.appPath, InstallPlace: obs.place, InstallAvailable: scope == "local" && obs.available,
 		InstallEffects: append([]string(nil), obs.effects...)}
 }
 

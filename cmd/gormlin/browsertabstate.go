@@ -34,7 +34,7 @@ type browserTabState struct {
 	pendingHistoryRequest              uint64
 	pendingHistoryNavigation           bool
 	lastHistoryAddress                 string
-	openerHandle                       cef.Handle // the tab a page opened this one from
+	openerHandle                       cef.Handle // the tab this one was opened from, by its page or its page menu
 	// postReached: the current entry was reached with post data, so a GET of URL
 	// would not reproduce it. lastGetURL is the newest address a GET reproduces.
 	postReached                                                         bool

@@ -3,20 +3,20 @@ package main
 import (
 	"context"
 	"fmt"
-	"sync/atomic"
 
 	cef "github.com/jeffpierce/gormlin/internal/browser/cef"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 type tabCreateOptions struct {
-	cause                string
-	background           bool
-	pageOwner            bool
-	secure               bool
-	private              bool
-	privateOpener        *privateTabOpener
-	presentationAttempts *atomic.Int32
+	cause         string
+	background    bool
+	pageOwner     bool
+	secure        bool
+	private       bool
+	privateOpener *privateTabOpener
+	linkReferrer  int        // cef.Event.LinkReferrer
+	openerHandle  cef.Handle // the tab whose page menu opened this one on a link
 }
 
 // tabOptionsFromOpener captures the source mode and exact Private opener.

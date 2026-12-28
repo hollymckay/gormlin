@@ -45,6 +45,8 @@ int shim_lifecycle_window_show_allowed(uint64_t token);
 unsigned int shim_profile_hide(uint64_t generation,unsigned int* unconfirmed);
 /* Platform: takes one native window off screen; 1 once it is confirmed off screen. */
 int shim_window_native_hide(uintptr_t native_handle);
+/* The same for the window of this reservation; 0 when it has none yet. */
+int shim_lifecycle_window_hide(uint64_t token);
 #if defined(_WIN32)
 void shim_secure_transients_hide(uint64_t generation, unsigned int* confirmed, unsigned int* unconfirmed);
 /* What a native window is: unknown, the shell, or a page, popup or DevTools

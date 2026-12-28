@@ -125,6 +125,7 @@ export interface LocalModelSetupState {
   readonly minimum_os?: string;
   readonly install_available: boolean;
   readonly install_effects: readonly string[];
+  readonly install_place?: string;
 }
 
 export interface LocalModelSnapshot {

@@ -11,7 +11,7 @@ static int g_shell_close_task_pending;
 
 static int content_count(void) {
   int count = 0;
-  for (int handle = shim_table_next(0); handle; handle = shim_table_next(handle)) {
+  for (int handle = shim_native_next(0); handle; handle = shim_native_next(handle)) {
     shim_slot_t* slot = shim_slot_get(handle);
     if (slot && shim_kind_is_page(slot->context_kind) && slot->browser &&
         shim_linux_native(handle)) ++count;
@@ -22,7 +22,7 @@ static int content_count(void) {
 /* Each page tab is asked, as Chrome does on quit: a page may ask the person
  * (Leave this page?), and Stay cancels the quit (shim_page_close_declined). */
 static void close_contents(void) {
-  for (int handle = shim_table_next(0); handle; handle = shim_table_next(handle)) {
+  for (int handle = shim_native_next(0); handle; handle = shim_native_next(handle)) {
     shim_slot_t* slot = shim_slot_get(handle);
     if (slot && shim_kind_is_page(slot->context_kind) && slot->browser &&
         shim_linux_native(handle)) (void)shim_close_ask(handle);
