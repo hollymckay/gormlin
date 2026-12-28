@@ -20,17 +20,21 @@ import (
 // every other operation (Read, Write, a control action's envelope write) proceeds against the files directly;
 // writes of that kind that land meanwhile are recorded in the build's overlay and applied at the swap. A listing of
 // every kind (kind "") builds each kind in turn (index_kinds.go).
+//
+// Each worker freezes the job it has just read into an immutable *JobSnapshot straight away, with no lock held
+// (index_snapshot.go): a tracked child's large body is compressed exactly once, here, and the index then holds the
+// packed form until a listing asks for the body.
 
 // indexBuild is the one cold build of one kind's index in flight.
 type indexBuild struct {
 	kind    string
 	done    chan struct{}
-	overlay map[string]*Job // id -> job written during the build; nil = removed
-	invalid string          // set when an uncertain write dropped the index mid-build
-	cause   string          // why the index is being read again (empty on the first build)
-	trigger string          // who asked for this build: boot_background, first_list, active_set_rebuild, rebuild_after_drop
-	caller  string          // for first_list and rebuild_after_drop: the first function outside this package on the stack
-	err     error           // set when the build could not list or read the folder
+	overlay map[string]*JobSnapshot // id -> snapshot written during the build; nil = removed
+	invalid string                  // set when an uncertain write dropped the index mid-build
+	cause   string                  // why the index is being read again (empty on the first build)
+	trigger string                  // who asked for this build: boot_background, first_list, active_set_rebuild, rebuild_after_drop
+	caller  string                  // for first_list and rebuild_after_drop: the first function outside this package on the stack
+	err     error                   // set when the build could not list or read the folder
 }
 
 const maxIndexWorkers = 8
@@ -114,18 +118,18 @@ func (s *Store) runBuild(b *indexBuild) (err error) {
 		s.log.Info("jobs index build discarded", "module", "jobs", "kind", b.kind, "files", built.files, "cause", b.invalid, "effect", "index is read again by the next caller")
 		return nil
 	}
-	for id, job := range b.overlay {
-		if job == nil {
+	for id, snap := range b.overlay {
+		if snap == nil {
 			delete(built.index, id)
 		} else {
-			built.index[id] = *job
+			built.index[id] = snap
 		}
 	}
 	if s.active == nil {
-		s.active = make(map[string]Job, len(built.index))
+		s.active = make(map[string]*JobSnapshot, len(built.index))
 	}
-	for id, job := range built.index {
-		s.active[id] = job
+	for id, snap := range built.index {
+		s.active[id] = snap
 	}
 	if s.indexedKinds == nil {
 		s.indexedKinds = make(map[string]bool)
@@ -144,16 +148,17 @@ func (s *Store) runBuild(b *indexBuild) (err error) {
 		s.log.Error("job file unreadable", "module", "jobs", "file", folder+"/"+failure.name, "error", failure.err.Error(), "effect", "job skipped; it will not appear in Jobs")
 	}
 	s.log.Info("jobs index built", "module", "jobs", "kind", b.kind, "files", built.files, "bytes", built.bytes, "workers", built.workers,
-		"unreadable", unreadable, "overlaid", len(b.overlay), "rebuild_cause", b.cause, "trigger", b.trigger, "caller", b.caller,
+		"unreadable", unreadable, "overlaid", len(b.overlay), "packed", built.packed, "rebuild_cause", b.cause, "trigger", b.trigger, "caller", b.caller,
 		"elapsed_ms", time.Since(started).Milliseconds(), "lock_held_ms", held.Milliseconds(), "lock_held_us", held.Microseconds())
 	return nil
 }
 
 type builtIndex struct {
-	index    map[string]Job
+	index    map[string]*JobSnapshot // immutable snapshots; a packed child's job.Body is nil
 	failures []indexReadFailure
 	files    int
 	bytes    int64
+	packed   int // jobs whose body was compressed into their snapshot
 	workers  int
 }
 
@@ -164,6 +169,7 @@ type indexReadFailure struct {
 
 // readKindFolder reads every <id>.json of one kind folder with a bounded pool of workers. It takes no lock: a file
 // replaced meanwhile is read whole (writes are atomic renames) and the build's overlay supersedes it at the swap.
+// Workers freeze each job as they read it, so the codec runs off the lock and only on these fresh bytes.
 func (s *Store) readKindFolder(folder string) (builtIndex, error) {
 	names, err := s.files.List(folder, ".json")
 	if err != nil {
@@ -173,7 +179,7 @@ func (s *Store) readKindFolder(folder string) (builtIndex, error) {
 		hook()
 	}
 	type slot struct {
-		job  Job
+		snap *JobSnapshot
 		size int64
 		err  error
 	}
@@ -190,25 +196,36 @@ func (s *Store) readKindFolder(folder string) (builtIndex, error) {
 				if i >= len(names) {
 					return
 				}
-				slots[i].job, slots[i].size, slots[i].err = s.readEnvelopeFile(folder + "/" + names[i])
+				job, size, err := s.readEnvelopeFile(folder + "/" + names[i])
+				slots[i].size = size
+				if err != nil {
+					slots[i].err = err
+					continue
+				}
+				// Own the fresh bytes here, off the lock: freezeJob packs a
+				// large child body once and drops the raw copy.
+				slots[i].snap = freezeJob(job)
 			}
 		}()
 	}
 	wg.Wait()
 	built := builtIndex{files: len(names), workers: workers}
-	jobs := make([]Job, 0, len(names))
+	jobs := make([]*JobSnapshot, 0, len(names))
 	for i, sl := range slots {
 		built.bytes += sl.size
 		if sl.err != nil {
 			built.failures = append(built.failures, indexReadFailure{name: names[i], err: sl.err})
 			continue
 		}
-		jobs = append(jobs, sl.job)
+		if sl.snap.packed != nil {
+			built.packed++
+		}
+		jobs = append(jobs, sl.snap)
 	}
-	sortJobs(jobs)
-	built.index = make(map[string]Job, len(jobs))
-	for _, job := range jobs {
-		built.index[job.ID] = job
+	sortSnapshots(jobs)
+	built.index = make(map[string]*JobSnapshot, len(jobs))
+	for _, snap := range jobs {
+		built.index[snap.job.ID] = snap
 	}
 	return built, nil
 }
