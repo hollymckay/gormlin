@@ -77,12 +77,26 @@ async function fill(ctx, name, make) {
   };
 }
 
+// The row speaks to a person; the name and number of the database are in it once it is opened.
+async function openedRow(ctx) {
+  const place = ctx.page.getByText(/Handoff in the Palace: \S+:\d+/).first();
+  const row = ctx.page.getByText('Context compacted. This chat continues from its saved handoff.', { exact: true }).first();
+  const plain = await row.isVisible() && !await place.isVisible();
+  await row.click();
+  const opened = await place.waitFor({ timeout: 5000 }).then(() => true, () => false);
+  await place.scrollIntoViewIfNeeded().catch(() => {});
+  await ctx.shot('row-opened');
+  await row.click();
+  return { 'the row says in plain words that the chat was compacted': plain, 'the opened row names the place of the handoff': opened };
+}
+
 export async function compactAuto(ctx) {
   const picture = path.join(path.dirname(ctx.mockLog), 'compact-picture.png');
   await ctx.page.screenshot({ path: picture });
   const long = (name) => (i, tokens) => [tokens > FULL ? `a short question to a full chat, ${name}` : `long message ${i}\n${filler(`${name}${i}`, 28)}`];
   const seen = {
     ...await fill(ctx, 'first', long('first')),
+    ...await openedRow(ctx),
     ...await fill(ctx, 'second', long('second')),
     ...await fill(ctx, 'loop', () => ['please work through it: WITNESS_LOOP build 7']),
     ...await fill(ctx, 'pictures', (i) => [`what is on picture ${i}?\n${filler(`picture${i}`, 24)}`, picture]),

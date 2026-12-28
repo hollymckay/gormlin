@@ -40,15 +40,11 @@ type contextHandoffFact struct {
 // (frontend/src/shell/conversationNotices.ts).
 const noticeContextHandoff = "context_handoff_compacted"
 
+// The first line is the row; the rest shows when the person opens it.
 func contextHandoffNoticeMessage(view seam.ContextRollover) string {
-	saved := "the saved handoff"
-	if view.HandoffMemoryRef != "" {
-		saved = "the handoff saved as " + view.HandoffMemoryRef
-	}
-	if view.SessionMemoryRef != "" {
-		saved += " (session summary " + view.SessionMemoryRef + ")"
-	}
-	return "Context compacted. This chat continues from " + saved + "; the messages above stay here but are no longer in the model's context."
+	return "Context compacted. This chat continues from its saved handoff.\n" +
+		"The messages above stay here but are no longer in the model's context.\n" +
+		"Handoff in the Palace: " + view.HandoffMemoryRef + "\nSession summary in the Palace: " + view.SessionMemoryRef
 }
 
 // handoffCheckpointTrigger names the checkpoint a controlled handoff wrote.
