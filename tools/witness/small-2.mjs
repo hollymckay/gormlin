@@ -201,11 +201,14 @@ export async function execMissingFolder(ctx) {
 export async function dagShortId(ctx) {
   const secs = 4;
   const t0 = ctx.log.mark();
+  const submitted = toolResults(ctx, 'dag').length;
   await sendPrompt(ctx, `witness shortid WITNESS_DAG ${secs}`);
   const made = await untilLine(ctx, t0, (r) => r.module === 'dag' && /^[0-9a-f]{32}$/.test(r.run_id || ''), 60000);
   if (!made) throw new Error('dag-short-id: no run was made');
   const id = made.run_id;
   await untilTrue(() => alive(secs) > 0, 30000, `sleep ${secs} started`);
+  // The worker can start before the model has the submit's own result, which also names the run.
+  await nextToolResult(ctx, 'dag', submitted, 'the dag submit');
   const seen = toolResults(ctx, 'dag').length;
   await sendPrompt(ctx, calls(['dag', { action: 'status', run_id: id.slice(0, 8) }]));
   const answer = await nextToolResult(ctx, 'dag', seen, `dag status ${id.slice(0, 8)}`);
