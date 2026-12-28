@@ -81,6 +81,20 @@ func (a *Authority) closeControlledCompactionCard(op *opState, stopped bool) {
 	}
 }
 
+// replaceControlledCompactionCard closes the card of an automatic handoff that did not come
+// about. The summary that follows has a card of its own, and the turn goes on.
+func (a *Authority) replaceControlledCompactionCard(op *opState) {
+	a.mu.Lock()
+	card := op.compaction
+	a.mu.Unlock()
+	if !card.isOpen() {
+		return
+	}
+	card.finish("no usable handoff; Gormlin summarizes the chat itself")
+	a.log.Info("message: automatic handoff replaced by a summary", "module", "message", "receipt", true,
+		"operation_id", op.operationID, seam.LogKeyTraceID, op.traceID, "conversation_id", op.conversationID, "waited_ms", waitedMS(card))
+}
+
 func waitedMS(card *compactionCard) int64 {
 	if card == nil {
 		return 0

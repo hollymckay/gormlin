@@ -3,7 +3,6 @@ package palacecontext
 import (
 	"context"
 	"errors"
-	"strings"
 	"sync"
 
 	"github.com/jeffpierce/gormlin/internal/palacescope"
@@ -16,18 +15,6 @@ const (
 	sourceAgentProfile = "agent_profile"
 	sourceFallback     = "fallback"
 )
-
-// agentProfileName maps a standing agent to the Palace bootstrap profile it
-// uses: the agent's short name ("agent:prime:main" -> "prime"). The agent
-// definition carries no profile field, so the name is the whole mapping. An
-// id of any other shape (e.g. a hashed "agent_<sha>") names no profile.
-func agentProfileName(agent seam.OpaqueID) string {
-	parts := strings.Split(string(agent), ":")
-	if len(parts) < 2 || parts[0] != "agent" {
-		return ""
-	}
-	return strings.TrimSpace(parts[1])
-}
 
 // routeWithAgentProfile resolves the six-role scope from the standing agent's
 // profile when no workspace .palace.toon routes this turn. ok=false means the

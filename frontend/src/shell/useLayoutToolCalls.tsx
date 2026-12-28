@@ -58,7 +58,7 @@ export function useLayoutToolCalls(configHoldCleared = false, onSendAgain?: Send
       // host's raw action/target text is only a fallback when no arguments were recorded.
       const callSummary = toolCall.kind === 'live-tool-call' && !human?.hostQualified && toolCall.arguments === undefined && (toolCall.action || toolCall.target)
         ? `${toolCall.action ?? ''}${toolCall.action && toolCall.target ? ' ' : ''}${toolCall.target ?? ''}` : undefined;
-      const summary = callSummary ?? browserPresentation?.detail ?? human?.summary ?? (stoppedOutcome ? 'Stopped.' : toolCall.kind === 'outcome' ? toolCall.detail : detail);
+      const summary = callSummary ?? browserPresentation?.detail ?? human?.summary ?? (stoppedOutcome ? 'Stopped.' : toolCall.kind === 'outcome' ? toolCall.detail.split('\n', 1)[0] : detail);
       const stateWord = stoppedOutcome ? 'Stopped.' : browserPresentation?.stateWord ?? human?.stateWord ?? status.word;
       const durationMs = toolCall.kind === 'live-tool-call' ? toolCall.durationMs : undefined;
       const live = toolCall.kind === 'live-tool-call' && toolCall.status === 'running' && !human?.movedToBackground ? toolCall : undefined;

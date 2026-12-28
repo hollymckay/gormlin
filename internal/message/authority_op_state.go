@@ -49,6 +49,7 @@ type opState struct {
 	contextRolloverID        seam.OpaqueID
 	contextCompactionTrigger string
 	handoffInput             string
+	hostRequestedHandoff     bool            // the host ordered this operation's handoff (automatic compaction)
 	compaction               *compactionCard // live chat card of a /compact (controlled) turn
 	forceContextSummary      bool
 	summary                  *opSummary // this operation's manual summary, answering repeated requests
