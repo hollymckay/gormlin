@@ -90,6 +90,10 @@ func (a *Authority) readWithConsumerErrors(ctx context.Context) (Snapshot, error
 		err := a.projectPalaceProfiles(ctx, &snapshot, true)
 		return snapshot, errors.Join(err, ctx.Err())
 	}
+	// A save holds this lock while it writes the file. Wait for it here: the settings
+	// read below are then the saved ones, not those from before the wait.
+	a.palaceProfilesBindingMu.Lock()
+	a.palaceProfilesBindingMu.Unlock()
 	snapshot, err := a.activeSnapshot()
 	if err != nil {
 		return Snapshot{}, err

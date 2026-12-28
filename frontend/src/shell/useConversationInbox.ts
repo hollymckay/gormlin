@@ -25,7 +25,9 @@ export interface PendingInboxChip {
   readonly item: InboxItem; readonly held: boolean; readonly submitting?: boolean; readonly error?: string;
   readonly retryable?: boolean; readonly restorable?: boolean; readonly refused?: boolean;
 }
-type Held = { chip: PendingInboxChip; images: readonly ComposerImage[]; phase: 'held' | 'submitting' | 'waiting' | 'relocated'; inFlight?: boolean; removed?: boolean; replyMissing?: boolean; mode: 'accumulate' | 'interrupt'; route?: RouteModelChoice; timer?: ReturnType<typeof setTimeout>; noAckTimer?: ReturnType<typeof setTimeout> };
+type Held = { chip: PendingInboxChip; images: readonly ComposerImage[]; phase: 'held' | 'submitting' | 'waiting' | 'relocated'; inFlight?: boolean; removed?: boolean; replyMissing?: boolean; mode: 'accumulate' | 'interrupt'; route?: RouteModelChoice; timer?: ReturnType<typeof setTimeout>; noAckTimer?: ReturnType<typeof setTimeout>;
+  /** The access save this message was sent after: it goes only once that has succeeded. */ access?: Promise<unknown>;
+  /** The person is editing it: nothing sends it until they save or leave the edit. */ editing?: boolean };
 type Announce = (level: 'polite' | 'assertive', message: string, clearIfCurrent?: string) => void;
 const WAITING_FOR_DELIVERY = 'Message queued for delivery.';
 function observeSendAgainItem(intents: Map<string, SendAgainIntent>, item: InboxItem): void {
@@ -57,6 +59,8 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
   const refreshing = useRef(new Set<string>());
   const again = useRef(new Set<string>());
   const returns = useRef(createReturnLedger()); // one take-back per message, shared by every surface that draws the queue
+  // Messages the page put back into a chat's box. The host keeps them until the box is emptied, so a reload puts the text back again.
+  const inBox = useRef(new Map<string, InboxItem[]>());
   const firstRead = useRef(new Set<string>()); const takeBack = useRef<(chip: PendingInboxChip) => Promise<void>>(async () => undefined);
   const refresh = useCallback(async (id: string) => {
     const controller = current.current[id]; const scope = controller && scopeOf(controller);
@@ -100,22 +104,23 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
 
   const submit = useCallback(async (id: string, itemID: string, mode: 'accumulate' | 'interrupt') => {
     const local = held.current.get(itemID);
-    if (!local || local.inFlight || local.phase === 'relocated') return;
-    // A message sent after an access choice goes once that choice is saved; until then it stays held, and Esc or Edit still take it.
-    const saving = local.phase === 'held' ? accessSave(id) : undefined;
-    if (saving) {
-      const timer = local.timer;
-      const saved = await saving.then(() => true, () => false);
-      if (held.current.get(itemID) !== local || local.phase !== 'held' || local.timer !== timer) return;
-      if (!saved) {
-        const error = 'Your message was not sent, because the access you chose could not be saved.';
-        local.phase = 'waiting'; local.chip = { ...local.chip, held: false, error, restorable: true, retryable: true };
-        changed(); announce?.('assertive', error); return;
-      }
-    }
+    if (!local || local.inFlight || local.editing || local.phase === 'relocated') return;
     if (local.phase === 'held') {
       local.mode = mode;
       local.route = current.current[id]?.selectedRouteModel ?? undefined;
+    }
+    // Until its access save has succeeded the message stays held, and Esc or Edit still take it.
+    if (local.access) {
+      const access = local.access;
+      const saved = await access.then(() => true, () => false);
+      // Another press on the same message may have sent it, or taken a newer save, meanwhile.
+      if (held.current.get(itemID) !== local || local.inFlight || local.editing || (local.access && local.access !== access)) return;
+      local.access = undefined;
+      if (!saved) {
+        const error = 'Your message was not sent, because Gormlin could not confirm the access you chose.';
+        local.phase = 'waiting'; local.chip = { ...local.chip, held: false, error, restorable: true, retryable: true };
+        changed(); announce?.('assertive', error); return;
+      }
     }
     if (local.timer !== undefined) clearTimeout(local.timer);
     local.timer = undefined;
@@ -202,7 +207,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     const item: InboxItem = { item_id: itemID, conversation_id: id, content, origin: 'operator', state: 'pending', revision: 0, arrival_sequence: 0, created_at: new Date().toISOString() };
     if (sendAgain !== undefined) sendAgainIntents.current.set(itemID, sendAgain);
     const hold = sendHoldFor(busy, interrupt, holdMS);
-    const local: Held = { chip: { item, held: hold.ms > 0 }, images, phase: 'held', mode: interrupt ? 'interrupt' : 'accumulate' };
+    const local: Held = { chip: { item, held: hold.ms > 0 }, images, phase: 'held', mode: interrupt ? 'interrupt' : 'accumulate', access: accessSave(id) };
     held.current.set(itemID, local);
     if (sendAgain === undefined) mutate(id, (latest) => ({ ...latest, draft: '', images: latest.images.filter((image) => !images.some((sent) => sent.id === image.id)) }));
     // The decision and its cause: held (idle or busy) so Esc can cancel it, or sent now (interrupt, or the hold is configured off).
@@ -248,6 +253,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     const content: InboxItem['content'] = { blocks: [...(text.trim() ? [{ type: 'text' as const, text }] : []), ...item.content.blocks.filter((block) => block.type !== 'text')] };
     if (local) {
       if (local.phase !== 'held') throw new Error('This message is already being sent. Your edits are still here.');
+      local.editing = false;
       local.chip = { ...local.chip, item: { ...item, content } }; changed(); await submit(item.conversation_id, item.item_id, 'accumulate'); return;
     }
     const controller = current.current[item.conversation_id]; const scope = controller && scopeOf(controller);
@@ -280,23 +286,31 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     ...[...held.current.values()].filter((local) => local.chip.item.conversation_id === id).map((local) => ({ ...local.chip, held: local.phase === 'held' })),
     ...(current.current[id]?.inbox ?? []).filter((item) => ['pending', 'preparing', 'failed'].includes(item.state) || (item.state === 'removed' && item.cause)).map((item) => ({ item, held: false })),
   ].map((chip) => [chip.item.item_id, chip] as const)).values()];
-  const pauseEdit = (chip: PendingInboxChip) => { const local = held.current.get(chip.item.item_id); if (local?.phase === 'held') { clearTimeout(local.timer); local.timer = undefined; changed(); } };
-  const cancelEdit = (chip: PendingInboxChip) => { if (held.current.get(chip.item.item_id)?.phase === 'held') void submit(chip.item.conversation_id, chip.item.item_id, 'accumulate'); };
+  const pauseEdit = (chip: PendingInboxChip) => { const local = held.current.get(chip.item.item_id); if (local?.phase === 'held') { clearTimeout(local.timer); local.timer = undefined; local.editing = true; changed(); } };
+  const cancelEdit = (chip: PendingInboxChip) => { const local = held.current.get(chip.item.item_id); if (local) local.editing = false; if (local?.phase === 'held') void submit(chip.item.conversation_id, chip.item.item_id, 'accumulate'); };
   // Automatic recovery already knows the message was undelivered. Manual removal does not.
   const restoreToComposer = async (chip: PendingInboxChip, editedText?: string, automatic = false): Promise<InboxRemoval | undefined> => {
     const id = chip.item.conversation_id; const controller = current.current[id]; if (!controller) return undefined;
     const local = held.current.get(chip.item.item_id);
     if ((chip.held || chip.restorable) && !local) throw new Error('This message is no longer an unsent draft.');
     if (inboxDeliveryUncertain(chip.item) || (local && local.phase !== 'held' && !local.chip.restorable)) throw new Error('This message may already be on its way.');
-    const removal = (chip.item.state === 'failed' || local || editedText !== undefined) ? await remove(chip) : 'removed';
+    const keep = automatic && !local && chip.item.state === 'failed';
+    const removal = !keep && (chip.item.state === 'failed' || local || editedText !== undefined) ? await remove(chip) : 'removed';
     const text = editedText ?? inboxText(chip.item);
     if (!automatic && removal === 'already-gone') {
       noteGoneMessage(current.current[id] ?? controller, chip.item.item_id, text, mutate, announce); return removal;
     }
     const restored = restoredInboxImages(chip.item, controller);
     mutate(id, (latest) => ({ ...latest, draft: [latest.draft, text].filter(Boolean).join('\n'), images: [...latest.images, ...restored.filter((image) => !latest.images.some((old) => old.canonical?.uri === image.canonical?.uri))] }));
+    if (keep) inBox.current.set(id, [...inBox.current.get(id) ?? [], chip.item]);
     announce?.('polite', 'Message restored to the composer. It has not been sent.');
     return removal;
+  };
+  /** The person sent or cleared the box: the host drops the messages whose text was in it. */
+  const boxEmptied = (id: string) => {
+    const items = inBox.current.get(id) ?? []; inBox.current.delete(id);
+    for (const item of items) void removeInboxItem(client, item).catch((error) => { void client.uiEvent({ level: 'warn', event: 'conversation.inbox.returned_not_dropped', surface: 'chat', conversation_id: id,
+      cause: typedErrorOf(error)?.code ?? 'unavailable', fields: { item_id: item.item_id } }).catch(() => undefined); });
   };
   const restore = async (chip: PendingInboxChip, editedText?: string) => {
     if (!returns.current.claim(chip.item.item_id, false)) throw new Error('This message is already back in the composer.');
@@ -306,9 +320,9 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
   const returnUndelivered = (chip: PendingInboxChip) => returnUndeliveredMessage(returns.current, chip, () => restoreToComposer(chip, undefined, true));
   const hasLocal = (id: string) => [...held.current.values()].some((local) => local.chip.item.conversation_id === id);
   const detached = (active: string | null) => [...held.current.values()].filter((local) => active === null || local.chip.item.conversation_id !== active || !current.current[active]?.attachment).map((local) => ({ chip: local.chip, images: local.images, saved: local.phase === 'relocated' }));
-  return { send, busy: composerBusy, stop, stopNotes, interrupt, escape, edit, remove, restore, returnUndelivered, pauseEdit, cancelEdit, chips, hasLocal, detached,
+  return { send, boxEmptied, busy: composerBusy, stop, stopNotes, interrupt, escape, edit, remove, restore, returnUndelivered, pauseEdit, cancelEdit, chips, hasLocal, detached,
     retry: async (chip: PendingInboxChip) => {
       const local = held.current.get(chip.item.item_id);
-      if (local?.chip.retryable) await submit(chip.item.conversation_id, chip.item.item_id, local.mode);
+      if (local?.chip.retryable) { local.access = accessSave(chip.item.conversation_id); await submit(chip.item.conversation_id, chip.item.item_id, local.mode); }
     } };
 }

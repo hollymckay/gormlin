@@ -95,7 +95,7 @@ function PendingInboxStatusView({ chip, control, subject, state }: PendingInboxS
   };
   if (!actionable(chip) && !editing && !chip.error && !stateWordShown(chip.item)) return null; // taken for a turn: sent, no word
   if (!actionable(chip) && !editing) return <span className="pendingInbox__status" role="status" aria-label={subject ? `${word}, ${subject}` : undefined}>{glyph}{word}</span>;
-  return <details className="pendingInbox__actions" open={actionsOpen}>
+  return <details className="pendingInbox__actions" open={actionsOpen || Boolean(chip.error)}>
     <summary className="target-size" aria-label={subject ? `${word}, ${subject}, options` : undefined} onClick={(event) => { event.preventDefault(); setActionsOpen((value) => !value); }}><span className="pendingInbox__state">{glyph}{word}</span></summary>
     <div className="pendingInbox__actionBody">
       {chip.item.cause && !waiting(chip) && <span>{deliveryUncertain(chip) ? 'This message may already have reached the model. Sending another copy could duplicate it.' : chip.item.cause}</span>}

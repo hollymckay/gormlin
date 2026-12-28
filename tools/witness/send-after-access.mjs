@@ -2,6 +2,8 @@
 // large that one save takes seconds, as on a slow or busy disk.
 //   send-after-access: Plan is on, the person chooses Full access and presses Send at once: the message is answered with
 //     Full access. A message whose work folder is gone then comes back into the box with the reason on the screen.
+//     It is still there after a reload.
+//   send-without-access: the choice cannot be saved, and a message edited during a save.
 //   send-during-save: another window saves a setting of its own while the message is sent; the message is delivered.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -71,6 +73,11 @@ export async function sendAfterAccess(ctx) {
   await reason.waitFor({ timeout: 10000 }).catch(() => {});
   await ctx.shot('back-with-reason');
   requireAll('back-with-reason', { 'the screen says why': await reason.isVisible() });
+  await page.reload();
+  await composer(page).waitFor({ timeout: 60000 });
+  const kept = await untilTrue(async () => (await composer(page).innerText()).includes(text), 30000, 'the text after a reload').then(() => true, () => false);
+  await ctx.shot('back-after-reload');
+  requireAll('back-after-reload', { 'the text is still in the box': kept });
 }
 
 export async function sendDuringSave(ctx) {
@@ -84,4 +91,46 @@ export async function sendDuringSave(ctx) {
   await other.getByLabel('Arguments, one per line').fill('--witness');
   await sendInto(ctx, 'send-during-save', () => save.click());
   await other.close();
+}
+
+// The access choice cannot be saved: the message sent after it does not go, and says why. Then a message is edited while its
+// choice is being saved: only the edited text goes.
+export async function sendWithoutAccess(ctx) {
+  const { page } = ctx;
+  await slowSaves(ctx);
+  const out = path.dirname(ctx.mockLog);
+  const file = (name) => path.join(out, name);
+  const touch = (name) => calls(command(`touch ${file(name)}`));
+  fs.chmodSync(ctx.dataRoot, 0o555); // settings.json can be read there, but not replaced
+  await composer(page).fill(touch('sent-in-plan.txt'));
+  await choose(page, /^Plan/);
+  await page.getByRole('button', { name: 'Send message' }).click();
+  const reason = page.getByText('Your message was not sent, because Gormlin could not confirm the access you chose.').first();
+  const said = await reason.waitFor({ timeout: 60000 }).then(() => true, () => false);
+  await ctx.shot('access-not-saved');
+  fs.chmodSync(ctx.dataRoot, 0o755);
+  requireAll('access-not-saved', { 'the screen says why': said, 'the message did not go': !fs.existsSync(file('sent-in-plan.txt')) });
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await untilTrue(() => fs.existsSync(file('sent-in-plan.txt')), 60000, 'after Retry the message is answered');
+
+  await choose(page, /^Plan/);
+  await page.getByRole('button', { name: /^Permission tier: Plan/ }).waitFor({ timeout: 60000 });
+  await composer(page).fill(touch('before-edit.txt'));
+  const mark = ctx.log.mark();
+  await choose(page, /^Full/);
+  await composer(page).press('Control+Enter');
+  await page.locator('.pendingInbox__actions summary').click();
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const field = page.getByLabel('Edit pending message');
+  await field.fill(touch('after-edit.txt'));
+  const early = ctx.log.after(mark).some(published);
+  await untilLine(ctx, mark, published, 60000);
+  await page.getByRole('button', { name: /^Permission tier: Full/ }).waitFor({ timeout: 60000 });
+  await ctx.shot('editing-while-saved');
+  requireAll('editing-while-saved', { 'the edit began before the save ended': !early, 'the edit is still open': await field.isVisible(), 'nothing went': !fs.existsSync(file('before-edit.txt')) });
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await untilTrue(() => fs.existsSync(file('after-edit.txt')), 60000, 'the edited message is answered');
+  await page.getByText('calls-done').last().waitFor({ timeout: 30000 });
+  await ctx.shot('edited-went');
+  requireAll('edited-went', { 'only the edited text went': !fs.existsSync(file('before-edit.txt')) });
 }

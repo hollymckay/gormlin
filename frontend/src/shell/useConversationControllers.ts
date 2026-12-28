@@ -220,7 +220,9 @@ export function useConversationControllers(options: UseConversationControllersOp
     preferenceTail.current = run.catch(() => undefined);
     await run;
   }, [captureTabGuard, client, current, mutate, write]);
-  const setDraft = useCallback((draft: string) => { const id = activeID.current; if (id !== null) setDraftFor(id, draft); }, [activeID, setDraftFor]);
+  const boxEmptied = useRef(inbox.boxEmptied); boxEmptied.current = inbox.boxEmptied;
+  const typeInto = useCallback((id: string, draft: string) => { setDraftFor(id, draft); if (draft.trim() === '') boxEmptied.current(id); }, [setDraftFor]);
+  const setDraft = useCallback((draft: string) => { const id = activeID.current; if (id !== null) typeInto(id, draft); }, [activeID, typeInto]);
   const appendDraft = useCallback((text: string): boolean => {
     const id = activeID.current;
     if (id === null || !current.current[id]) return false;
@@ -278,7 +280,7 @@ export function useConversationControllers(options: UseConversationControllersOp
       messages: item.messages, hydrated: item.hydrated })),
     loadBrowserConversation,
     tabs: tabsFor(controllers, catalog, tabs.tabOrder, activeId, tabs.openingIds), tabOrder: tabs.tabOrder, tabsSettled: tabs.settled, conversations: controllers,
-    active, activeId, select, setDraft, setDraftFor, draftStore, appendDraft, send: inbox.send, inbox, sendBrowserAsk: operations.sendBrowserAsk, sendPreparedBrowserAnswer,
+    active, activeId, select, setDraft, setDraftFor: typeInto, draftStore, appendDraft, send: inbox.send, inbox, sendBrowserAsk: operations.sendBrowserAsk, sendPreparedBrowserAnswer,
     recoverableDrafts: Object.values(current.current).filter((item) => (item.id !== activeId || !item.attachment) && (item.draft || item.images.length > 0)),
     reconcileBrowserAnswerPrime: operations.reconcileBrowserAnswerPrime, cancel: operations.cancel,
     create, createForAgent, resume, promote, detach: tabs.closeTab, closeTab: tabs.closeTab,
