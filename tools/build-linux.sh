@@ -150,6 +150,8 @@ cp -a "$snapshot/frontend/dist/." "$snapshot/internal/assets/dist/"
 package="$workspace/staging/Gormlin"
 mkdir -p "$package/cef"
 cp -a "$cef_snapshot/Release/." "$package/cef/"
+# CEF 158.0.7 never scrolls to a find match; its copy here is corrected.
+(cd "$snapshot" && "$go_bin" run ./tools/ceffindscroll linux-x64 "$package/cef/libcef.so")
 cp -a "$cef_snapshot/Resources/." "$package/cef/"
 cef_build=$(cat "$cef_snapshot/.pin")
 if [ "$cef_build" != "$cef_artifact" ]; then

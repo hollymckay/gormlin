@@ -93,6 +93,16 @@ function Resolve-CgoBuildInputs {
         (Get-Content -LiteralPath $cefDistPin -Raw).Trim() -ne $cefBuild) {
         throw "fetch-cef did not stage the pinned CEF runtime beside the executable: $cefDistDir"
     }
+    # CEF 158.0.7 never scrolls to a find match; its copy here is corrected.
+    Push-Location (Split-Path -Parent $ToolsDir)
+    try {
+        & {
+            $ErrorActionPreference = 'Continue'
+            & go run ./tools/ceffindscroll windows-x64 $cefDistLibcef 2>&1
+        } | ForEach-Object { Write-Host "$_" }
+        if ($LASTEXITCODE -ne 0) { throw "ceffindscroll failed with exit code $LASTEXITCODE" }
+    }
+    finally { Pop-Location }
 
     $cefDistSize = 'unknown'
     if (Test-Path -LiteralPath $cefDistDir -PathType Container) {
