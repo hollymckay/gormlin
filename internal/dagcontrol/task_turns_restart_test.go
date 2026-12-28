@@ -1,6 +1,7 @@
 package dagcontrol_test
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -113,8 +114,29 @@ func keepWholeRun(r *turnRig, id seam.OpaqueID) {
 
 // A task goes on after a restart, and its last turn only calls task_complete.
 // The report still has the final message of the turn before, whose large run
-// the restarted process does not hold in memory.
+// the restarted process does not hold in memory. When that run cannot be read,
+// the report is delivered all the same and says so.
 func TestReportAfterARestartHasTheFinalMessageOfTheTurnBefore(t *testing.T) {
+	t.Run("read", func(t *testing.T) {
+		reportAfterRestart(t, "FULL REPORT before the restart.", nil)
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		reportAfterRestart(t, "The final message of the turn before could not be read.", func(owner seam.TaskTurnOwner) seam.TaskTurnOwner { return lostEarlier{owner} })
+	})
+}
+
+// lostEarlier names earlier results that the conversation store does not have.
+type lostEarlier struct{ seam.TaskTurnOwner }
+
+func (l lostEarlier) JudgeTaskTurn(ctx context.Context, obs seam.ChildResultObservation, facts seam.TaskTurnFacts) (seam.ChildResultObservation, error) {
+	for i := range facts.Earlier {
+		facts.Earlier[i].ResultID = seam.NewOpaqueID()
+	}
+	return l.TaskTurnOwner.JudgeTaskTurn(ctx, obs, facts)
+}
+
+func reportAfterRestart(t *testing.T, before string, judge func(seam.TaskTurnOwner) seam.TaskTurnOwner) {
+	t.Helper()
 	root := t.TempDir()
 	first := exec.Command(os.Args[0], "-test.run=^$")
 	first.Env = append(os.Environ(), restartRoot+"="+root, restartWhen+"=whole-run")
@@ -123,6 +145,7 @@ func TestReportAfterARestartHasTheFinalMessageOfTheTurnBefore(t *testing.T) {
 	}
 	script := []reply{{calls: []seam.ToolCall{complete("Finished after the restart.")}}, {text: "Done."}}
 	r := openTurnRig(t, root, map[string][]reply{"play": script}, func(r *turnRig) {
+		r.judge = judge
 		r.early = func(r *turnRig) { // before the next turn starts, the provider learns whose chat is whose
 			runs, _, err := r.store.ScanRuns(r.ctx, 0, 10)
 			if err != nil || len(runs) != 1 {
@@ -136,8 +159,8 @@ func TestReportAfterARestartHasTheFinalMessageOfTheTurnBefore(t *testing.T) {
 		}
 	})
 	r.until("the report in the parent's chat", func() bool { return strings.Contains(r.parentText(), "Finished after the restart.") })
-	if text := r.parentText(); !strings.Contains(text, "Final message of the turn before:") || !strings.Contains(text, "FULL REPORT before the restart.") {
-		t.Fatalf("the report left out the final message of the turn before: %q", text)
+	if text := r.parentText(); !strings.Contains(text, "Final message of the turn before:") || !strings.Contains(text, before) || !strings.Contains(text, "Done.") {
+		t.Fatalf("the report has no %q or no closing message: %q", before, text)
 	}
 }
 

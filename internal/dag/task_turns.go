@@ -72,7 +72,12 @@ func (s *Store) JudgeTaskTurn(ctx context.Context, obs seam.ChildResultObservati
 			// Its final message is in Response, which the store leaves out for a turn an earlier process captured.
 			whole, err := s.conversations.ReadChildResultObservation(ctx, seam.ChildResultObservationRequest{ResultID: before.ResultID})
 			if err != nil {
-				return obs, fmt.Errorf("read the final message of turn %d (result %s): %w", before.TaskTurn.Turn, before.ResultID, err)
+				// The task is finished whatever became of an older message: its own report is published and says what is missing.
+				s.log.Error("the final message of the turn before could not be read", "module", "dag", "run_id", run.RunID, "task_id", t.ID, "attempt_id", a.ID,
+					"turn", before.TaskTurn.Turn, "result_id", before.ResultID, "cause", err.Error(), "effect", "the task's report says so in that message's place")
+				missing := seam.TextContent("The final message of the turn before could not be read.")
+				whole = *before
+				whole.FinalAssistantReport, whole.FinalAssistantContent = &seam.AssistantReportReference{Kind: seam.AssistantReportUnavailable}, &missing
 			}
 			before = &whole
 		}
