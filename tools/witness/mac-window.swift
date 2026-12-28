@@ -27,7 +27,15 @@ DispatchQueue.global().asyncAfter(deadline: .now() + 360) { print("FAILED: still
   return String(decoding: output, as: UTF8.self)
 }
 
-func fail(_ why: String) -> Never {
+struct Broken: Error, CustomStringConvertible { let description: String }
+func fail(_ why: String) throws -> Never { throw Broken(description: why) }
+
+// Before the first step a failure ends the walk.
+func must<T>(_ body: () throws -> T) -> T {
+  do { return try body() } catch { end("\(error)") }
+}
+
+func end(_ why: String) -> Never {
   print("FAILED: \(why)")
   run("/usr/sbin/screencapture", "-x", out.appendingPathComponent("failed.png").path)
   stop()
@@ -39,13 +47,13 @@ func stop() -> Never {
   exit(1)
 }
 
-func until<T>(_ seconds: Double, _ what: @autoclosure () -> String, _ look: () -> T?) -> T {
-  let end = Date() + seconds
-  while Date() < end {
-    if let found = look() { return found }
+func until<T>(_ seconds: Double, _ what: @autoclosure () -> String, _ look: () throws -> T?) throws -> T {
+  let last = Date() + seconds
+  while Date() < last {
+    if let found = try look() { return found }
     usleep(200_000)
   }
-  fail("not within \(Int(seconds)) s: \(what())")
+  try fail("not within \(Int(seconds)) s: \(what())")
 }
 
 // The app's windows on the screen, and the process that owns them.
@@ -106,9 +114,9 @@ func place(_ part: String, _ lines: [VNRecognizedTextObservation]) -> CGPoint? {
 // Looks at the whole screen until the answer is there. What it saw stays in <name>.png. macOS may ask at any time whether
 // the app, or GitHub's own service on its Macs, may look for devices on the network: a person answers that, and clicks once
 // more if the question took the click.
-func look<T>(_ name: String, _ what: String, _ answer: ([VNRecognizedTextObservation]) -> T?) -> T {
+@discardableResult func look<T>(_ name: String, _ what: String, _ answer: ([VNRecognizedTextObservation]) -> T?) throws -> T {
   var last = "nothing", asked = false
-  let found = until(40, "\(name): \(what); last seen: \(last)") { () -> T? in
+  let found = try until(40, "\(name): \(what); last seen: \(last)") { () -> T? in
     guard let image = picture(screen, "\(name).png") else { return nil }
     let lines = textLines(image)
     last = words(lines)
@@ -128,8 +136,8 @@ func look<T>(_ name: String, _ what: String, _ answer: ([VNRecognizedTextObserva
 }
 
 // Every wanted text is on the screen and none of the gone ones; answers where each wanted one is.
-@discardableResult func see(_ name: String, _ wanted: [String], gone: [String] = []) -> [CGPoint] {
-  look(name, "\(wanted) on the screen, \(gone) gone") { lines in
+@discardableResult func see(_ name: String, _ wanted: [String], gone: [String] = []) throws -> [CGPoint] {
+  try look(name, "\(wanted) on the screen, \(gone) gone") { lines in
     let found = wanted.compactMap { place($0, lines) }
     return found.count == wanted.count && gone.allSatisfy { place($0, lines) == nil } ? found : nil
   }
@@ -158,7 +166,7 @@ func command(_ keyCode: CGKeyCode) {
 
 guard let session = CGSessionCopyCurrentDictionary() as? [String: Any], session[kCGSessionOnConsoleKey as String] as? Bool == true,
   session[kCGSessionLoginDoneKey as String] as? Bool == true
-else { fail("this Mac has no logged-in desktop, so the app has no screen to draw its window on") }
+else { end("this Mac has no logged-in desktop, so the app has no screen to draw its window on") }
 
 let page = out.appendingPathComponent("page.html")
 try! FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
@@ -166,19 +174,19 @@ try! #"{"onboarding": "skipped"}"#.write(to: data.appendingPathComponent("gormli
 try! "<title>witness page</title><body><script>document.body.style.background = '#ff00ff'</script>".write(to: page, atomically: true, encoding: .utf8)
 
 run("/usr/bin/open", app, "--args", "--data-root", data.path, "--browser-mock-keychain", "--log-level=info")
-pid = until(90, "a Gormlin window on the screen") { appWindow()?.pid }
+pid = must { try until(90, "a Gormlin window on the screen") { appWindow()?.pid } }
 print("window: pid \(pid), \(appWindow()!.frame)")
 run("/usr/bin/open", "-a", app, page.path)
 
 var seen = "nothing"
-_ = until(90, "the interface and the local page in the app's window; last seen: \(seen)") { () -> Bool? in
+_ = must { try until(90, "the interface and the local page in the app's window; last seen: \(seen)") { () -> Bool? in
   guard let window = appWindow(), let image = picture(window.frame, "window.png") else { seen = "no window or no picture of it"; return nil }
   let text = words(textLines(image))
-  if text.contains("macOS permissions") { fail("the app asks about macOS permissions before computer use is needed") }
+  if text.contains("macOS permissions") { end("the app asks about macOS permissions before computer use is needed") }
   guard let (box, middle) = magenta(image) else { seen = "no pixel of the page; words: \(text)"; return nil }
   seen = "page at \(box), its middle \(Int(middle * 100))% painted; words: \(text)"
   return box.width * box.height > 0.25 && middle > 0.99 && ["Board", "Jobs", "Admin"].allSatisfy(text.contains) ? true : nil
-}
+} }
 print("seen: \(seen)")
 
 let said = Pipe()
@@ -188,103 +196,187 @@ site.standardOutput = said
 try! site.run()
 let address = String(decoding: said.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 let first = "This is the first page"
+let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+
+// What stands in the Downloads folder, each second, when it has changed: the names Chromium gives a file on its way.
+DispatchQueue.global().async {
+  var last = ""
+  while true {
+    let now = ((try? FileManager.default.contentsOfDirectory(atPath: downloads.path)) ?? []).sorted().map { name -> String in
+      let size = (try? FileManager.default.attributesOfItem(atPath: downloads.appendingPathComponent(name).path))?[.size] as? Int
+      return "\(name):\(size.map(String.init) ?? "gone")"
+    }.joined(separator: " ")
+    if now != last { last = now; print("in Downloads: \(now)") }
+    sleep(1)
+  }
+}
+
+// A step that breaks leaves its picture, and the walk goes on with the next one on a first page of its own.
+var broken: [String] = []
+var heading = first // what the first page says now
+var closed = 0 // the windows it has seen closing
+var tabs = 0 // N in the strip's "+N": the tabs it has no room for
+func step(_ name: String, _ body: () throws -> Void) {
+  do {
+    try body()
+    print("WORKS: \(name)")
+  } catch {
+    broken.append(name)
+    print("BROKEN: \(name): \(error)")
+    run("/usr/sbin/screencapture", "-x", out.appendingPathComponent("broken-\(broken.count).png").path)
+    if let main = appWindow()?.frame {
+      for left in appWindows().map({ $0.frame }) where left.height > 200 && left != main { press(CGPoint(x: left.minX + 14, y: left.minY + 14)) }
+    }
+    if let image = picture(screen, "after-broken-\(broken.count).png"), let clear = place("Clear finished", textLines(image)) { press(CGPoint(x: clear.x + 75, y: clear.y)) }
+    openFirstPage()
+    (heading, closed) = (first, 0)
+  }
+}
+
 // The first page in a tab of its own, opened from outside as a link in a mail is.
 func openFirstPage() { run("/usr/bin/open", "-a", app, address) }
 
+func hidden(_ lines: [VNRecognizedTextObservation]) -> Int {
+  lines.compactMap { $0.topCandidates(1).first?.string }.first { $0.range(of: "^\\+[0-9]+$", options: .regularExpression) != nil }.flatMap { Int($0.dropFirst()) } ?? 0
+}
+
+// The first page stands there with the link on it; answers where the link is, and notes the tabs.
+func onFirstPage(_ name: String, _ link: String) throws -> CGPoint {
+  try look(name, "\(link) on the first page, which says \(heading)") { lines in
+    guard place(heading, lines) != nil, place(address, lines) != nil, place("DOWNLOADS", lines) == nil, let at = place(link, lines) else { return nil }
+    tabs = hidden(lines)
+    return at
+  }
+}
+
+// It is there again, and the strip has no tab more than before.
+func backOnFirstPage(_ name: String, _ link: String) throws {
+  try look(name, "the first page with \(heading) and \(link), and no tab left over") { lines in
+    [heading, link, address].allSatisfy { place($0, lines) != nil } && place("about:bl", lines) == nil && hidden(lines) == tabs ? () : nil
+  }
+}
+
 // Clicks the link on the first page and waits for the file, whole, in the Downloads folder.
-var files: [URL] = []
-func save(_ link: String, _ file: String, with press: (CGPoint) -> Void = click) {
-  let saved = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/\(file)")
-  if FileManager.default.fileExists(atPath: saved.path) { fail("\(saved.path) is there already; move it away first") }
-  press(see("before-\(file)", [link, address])[0])
-  look("after-\(file)", "\(saved.path) with its bytes") { _ in (try? String(contentsOf: saved, encoding: .utf8)) == "bytes of \(file)" ? () : nil }
+var files: [(name: String, size: Int)] = []
+func save(_ link: String, _ file: String, pieces: Int = 1, back: Bool = false, with press: (CGPoint) throws -> Void = { click($0) }) throws {
+  let saved = downloads.appendingPathComponent(file), whole = String(repeating: "bytes of \(file)", count: pieces)
+  if FileManager.default.fileExists(atPath: saved.path) { try fail("\(saved.path) is there already; move it away first") }
+  try press(onFirstPage("before-\(file)", link))
+  if back { try backOnFirstPage("back-\(file)", link) }
+  if pieces > 1 { print("\(file) while the first page is back: \((try? Data(contentsOf: saved).count) ?? 0) of \(whole.count) bytes") }
+  try look("after-\(file)", "\(saved.path) with its bytes") { _ in (try? String(contentsOf: saved, encoding: .utf8)) == whole ? () : nil }
   print("saved: \(saved.path)")
-  files.append(saved)
+  files.append((file, whole.count))
 }
 
 openFirstPage()
-save("Save an ordinary file", "plainfile.txt")
-save("Save an archive", "archive.zip")
-save("Save a program", "program.dmg")
-save("Save what the page made", "madefile.txt")
+step("an ordinary file") { try save("Save an ordinary file", "plainfile.txt") }
+step("an archive") { try save("Save an archive", "archive.zip") }
+step("a program") { try save("Save a program", "program.dmg") }
+step("a file the page made") { try save("Save what the page made", "madefile.txt") }
 
 // The app has as many windows with one tab as with the next; one more is a window over it. Small ones are hints and lists.
 func windows() -> Int { appWindows().filter { $0.frame.height > 200 }.count }
-func need(_ count: Int, _ when: String) {
-  _ = until(10, "\(count) windows \(when), there are \(windows())") { windows() == count ? true : nil }
+let usual = windows()
+func need(_ count: Int, _ when: String) throws {
+  _ = try until(10, "\(count) windows \(when), there are \(windows())") { windows() == count ? true : nil }
 }
 
-// The page's address stands in the app's own address bar.
-let link = see("1-first-page", ["Open the second page", first])[0]
-let usual = windows()
-click(link)
-let next = see("2-new-tab", ["Open the third page", "This is the second page", "\(address)second"], gone: [first])[0]
-need(usual, "with the new tab")
-click(next)
-see("3-tab-from-that-tab", ["This is the third page", "\(address)third"], gone: ["This is the second page"])
-need(usual, "with the tab from that tab")
-
 // Presses the close button of the small window, which is as wide as the page asked for.
-func closeSmallWindow(_ width: CGFloat) {
-  guard let small = appWindows().first(where: { $0.frame.width == width })?.frame else { fail("no window \(width) wide, as the page asked for: \(appWindows())") }
+func closeSmallWindow(_ width: CGFloat) throws {
+  guard let small = appWindows().first(where: { $0.frame.width == width })?.frame else { try fail("no window \(width) wide, as the page asked for: \(appWindows())") }
   print("small window: \(small)")
   press(CGPoint(x: small.minX + 14, y: small.minY + 14))
 }
 
+// The page's address stands in the app's own address bar.
+step("a link that opens a tab, and one in that tab") {
+  click(try onFirstPage("1-first-page", "Open the second page"))
+  let next = try see("2-new-tab", ["Open the third page", "This is the second page", "\(address)second"], gone: [first])[0]
+  try need(usual, "with the new tab")
+  click(next)
+  try see("3-tab-from-that-tab", ["This is the third page", "\(address)third"], gone: ["This is the second page"])
+  try need(usual, "with the tab from that tab")
+}
 openFirstPage()
-click(see("4-first-page", ["Open a small window", first])[0])
-let small = see("5-new-window", ["Close it again", "This is the small window", "Title of it"])[0]
-need(usual + 1, "with the window a page asked for")
-click(small)
-let again = see("6-closed-by-the-page", ["Open a small window", "Windows closed: 1"], gone: ["This is the small window"])[0]
-need(usual, "after the page closed the small one")
-click(again)
-see("7-new-window-again", ["This is the small window", "Title of it"])
-closeSmallWindow(520)
-see("8-closed-by-its-button", ["Windows closed: 2"], gone: ["This is the small window"])
-need(usual, "after its button closed the small one")
+(heading, closed) = (first, 0)
+
+step("a small window, closed by its page") {
+  click(try onFirstPage("4-first-page", "Open a small window"))
+  let link = try see("5-new-window", ["Close it again", "This is the small window", "Title of it"])[0]
+  try need(usual + 1, "with the window a page asked for")
+  click(link)
+  closed += 1
+  heading = "Windows closed: \(closed)"
+  try see("6-closed-by-the-page", ["Open a small window", heading], gone: ["This is the small window"])
+  try need(usual, "after the page closed the small one")
+}
+step("a small window, closed by its button") {
+  click(try onFirstPage("6-first-page", "Open a small window"))
+  try see("7-new-window-again", ["This is the small window", "Title of it"])
+  try closeSmallWindow(520)
+  closed += 1
+  heading = "Windows closed: \(closed)"
+  try see("8-closed-by-its-button", [heading], gone: ["This is the small window"])
+  try need(usual, "after its button closed the small one")
+}
 
 // A sign-in as with Google, on a stand-in for it: a small window goes to another site, the person agrees there, and the
 // page is signed in with the window gone.
-click(see("8-before-sign-in", ["Sign in", address], gone: ["Signed in as"])[0])
-let agree = see("8-sign-in-window", ["Continue as Test Person", "Another site asks who you are"])[0]
-need(usual + 1, "with the sign-in")
-if !appWindows().contains(where: { $0.frame.width == 500 }) { fail("no sign-in window 500 wide: \(appWindows())") }
-click(agree)
-see("8-signed-in", ["Signed in as Test Person", address], gone: ["Continue as Test Person", "Another site asks who you are"])
-need(usual, "after the sign-in")
+step("a sign-in in a small window") {
+  click(try onFirstPage("8-before-sign-in", "Sign in"))
+  let agree = try see("8-sign-in-window", ["Continue as Test Person", "Another site asks who you are"])[0]
+  try need(usual + 1, "with the sign-in")
+  if !appWindows().contains(where: { $0.frame.width == 500 }) { try fail("no sign-in window 500 wide: \(appWindows())") }
+  click(agree)
+  heading = "Signed in as Test Person"
+  try see("8-signed-in", [heading, address], gone: ["Continue as Test Person", "Another site asks who you are"])
+  try need(usual, "after the sign-in")
+}
 
 // Shift+click opens a window, as in every browser.
-press(see("8-before-shift-click", ["Shift page", address])[0], holding: .maskShift)
-see("8-window-of-its-own", ["This page stands apart"])
-need(usual + 1, "after Shift+click")
-closeSmallWindow(1000)
-see("8-after-shift-click", ["Shift page", address], gone: ["This page stands apart"])
-need(usual, "after the window of its own was closed")
+step("Shift+click on a page") {
+  press(try onFirstPage("8-before-shift-click", "Shift page"), holding: .maskShift)
+  try see("8-window-of-its-own", ["This page stands apart"])
+  try need(usual + 1, "after Shift+click")
+  try closeSmallWindow(1000)
+  try see("8-after-shift-click", [heading, "Shift page", address], gone: ["This page stands apart"])
+  try need(usual, "after the window of its own was closed")
+}
 
 // The tab and the window are gone by themselves, and the page the link was on is there again (gormlin_bugs:834).
-save("Save from a new tab", "newtab.txt")
-let left = ["+1", "+2"] // what the strip shows when it has more tabs than the six before
-see("9-back-from-the-tab", ["Signed in as Test Person", "Save from an own window", address], gone: left)
-need(usual, "after the file from a new tab")
-save("Save from an own window", "windowfile.txt")
-need(usual, "after the file from an own window")
-see("9-back-from-the-window", ["Windows closed: 3", "Save from an own window", address], gone: left)
-save("Command file", "besidefile.txt") { press($0, holding: .maskCommand) }
-see("9-back-from-the-tab-beside", ["Windows closed: 3", "Command file", address], gone: left)
-need(usual, "after the file from a tab beside")
-save("Menu file", "menufile.txt") {
-  press($0, right: true)
-  press(see("9-menu", ["Open link in new tab"])[0])
+step("a file from a new tab") {
+  try save("Save from a new tab", "newtab.txt", back: true)
+  try need(usual, "after the file from a new tab")
 }
-see("9-back-from-the-menu", ["Windows closed: 3", "Menu file", address], gone: left)
-need(usual, "after the file from the page's menu")
-command(38) // J
-// The newest stand on top; the list has room for four and a half.
-see("10-downloads", files.suffix(4).flatMap { [$0.lastPathComponent, "Done, \("bytes of \($0.lastPathComponent)".count) B"] }, gone: ["Cancelled", "Failed after", "Not saved"])
+step("a file from a small window") {
+  try save("Save from an own window", "windowfile.txt")
+  closed += 1
+  heading = "Windows closed: \(closed)"
+  try backOnFirstPage("9-back-from-the-window", "Save from an own window")
+  try need(usual, "after the file from an own window")
+}
+step("Command+click on a slow file") {
+  try save("Command file", "besidefile.txt", pieces: 10, back: true) { press($0, holding: .maskCommand) }
+  try backOnFirstPage("9-back-from-the-tab-beside", "Command file")
+  try need(usual, "after the file from a tab beside")
+}
+step("a file by the page's menu") {
+  try save("Menu file", "menufile.txt", back: true) {
+    press($0, right: true)
+    press(try see("9-menu", ["Open link in new tab"])[0])
+  }
+  try need(usual, "after the file from the page's menu")
+}
+
 // The list has its Close button right of "Clear finished".
-func closeDownloads(_ name: String) { let clear = see(name, ["Clear finished"])[0]; press(CGPoint(x: clear.x + 75, y: clear.y)) }
-closeDownloads("10-close")
+func closeDownloads(_ name: String) throws { let clear = try see(name, ["Clear finished"])[0]; press(CGPoint(x: clear.x + 75, y: clear.y)) }
+step("their rows in Downloads say Done") {
+  command(38) // J
+  // The newest stand on top; the list has room for four and a half.
+  try see("10-downloads", files.suffix(4).flatMap { [$0.name, "Done, \($0.size) B"] }, gone: ["Cancelled", "Failed after", "Not saved"])
+  try closeDownloads("10-close")
+}
 
 // Back on the page while the file still comes; its row moves, stops, goes on and ends.
 func percent(_ lines: [VNRecognizedTextObservation]) -> Int? {
@@ -292,44 +384,55 @@ func percent(_ lines: [VNRecognizedTextObservation]) -> Int? {
   guard let found = text.range(of: "[0-9]+ ?%", options: .regularExpression) else { return nil }
   return Int(text[found].filter(\.isNumber))
 }
-files.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/slowfile.txt"))
-click(see("11-before-slow-file", ["Slow file", address], gone: ["DOWNLOADS"])[0])
-see("12-back-while-it-comes", ["Windows closed: 3", "Slow file", address], gone: left)
-command(38)
-let part = look("13-it-comes", "how much of the file is there") { place("slowfile.txt", $0) == nil ? nil : percent($0) }
-look("14-it-moves", "more than \(part)% of the file") { (percent($0) ?? 0) > part ? () : nil }
-click(see("15-before-pause", ["Pause", "slowfile.txt"])[0])
-click(see("16-paused", ["Resume", "Paused, "])[0])
-see("17-done", ["slowfile.txt", "Done, \(30 * "bytes of slowfile.txt".count) B"], gone: ["Paused, "])
-closeDownloads("17-close")
-for file in files { try! FileManager.default.moveItem(at: file, to: out.appendingPathComponent(file.lastPathComponent)) }
+step("a slow file from a new tab: its row moves, stops, goes on and ends") {
+  click(try onFirstPage("11-before-slow-file", "Slow file"))
+  try backOnFirstPage("12-back-while-it-comes", "Slow file")
+  command(38)
+  let part = try look("13-it-comes", "how much of the file is there") { place("slowfile.txt", $0) == nil ? nil : percent($0) }
+  try look("14-it-moves", "more than \(part)% of the file") { (percent($0) ?? 0) > part ? () : nil }
+  click(try see("15-before-pause", ["Pause", "slowfile.txt"])[0])
+  click(try see("16-paused", ["Resume", "Paused, "])[0])
+  try see("17-done", ["slowfile.txt", "Done, \(30 * "bytes of slowfile.txt".count) B"], gone: ["Paused, "])
+  files.append(("slowfile.txt", 0))
+  try closeDownloads("17-close")
+}
+for file in files { try? FileManager.default.moveItem(at: downloads.appendingPathComponent(file.name), to: out.appendingPathComponent(file.name)) }
+
+// The tab comes beside; the first page stays. The Trail and the tab both have its title.
+step("Command+click on a page") {
+  press(try onFirstPage("18-before-command-click", "Shift page"), holding: .maskCommand)
+  try see("18-tab-beside", ["Apart", heading, "Shift page", address], gone: ["This page stands apart"])
+  try need(usual, "after Command+click")
+}
 
 // Quitting does not wait for a file that is still on its way.
-click(see("18-before-endless-file", ["Endless file", address], gone: ["DOWNLOADS"])[0])
-see("19-back-while-it-comes", ["Windows closed: 3", "Endless file", address], gone: left)
-command(12) // Q
-let pressed = Date()
-_ = until(60, "the app gone after Cmd+Q") { kill(pid, 0) == 0 ? nil : true }
-print("gone \(Int(Date().timeIntervalSince(pressed) * 1000)) ms after Cmd+Q")
+step("quitting while a file comes") {
+  click(try onFirstPage("19-before-endless-file", "Endless file"))
+  try backOnFirstPage("19-back-while-it-comes", "Endless file")
+  command(12) // Q
+  let pressed = Date()
+  _ = try until(60, "the app gone after Cmd+Q") { kill(pid, 0) == 0 ? nil : true }
+  print("gone \(Int(Date().timeIntervalSince(pressed) * 1000)) ms after Cmd+Q")
 
+  // macOS notes how an app that `open` started has ended: (0, 0, 0) by itself, (2, 9, 9) killed by signal 9.
+  let ending = try until(20, "macOS's record of how the app ended") { () -> String? in
+    run("/usr/bin/log", "show", "--last", "2m", "--style", "compact", "--predicate", "process == 'runningboardd' AND eventMessage CONTAINS ':\(pid)] termination reported by launchd'")
+      .split(separator: "\n").last { $0.contains("reported by launchd (") }.map { String($0[$0.range(of: "launchd (")!.upperBound...]) }
+  }
+  if ending != "0, 0, 0)" { try fail("the app did not end by itself; macOS recorded (\(ending)") }
+
+  // The app logs the key press it quits on (internal/browser/cef/mac_key_route_darwin.go). SIGTERM ends it just as cleanly.
+  let hostLog = data.appendingPathComponent("logs/gormlin.log.jsonl")
+  guard let lines = try? String(contentsOf: hostLog, encoding: .utf8) else { try fail("the app ended, but its log \(hostLog.path) cannot be read") }
+  let quitKey = lines.split(separator: "\n").last {
+    let record = (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
+    return record?["msg"] as? String == "cef.mac.key_route.quit" && record?["key"] as? String == "q" && record?["handled"] as? Bool == true
+  }
+  if quitKey == nil { try fail("the app ended, but not because of Cmd+Q: no handled cef.mac.key_route.quit for key q in \(hostLog.path)") }
+  print("quit by Cmd+Q: \(quitKey!)")
+}
+if kill(pid, 0) == 0 { kill(pid, SIGKILL) }
 site.terminate()
-
-// macOS notes how an app that `open` started has ended: (0, 0, 0) by itself, (2, 9, 9) killed by signal 9.
-let ending = until(20, "macOS's record of how the app ended") { () -> String? in
-  run("/usr/bin/log", "show", "--last", "2m", "--style", "compact", "--predicate", "process == 'runningboardd' AND eventMessage CONTAINS ':\(pid)] termination reported by launchd'")
-    .split(separator: "\n").last { $0.contains("reported by launchd (") }.map { String($0[$0.range(of: "launchd (")!.upperBound...]) }
-}
-if ending != "0, 0, 0)" { fail("the app did not end by itself; macOS recorded (\(ending)") }
-
-// The app logs the key press it quits on (internal/browser/cef/mac_key_route_darwin.go). SIGTERM ends it just as cleanly.
-let hostLog = data.appendingPathComponent("logs/gormlin.log.jsonl")
-guard let lines = try? String(contentsOf: hostLog, encoding: .utf8) else { fail("the app ended, but its log \(hostLog.path) cannot be read") }
-let quitKey = lines.split(separator: "\n").last {
-  let record = (try? JSONSerialization.jsonObject(with: Data($0.utf8))) as? [String: Any]
-  return record?["msg"] as? String == "cef.mac.key_route.quit" && record?["key"] as? String == "q" && record?["handled"] as? Bool == true
-}
-if quitKey == nil { fail("the app ended, but not because of Cmd+Q: no handled cef.mac.key_route.quit for key q in \(hostLog.path)") }
-print("quit by Cmd+Q: \(quitKey!)")
 
 sleep(40) // a crash report was seen 24 s after its crash
 let reports = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/DiagnosticReports")
@@ -337,5 +440,6 @@ let crashes = (try? FileManager.default.contentsOfDirectory(at: reports, includi
   $0.lastPathComponent.lowercased().hasPrefix("gormlin") && (try! $0.resourceValues(forKeys: [.contentModificationDateKey])).contentModificationDate! > started
 } ?? []
 for file in crashes { try? FileManager.default.copyItem(at: file, to: out.appendingPathComponent(file.lastPathComponent)) }
-if !crashes.isEmpty { fail("crash reports: \(crashes.map(\.lastPathComponent))") }
+if !crashes.isEmpty { print("BROKEN: crash reports: \(crashes.map(\.lastPathComponent))"); exit(1) }
+if !broken.isEmpty { print("FAILED: \(broken.count) steps are broken: \(broken)"); exit(1) }
 print("ended by itself, no crash report")

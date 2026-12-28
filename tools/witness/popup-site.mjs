@@ -38,7 +38,7 @@ const PAGES = {
   '/small': page('Title of it', 'This is the small window', '<p><a href="#" onclick="window.close()">Close it again</a></p>'),
 };
 
-const pieces = { 'slowfile.txt': 30, 'endless.txt': 600 }; // one each second
+const pieces = { 'besidefile.txt': 10, 'slowfile.txt': 30, 'endless.txt': 600 }; // one each second
 
 const server = http.createServer(async (req, res) => {
   const file = /^\/file\/(\w+\.\w+)$/.exec(req.url)?.[1];
