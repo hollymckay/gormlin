@@ -57,6 +57,15 @@ export function ProviderAccountActions({ client, row, source, onChanged, onSigne
   const [waiting, setWaiting] = useState(false);
   // The host answers the sign-in itself with how it ended: cancelled, or saved a moment before the cancel arrived.
   const cut = useRef(false);
+  // A failed model list outlives the sign-in that caused it, so read it again; a new failure is said on the account line.
+  const readModelsAgain = async () => {
+    for (const { route } of row.routes.filter((item) => item.route.enabled)) {
+      const models = await client.listSourceModels({ command_id: crypto.randomUUID(), account_id: row.account.account_id,
+        route_instance_id: route.route_instance_id, force: true }).catch(() => undefined);
+      if (models?.inventory_observed) publishRouteModelInventory(models);
+    }
+    await onSignedIn();
+  };
   const cancelSignIn = () => {
     const running = attempt.current;
     if (!running) return;
@@ -64,7 +73,7 @@ export function ProviderAccountActions({ client, row, source, onChanged, onSigne
     void acrossEveryDrop(() => client.cancelProviderRouteEnrollment(running.id)).then(async (reply) => {
       // Cancelled while the connection was down: the sign-in's own answer did not come, so the answer to the cancel says it.
       if (running !== attempt.current || !cut.current) return;
-      if (reply.status === 'applied') { setSignIn('You were signed in before you cancelled. The account is ready.'); await onChanged(); }
+      if (reply.status === 'applied') { setSignIn('You were signed in before you cancelled. The account is ready.'); await readModelsAgain(); }
       else setSignIn(reply.status === 'requested' ? 'The sign-in is being cancelled.' : 'Cancelled. The account was not signed in again.');
     }).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
   };
@@ -79,13 +88,7 @@ export function ProviderAccountActions({ client, row, source, onChanged, onSigne
       if (source.siwc) {
         if (reply.state !== 'signed_in') throw new Error('ChatGPT reauthorization was not confirmed.');
         setSignIn('Signed in to ChatGPT. This account keeps its chats, settings and usage.');
-        // A failed model list outlives the sign-in that caused it, so read it again; a new failure is said on the account line.
-        for (const { route } of row.routes.filter((item) => item.route.enabled)) {
-          const models = await client.listSourceModels({ command_id: crypto.randomUUID(), account_id: row.account.account_id,
-            route_instance_id: route.route_instance_id, force: true }).catch(() => undefined);
-          if (models?.inventory_observed) publishRouteModelInventory(models);
-        }
-        await onSignedIn();
+        await readModelsAgain();
       } else {
         setSignIn(`Codex sign-in opened for ${reply.sign_in_location}. Finish in the browser; the account picks the new sign-in up within a few seconds.`);
       }
