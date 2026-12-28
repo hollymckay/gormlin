@@ -1,4 +1,4 @@
-import type { LastingRequests } from './acrossDrops';
+import { acrossEveryDrop, HostRestarted, type LastingRequests } from './acrossDrops';
 import {
   SchemaPalaceDatabaseCreate, SchemaPalaceDatabases, SchemaPalaceMemoryGet, SchemaPalaceMemoryMutate, SchemaPalaceMemoryQuery,
   SchemaPalaceRecent, SchemaPalaceSet,
@@ -50,6 +50,16 @@ export function palaceRequests(request: PalaceRequest, { setting, once }: Lastin
   const query = (schema: string, payload: Record<string, unknown>) => request('query', schema, payload, [schema], PALACE_REQUEST_DEADLINE_MS);
   const command = (schema: string, payload: Record<string, unknown>) => request('command', schema, payload, [schema], PALACE_REQUEST_DEADLINE_MS);
   const save = (send: PalaceRequest, schema: string, payload: Record<string, unknown>) => send('command', schema, payload, [schema], PALACE_REQUEST_DEADLINE_MS);
+  // After a restart nobody knows whether a new memory was saved: it is looked for among the newest before anyone saves it again.
+  const newest = async ({ database, memory }: PalaceMemoryMutation): Promise<PalaceMemory | undefined> => {
+    const page = await acrossEveryDrop(() => query(SchemaPalaceMemoryQuery, { database, text: '', archive: 'all', offset: 0, limit: 50 })) as PalaceMemoryPage;
+    for (const item of page.memories) {
+      if (item.subject !== memory.subject || item.memory_type !== memory.memory_type) continue;
+      const found = await acrossEveryDrop(() => query(SchemaPalaceMemoryGet, { database, memory_id: item.id })) as PalaceMemory;
+      if (found.content === memory.content) return found;
+    }
+    return undefined;
+  };
   return {
     ...palaceBootstrapRequests(request), ...palaceGraphRequests(request), ...palaceSemanticRequests(request), ...palaceIndexRequests(request), ...palaceRecallRequests(request), ...palaceCitationRequests(request), ...palaceSimilarityRequests(request),
     async palaceDatabases() { return (await query(SchemaPalaceDatabases, {})) as PalaceDatabasesReply; },
@@ -61,6 +71,18 @@ export function palaceRequests(request: PalaceRequest, { setting, once }: Lastin
       return (await query(SchemaPalaceMemoryQuery, body)) as PalaceMemoryPage;
     },
     async palaceMemoryGet(payload) { return (await setting('query', SchemaPalaceMemoryGet, { ...payload }, [SchemaPalaceMemoryGet], PALACE_REQUEST_DEADLINE_MS)) as PalaceMemory; },
-    async palaceMemoryMutate(payload) { validateMutation(payload); return (await save(payload.action === 'save' && payload.memory.id ? setting : once, SchemaPalaceMemoryMutate, { ...payload })) as PalaceMemoryReceipt; },
+    async palaceMemoryMutate(payload) {
+      validateMutation(payload);
+      try {
+        const receipt = (await save(payload.action === 'save' && payload.memory.id ? setting : once, SchemaPalaceMemoryMutate, { ...payload })) as PalaceMemoryReceipt;
+        // An answer given a second time comes without the text (internal/bridge/command_once.go).
+        return payload.action === 'save' && !receipt.memory.content ? { ...receipt, memory: { ...receipt.memory, content: payload.memory.content } } : receipt;
+      } catch (cause) {
+        if (!(cause instanceof HostRestarted) || payload.action !== 'save') throw cause;
+        const memory = await newest(payload);
+        if (!memory) throw cause;
+        return { command_id: payload.command_id, database: payload.database, action: 'save', memory, saved_at: memory.updated_at } as PalaceMemoryReceipt;
+      }
+    },
   };
 }

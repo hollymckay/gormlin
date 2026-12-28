@@ -228,6 +228,7 @@ export function enrollmentFailureLine(error: unknown): string {
 }
 /** What a cancel came to. The app had nothing running: whether the account was added is looked up, not left to the person. */
 export async function cancelledLine(reply: ProviderConnectionCancelReply, routeInstanceId: string | undefined, refreshTopology: () => Promise<ProviderTopology | undefined>): Promise<string> {
+    if (reply.status === 'applied') return 'The account was connected before you cancelled. It is kept.';
     const seen = reply.status === 'not_running' && routeInstanceId !== undefined ? await refreshTopology().catch(() => undefined) : undefined;
     if (!seen) return connectionCancelLine(reply);
     return seen.routes.some((row) => row.route_instance_id === routeInstanceId) ? 'The account was connected before you cancelled. It is kept.' : 'Cancelled. No account was added.';

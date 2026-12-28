@@ -1,5 +1,5 @@
 import type { ClientRequest } from './clientRequests';
-import { connectionEndedText, type ReconnectController } from './reconnectController';
+import { CONNECTION_ENDED, type ReconnectController } from './reconnectController';
 import { transportDropCause } from './transportDropCause';
 
 /**
@@ -34,7 +34,7 @@ function nextConnection(cause: unknown, signal?: AbortSignal, standing = false):
       const now = page.snapshot();
       if (signal?.aborted) settle(() => reject(new NoLongerWanted()));
       else if (now.phase === 'ready') settle(resolve);
-      else if (now.action !== 'none' && !standing) settle(() => reject({ ...cause as object, message: connectionEndedText(now.failure) }));
+      else if (now.action !== 'none' && !standing) settle(() => reject({ ...cause as object, message: CONNECTION_ENDED }));
     };
     const stop = page.subscribe(look);
     signal?.addEventListener('abort', look);

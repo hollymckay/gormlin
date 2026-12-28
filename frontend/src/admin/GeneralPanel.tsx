@@ -187,7 +187,7 @@ export function GeneralPanel({ client, displayControls, headerAction, onUnsavedC
     if (!owner.current) throw new ReadInvalidated();
     reset.current = true;
     try { await owner.current.refresh(); }
-    catch (cause) { reset.current = false; throw cause; }
+    catch (cause) { if (cause instanceof ReadInvalidated) return; reset.current = false; throw cause; } // a cut read: the next connection reads again
   };
   const save = async (retryLogging = false) => {
     if (!config || (!hasUnsaved && !retryLogging)) return;

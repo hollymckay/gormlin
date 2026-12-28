@@ -207,6 +207,7 @@ export function PalaceToolFacesSettings({ client, ready, visible = true }: {
       reset.current = editVersion;
       await controller.refresh();
     } catch (cause) {
+      if (applied && cause instanceof ReadInvalidated) return; // a cut read: the next connection reads again
       const detail = adminErrorText(cause, 'Palace face configuration save or readback failed.');
       setError(previous => current() ? (applied ? `Saved, but readback failed: ${detail}` : detail) : previous);
     } finally {

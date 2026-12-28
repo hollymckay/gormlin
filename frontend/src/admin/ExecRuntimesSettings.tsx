@@ -112,13 +112,11 @@ export function ExecRuntimesSettings({ client, visible = true }: {
         setError(previous => current() ? (receipt.message || receipt.outcome) : previous);
         return;
       }
+      setStatus(previous => current() ? 'Saved.' : previous);
       reset.current = { version };
       await controller.refresh();
-      if (owner.current === controller && shown.current) {
-        setStatus(previous => current() ? 'Saved.' : previous);
-      }
     } catch (cause) {
-      if (owner.current === controller && shown.current)
+      if (!(cause instanceof ReadInvalidated) && owner.current === controller && shown.current)
         setError(previous => current() ? adminErrorText(cause, 'Runtime overrides could not be saved and read back.') : previous);
     } finally { if (owner.current === controller) setBusy(previous => owner.current === controller ? false : previous); }
   };

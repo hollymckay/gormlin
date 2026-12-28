@@ -108,7 +108,7 @@ export function WebSearchKeyCard({ client, visible = true }: {
       try {
         await owner.refresh();
       } catch (cause) {
-        if (isCurrent()) setReadError(previous => isCurrent()
+        if (!(cause instanceof ReadInvalidated) && isCurrent()) setReadError(previous => isCurrent()
           ? `The change was applied, but readback failed: ${adminErrorText(cause, 'the saved state could not be read.')}` : previous);
       }
     } catch (cause) {

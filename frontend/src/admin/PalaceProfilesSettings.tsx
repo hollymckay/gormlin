@@ -185,9 +185,9 @@ export function PalaceProfilesSettings({ client, visible = true }: { readonly cl
       resetRequest.current++;
       const messages = ['Palace profiles saved.'];
       if (receipt.consumer_errors.length) messages.push(`Consumer reported: ${receipt.consumer_errors.join(' · ')}`);
-      try { await owner!.refresh(); }
-      catch { return; } finally { cancelledReset.current = resetRequest.current; }
       if (current()) setStatus(previous => current() ? messages.join(' ') : previous);
+      try { await owner!.refresh(); cancelledReset.current = resetRequest.current; }
+      catch (cause) { if (!(cause instanceof ReadInvalidated)) cancelledReset.current = resetRequest.current; } // a cut read: the next connection reads again
     } catch (cause) {
       if (current()) setError(previous => current() ? adminErrorText(cause, 'Palace profiles could not be saved.') : previous);
     } finally { setBusy(previous => controller.current === owner ? false : previous); }

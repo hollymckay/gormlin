@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
-import { acrossEveryDrop, commandAcrossDrops } from '../bridge/acrossDrops';
+import { acrossEveryDrop, commandAcrossDrops, NoLongerWanted } from '../bridge/acrossDrops';
 import type { ProviderAccountAction } from '../bridge/generated/providers.gen';
 import { providerKeyGuidance } from '../providers/providerKeyGuidance';
 import { StatusIndicator } from '../primitives/status-indicator/StatusIndicator';
 import { stateFor } from '../state-vocab';
 import { adminErrorText } from './adminErrorText';
+import { enrollmentFailureLine } from './providerAddAccount';
 import { accountReceiptLines, type AccountSource } from './providerAccountSource';
 import type { ProviderAccountRow } from './providerAccounts';
 
@@ -54,14 +55,20 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
   useEffect(() => () => attempt.current?.stop.abort(), []);
   const [waiting, setWaiting] = useState(false);
   // The host answers the sign-in itself with how it ended: cancelled, or saved a moment before the cancel arrived.
+  const cut = useRef(false);
   const cancelSignIn = () => {
     const running = attempt.current;
     if (!running) return;
     running.stop.abort(); setSignIn('Cancelling the sign-in.');
-    void acrossEveryDrop(() => client.cancelProviderRouteEnrollment(running.id)).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
+    void acrossEveryDrop(() => client.cancelProviderRouteEnrollment(running.id)).then(async (reply) => {
+      // Cancelled while the connection was down: the sign-in's own answer did not come, so the answer to the cancel says it.
+      if (running !== attempt.current || !cut.current) return;
+      if (reply.status === 'applied') { setSignIn('You were signed in before you cancelled. The account is ready.'); await onChanged(); }
+      else setSignIn(reply.status === 'requested' ? 'The sign-in is being cancelled.' : 'Cancelled. The account was not signed in again.');
+    }).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
   };
   const launchSignIn = async () => {
-    const mine = { id: crypto.randomUUID(), stop: new AbortController() }; attempt.current?.stop.abort(); attempt.current = mine; setWaiting(source.siwc);
+    const mine = { id: crypto.randomUUID(), stop: new AbortController() }; attempt.current?.stop.abort(); attempt.current = mine; cut.current = false; setWaiting(source.siwc);
     setBusy(!source.siwc); setError(null); setSignIn(source.siwc ? 'Finish in your browser, take the time you need. Press the button again for a new page.' : null);
     try {
       const reply = await commandAcrossDrops(source.siwc ? 'Continue with ChatGPT' : 'Sign in',
@@ -78,7 +85,8 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
     } catch (cause) {
       if (mine !== attempt.current) return;
       // After Cancel the host's own words are shown: they say whether it was cancelled or had failed before.
-      if (mine.stop.signal.aborted) { setSignIn(adminErrorText(cause, 'ChatGPT sign-in cancelled.')); return; }
+      if (cause instanceof NoLongerWanted) { cut.current = true; return; }
+      if (mine.stop.signal.aborted) { setSignIn(enrollmentFailureLine(cause)); return; }
       setSignIn(null); setError(adminErrorText(cause, 'The sign-in could not be opened.'));
     } finally { if (mine === attempt.current) setWaiting(false); if (!source.siwc) setBusy(false); }
   };

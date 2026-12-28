@@ -90,6 +90,7 @@ export function ReviewAttributionSettings({ client, visible = true }: {
         if (!owner) throw new ReadInvalidated();
         await owner.refresh();
       } catch (cause) {
+        if (cause instanceof ReadInvalidated) return; // a cut read: the next connection reads again
         pendingReset.current = 0;
         setError(`Saved at revision ${revision}, but readback failed: ${adminErrorText(cause, 'the settings could not be read.')}`);
       }

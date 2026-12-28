@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { browserRuntime, restartBrowserConnection } from '../bridge/browserRuntime';
-import { connectionEndedText } from '../bridge/reconnectController';
+import { CONNECTION_ENDED } from '../bridge/reconnectController';
 import { useAnnouncer } from './useAnnouncer';
 
 const never = () => () => undefined;
@@ -47,7 +47,7 @@ function ConnectionStatus({ controller }: { controller: NonNullable<ReturnType<t
   // The code a drop came with is in the page console and, once connected, in the host log (bridge.socket.drop).
   const message = state.phase === 'connecting' && !lost ? 'Connecting to Gormlin...'
     : state.action === 'sign-in' ? 'Sign-in is required to reconnect.'
-      : state.action === 'retry' ? `${connectionEndedText(state.failure)} Press Retry to connect again.`
+      : state.action === 'retry' ? `${CONNECTION_ENDED} Press Retry to connect again.`
         : 'The connection to Gormlin was lost. Trying to connect again.';
   // The line and its button stay as they are from one try to the next, so the focus stays on Retry and the line is read once.
   return <div role={lost || state.phase === 'offline' ? 'alert' : 'status'} className="remote-connection-status">

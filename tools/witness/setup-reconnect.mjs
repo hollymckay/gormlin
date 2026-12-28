@@ -11,18 +11,27 @@ import { requireAll, untilTrue } from './scenarios.mjs';
 
 // The page's connection, which can be cut and stays cut until up(). It covers sockets made after it is set up.
 async function cuttable(page) {
-  let cut = 0;
+  let cut = 0, at = null;
   const sockets = [];
   await page.routeWebSocket(/\/lan\/ws/, (ws) => {
     if (cut) { ws.close({ code: cut, reason: 'witness: no connection' }); return; }
-    sockets.push({ ws, app: ws.connectToServer() });
+    const app = ws.connectToServer();
+    sockets.push({ ws, app });
+    app.onMessage((message) => {
+      const hit = at !== null && String(message).includes(at.text);
+      if (!hit || at.heard) ws.send(message);
+      if (hit) { at = null; link.down(); }
+    });
   });
-  return {
+  const link = {
+    // The connection drops with the app's next message that has text in it; heard: the page still gets that one.
+    dropAt(text, heard) { at = { text, heard }; },
     down() { cut = 1013; const { ws, app } = sockets.at(-1); ws.close({ code: 1001, reason: 'witness: the lid was closed' }); app.close(); },
     // From the next try on the page is told that there is no use in trying (1002, a protocol error).
     forGood() { cut = 1002; },
     up() { cut = 0; },
   };
+  return link;
 }
 
 // A model host whose first answer waits until it is let go.
@@ -157,7 +166,7 @@ async function walk(ctx, seen) {
   await shown(notice);
   await next.press('Enter');
   link.forGood();
-  seen['a connection that does not come back is told in plain words'] = await shown(notice.filter({ hasText: 'The connection to Gormlin ended: this page and the app did not understand each other. It does not come back by itself. Press Retry to connect again.' }), 40000);
+  seen['a connection that does not come back is told in plain words'] = await shown(notice.filter({ hasText: 'The connection to Gormlin ended and does not come back by itself. Press Retry to connect again.' }), 40000);
   seen['a save without an answer is unconfirmed'] = await shown(page.getByText('What to call you could not be confirmed as saved: the connection to Gormlin ended.'), 5000);
   seen['the focus is on Continue again'] = await hasFocus(next);
   await shot('unconfirmed');
@@ -196,5 +205,39 @@ async function walk(ctx, seen) {
   const form = page.getByRole('form', { name: 'Add an OpenAI-compatible host' });
   await form.getByLabel('Host', { exact: true }).selectOption('custom');
   await sameKey('admin', form, form.getByRole('button', { name: 'Connect', exact: true }));
+
+  // Admin's saves. The app says saved, and the reading after it is cut twice.
+  const back = () => untilTrue(async () => await notice.count() === 0, 60000, 'the line about the connection goes');
+  await page.locator('#admin-section-tools').click();
+  const runtimes = page.locator('.execRuntimes'), runtime = runtimes.locator('input').first();
+  await runtime.fill('/bin/sh');
+  link.dropAt('"gormlin.config.apply.v1"', true);
+  await runtimes.getByRole('button', { name: 'Save runtime settings', exact: true }).click();
+  await notice.waitFor({ timeout: 15000 });
+  link.dropAt('"gormlin.config.read.v1"', false);
+  link.up();
+  await sleep(6000);
+  link.up();
+  await back();
+  await sleep(2000);
+  seen['a save the app has answered is shown as saved'] = await runtimes.getByText('Saved.', { exact: true }).isVisible() && await runtimes.getByRole('alert').count() === 0;
+  await runtimes.getByText('Saved.', { exact: true }).scrollIntoViewIfNeeded().catch(() => {});
+  await shot('runtimes-saved');
+
+  // A new memory is saved, the answer is lost, and the app is restarted: the page finds the memory instead of saving it twice.
+  await page.locator('#admin-section-memory').click();
+  const editor = page.locator('.memoryBank__editor');
+  await editor.getByLabel('Subject').fill('Witness memory');
+  await editor.getByLabel('Content').fill('Kept once.');
+  link.dropAt('"gormlin.palace.memory.mutate.v1"', false);
+  await editor.getByRole('button', { name: /^Save/ }).click();
+  await notice.waitFor({ timeout: 15000 });
+  await restartApp(undefined, {}, true);
+  link.up();
+  await back();
+  seen['a memory saved before a restart is shown as saved'] = await shown(editor.getByText(/^Saved successfully/), 30000);
+  await sleep(2000);
+  seen['and is there once'] = await page.locator('.memoryBank__item').filter({ hasText: 'Witness memory' }).count() === 1;
+  await shot('memory-saved');
   host.close();
 }

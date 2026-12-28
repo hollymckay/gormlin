@@ -2,7 +2,6 @@ package bridge
 
 import (
 	"encoding/json"
-	"log/slog"
 	"sync"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -19,8 +18,8 @@ var onceCommands = map[string]bool{
 
 // commandCalls runs each of onceCommands once. The same command sent again, on the page's next connection, gets the
 // first one's answer: at once, or when it comes. A sign-in that still waits for the person so goes on in the browser
-// page it already opened. The answers stay until the app ends: each is one thing a person pressed, a few kilobytes at
-// most. It hangs on Lanes, which every page of the app shares.
+// page it already opened. The answers stay until the app ends, one for each thing a person pressed, and without the one
+// large body they can have (withoutContent). It hangs on Lanes, which every page of the app shares.
 type commandCalls struct {
 	mu      sync.Mutex
 	calls   map[commandKey]*commandCall
@@ -69,7 +68,7 @@ func onceKey(env Envelope) commandKey {
 
 // answerRepeat reports whether env is a command that came before; it then has its answer, or will get it. A new one is
 // noted, and the caller runs it.
-func (r *Router) answerRepeat(env Envelope, log *slog.Logger) bool {
+func (r *Router) answerRepeat(env Envelope) bool {
 	lanes, key := r.lanesNow(), onceKey(env)
 	if lanes == nil || key.id == "" {
 		return false
@@ -91,7 +90,6 @@ func (r *Router) answerRepeat(env Envelope, log *slog.Logger) bool {
 		call.waiting = &waitingRequest{router: r, corr: env.CorrelationID}
 	}
 	c.mu.Unlock()
-	log.Info("bridge: command sent again", "receipt", true, "command_id", key.id, "schema", key.schema, "answered", answer != nil)
 	if answer != nil {
 		r.post(string(KindReply), answerFor(answer, env.CorrelationID), env.CorrelationID)
 	}
@@ -113,11 +111,39 @@ func (r *Router) keepAnswer(kind string, payload any, corr string) {
 	}
 	delete(c.running, corr)
 	waiting := call.waiting
-	call.answer, call.waiting = payload, nil
+	call.answer, call.waiting = withoutContent(payload), nil
 	c.mu.Unlock()
 	if waiting != nil {
 		waiting.router.post(kind, answerFor(payload, waiting.corr), waiting.corr)
 	}
+}
+
+// withoutContent is a reply without the text of the memory it saved: up to 8 MiB, which the page that sent it still has
+// (frontend/src/bridge/palaceClient.ts puts it back).
+func withoutContent(payload any) any {
+	reply, ok := payload.(outboundPayload)
+	if !ok {
+		return payload
+	}
+	if receipt, ok := reply.Inner.(seam.PalaceMemoryReceipt); ok {
+		receipt.Memory.Content = ""
+		reply.Inner = receipt
+	}
+	return reply
+}
+
+// alreadyDone reports whether the command a cancel names had ended well before the cancel came.
+func (l *Lanes) alreadyDone(id seam.OpaqueID) bool {
+	c := &l.commands
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, schema := range []string{seam.ProviderRouteEnrollmentSchema, SchemaProviderAccountSignIn, seam.OnboardingAPIKeySchema} {
+		if call := c.calls[commandKey{schema, string(id)}]; call != nil {
+			_, done := call.answer.(outboundPayload)
+			return done
+		}
+	}
+	return false
 }
 
 // answerFor is a kept reply addressed to another request.
