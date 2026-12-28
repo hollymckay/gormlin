@@ -607,6 +607,7 @@ export interface ProviderTopologyCredential {
   readonly environment_name?: string;
   readonly sign_in_location?: string;
   readonly sign_in_state?: ProviderSignInState;
+  readonly sign_in_email?: string;
   readonly sign_in_login?: string;
   readonly sign_in_login_since?: string;
   readonly sign_in_previous_login?: string;

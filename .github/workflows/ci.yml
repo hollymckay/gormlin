@@ -146,7 +146,7 @@ jobs:
       - name: Display, browser and system libraries
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq xvfb libx11-dev libxext-dev libglib2.0-dev
+          sudo apt-get install -yq xvfb x11-utils libx11-dev libxext-dev libglib2.0-dev
           sh tools/witness/setup.sh
           cd ~/gormlin-witness-tools && sudo npx playwright-core install-deps chromium
           # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox is made of.
@@ -170,12 +170,13 @@ jobs:
           path: |
             ~/gormlin-witness-out/failed
             ~/gormlin-witness-out/witness-ci-*/logs
-      - name: Keep the pictures of the first day and of a finished background command
+      - name: Keep the pictures of the first day, of setup with a dropped connection and of a finished background command
         uses: actions/upload-artifact@v4
         with:
           name: app-first-day
           path: |
             ~/gormlin-witness-out/ci/first-day/*.png
+            ~/gormlin-witness-out/ci/setup-reconnect/*.png
             ~/gormlin-witness-out/ci/background/*.png
 
   app-macos:
@@ -224,8 +225,10 @@ jobs:
             ~/gormlin-witness-out/ci/mac-window
             ~/gormlin-witness-out/witness-ci-mac-window/logs
             ~/gormlin-witness-out/ci/work-folder
-      - name: Keep the pictures of the first day
+      - name: Keep the pictures of the first day and of setup with a dropped connection
         uses: actions/upload-artifact@v4
         with:
           name: app-macos-first-day
-          path: ~/gormlin-witness-out/ci/first-day/*.png
+          path: |
+            ~/gormlin-witness-out/ci/first-day/*.png
+            ~/gormlin-witness-out/ci/setup-reconnect/*.png

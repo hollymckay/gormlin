@@ -126,6 +126,9 @@ func (r *Router) handleEnvelope(env Envelope, deps Deps) {
 		r.replyError(env, typed.Code, typed.Message, log)
 		return
 	}
+	if r.answerRepeat(env) {
+		return
+	}
 	if isConversationSchema(env.SchemaVersion) {
 		r.routeConversation(env, deps, log)
 		return

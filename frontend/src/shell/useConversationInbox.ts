@@ -4,7 +4,7 @@ import type { HostClient } from '../bridge/client';
 import type { InboxItem } from '../bridge/conversationInboxClient';
 import type { ContentBlock } from '../bridge/generated/conversationInbox.gen';
 import type { RouteModelChoice } from '../bridge/routeModelChoiceClient';
-import { runningTurn, scopeOf, type ConversationController } from './conversationControllerState';
+import { mergeControllerFrames, runningTurn, scopeOf, type ConversationController } from './conversationControllerState';
 import { hasComposerBusy, turnToStop } from './composerBusy';
 import type { ConversationJournal } from './useConversationJournal';
 import type { ComposerImage } from './composerTypes';
@@ -27,7 +27,8 @@ export interface PendingInboxChip {
 }
 type Held = { chip: PendingInboxChip; images: readonly ComposerImage[]; phase: 'held' | 'submitting' | 'waiting' | 'relocated'; inFlight?: boolean; removed?: boolean; replyMissing?: boolean; mode: 'accumulate' | 'interrupt'; route?: RouteModelChoice; timer?: ReturnType<typeof setTimeout>; noAckTimer?: ReturnType<typeof setTimeout>;
   /** The access save this message was sent after: it goes only once that has succeeded. */ access?: Promise<unknown>;
-  /** The person is editing it: nothing sends it until they save or leave the edit. */ editing?: boolean };
+  /** The person is editing it: nothing sends it until they save or leave the edit. */ editing?: boolean;
+  /** Returned messages this one was written from. The host keeps them until it has this one. */ replaces?: readonly InboxItem[] };
 type Announce = (level: 'polite' | 'assertive', message: string, clearIfCurrent?: string) => void;
 const WAITING_FOR_DELIVERY = 'Message queued for delivery.';
 function observeSendAgainItem(intents: Map<string, SendAgainIntent>, item: InboxItem): void {
@@ -62,6 +63,17 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
   // Messages the page put back into a chat's box. The host keeps them until the box is emptied, so a reload puts the text back again.
   const inBox = useRef(new Map<string, InboxItem[]>());
   const firstRead = useRef(new Set<string>()); const takeBack = useRef<(chip: PendingInboxChip) => Promise<void>>(async () => undefined);
+  /** The host drops returned messages: the person cleared them, or the message written from them is there. */
+  const retire = useCallback((items: readonly InboxItem[] = []) => {
+    for (const item of items) void removeInboxItem(client, item).catch((error) => { void client.uiEvent({ level: 'warn', event: 'conversation.inbox.returned_not_dropped', surface: 'chat', conversation_id: item.conversation_id,
+      cause: typedErrorOf(error)?.code ?? 'unavailable', fields: { item_id: item.item_id } }).catch(() => undefined); });
+  }, [client]);
+  /** The message is back in the box unsent, and with it the returned messages it was written from. */
+  const backInBox = (local: Held) => {
+    const id = local.chip.item.conversation_id;
+    if (local.replaces?.length) inBox.current.set(id, [...local.replaces, ...inBox.current.get(id) ?? []]);
+    local.replaces = undefined;
+  };
   const refresh = useCallback(async (id: string) => {
     const controller = current.current[id]; const scope = controller && scopeOf(controller);
     if (!scope || !controller.hydrated) return;
@@ -78,21 +90,21 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
         && ['pending', 'preparing'].includes(previous.get(item.item_id) ?? ''));
       const stillWaiting = Object.entries(current.current).some(([conversationID, entry]) =>
         (conversationID === id ? items : entry.inbox).some((item) => ['pending', 'preparing'].includes(item.state)));
-      mutate(id, (latest) => ({ ...latest, inbox: items }));
+      mutate(id, (latest) => mergeControllerFrames({ ...latest, inbox: items }, [], true));
       // A returned message the host no longer keeps was sent or cleared in another window: its text leaves this box too.
       const kept = inBox.current.get(id) ?? []; const gone = kept.filter((item) => !items.some((row) => row.item_id === item.item_id && row.state === 'failed'));
       if (gone.length > 0) { inBox.current.set(id, kept.filter((item) => !gone.includes(item))); mutate(id, (latest) => gone.reduce(withoutReturned, latest)); }
       if (settled && !stillWaiting) announce?.('polite', '', WAITING_FOR_DELIVERY);
       for (const item of items) {
         const local = held.current.get(item.item_id);
-        if (local && local.timer === undefined && item.conversation_id === id && local.chip.item.conversation_id === id) { held.current.delete(item.item_id); changed(); }
+        if (local && local.timer === undefined && item.conversation_id === id && local.chip.item.conversation_id === id) { held.current.delete(item.item_id); retire(local.replaces); changed(); }
       }
     } catch (error) {
       const cause = typedErrorOf(error)?.code ?? 'unavailable';
       void client.uiEvent({ level: cause === 'reply-timeout' ? 'info' : 'warn', event: 'conversation.inbox.read_failed', surface: 'chat', conversation_id: id,
         cause }).catch(() => undefined);
     } finally { refreshing.current.delete(id); if (again.current.delete(id)) void refresh(id); }
-  }, [announce, client, current, mutate, turns]);
+  }, [announce, client, current, mutate, retire, turns]);
   // Inbox changes arrive as host pushes. The only other read is the first one for a hydrated conversation; a failed
   // read is not retried on a timer (the next push, or the next action that refreshes, reads again).
   useEffect(() => subscribeStateTopic(client, 'conversation.inbox', (scope) => { void refresh(scope); }), [client, refresh]);
@@ -148,6 +160,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
         }).finally(() => refresh(id));
         return;
       }
+      retire(local.replaces); local.replaces = undefined;
       observeSendAgainItem(sendAgainIntents.current, item);
       if (item.state === 'delivered' && item.operation_id) turns.ask(item.operation_id);
       const destination = item.conversation_id;
@@ -183,7 +196,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
       announce?.(message ? 'assertive' : 'polite', message ?? 'Message pending. You can retry this message.');
       void refresh(id);
     }
-  }, [announce, client, current, mutate, poll, refresh, turns]);
+  }, [announce, client, current, mutate, poll, refresh, retire, turns]);
   const composerBusy = (controller: ConversationController | null | undefined): boolean => hasComposerBusy(controller,
     controller !== undefined && controller !== null && [...held.current.values()].some((local) =>
       local.chip.item.conversation_id === controller.id && local.phase === 'submitting'), turns.asked);
@@ -211,6 +224,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     if (sendAgain !== undefined) sendAgainIntents.current.set(itemID, sendAgain);
     const hold = sendHoldFor(busy, interrupt, holdMS);
     const local: Held = { chip: { item, held: hold.ms > 0 }, images, phase: 'held', mode: interrupt ? 'interrupt' : 'accumulate', access: accessSave(id) };
+    if (sendAgain === undefined) { local.replaces = inBox.current.get(id); inBox.current.delete(id); }
     held.current.set(itemID, local);
     if (sendAgain === undefined) mutate(id, (latest) => ({ ...latest, draft: '', images: latest.images.filter((image) => !images.some((sent) => sent.id === image.id)) }));
     // The decision and its cause: held (idle or busy) so Esc can cancel it, or sent now (interrupt, or the hold is configured off).
@@ -240,7 +254,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     const locals = [...held.current.values()].filter((local) => local.chip.item.conversation_id === id && local.phase === 'held');
     const local = locals[locals.length - 1];
     if (local) {
-      clearTimeout(local.timer); held.current.delete(local.chip.item.item_id); changed();
+      clearTimeout(local.timer); held.current.delete(local.chip.item.item_id); backInBox(local); changed();
       failSendAgain(sendAgainIntents.current, local.chip.item.item_id);
       const text = local.chip.item.content.blocks.filter((block) => block.type === 'text').map((block) => block.text).join('\n');
       mutate(id, (latest) => ({ ...latest, draft: [text, latest.draft].filter(Boolean).join('\n'), images: [...local.images, ...latest.images] }));
@@ -268,9 +282,9 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     const item = chip.item; const local = held.current.get(item.item_id);
     // The person can always take their own message back: held, in flight, or waiting for delivery.
     if (local) { clearTimeout(local.timer); clearTimeout(local.noAckTimer); held.current.delete(item.item_id); failSendAgain(sendAgainIntents.current, item.item_id); changed(); }
-    if (local?.phase === 'held' || local?.chip.restorable) return 'removed';
+    if (local?.phase === 'held' || local?.chip.restorable) { retire(local.replaces); return 'removed'; }
     if (local) local.removed = true;
-    try { return await removeInboxItem(client, item); }
+    try { const removal = await removeInboxItem(client, item); retire(local?.replaces); return removal; }
     catch (error) {
       // Keep the recoverable draft if the host cannot confirm withdrawal.
       if (local) {
@@ -284,7 +298,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
       throw error;
     }
     finally { await refresh(item.conversation_id); }
-  }, [client, refresh]);
+  }, [client, refresh, retire]);
   const chips = (id: string | null): readonly PendingInboxChip[] => id === null ? [] : [...new Map<string, PendingInboxChip>([
     ...[...held.current.values()].filter((local) => local.chip.item.conversation_id === id).map((local) => ({ ...local.chip, held: local.phase === 'held' })),
     ...(current.current[id]?.inbox ?? []).filter((item) => ['pending', 'preparing', 'failed'].includes(item.state) || (item.state === 'removed' && item.cause)).map((item) => ({ item, held: false })),
@@ -297,6 +311,7 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     const local = held.current.get(chip.item.item_id);
     if ((chip.held || chip.restorable) && !local) throw new Error('This message is no longer an unsent draft.');
     if (inboxDeliveryUncertain(chip.item) || (local && local.phase !== 'held' && !local.chip.restorable)) throw new Error('This message may already be on its way.');
+    if (local) backInBox(local);
     const keep = automatic && !local && chip.item.state === 'failed';
     const removal = !keep && (chip.item.state === 'failed' || local || editedText !== undefined) ? await remove(chip) : 'removed';
     const text = editedText ?? inboxText(chip.item);
@@ -309,11 +324,10 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
     announce?.('polite', 'Message restored to the composer. It has not been sent.');
     return removal;
   };
-  /** The person sent or cleared the box: the host drops the messages whose text was in it. */
-  const boxEmptied = (id: string) => {
-    const items = inBox.current.get(id) ?? []; inBox.current.delete(id);
-    for (const item of items) void removeInboxItem(client, item).catch((error) => { void client.uiEvent({ level: 'warn', event: 'conversation.inbox.returned_not_dropped', surface: 'chat', conversation_id: id,
-      cause: typedErrorOf(error)?.code ?? 'unavailable', fields: { item_id: item.item_id } }).catch(() => undefined); });
+  /** The person changed the box. Without text and files it is cleared: the host drops the messages that were in it. */
+  const boxChanged = (id: string) => {
+    const controller = current.current[id]; if (!controller || controller.draft.trim() !== '' || controller.images.length > 0) return;
+    const items = inBox.current.get(id); inBox.current.delete(id); retire(items);
   };
   const restore = async (chip: PendingInboxChip, editedText?: string) => {
     if (!returns.current.claim(chip.item.item_id, false)) throw new Error('This message is already back in the composer.');
@@ -323,9 +337,9 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
   const returnUndelivered = (chip: PendingInboxChip) => returnUndeliveredMessage(returns.current, chip, () => restoreToComposer(chip, undefined, true));
   const hasLocal = (id: string) => [...held.current.values()].some((local) => local.chip.item.conversation_id === id);
   const detached = (active: string | null) => [...held.current.values()].filter((local) => active === null || local.chip.item.conversation_id !== active || !current.current[active]?.attachment).map((local) => ({ chip: local.chip, images: local.images, saved: local.phase === 'relocated' }));
-  return { send, boxEmptied, busy: composerBusy, stop, stopNotes, interrupt, escape, edit, remove, restore, returnUndelivered, pauseEdit, cancelEdit, chips, hasLocal, detached,
+  return { send, boxChanged, busy: composerBusy, stop, stopNotes, interrupt, escape, edit, remove, restore, returnUndelivered, pauseEdit, cancelEdit, chips, hasLocal, detached,
     retry: async (chip: PendingInboxChip) => {
       const local = held.current.get(chip.item.item_id);
-      if (local?.chip.retryable) { local.access = accessSave(chip.item.conversation_id); await submit(chip.item.conversation_id, chip.item.item_id, local.mode); }
+      if (local?.chip.retryable) { local.access = accessSave(chip.item.conversation_id); local.chip = { ...local.chip, error: undefined }; changed(); await submit(chip.item.conversation_id, chip.item.item_id, local.mode); }
     } };
 }

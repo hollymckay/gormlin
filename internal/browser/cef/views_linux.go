@@ -13,6 +13,9 @@ import (
 	"fmt"
 	"runtime"
 	"time"
+	"unsafe"
+
+	"github.com/jeffpierce/gormlin/tools/icons"
 )
 
 // WindowState is read from the live CEF Views top-level window.
@@ -46,9 +49,11 @@ func (h *Host) CreateShellWindow(url string, size Rect, centerDefault bool) (Han
 		title := utf16Units(h.opts.Title)
 		u := utf16Units(url)
 		handle = Handle(C.shim_create_shell_window(C.int(size.X), C.int(size.Y), C.int(size.W), C.int(size.H), center,
-			u16ptr(title), C.int(len(title)), u16ptr(u), C.int(len(u)), nil, 0))
+			u16ptr(title), C.int(len(title)), u16ptr(u), C.int(len(u)),
+			(*C.uchar)(unsafe.Pointer(&icons.ICO[0])), C.int(len(icons.ICO))))
 		runtime.KeepAlive(title)
 		runtime.KeepAlive(u)
+		runtime.KeepAlive(icons.ICO)
 		if handle == 0 {
 			return fmt.Errorf("cef: CEF Views shell window creation failed: cause=%s",
 				C.GoString(C.shim_creation_error()))

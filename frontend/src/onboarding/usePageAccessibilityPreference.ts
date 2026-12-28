@@ -14,6 +14,7 @@ export function usePageAccessibilityPreference(client: HostClient, ready: boolea
     return () => { owner.stop(); reporter.current?.dispose(); reporter.current = undefined; };
   }, [client, owner]);
   useEffect(() => { owner.setReady(ready); }, [owner, ready]);
+  useEffect(() => client.subscribeHostReady(() => owner.connected()), [client, owner]);
   useEffect(() => createPushedReadController(client, 'config', async () => owner.follow(), { initialRead: false, minGapMs: 1000 }).dispose, [client, owner]);
   return { ...(observed.owner === owner ? observed.state : owner.snapshot()), choose: (choice: Exclude<PageAccessibilityPolicy, ''>) => owner.choose(choice), read: () => owner.read() };
 }

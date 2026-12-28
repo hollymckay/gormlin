@@ -9,12 +9,15 @@ void shim_popup_install(cef_life_span_handler_t* lifespan);
 int shim_popup_after_created(cef_browser_t* browser);
 /* Cancels the browser's open permission requests and closes its popups. */
 void shim_page_access_browser_closing(cef_browser_t* browser);
+/* The same for a browser that is kept for its download; a popup is reported closed (shim_download_keep.c). */
+void shim_page_access_browser_kept(cef_browser_t* browser);
 void shim_popup_address(cef_browser_t* browser, const cef_string_t* url);
 void shim_popup_title(cef_browser_t* browser, const cef_string_t* title);
 int shim_popup_tracked(int browser_id);
 int shim_popup_opener_handle(int browser_id);
 /* The page kind a tab popup of this opener tab runs in: its opener's profile. */
 int shim_popup_opener_kind(int opener_handle);
+int shim_page_kind(cef_browser_t* browser, int handle);
 void shim_popup_close_all(void);
 /* shim_app_link.c: 1 when a popup's target is another application's link; it
  * is offered on the opener's tab and the popup is not created. */
@@ -22,6 +25,8 @@ int shim_app_link_popup_kept(cef_browser_t* opener, int opener_handle,
                              const cef_string_t* target_url, int user_gesture);
 /* shim_popup_history.c: SHIM_POPUP_HISTORY_* (shim_page_access.h). */
 int shim_popup_history(cef_browser_t* browser);
+/* about:blank, with or without a query or fragment, or no address at all. */
+int shim_url_is_blank(const cef_string_t* url);
 
 /* shim_popup_request.c: an allowed popup's target origin and path until it opens. */
 #define SHIM_POPUP_URL_CAP 2048
@@ -32,13 +37,14 @@ void shim_popup_request_drop(int opener_id, int popup_id, int opener_handle);
 
 enum { SHIM_POPUP_FRAME_REFUSED = 0, SHIM_POPUP_FRAME_SHOWN = 1, SHIM_POPUP_FRAME_FENCED = 2 };
 
-/* Popup frames (shim_popup_frame_windows.c); other platforms keep CEF's default.
+/* Popup frames (shim_popup_frame_windows.c, shim_popup_frame_linux.c); the Mac has
+ * windows of its own (shim_mac_popup_window_darwin.m).
  * prepare returns 0, cause in *win32_error, when the popup must be refused.
  * adopt sets *popup_id to the matched frame's request (-1 when none) and
  * returns the frame still hidden. show then shows it, or returns 0 when a
  * Secure popup's frame failed the capture gate before or during the show:
  * the frame stays hidden and the caller retires the popup. */
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
 int shim_popup_frame_prepare(int opener_handle, int opener_id, int popup_id,
     const cef_popup_features_t* features, cef_window_info_t* window_info,
     unsigned int* win32_error);
@@ -52,6 +58,7 @@ void shim_popup_frame_title(void* frame, const cef_string_t* title);
 void shim_popup_frame_release(void* frame);
 void shim_popup_frame_abort(int opener_id, int popup_id, int opener_handle);
 int shim_popup_frame_close_requested(void* frame, int may_request);
+void shim_popup_frames_poll(void); /* Linux */
 #else
 static inline int shim_popup_frame_prepare(int opener_handle, int opener_id, int popup_id,
     const cef_popup_features_t* features, cef_window_info_t* window_info,
@@ -73,10 +80,13 @@ static inline void shim_popup_frame_release(void* f) { (void)f; }
 static inline void shim_popup_frame_abort(int o, int p, int h) { (void)o; (void)p; (void)h; }
 #endif
 
-/* Tab-disposition popups adopted as Gormlin tabs (shim_popup_tab_windows.c on
- * Windows and shim_popup_tab_darwin.m on the Mac). */
-#if defined(_WIN32) || defined(__APPLE__)
-#define SHIM_POPUP_TABS 1
+/* shim_link_window.c: ticket is the referrer's (shim_link_referrer.h). A popup_id with this bit is such a window:
+ * above the ids CEF counts for a page's popups; 20 bits reach Go. */
+#define SHIM_LINK_WINDOW_ID 0x80000
+int shim_link_window_open(cef_browser_t* browser, const cef_string_t* url, int ticket);
+
+/* Page popups adopted as Gormlin tabs (shim_popup_tab_windows.c,
+ * shim_popup_tab_darwin.m, shim_popup_tab_linux.c). */
 int shim_popup_tab_prepare(int opener_handle, int opener_id, int popup_id, int disposition,
     cef_window_info_t* window_info, cef_dictionary_value_t** extra_info);
 int shim_popup_tab_reserved(int opener_id,int popup_id);
@@ -84,17 +94,6 @@ int shim_popup_tab_adopt(cef_browser_t* browser, int opener_id);
 void shim_popup_tab_abort(int opener_id, int popup_id);
 unsigned long long shim_popup_frame_oldest(int opener_id); /* seq, 0 when none */
 unsigned long long shim_popup_seq_next(void);
-#else
-#define SHIM_POPUP_TABS 0
-static inline int shim_popup_tab_prepare(int h, int o, int p, int d, cef_window_info_t* w,
-    cef_dictionary_value_t** e) {
-  (void)h; (void)o; (void)p; (void)d; (void)w; (void)e;
-  return 0;
-}
-static inline int shim_popup_tab_reserved(int o, int p) { (void)o; (void)p; return 0; }
-static inline int shim_popup_tab_adopt(cef_browser_t* b, int o) { (void)b; (void)o; return 0; }
-static inline void shim_popup_tab_abort(int o, int p) { (void)o; (void)p; }
-#endif
 #include "shim_page_canvas.h"
 
 /* shim_page_permission.c: deferred web-page permission requests. */

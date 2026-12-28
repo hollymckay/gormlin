@@ -2,6 +2,7 @@ import { ollamaSetupCauseText, setupCause } from './setupDiagnostics';
 import type { OllamaSetupController } from './useOllamaSetup';
 import { ollamaSetupAction, ollamaSetupConfigurationError, ollamaSetupReady, ollamaSetupRunning } from './ollamaSetupState';
 import { OllamaSetupHistory } from './OllamaSetupHistory';
+import { OllamaPlace } from './OllamaPlace';
 import { OnboardingStateRow } from './OnboardingStateRow';
 import { stateFor } from '../state-vocab';
 
@@ -34,14 +35,15 @@ export function OllamaSetupPanel({ setup }: { readonly setup: OllamaSetupControl
       <p>Configured Ollama server: <code>{reply?.endpoint}</code></p>
       <p>Configured embedding model: <strong>{state.configured_model}</strong></p>
       <OnboardingStateRow state={stateFor(prepared ? 'completed' : running || setup.reading || setup.starting ? 'loading' : state.cause ? 'unavailable' : 'pending')}
-        line={prepared ? 'The configured server lists the model with a digest' : running ? stages[operation?.stage ?? ''] ?? 'Preparing Ollama embeddings'
-          : remote ? 'The configured model is routed remotely' : state.daemon_state === 'reachable' ? state.embedding_state === 'missing' ? 'The model is not listed on the configured server' : 'The model has not been observed' : state.install_state === 'missing' ? 'Ollama is not installed' : 'Ollama has not connected'}
+        line={prepared ? 'Ollama is running and has the model' : running ? stages[operation?.stage ?? ''] ?? 'Preparing Ollama embeddings'
+          : remote ? 'The configured model is routed remotely' : state.daemon_state === 'reachable' ? state.embedding_state === 'missing' ? 'The model is not listed on the configured server' : 'The model has not been observed' : state.install_state === 'missing' ? 'Ollama is not installed' : state.install_state === 'installed' ? 'Ollama is installed but not running' : 'Ollama does not answer'}
         cause={state.cause ? ollamaSetupCauseText(setupCause({ code: state.cause })) : undefined} />
+      <OllamaPlace state={state} />
       {action === 'install' && <><p>Allow Gormlin to install Ollama and pull this embedding model?</p>
         <ul>{state.install_effects.map((effect, index) => <li key={index}>{effect}</li>)}</ul>
         {state.minimum_os && <p>Requires {state.platform === 'darwin' ? 'macOS' : state.platform} {state.minimum_os} or later.</p>}</>}
       {action === 'pull' && <p>Allow Gormlin to pull this model to the configured Ollama server?</p>}
-      {action === 'start' && <p>Allow Gormlin to start the installed Ollama application and pull this embedding model?</p>}
+      {action === 'start' && <p>Gormlin starts Ollama and pulls this embedding model if it is not there.</p>}
       {running && operation && <p role="status">{operation.status === 'queued' ? 'Waiting to start' : stages[operation.stage ?? ''] ?? 'Preparing embeddings'}
         {operation.total > 0 && operation.stage === 'pull' ? ` \u00b7 ${operation.completed} / ${operation.total} bytes` : ''}</p>}
       {operation && (operation.status === 'failed' || operation.status === 'cancelled') && <OnboardingStateRow state={stateFor(operation.status === 'failed' ? 'failed' : 'cancelled')}
@@ -55,7 +57,7 @@ export function OllamaSetupPanel({ setup }: { readonly setup: OllamaSetupControl
       {!running && action && <button type="button" className="setup__primary" aria-disabled={startDisabled} onClick={() => {
         if (startDisabled) return;
         void setup.start({ setup_action: action });
-      }}>{action === 'install' ? 'Install Ollama and pull model' : action === 'pull' ? 'Pull embedding model' : 'Start Ollama and prepare model'}</button>}
+      }}>{action === 'install' ? 'Install Ollama and pull model' : action === 'pull' ? 'Pull embedding model' : 'Start Ollama'}</button>}
     </div>
   </section>;
 }

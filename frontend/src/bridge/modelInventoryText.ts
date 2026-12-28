@@ -1,11 +1,15 @@
 import type { SourceModelsCause, SourceModelsReply } from './generated/providers.gen';
 
-/** Plain status text when the host reused a listing instead of starting a new one. */
+/** The host's compact duration ("42s", "5m3s", "2h5m0s") in words; undefined for less than a minute. */
+function ageWords(age: string | undefined): string | undefined {
+  const hours = Number(/(\d+)h/.exec(age ?? '')?.[1] ?? 0), minutes = Number(/(\d+)m(?!s)/.exec(age ?? '')?.[1] ?? 0);
+  const count = hours || minutes, unit = hours ? 'hour' : 'minute';
+  return count ? `${count} ${unit}${count === 1 ? '' : 's'} ago` : undefined;
+}
+/** What a person needs to know about a list the host did not read just now; a fresh one needs no words. */
 export function modelInventoryReuseText(reply: Pick<SourceModelsReply, 'served_from' | 'age'>): string | undefined {
-  const age = reply.age ? ` (${reply.age} old)` : '';
-  if (reply.served_from === 'retained') return `Using the retained model list${age}.`;
-  if (reply.served_from === 'coalesced') return `Joined a model listing already in progress${age}.`;
-  return undefined;
+  const age = reply.served_from === 'retained' ? ageWords(reply.age) : undefined;
+  return age && `This list of models was read ${age}.`;
 }
 
 /** One sentence per fixed host discovery cause (cause_detail). These name what
@@ -24,6 +28,7 @@ const detailText: Readonly<Record<string, string>> = {
   refresh_cancelled: 'The model listing was cancelled before it finished.',
   route_busy: 'Another model listing for this route is still running.',
   refresh_capacity: 'Too many model listings are running at once; this one was not started.',
+  siwc_sign_in_again: 'ChatGPT ended this account’s sign-in. Sign in again: Admin > Providers, this account, Continue with ChatGPT. Its chats and settings stay.',
   credential_absent: 'No credential is available for this account.',
   credential_expired: 'This account’s credential has expired. Sign in again in Admin.',
   route_credential_mismatch: 'This route’s credential changed while the listing ran.',

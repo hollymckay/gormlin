@@ -14,8 +14,7 @@ typedef struct {
   int own;
 } history_visitor_t;
 
-/* about:blank, with or without a query or fragment, or no address at all. */
-static int url_is_blank(cef_string_userfree_t url) {
+int shim_url_is_blank(const cef_string_t* url) {
   static const char blank[] = "about:blank";
   const int n = (int)(sizeof(blank) - 1);
   const unsigned short* s;
@@ -33,7 +32,7 @@ static int CEF_CALLBACK visit_entry(cef_navigation_entry_visitor_t* self,
   (void)current; (void)index; (void)total;
   if (entry == NULL) return 1;
   if (entry->get_url != NULL) url = entry->get_url(entry);
-  if (!url_is_blank(url)) v->own++;
+  if (!shim_url_is_blank(url)) v->own++;
   if (url != NULL && p_cef_string_userfree_utf16_free != NULL)
     p_cef_string_userfree_utf16_free((void*)url);
   /* CEF's C++ to C wrappers hand temporary refs to callback arguments. */
@@ -43,11 +42,11 @@ static int CEF_CALLBACK visit_entry(cef_navigation_entry_visitor_t* self,
 
 /* SHIM_POPUP_HISTORY_*: NONE for a browser that is not a popup. CEF UI thread. */
 int shim_popup_history(cef_browser_t* browser) {
+  if (browser == NULL || browser->is_popup == NULL || !browser->is_popup(browser))
+    return SHIM_POPUP_HISTORY_NONE;
   cef_browser_host_t* host;
   history_visitor_t* v;
   int result;
-  if (browser == NULL || browser->is_popup == NULL || !browser->is_popup(browser))
-    return SHIM_POPUP_HISTORY_NONE;
   host = browser->get_host != NULL ? browser->get_host(browser) : NULL;
   if (host == NULL) return SHIM_POPUP_HISTORY_UNREADABLE;
   v = host->get_navigation_entries != NULL

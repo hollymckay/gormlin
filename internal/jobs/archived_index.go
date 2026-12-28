@@ -133,9 +133,10 @@ func (s *Store) warmArchivedOnce(ctx context.Context) int {
 	return read
 }
 
-// withArchivedCached adds the archived command jobs read so far to hot and never waits for a read; if some archived
-// jobs are unread it starts the warm-up in the background.
-func (s *Store) withArchivedCached(ctx context.Context, hot []seam.JobRecord) ([]seam.JobRecord, error) {
+// pageArchive is the archived command jobs the job list pages over. It returns them as their own list, for the
+// caller to dedup against the hot jobs before scoping, and never waits for a read; if some archived jobs are unread
+// it starts the warm-up in the background.
+func (s *Store) pageArchive(ctx context.Context) ([]seam.JobRecord, error) {
 	archived, unread, err := s.archivedCached(ctx)
 	if err != nil {
 		return nil, err
@@ -144,18 +145,5 @@ func (s *Store) withArchivedCached(ctx context.Context, hot []seam.JobRecord) ([
 		s.log.Debug("job list is missing archived command jobs not read yet", "module", "jobs", "unread", unread, "shown", len(archived), "effect", "reading them in the background; the next list has them")
 		go s.WarmArchived(context.Background())
 	}
-	return mergeArchived(hot, archived), nil
-}
-
-func mergeArchived(hot, archived []seam.JobRecord) []seam.JobRecord {
-	have := make(map[seam.OpaqueID]struct{}, len(hot))
-	for _, r := range hot {
-		have[r.JobID] = struct{}{}
-	}
-	for _, r := range archived {
-		if _, dup := have[r.JobID]; !dup {
-			hot = append(hot, r)
-		}
-	}
-	return hot
+	return archived, nil
 }

@@ -40,15 +40,11 @@ type contextHandoffFact struct {
 // (frontend/src/shell/conversationNotices.ts).
 const noticeContextHandoff = "context_handoff_compacted"
 
+// The first line is the row; the rest shows when the person opens it.
 func contextHandoffNoticeMessage(view seam.ContextRollover) string {
-	saved := "the saved handoff"
-	if view.HandoffMemoryRef != "" {
-		saved = "the handoff saved as " + view.HandoffMemoryRef
-	}
-	if view.SessionMemoryRef != "" {
-		saved += " (session summary " + view.SessionMemoryRef + ")"
-	}
-	return "Context compacted. This chat continues from " + saved + "; the messages above stay here but are no longer in the model's context."
+	return "Context compacted. This chat continues from its saved handoff.\n" +
+		"The messages above stay here but are no longer in the model's context.\n" +
+		"Handoff in the Palace: " + view.HandoffMemoryRef + "\nSession summary in the Palace: " + view.SessionMemoryRef
 }
 
 // handoffCheckpointTrigger names the checkpoint a controlled handoff wrote.
@@ -206,6 +202,8 @@ func (s *Store) ReadHandoffRoute(ctx context.Context, id seam.OpaqueID) (string,
 	return sessions, handoff, nil
 }
 
+// findOlderHandoff reads the last olderFloorReadBytes of the transcript. A handoff
+// further back counts as none: the caller then saves to the agent's own database.
 func (f *TranscriptFiles) findOlderHandoff(ctx context.Context, id string, fact *contextHandoffFact) (bool, error) {
 	path, _, err := f.path(id)
 	if err != nil {
@@ -220,7 +218,7 @@ func (f *TranscriptFiles) findOlderHandoff(ctx context.Context, id string, fact 
 		return false, err
 	}
 	var raw json.RawMessage
-	read, err := scanFactsBackward(path, info.Size(), olderFloorReadBytes, func(name string, value json.RawMessage) bool {
+	_, err = scanFactsBackward(path, info.Size(), olderFloorReadBytes, func(name string, value json.RawMessage) bool {
 		if name != factContextHandoff {
 			return ctx.Err() == nil
 		}
@@ -235,9 +233,6 @@ func (f *TranscriptFiles) findOlderHandoff(ctx context.Context, id string, fact 
 	}
 	if raw != nil {
 		return true, json.Unmarshal(raw, fact)
-	}
-	if read >= olderFloorReadBytes && read < info.Size() {
-		return false, fmt.Errorf("no controlled handoff within the last %d transcript bytes; supply a Palace route", olderFloorReadBytes)
 	}
 	return false, nil
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { acrossEveryDrop } from '../bridge/acrossDrops';
 import type { CompatPreset } from '../bridge/generated/providers.gen';
 import { adminErrorText } from './adminErrorText';
 
@@ -11,7 +12,7 @@ export function useCompatPresets(client: HostClient) {
   useEffect(() => {
     let live = true;
     setFailure(null);
-    client.readCompatPresets().then((reply) => { if (live) setPresets(reply.presets); },
+    acrossEveryDrop(() => client.readCompatPresets()).then((reply) => { if (live) setPresets(reply.presets); },
       (cause) => { if (live) setFailure(adminErrorText(cause, 'Not confirmed')); });
     return () => { live = false; };
   }, [client, attempt]);

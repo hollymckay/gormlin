@@ -152,7 +152,7 @@ What is kept: whatever the agent put in the summary and handoff, plus whatever t
 
 An agent's worker conversation (a job's task, not a chat you have open) still continues in a new worker conversation, because the job follows it there.
 
-If the agent ends its turn without asking for the handoff, the card says "the agent ended its turn without requesting the handoff; nothing was compacted". If you press Stop, the card goes away and the turn shows Stopped; a handoff that was already recorded still takes effect. The handoff needs a palace scope that has both sessions and handoff databases; without one, the request is refused and the agent is told why. If the host stops partway, it finishes the handoff on restart.
+If the agent ends its turn without asking for the handoff, the card says "the agent ended its turn without requesting the handoff; nothing was compacted". If you press Stop, the card goes away and the turn shows Stopped; a handoff that was already recorded still takes effect. The session summary and the handoff are saved where the work folder's `.palace.toon` says, else where the agent's own Palace profile says, else where the last handoff of this chat went, else in the agent's personal database, so nothing has to be set up first. If the host stops partway, it finishes the handoff on restart.
 
 ### Summarize context (`/compact summarize`)
 
@@ -167,7 +167,7 @@ This keeps the same conversation and replaces older history with a summary for f
 
 ### Automatic compaction
 
-Before each request Gormlin compares the conversation's size to the model's usable context. Usable context is the window minus a reserve for the handoff and a margin. The "warn" mark is advisory: the meter shows it, and the agent keeps working. Once usage goes above "hard", Gormlin summarizes automatically before sending. The defaults are: handoff reserve 48,000 tokens, window margin 0.10, warn at 0.9, hard at 1.0. You can change them in Admin, General, under "Context compaction" (fields "Handoff reserve (tokens)", "Window margin (fraction)", "Warn at (fraction)", "Hard at (fraction)"). See [Admin](admin.md). The reserve is never more than half the window, so small windows still work.
+Before each request Gormlin compares the conversation's size to the model's usable context. Usable context is the window minus a reserve for the handoff and a margin. The "warn" mark is advisory: the meter shows it, and the agent keeps working. Once usage goes above "hard", Gormlin asks the agent for the same handoff that `/compact` makes, and the chat goes on from it. When no handoff can be had (a picture or a very long message in the turn, a failed call), Gormlin summarizes the chat itself before sending. The defaults are: handoff reserve 48,000 tokens, window margin 0.10, warn at 0.9, hard at 1.0. You can change them in Admin, General, under "Context compaction" (fields "Handoff reserve (tokens)", "Window margin (fraction)", "Warn at (fraction)", "Hard at (fraction)"). See [Admin](admin.md). The reserve is never more than half the window, so small windows still work.
 
 If the provider rejects a request as too large, Gormlin compacts and retries. If even a summary cannot make it fit, the turn fails with a message and the original transcript is kept.
 

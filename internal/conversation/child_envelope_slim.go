@@ -122,17 +122,27 @@ func (s *Store) slimChildEnvelope(ctx context.Context, view *TranscriptFiles, st
 		return out, nil
 	}
 	applied := childEnvelopeSlimmed{BytesBefore: out.BytesBefore}
+	// A retry re-reads the file and adopts only what THAT attempt landed.
+	landed := map[seam.OpaqueID]seam.ChildResultObservation{}
+	landedBrief := false
 	err = s.updateChildJobBodyChecked(origin, func(cur *childOriginRecord) error {
 		applied.Results, applied.Briefs = 0, 0
+		landed, landedBrief = map[seam.OpaqueID]seam.ChildResultObservation{}, false
 		for i := range cur.Results {
-			if cut, ok := slim[cur.Results[i].ResultID]; ok && responseJSON(cur.Results[i]) == verified[cur.Results[i].ResultID] {
-				cur.Results[i] = cut
-				applied.Results++
+			curRow := &cur.Results[i]
+			cut, ok := slim[curRow.ResultID]
+			if !ok || curRow.ResponseKept != nil || !sameRun(*curRow, cut) || responseJSON(*curRow) != verified[curRow.ResultID] {
+				continue
 			}
+			// Only the cut fields: a closeout marker stamped since the read stays.
+			curRow.Response, curRow.ResponseKept = cut.Response, cut.ResponseKept
+			landed[curRow.ResultID] = cut
+			applied.Results++
 		}
 		if kept != nil && cur.InputKept == nil {
 			if d, _ := childInputDigest(cur.Command.Input); d == kept.SHA256 {
 				cur.Command.Input, cur.InputKept = childInputStub(*kept), kept
+				landedBrief = true
 				applied.Briefs++
 			}
 		}
@@ -148,7 +158,12 @@ func (s *Store) slimChildEnvelope(ctx context.Context, view *TranscriptFiles, st
 	if err != nil {
 		return out, fmt.Errorf("write slimmed child job %s: %w", origin, err)
 	}
-	s.adoptSlimmed(st, origin, slim, kept)
+	if !landedBrief {
+		kept = nil
+	}
+	if err = s.adoptSlimmed(st, origin, landed, verified, kept); err != nil {
+		return applied, fmt.Errorf("child job %s is cut but its in-process result is not: %w", origin, err)
+	}
 	if written, _, rerr := s.homes.Jobs.ReadRetained(string(origin)); rerr == nil {
 		applied.BytesAfter = len(written.Body)
 	}
@@ -162,23 +177,6 @@ var errChildJobUnchangedBySlim = errors.New("the child job no longer holds what 
 func responseJSON(obs seam.ChildResultObservation) string {
 	raw, _ := json.Marshal(obs.Response)
 	return string(raw)
-}
-
-// adoptSlimmed brings the in-process books to what the file now holds.
-func (s *Store) adoptSlimmed(st *childState, origin seam.OpaqueID, slim map[seam.OpaqueID]seam.ChildResultObservation, kept *childInputKept) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for id, cut := range slim {
-		if cur, ok := st.results[id]; ok && cur.ResponseKept == nil {
-			st.results[id] = cut
-		}
-	}
-	if kept != nil {
-		if rec, ok := st.origins[origin]; ok && rec.InputKept == nil {
-			rec.Command.Input, rec.InputKept = childInputStub(*kept), kept
-			st.origins[origin] = rec
-		}
-	}
 }
 
 // childSlimPass is the one-line account of a pass over the finished children.
@@ -244,7 +242,8 @@ func (s *Store) SlimChildEnvelopes(ctx context.Context) (childSlimPass, error) {
 var slimGaveUp sync.Map
 
 // slimCandidates lists the children whose books hold a big run or a big brief,
-// from memory: a child already cut costs nothing to pass over.
+// from memory: a child already cut costs nothing to pass over, but an earlier
+// process's row is listed while its job snapshot still backs an uncut file run.
 func (s *Store) slimCandidates(st *childState) []seam.OpaqueID {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -254,7 +253,7 @@ func (s *Store) slimCandidates(st *childState) []seam.OpaqueID {
 		if _, gaveUp := slimGaveUp.Load(r.ChildWorkOriginID); gaveUp {
 			continue
 		}
-		if _, archived := st.recoveredOrigins[r.ChildWorkOriginID]; !archived && !seen[r.ChildWorkOriginID] && childRunSlimmable(r) {
+		if _, archived := st.recoveredOrigins[r.ChildWorkOriginID]; !archived && !seen[r.ChildWorkOriginID] && (st.runs[r.ResultID] != nil || childRunSlimmable(r)) {
 			seen[r.ChildWorkOriginID] = true
 			out = append(out, r.ChildWorkOriginID)
 		}

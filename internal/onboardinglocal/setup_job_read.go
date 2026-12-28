@@ -246,17 +246,26 @@ func (m *Manager) projectSetupJob(job jobfiles.Job, archived bool, body setupJob
 		view.CleanupUnconfirmed = true
 	}
 	if !live && !admitting {
+		left := len(body.Resources) == 0 && body.CleanupAtRisk
 		for _, resource := range body.Resources {
 			if resource.State != "released" && resource.State != "not_created" {
-				view.CleanupUnconfirmed = true
+				left = true
 				break
 			}
 		}
+		if left {
+			view.CleanupUnconfirmed = true
+		} else if len(body.Resources) != 0 && !coldPending {
+			// The last save of a setup is made while its server is being stopped, so it still says that something may be left.
+			view.CleanupUnconfirmed, view.CleanupAtRisk = false, false
+		}
 	}
-	if !live && !admitting && body.CleanupAtRisk {
-		view.CleanupUnconfirmed = true
-	}
-	if !live && !admitting && (job.State == jobfiles.StateRunning || job.State == jobfiles.StateHeld || job.State == jobfiles.StateInterrupted ||
+	// The job file of a setup says running for as long as the server it started runs. That does not make a setup
+	// that had finished an interrupted one.
+	finished := body.Operation.Status == seam.LocalModelSucceeded || body.Operation.Status == seam.LocalModelFailed || body.Operation.Status == seam.LocalModelCancelled
+	if !live && !admitting && finished {
+		view.JobState = setupEnvelopeState(body.Operation.Status)
+	} else if !live && !admitting && (job.State == jobfiles.StateRunning || job.State == jobfiles.StateHeld || job.State == jobfiles.StateInterrupted ||
 		body.Operation.Status == seam.LocalModelQueued || body.Operation.Status == seam.LocalModelRunning) {
 		view.JobState = jobfiles.StateInterrupted
 		view.Operation.Status = seam.LocalModelInterrupted

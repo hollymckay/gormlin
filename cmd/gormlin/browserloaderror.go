@@ -91,10 +91,9 @@ type titleKept struct {
 func (b *browserWiring) observeTitleLocked(tab *browserTabState, ev cef.Event) titleKept {
 	tab.Title = ev.Title
 	tab.titlePending = false
-	if ev.Handle != b.activeHandle {
-		return titleKept{}
+	if ev.Handle == b.activeHandle {
+		b.title = ev.Title
 	}
-	b.title = ev.Title
 	if tab.showingErrorPage() {
 		return titleKept{tabID: tab.ID, entryID: tab.historyEntryID, url: tab.URL, code: tab.loadErrorCode}
 	}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jeffpierce/gormlin/internal/credentialauthority"
 	"github.com/jeffpierce/gormlin/internal/seam"
+	"github.com/jeffpierce/gormlin/internal/siwc"
 )
 
 const OpenAISubscriptionSource = "openai.subscription-siwc.v1"
@@ -73,6 +74,9 @@ func (h *siwcHandle) Apply(req *http.Request) error {
 	}
 	if time.Until(session.ExpiresAt) <= time.Minute {
 		session, err = h.store.Refresh(ctx, h.sourceID)
+		if errors.Is(err, siwc.ErrReauthorize) {
+			return providerHTTPFailure(seam.CauseChatGPTSignInAgain)
+		}
 		if err != nil {
 			return providerHTTPFailure("siwc_refresh_failed")
 		}

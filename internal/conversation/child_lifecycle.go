@@ -45,6 +45,7 @@ func (s *Store) JobDroppedDeferred(id string, _ bool) (func(), error) {
 	for rid, r := range st.results {
 		if r.ChildWorkOriginID == origin {
 			delete(st.results, rid)
+			delete(st.runs, rid)
 			delete(st.published, rid)
 			delete(st.quiet, rid)
 			delete(st.progress, rid)

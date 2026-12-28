@@ -20,6 +20,7 @@ import (
 //     (alerts_start.go);
 //   - the Palace index's boot recovery scan, which decodes every Palace file
 //     (palace_index_recovery; internal/palace/index_resume_boot.go).
+//   - this computer's Ollama, when it is needed and does not run (onboarding_embedding.go);
 //   - the storage cleanup's scheduled passes (first one a few minutes in, then hourly;
 //     storage_sweep.go).
 //   - the archive month mover, which files what earlier versions archived flat into
@@ -61,6 +62,9 @@ func (w *windowStartup) startAfterPublish(normal *windowNormal, c *normalComposi
 	w.afterPublishTask("alert_deliveries", func() { c.toastDelivery.startAfterPublish(w.ctx, w.log) })
 	if normal.palaceIndex != nil {
 		w.afterPublishTask("palace_index_recovery", normal.palaceIndex.RecoverAtBoot) // settles runs a previous owner left live; logs reconcile_ms/resume_ms/auto_scan_ms
+	}
+	if normal.localModels != nil && c.d.configAuthority != nil {
+		w.afterPublishTask("needed_ollama", func() { w.startNeededOllama(c.d, normal.localModels) })
 	}
 	w.startStorageSweep(c)      // storage cleanup: first pass a few minutes from now, then hourly (storage_sweep.go)
 	w.startArchiveMonthMover(c) // files flat archived jobs and chats into month folders (archive_months.go)

@@ -23,7 +23,7 @@ static inline void shim_life_atomic_store(LONG* p,LONG value) {
 typedef struct {
  uint64_t key;
  int browser_id, opener_browser_id, opener_handle, closing;
- int withheld; /* Secure popup that failed the capture gate: reported refused, never opened */
+ int withheld; /* no close to report: a Secure popup that failed the capture gate was reported refused, a kept one closed */
  cef_browser_t* browser; /* owned until popup BeforeClose projection clears */
  void* frame; /* independent WindowToken owns actual native destruction */
 } shim_popup_projection_t;
@@ -40,6 +40,11 @@ typedef struct shim_lifecycle_browser {
  /* forced: the close in progress skips beforeunload (shim_lifecycle_close). */
  int forced;
  uint64_t stop_asked; /* when the close first had a windowless page stop loading (shim_lifecycle_close) */
+ /* shim_download_keep.c. leaving: its page gives way to about:blank, closing is set too. kept: off the screen and
+  * closed for Go, alive for its download. download_placed: Go was told of its first download. */
+ int leaving, kept, download_placed;
+ int initial_target; /* opened directly on a link, no page of its own committed yet */
+ int download_form; /* shim_download.c: the download on its way answers a form (POST) */
  int operator_close; /* the operator closed this popup's window; read with closing */
  /* Secure DevTools on Windows/Linux is a child of a Gormlin-owned frame. */
  int secure_devtools;
@@ -55,6 +60,7 @@ typedef struct shim_lifecycle_browser {
  struct _cef_browser_view_t* popup_view;
  int popup_is_devtools;
  int popup_width, popup_height; /* what the page asked for, 0: nothing */
+ int popup_x, popup_y, popup_x_set, popup_y_set;
 #endif
  cef_browser_t* browser; /* census owner until BeforeClose epilogue */
 } shim_lifecycle_browser_t;
@@ -106,6 +112,8 @@ shim_lifecycle_browser_t* shim_lifecycle_find_browser(cef_browser_t* browser);
 void shim_lifecycle_created(shim_lifecycle_browser_t* entry, cef_browser_t* browser);
 void shim_lifecycle_adopted(cef_browser_t* browser, int handle);
 void shim_lifecycle_presented(cef_browser_t* browser);
+/* Tells Go the browser is closed; it stays in the census until it is. */
+void shim_lifecycle_kept(shim_lifecycle_browser_t* entry);
 void shim_lifecycle_bind_browser_window(shim_lifecycle_browser_t* entry);
 cef_client_t* shim_lifecycle_client_for(cef_client_t* backing,int handle,int kind);
 void shim_lifecycle_before_close(cef_browser_t* browser);

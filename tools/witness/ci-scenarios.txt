@@ -1,5 +1,6 @@
 # The scenarios CI runs (tools/witness/ci.sh), one per line.
 first-day
+setup-reconnect
 work-folder
 stop
 background
@@ -13,6 +14,7 @@ browser-download
 hidden-screenshot
 agent-typing
 web-popups
+web-downloads
 quit-after-fetch
 image-read
 goal-move
@@ -31,6 +33,7 @@ goal-stop-worker
 child-labels
 archive-months
 compact-brief
+compact-auto
 phase1-queue
 phase1-stop
 phase1-fetch
@@ -50,3 +53,4 @@ send-during-save
 send-without-access
 image-notice
 access-in-turn
+returned-messages

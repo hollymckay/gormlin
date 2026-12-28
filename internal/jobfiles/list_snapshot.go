@@ -1,25 +1,38 @@
 package jobfiles
 
-import "iter"
-
-// ListEach returns every active job of kind ("" for all kinds), oldest first,
-// one row at a time and each with its own copy of Body. It is List without the
-// whole-list body copy: the sorted slice is held while the caller ranges and
-// each row is detached with cloneJob only when it is yielded, so a caller that
-// stops early (yield returns false) pays for no body beyond the rows it read.
-// The index never changes a Body in place (a write replaces the whole entry),
-// so the copies stay detached after mu is released. The caller must not retain
-// a yielded Body as a handle on the index; it owns that copy.
-func (s *Store) ListEach(kind string) (iter.Seq[Job], error) {
-	jobs, err := s.listShared(kind)
+// unfinishedSnapshots returns the index entries of kind (empty for all kinds)
+// that are not final yet, oldest first, as the immutable snapshots the index
+// holds. It exists so a caller that only wants unfinished jobs (ListUnfinished)
+// filters the index under mu and collects just those pointers, instead of
+// listing every entry and cloning every body before filtering. Terminal entries
+// of a tracked kind stay in the index for their envelopes, so without this
+// filter they would be read and discarded.
+//
+// Like ListSnapshots it copies only pointers while the index is held, and the
+// snapshots are never modified afterwards, so the caller may keep them past mu
+// and ask a single one for its own Job when it needs a body.
+func (s *Store) unfinishedSnapshots(kind string) ([]*JobSnapshot, error) {
+	finish, err := s.beginUse()
 	if err != nil {
 		return nil, err
 	}
-	return func(yield func(Job) bool) {
-		for _, job := range jobs {
-			if !yield(cloneJob(job)) {
-				return
+	defer finish()
+	s.mu.Lock()
+	if err := s.awaitListedLocked(kind); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	// No len(s.active) capacity: only a fraction of the index is unfinished.
+	var snapshots []*JobSnapshot
+	for _, snap := range s.active {
+		if (kind == "" && snap.job.Kind != DAGReplayKind) || snap.job.Kind == kind {
+			if isTerminalState(snap.job.State) {
+				continue
 			}
+			snapshots = append(snapshots, snap)
 		}
-	}, nil
+	}
+	s.mu.Unlock()
+	sortSnapshots(snapshots)
+	return snapshots, nil
 }

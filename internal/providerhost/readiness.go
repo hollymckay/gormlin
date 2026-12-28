@@ -207,8 +207,12 @@ func (r *AdminReader) projectOneRouteReadiness(ctx context.Context, operationID 
 func listingSignal(snapshot modeldiscovery.RouteEvidence) (*readinessSignal, *int) {
 	if attempt := snapshot.LatestAttempt; attempt != nil {
 		if attempt.FinishedAt != nil {
+			cause := "The latest model listing did not succeed."
+			if attempt.Cause == seam.CauseChatGPTSignInAgain {
+				cause = seam.ChatGPTSignInAgainMessage
+			}
 			return &readinessSignal{at: *attempt.FinishedAt, ok: attempt.Outcome == modeldiscovery.Success,
-				cause: "The latest model listing did not succeed.", routeGeneration: attempt.Route.RouteGeneration,
+				cause: cause, routeGeneration: attempt.Route.RouteGeneration,
 				source: readinessFromListing, key: string(attempt.ID) + ":" + string(attempt.Outcome)}, &attempt.ModelCount
 		}
 		if attempt.Cause == "refresh_interrupted" && !snapshot.Refreshing {

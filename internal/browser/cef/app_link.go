@@ -41,8 +41,21 @@ type AppLinkRequest struct {
 	Profile      PagePermissionProfile
 }
 
+// PagePopup is a popup the engine reports by its native browser. Browser is
+// that browser's epoch and token; its Handle is the event's.
+type PagePopup struct {
+	BrowserID int
+	History   string // PopupHistory* values
+	Browser   BrowserKey
+}
+
+// Popup is the browser that asked, as the popup it may be.
+func (r AppLinkRequest) Popup() PagePopup {
+	return PagePopup{BrowserID: r.BrowserID, History: r.PopupHistory, Browser: r.Profile.Browser}
+}
+
 // What a popup's session history says when its main frame asks for an app
-// link (shim_popup_history.c). A blank popup never committed a document of
+// link or its download has begun (shim_popup_history.c). A blank popup never committed a document of
 // its own: its about:blank document carries its opener's origin.
 const (
 	PopupHistoryNone       = ""             // not a popup, or not its main frame

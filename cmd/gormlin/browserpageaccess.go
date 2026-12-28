@@ -167,8 +167,12 @@ func (b *browserWiring) observePopup(ev cef.Event) {
 	case cef.EventPopupAborted:
 		args = append(args, "popup_id", p.PopupID)
 	case cef.EventPopupOpened:
-		b.pageAccess.popups = append(b.pageAccess.popups, openPopup{opener: ev.Handle, opened: time.Now(), key: ev.Key, context: p.Context, generation: p.Generation,
-			BrowserPopup: bridge.BrowserPopup{ID: p.BrowserID, OpenerTabID: openerTab, URL: shell.RedactNavigationURL(p.URL)}})
+		owner, ownerTab := ev.Handle, openerTab
+		if p.Standalone {
+			owner, ownerTab = 0, "" // no tab's own
+		}
+		b.pageAccess.popups = append(b.pageAccess.popups, openPopup{opener: owner, opened: time.Now(), key: ev.Key, context: p.Context, generation: p.Generation,
+			BrowserPopup: bridge.BrowserPopup{ID: p.BrowserID, OpenerTabID: ownerTab, URL: shell.RedactNavigationURL(p.URL)}})
 		args = append(args, "url", loggedURL, "url_source", p.URLSource)
 		changed = true
 	case cef.EventPopupAddress, cef.EventPopupTitle:

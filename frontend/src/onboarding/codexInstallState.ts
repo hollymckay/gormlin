@@ -8,7 +8,7 @@ import { setupCause } from './setupDiagnostics';
 export interface CodexInstallView { readonly panelOpen: boolean; readonly observation?: CodexInstallObservation; readonly busy: boolean; readonly error: string }
 /** Renderer observation lifetime; the host owns the installer beyond this panel. */
 export class CodexInstallOwner {
-  private readonly client: CodexInstallClient & Pick<HostClient, 'subscribeEvents' | 'uiEvent'>;
+  private readonly client: CodexInstallClient & Pick<HostClient, 'subscribeEvents' | 'subscribeHostReady' | 'uiEvent'>;
   private readonly report: (event: UIEventInput) => void;
   private readonly rediscover: () => void;
   private readonly surface: UISurface;
@@ -19,9 +19,10 @@ export class CodexInstallOwner {
   private alive = false;
   private epoch = 0;
   private stopPush?: () => void;
+  private stopReady?: () => void;
   private listener?: (state: CodexInstallView) => void;
   private settled?: string;
-  constructor(client: CodexInstallClient & Pick<HostClient, 'subscribeEvents' | 'uiEvent'>, report: (event: UIEventInput) => void, rediscover: () => void, surface: UISurface = 'admin') {
+  constructor(client: CodexInstallClient & Pick<HostClient, 'subscribeEvents' | 'subscribeHostReady' | 'uiEvent'>, report: (event: UIEventInput) => void, rediscover: () => void, surface: UISurface = 'admin') {
     this.client = client; this.report = report; this.rediscover = rediscover; this.surface = surface;
   }
   snapshot(): CodexInstallView { return { panelOpen: this.panelOpen, observation: this.observation, busy: this.busy, error: this.error }; }
@@ -29,9 +30,10 @@ export class CodexInstallOwner {
     this.alive = true; this.epoch += 1; this.listener = listener; this.publish();
     // The host reports each change of the install as one event; the observation is read when one arrives.
     this.stopPush ??= subscribeStateTopic(this.client, 'codex.install', () => { void this.read(); });
+    this.stopReady ??= this.client.subscribeHostReady(() => { void this.read(); }); // a new connection: what changed meanwhile, or failed with the old one
     void this.read();
   }
-  stop(): void { this.alive = false; this.epoch += 1; this.listener = undefined; this.stopPush?.(); this.stopPush = undefined; }
+  stop(): void { this.alive = false; this.epoch += 1; this.listener = undefined; this.stopPush?.(); this.stopPush = undefined; this.stopReady?.(); this.stopReady = undefined; }
   open(): void { this.panelOpen = true; this.publish(); void this.read(); }
   close(): void { this.panelOpen = false; this.publish(); }
   private publish(): void { if (this.alive) this.listener?.(this.snapshot()); }

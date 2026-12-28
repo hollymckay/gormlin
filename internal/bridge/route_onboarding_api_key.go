@@ -32,6 +32,9 @@ func (r *Router) RouteOnboardingAPIKey(env Envelope, handler seam.OnboardingAPIK
 				r.replyTypedError(env, err, code, message, log)
 				return
 			}
+			if reply.Status == seam.ConnectionCancelNotRunning && lanes.alreadyDone(control.CommandID) {
+				reply.Status = seam.ConnectionCancelApplied
+			}
 			kind, payload := OutboundWire(KindReply, seam.OnboardingAPIKeySchema, env.CorrelationID, reply)
 			r.post(kind, payload, env.CorrelationID)
 		})

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { unanswered } from '../bridge/acrossDrops';
 import { createPushedReadController } from '../bridge/stateTopic';
 import type { StandingAgentDefinition } from '../bridge/configClient';
 import { AGENTS_DATABASE, PRIME_ID, commandId, writeAgentDefFields } from '../admin/agentEntries';
@@ -46,12 +47,16 @@ export function usePrimaryAgentFields(client: HostClient, active: boolean): Prim
     return () => { alive.current = false; reporter.current?.dispose(); reporter.current = undefined; };
   }, [client]);
   const adopt = (next: Base | null) => { current.current = next; setBase(next); };
+  // Typed edits that are not saved: a read that comes late, as after a dropped connection, must not write over them.
+  const guard = useRef({ dirty: false, saving: false });
+  guard.current = { dirty: base !== null && (name !== base.agent.display_name || level !== base.level), saving };
   const read = useCallback(async () => {
     try {
       const config = await client.readConfig(); if (!alive.current) return;
       const agent = config.standing_agents.find((row) => row.standing_agent_id === PRIME_ID);
       if (!agent) throw { code: 'primary_agent_unlisted' };
-      adopt({ agent, level: config.general.thinking_level }); setName(agent.display_name); setLevel(config.general.thinking_level); setError('');
+      adopt({ agent, level: config.general.thinking_level }); setError('');
+      if (!guard.current.dirty) { setName(agent.display_name); setLevel(config.general.thinking_level); }
       reporter.current?.report({ level: 'debug', event: 'onboarding.primary_agent_read', surface: 'onboarding',
         fields: { standing_agent_id: PRIME_ID, config_revision: config.revision, own_level: Boolean(agent.effort || agent.thinkingLevel) } });
     } catch (cause) {
@@ -63,8 +68,6 @@ export function usePrimaryAgentFields(client: HostClient, active: boolean): Prim
   }, [client]);
   useEffect(() => { if (active) void read(); }, [active, read]);
   // The agent name or default thinking level changed elsewhere: follow it while both fields are clean. Typed edits or a running save are kept (logged).
-  const guard = useRef({ dirty: false, saving: false });
-  guard.current = { dirty: base !== null && (name !== base.agent.display_name || level !== base.level), saving };
   useEffect(() => active ? createPushedReadController(client, 'config', async () => {
     if (guard.current.dirty || guard.current.saving) {
       reporter.current?.report({ level: 'info', event: 'onboarding.primary_agent_push_read_skipped', surface: 'onboarding', fields: { standing_agent_id: PRIME_ID, cause: guard.current.saving ? 'busy' : 'unsaved_edits' } });
@@ -90,6 +93,7 @@ export function usePrimaryAgentFields(client: HostClient, active: boolean): Prim
         await client.palaceMemoryMutate({ command_id: commandId('agent-def'), database: AGENTS_DATABASE, action: 'save',
           memory: { ...def, content } });
         // A retry after a later failure must not write the name again.
+        if (alive.current) setName(nextName);
         adopt({ ...start, agent: { ...start.agent, display_name: nextName } });
       }
       step = 'thinking_level';
@@ -103,7 +107,7 @@ export function usePrimaryAgentFields(client: HostClient, active: boolean): Prim
       return true;
     } catch (cause) {
       const code = setupCause(cause);
-      if (alive.current) setError(`The primary agent's ${step === 'name' ? 'name' : 'thinking level'} was not saved: ${causeWords(code)}.`);
+      if (alive.current) setError(`The primary agent's ${step === 'name' ? 'name' : 'thinking level'} ${unanswered(cause) ? 'could not be confirmed as saved' : 'was not saved'}: ${causeWords(code)}.`);
       reporter.current?.report({ level: 'warn', event: 'onboarding.primary_agent_save_failed', surface: 'onboarding', cause: code,
         fields: { standing_agent_id: PRIME_ID, step, effect: 'stays on the step; nothing retried on its own' } });
       return false;

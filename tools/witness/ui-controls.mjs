@@ -20,7 +20,7 @@ import { scenarios } from './scenarios.mjs';
 import { phoneResume } from './phone-resume.mjs';
 import { hiddenScreenshot } from './hidden-screenshot.mjs';
 import { agentTyping } from './agent-typing.mjs';
-import { webPopups } from './web-popups.mjs';
+import { webDownloads, webPopups } from './web-popups.mjs';
 import { quitAfterFetch } from './quit-after-fetch.mjs';
 import { goalCountClosed } from './goal-count.mjs';
 import { phoneRetry } from './phone-retry.mjs';
@@ -33,11 +33,13 @@ import { archiveMonths } from './archive-months.mjs';
 import { composer, firstDay, setupShown, setupWalk } from './first-day.mjs';
 import { subagentReport, jobsLaterTurn } from './subagent-report.mjs';
 import { compactBrief } from './compact-brief.mjs';
+import { COMPACT_AUTO_WINDOW, compactAuto } from './compact-auto.mjs';
 import { workFolder } from './work-folder.mjs';
 import { boardClose, dagShortId, execMissingFolder, fileNameDownload } from './small-2.mjs';
-import { imageNotice, sendAfterAccess, sendDuringSave, sendWithoutAccess } from './send-after-access.mjs';
+import { imageNotice, returnedMessages, sendAfterAccess, sendDuringSave, sendWithoutAccess } from './send-after-access.mjs';
 import { accessInTurn } from './access-in-turn.mjs';
 import { heartbeatEditPause } from './heartbeat-edit-pause.mjs';
+import { setupReconnect } from './setup-reconnect.mjs';
 import { phase1Queue, phase1Stop, phase1Fetch, phase1Checkpoint, phase1Stall, phase1FetchId, phase1Escape, phase1QueueSibling, phase1Progress } from './phase1.mjs';
 
 scenarios['first-day'] = firstDay;
@@ -45,6 +47,7 @@ scenarios['phone-resume'] = phoneResume;
 scenarios['hidden-screenshot'] = hiddenScreenshot;
 scenarios['agent-typing'] = agentTyping;
 scenarios['web-popups'] = webPopups;
+scenarios['web-downloads'] = webDownloads;
 scenarios['quit-after-fetch'] = quitAfterFetch;
 scenarios['goal-count-closed'] = goalCountClosed;
 scenarios['phone-retry'] = phoneRetry;
@@ -58,6 +61,7 @@ scenarios['archive-months'] = archiveMonths;
 scenarios['subagent-report'] = subagentReport;
 scenarios['jobs-later-turn'] = jobsLaterTurn;
 scenarios['compact-brief'] = compactBrief;
+scenarios['compact-auto'] = compactAuto;
 scenarios['work-folder'] = workFolder;
 scenarios['board-close'] = boardClose;
 scenarios['file-name-download'] = fileNameDownload;
@@ -68,7 +72,9 @@ scenarios['send-after-access'] = sendAfterAccess;
 scenarios['send-during-save'] = sendDuringSave;
 scenarios['send-without-access'] = sendWithoutAccess;
 scenarios['image-notice'] = imageNotice;
+scenarios['returned-messages'] = returnedMessages;
 scenarios['access-in-turn'] = accessInTurn;
+scenarios['setup-reconnect'] = setupReconnect;
 scenarios['phase1-queue'] = phase1Queue;
 scenarios['phase1-stop'] = phase1Stop;
 scenarios['phase1-fetch'] = phase1Fetch;
@@ -114,7 +120,7 @@ const { chromium } = createRequire(`${tools}/`)('playwright-core'); // npm i pla
 
 console.log(`pkg=${pkg}\ndata_root=${dataRoot}\nout=${outDir}\nscenarios=${names.join(',')}`);
 const xvfb = await startXvfb();
-const mock = await startMockModel({ logPath: path.join(outDir, 'mock-model.jsonl') });
+const mock = await startMockModel({ logPath: path.join(outDir, 'mock-model.jsonl'), window: names.includes('compact-auto') ? COMPACT_AUTO_WINDOW : 0 });
 // bridge, dag and goals log their route lines (request arrived / served / recorded) only when enabled,
 // and the default level is WARN, so the INFO receipts the harness waits for (remote listener
 // serving, controls, compaction) need --log-level=info.
@@ -133,8 +139,9 @@ try {
   let n = 0;
   const shot = async (label) => { const f = path.join(outDir, `${String(++n).padStart(2, '0')}-${label}.png`); await page.screenshot({ path: f }); console.log(`screenshot ${f}`); };
   // restartApp stops the app, runs change(dataRoot) on its data root while it is down (a person's by-hand change; may be
-  // omitted), starts it again on the same root and port (start: startApp's cwd or open), waits for this boot's own ready lines, and reloads the page.
-  const restartApp = async (change, start = {}) => {
+  // omitted), starts it again on the same root and port (start: startApp's cwd or open), waits for this boot's own ready lines, and reloads the
+  // page; with stay the page is left as it is, to connect again by itself.
+  const restartApp = async (change, start = {}, stay = false) => {
     await app.stop();
     if (change) await change(dataRoot);
     const log = new HostLog(dataRoot);
@@ -147,6 +154,7 @@ try {
         await sleep(250);
       }
     }
+    if (stay) return;
     await page.goto(`http://127.0.0.1:${port}/`);
     await composer(page).or(setupShown(page)).first().waitFor({ timeout: 60000 });
     await sleep(2000);
@@ -158,11 +166,12 @@ try {
     const from = mono();
     app = await startApp({ pkg, dataRoot, port, display: xvfb.display, outDir, extraArgs: [...extraArgs, '--restart-running'] });
     while (!old.exited() && mono() - from < ms) await sleep(50);
+    console.log(`the old app's end: ${JSON.stringify(old.exited())}`);
     if (old.exited()) return Math.round(mono() - from);
     old.child.kill('SIGKILL');
     return null;
   };
-  const ctx = { page, log: new HostLog(dataRoot), takeOver, shot, results, mock, mockLog: path.join(outDir, 'mock-model.jsonl'), dataRoot, restartApp };
+  const ctx = { page, display: xvfb.display, log: new HostLog(dataRoot), takeOver, shot, results, mock, mockLog: path.join(outDir, 'mock-model.jsonl'), dataRoot, restartApp };
   await page.goto(`http://127.0.0.1:${port}/`);
   await connectModel(ctx);
   for (const name of names) {

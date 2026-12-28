@@ -141,9 +141,6 @@ func downloadState(state int64) string {
 func goCefDownloadEvent(handle C.int, downloadID C.uint, received C.longlong,
 	total C.longlong, state C.int, interruptReason C.int, cancellable C.int, paused C.int,
 	name *C.ushort, nameLen C.int, path *C.ushort, pathLen C.int) {
-	if handle <= 0 {
-		return
-	}
 	h := getActiveHost()
 	if h == nil {
 		slog.Warn("cef.download.no_active_host", "cause", "no_active_host", "effect", "native_event_dropped_after_host_shutdown", "module", moduleBrowser)

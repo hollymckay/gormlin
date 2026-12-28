@@ -151,6 +151,9 @@ type ProviderTopologyCredential struct {
 	// SignInState is a Codex sign-in's observed state: chatgpt |
 	// not_signed_in | not_chatgpt | unreadable. Empty for other sources.
 	SignInState ProviderSignInState `json:"sign_in_state,omitempty"`
+	// SignInEmail is the email a ChatGPT sign-in's account last named. A label
+	// for the person, never an identity.
+	SignInEmail string `json:"sign_in_email,omitempty"`
 	// SignInLogin is a short non-reversible fingerprint of the ChatGPT login
 	// the sign-in last held (never the account identifier), and since when.
 	SignInLogin      string     `json:"sign_in_login,omitempty"`

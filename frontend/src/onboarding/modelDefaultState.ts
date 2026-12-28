@@ -2,6 +2,7 @@ import type { HostClient } from '../bridge/client';
 import type { ConversationModelDefault } from '../bridge/conversationModelChoiceClient';
 import { sameRouteModelSelection, type RouteModelChoice } from '../bridge/routeModelChoiceClient';
 import type { UIEventInput } from '../bridge/uiEventClient';
+import { transportDropCause } from '../bridge/transportDropCause';
 import { setupCause } from './setupDiagnostics';
 
 interface Pending { choice: RouteModelChoice; command: string; baseline?: number; unanswered?: boolean }
@@ -10,7 +11,7 @@ const CALL_DEADLINE_MS = 20_000;
 type Client = Pick<HostClient, 'conversationModelDefaultRead' | 'conversationModelDefaultSet'>;
 /**
  * One mounted workspace keeps a selected semantic route through lost replies. It makes one attempt per action: a failure
- * is shown with the host's cause and an explicit Retry (read()), and nothing is retried automatically.
+ * is shown with the host's cause and an explicit Retry (read()). Only one that died with the connection is retried by itself, on the next one.
  */
 export class ModelDefaultOwner {
   private readonly client: Client;
@@ -25,6 +26,7 @@ export class ModelDefaultOwner {
   private working = false;
   private refresh = false;
   private error = '';
+  private dropped = false;
   private listener?: (state: ModelDefaultState) => void;
   constructor(client: Client, report: (event: UIEventInput) => void, mint: () => string = () => crypto.randomUUID()) {
     this.client = client; this.report = report; this.mint = mint;
@@ -39,6 +41,8 @@ export class ModelDefaultOwner {
     if (this.pending && this.error) { this.error = ''; this.publish(); }
     void this.run();
   }
+  /** A new connection: what failed only because the old one was gone is asked again. */
+  connected(): void { if (this.dropped) { this.dropped = false; this.read(); } }
   choose(choice: RouteModelChoice): void {
     const copied = { ...choice };
     if (this.pending) this.queued = copied;
@@ -47,6 +51,7 @@ export class ModelDefaultOwner {
   }
   private publish(): void { if (this.alive) this.listener?.(this.snapshot()); }
   private failed(stage: string, value: unknown): void {
+    this.dropped = transportDropCause(value) !== null;
     const cause = setupCause(value); const verb = stage === 'read' ? 'read' : 'saved';
     this.error = `Starting model could not be ${verb} (${cause}).`;
     this.report({ level: 'warn', event: `onboarding.model_${stage}_failed`, cause, surface: 'onboarding', operation_id: this.pending?.command,
