@@ -31,24 +31,26 @@ func (darwinInstaller) observe(ctx context.Context, m *Manager, op *operation) i
 		return obs
 	}
 	for _, path := range darwinAppPaths() {
-		if info, err := os.Stat(path); err == nil && info.IsDir() {
-			executable, err := darwinBundleExecutable(ctx, m, op, path)
-			if err == nil && executable != "" && filepath.Base(executable) == executable {
-				if _, err := os.Stat(filepath.Join(path, "Contents", "MacOS", executable)); err == nil {
-					obs.state, obs.appPath, obs.place = "installed", path, darwinPlace(filepath.Dir(path))
-					if minimum, err := darwinMinimumOS(ctx, m, op, path); err == nil {
-						obs.minimumOS = minimum
-					} else {
-						obs.cause = "minimum_os_unavailable"
-					}
-				} else {
-					obs.state, obs.available, obs.cause = "incomplete", false, "install_incomplete"
-				}
-			} else {
-				obs.state, obs.available, obs.cause = "incomplete", false, "install_incomplete"
-			}
-			break
+		if info, err := os.Stat(path); err != nil || !info.IsDir() {
+			continue
 		}
+		executable, err := darwinBundleExecutable(ctx, m, op, path)
+		if err == nil && executable != "" && filepath.Base(executable) == executable {
+			_, err = os.Stat(filepath.Join(path, "Contents", "MacOS", executable))
+		} else {
+			err = os.ErrNotExist
+		}
+		if err != nil { // a broken copy hides no good one in the next folder
+			obs.state, obs.available, obs.cause = "incomplete", false, "install_incomplete"
+			continue
+		}
+		obs.state, obs.available, obs.cause, obs.appPath, obs.place = "installed", true, "", path, darwinPlace(filepath.Dir(path))
+		if minimum, err := darwinMinimumOS(ctx, m, op, path); err == nil {
+			obs.minimumOS = minimum
+		} else {
+			obs.cause = "minimum_os_unavailable"
+		}
+		break
 	}
 	if !versionAtLeast(osVersion, obs.minimumOS) {
 		obs.available, obs.cause = false, "unsupported_os_version"
