@@ -42,8 +42,8 @@ export function providerAccountRequests(request: ClientRequest): ProviderAccount
     },
     async launchProviderAccountSignIn(accountID) {
       const payload: ProviderAccountSignIn = { command_id: crypto.randomUUID(), account_id: accountID };
-      // The browser callback allows three minutes, followed by token exchange and key retrieval.
-      return (await request('command', ProviderAccountSignInSchema, { ...payload }, [ProviderAccountSignInSchema], 220_000)) as ProviderAccountSignInReply;
+      // No clock runs while a person signs in; a newer sign-in ends a waiting one.
+      return (await request('command', ProviderAccountSignInSchema, { ...payload }, [ProviderAccountSignInSchema], null)) as ProviderAccountSignInReply;
     },
   };
 }

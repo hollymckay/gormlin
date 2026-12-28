@@ -32,23 +32,26 @@ const MODEL_SIZE: Readonly<Record<string, string>> = { 'qwen3-embedding:0.6b': '
 const STAGES: Readonly<Record<string, string>> = { install_download: 'Downloading Ollama', install_launch: 'Starting Ollama', reconnect: 'Starting Ollama', pull: 'Downloading what the search needs', verify: 'Checking that it is there' };
 const BUTTONS = { install: 'Install Ollama', pull: 'Download it', start: 'Start Ollama' } as const;
 
-/** Setup's one question about finding by meaning. Admin shows the same setup with its technical words (OllamaSetupPanel). */
+/** Setup's one question about finding by meaning. Admin shows the same setup with its technical words (OllamaSetupPanel).
+ * With a heading it is a page of its own; without one it is the offer on the first page, which says that Ollama is not
+ * there. Without onLater there is no Not now: the person has chosen Ollama as their AI service. */
 export function OnboardingMemoryQuestion({ setup, choice, heading, onInstall, onLater }: {
-  readonly setup: OllamaSetupController; readonly choice: MemoryChoice; readonly heading: RefObject<HTMLHeadingElement>;
-  readonly onInstall: () => void; readonly onLater: () => void;
+  readonly setup: OllamaSetupController; readonly choice: MemoryChoice; readonly heading?: RefObject<HTMLHeadingElement>;
+  readonly onInstall: () => void; readonly onLater?: () => void;
 }) {
   const page = memoryPage(setup); const state = setup.reply?.setup_state; const operation = setup.reply?.operation;
   const action = ollamaSetupAction(state); const failure = memoryFailure(setup, choice);
   const size = MODEL_SIZE[state?.configured_model ?? ''];
   const percent = operation?.stage === 'pull' && operation.total > 0 ? `, ${Math.min(100, Math.floor((operation.completed / operation.total) * 100))}%` : '';
-  return <section className="setup__question">
-    <h2 ref={heading} tabIndex={-1}>Should Gormlin also find things by meaning?</h2>
+  return <section className={heading ? 'setup__question' : 'setup__question setup__offer'} aria-label={heading ? undefined : 'Ollama'}>
+    {heading ? <h2 ref={heading} tabIndex={-1}>Should Gormlin also find things by meaning?</h2>
+      : page === 'ask' && <div role="status"><h3>{action === 'start' ? 'Ollama is installed but not running.' : 'Ollama is not installed.'}</h3></div>}
     <p>Gormlin keeps notes in its memory and finds them by exact words. It can also find them by meaning: you ask about the car, and it finds the note about the Volvo.</p>
     {page === 'checking' && <OnboardingStateRow state={stateFor(setup.error ? 'unavailable' : 'loading')}
       line={setup.error ? 'Gormlin could not check this right now. You can do it later in Admin.' : 'Checking what is already on this computer'} />}
     {failure && <OnboardingStateRow state={stateFor('failed')} line={`That did not work. ${failure}`} live="alert" />}
     {page === 'ask' && state && <>
-      {action === 'install' && <p>For this, a free program named Ollama is installed on this computer. {size ? `Ollama is downloaded, and then ${size} more for the search.` : 'Ollama is downloaded, and then a model for the search.'} Ollama then runs on this computer and does the search there.</p>}
+      {action === 'install' && <p>This needs Ollama, a free program that is not on this computer yet. Gormlin can install it for you. {size ? `Ollama is downloaded, and then ${size} more for the search.` : 'Ollama is downloaded, and then a model for the search.'} Ollama then runs on this computer and does the search there.</p>}
       {action === 'pull' && <p>Ollama is already there. Only one download is missing{size ? `, ${size}` : ''}.</p>}
       {action === 'start' && <p>Ollama is already on this computer, but it is not running. Gormlin starts it and downloads what is still missing{size ? `, at most ${size}` : ''}.</p>}
       <p>You can use Gormlin without it. You can also do this later in Admin.</p>
@@ -59,7 +62,7 @@ export function OnboardingMemoryQuestion({ setup, choice, heading, onInstall, on
       </ul></details>
       <div className="setup__actions">
         <button type="button" onClick={onInstall}>{action && BUTTONS[action]}</button>
-        <button type="button" onClick={onLater}>Not now</button>
+        {onLater && <button type="button" onClick={onLater}>Not now</button>}
       </div>
     </>}
     {page === 'running' && <>

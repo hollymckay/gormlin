@@ -3,6 +3,7 @@ package providerhost
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"time"
 
@@ -111,8 +112,11 @@ func (r *Resources) signInChatGPT(ctx context.Context, sourceID string) error {
 		switch {
 		case errors.Is(err, siwc.ErrBrowser):
 			cause = "chatgpt_browser_failed"
-		case errors.Is(err, siwc.ErrTimeout):
-			cause = "chatgpt_signin_timeout"
+		case errors.Is(err, credentialauthority.ErrSIWCSuperseded):
+			cause = "chatgpt_signin_superseded"
+		case errors.Is(err, credentialauthority.ErrSIWCSave):
+			cause = "chatgpt_save_failed"
+			slog.Default().Error("chatgpt session not saved", "module", "providerhost", "receipt", true, "source_id", sourceID, "cause", err.Error())
 		case errors.Is(err, siwc.ErrDenied):
 			cause = "chatgpt_signin_denied"
 		case errors.Is(err, siwc.ErrExchange):
@@ -136,10 +140,16 @@ func signInError(cause, detail string) error {
 	message := "Gormlin could not open the sign-in for this account."
 	code := seam.CodeConfigConflict
 	switch cause {
-	case "chatgpt_signin_failed", "chatgpt_store_unavailable", "chatgpt_browser_failed", "chatgpt_signin_timeout",
+	case "chatgpt_signin_failed", "chatgpt_store_unavailable", "chatgpt_browser_failed",
 		"chatgpt_signin_denied", "chatgpt_exchange_failed", "chatgpt_identity_failed", "chatgpt_plan_permission_missing":
 		code = seam.CodeCredentialUnavailable
 		message = "ChatGPT sign-in did not complete. Sign in with the selected account and allow plan access."
+	case "chatgpt_signin_superseded":
+		code = seam.CodeCredentialUnavailable
+		message = "A newer ChatGPT sign-in was started, so this one ended."
+	case "chatgpt_save_failed":
+		code = seam.CodeCredentialUnavailable
+		message = "ChatGPT signed you in, but Gormlin could not save the sign-in on this computer. The reason is in Gormlin's log."
 	case "account_signin_not_codex":
 		message = "Choose a ChatGPT or Codex subscription account to sign in."
 	case "account_signin_codex_unresolved":

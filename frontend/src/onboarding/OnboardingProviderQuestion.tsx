@@ -9,7 +9,7 @@
  * Installation requires a consent panel. Claude sign-in launches directly when
  * the operator selects that action.
  */
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import type { AddAccountController } from '../admin/useAddAccount';
 import { ClaudeCodeConsentPanel } from './ClaudeCodeConsentPanel';
 import { OnboardingAPIKeyField } from './OnboardingAPIKeyField';
@@ -41,6 +41,8 @@ export interface OnboardingProviderQuestionProps {
   /** Runs the same connect as Continue; the key field's Verify button calls it. */
   readonly onVerify?: () => void;
   readonly canVerify?: boolean;
+  /** Says that Ollama is missing and offers to install it; undefined when there is nothing to offer. */
+  readonly ollamaOffer?: ReactNode;
 }
 
 /** Claude Code's install is long-running, so its Run control says what it starts. */
@@ -53,7 +55,7 @@ const OLLAMA_BODY = 'Runs on hardware you already own. Reasoning is supported, a
 const GEMINI_BODY = 'API key only. Thinking is supported end to end.';
 const ANTHROPIC_BODY = 'Claude models via API key, or via the local Claude CLI for subscription billing. Reasoning delivery differs between those two routes on some models — if that matters to your work, test it before you rely on it.';
 
-export function OnboardingProviderQuestion({ account, compat, busy, heading, selectedAccount, otherAccounts = 0, onSetUpAnother, onVerify, canVerify = false }: OnboardingProviderQuestionProps) {
+export function OnboardingProviderQuestion({ account, compat, busy, heading, selectedAccount, otherAccounts = 0, onSetUpAnother, onVerify, canVerify = false, ollamaOffer }: OnboardingProviderQuestionProps) {
   const { route, setup } = account;
   const hosts = compat.controller.presets;
   const panelOpen = setup.panel !== 'none' || account.codexInstall.panelOpen;
@@ -81,7 +83,8 @@ export function OnboardingProviderQuestion({ account, compat, busy, heading, sel
     {compat.kind && !selectedAccount && <CompatHostForm compat={compat.controller} embedded />}
     {compat.kind && selectedAccount && <p>Current account: <strong>{selectedAccount}</strong>. Continue keeps this exact account and provider route.</p>}
     {!compat.kind && selectedAccount && <ExistingAccountChoice label={selectedAccount} count={otherAccounts} busy={busy} onSetUpAnother={onSetUpAnother} />}
-    {!nothingChosen && !compat.kind && !selectedAccount && <OnboardingRouteBody account={account} busy={busy} onVerify={onVerify} canVerify={canVerify} />}
+    {!nothingChosen && !compat.kind && !selectedAccount && <OnboardingRouteBody account={account} busy={busy} onVerify={onVerify} canVerify={canVerify} ollamaOffered={Boolean(ollamaOffer)} />}
+    {ollamaOffer}
     {!nothingChosen && compat.controller.presetFailure && !hosts && <p className="providerAccounts__meta" role="status">
       OpenAI-compatible hosts are not listed: the presets could not be read ({compat.controller.presetFailure}). <button type="button" onClick={compat.controller.retryPresets}>Try again</button></p>}
   </section>;
@@ -107,25 +110,27 @@ function detectedWords(routeId: ProviderRouteId, endpoint: string | undefined): 
 }
 
 /** Everything the question shows for a route Gormlin discovers or takes a key for. */
-function OnboardingRouteBody({ account, busy, onVerify, canVerify }: { readonly account: AddAccountController; readonly busy: boolean;
-  readonly onVerify?: () => void; readonly canVerify: boolean }) {
+function OnboardingRouteBody({ account, busy, onVerify, canVerify, ollamaOffered }: { readonly account: AddAccountController; readonly busy: boolean;
+  readonly onVerify?: () => void; readonly canVerify: boolean; readonly ollamaOffered: boolean }) {
   const { route, screen, setup, apiKeys } = account;
   const guidance = account.keyGuidance ? providerKeyGuidance[account.keyGuidance] : undefined;
   const panelOpen = setup.panel !== 'none' || account.codexInstall.panelOpen;
   const detected = screen.source && screen.state.kind === 'healthy' ? detectedWords(route.id, screen.source.endpoint) : undefined;
+  // The offer to install Ollama says what is missing and does it here, so the row and the download link step aside.
+  const offered = ollamaOffered && route.id === 'ollama-local' && !screen.source;
   return <>
-    <OnboardingStateRow state={screen.state} line={screen.line} cause={screen.cause} />
+    {!offered && <OnboardingStateRow state={screen.state} line={screen.line} cause={screen.cause} />}
     {detected && <span className="onboarding__detection onboarding__detection--healthy">
       <StatusIndicator state={stateFor('healthy')} showWord={false} inheritColor />{detected}
     </span>}
     {route.id === 'ollama-local' ? <p>{OLLAMA_BODY}</p> : account.ollamaLine && <p>{account.ollamaLine}</p>}
     {route.id === 'gemini-api' && <p>{GEMINI_BODY}</p>}
-    {route.id === 'openai-chatgpt' && <p>Continue opens your external browser to authorize your ChatGPT account for Gormlin.</p>}
+    {route.id === 'openai-chatgpt' && <p>Continue opens your external browser to authorize your ChatGPT account for Gormlin. There is no time limit: take as long as you need.</p>}
     {(route.id === 'claude-subscription' || route.id === 'claude-api') && <p>{ANTHROPIC_BODY}</p>}
     {account.keyChoiceOffered && <KeySourceChoice value={account.keyChoice} onChange={account.setKeyChoice}
       disabled={busy} className="setup__field" />}
     {account.route.id === 'openai-codex' && screen.source && <p>{account.codexSignInLine}</p>}
-    {screen.link !== undefined && <p className="setup__link">
+    {screen.link !== undefined && !offered && <p className="setup__link">
       <a href={screen.link.url} target="_blank" rel="noreferrer">{screen.link.label}</a>
     </p>}
 

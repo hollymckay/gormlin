@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
 import type { ProviderAccountAction } from '../bridge/generated/providers.gen';
 import { providerKeyGuidance } from '../providers/providerKeyGuidance';
@@ -47,10 +47,15 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
     } finally { setBusy(false); }
   };
 
+  // A ChatGPT sign-in waits as long as the person needs, so its button stays usable: pressing it again opens a new
+  // page, the host ends the earlier attempt, and only the newest attempt reports here.
+  const attempt = useRef(0);
   const launchSignIn = async () => {
-    setBusy(true); setError(null); setSignIn(null);
+    const mine = ++attempt.current;
+    setBusy(!source.siwc); setError(null); setSignIn(source.siwc ? 'Finish in your browser, take the time you need. Press the button again for a new page.' : null);
     try {
       const reply = await client.launchProviderAccountSignIn(row.account.account_id);
+      if (mine !== attempt.current) return;
       if (source.siwc) {
         if (reply.state !== 'signed_in') throw new Error('ChatGPT reauthorization was not confirmed.');
         setSignIn('ChatGPT account reauthorized.');
@@ -59,8 +64,9 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
         setSignIn(`Codex sign-in opened for ${reply.sign_in_location}. Finish in the browser; the account picks the new sign-in up within a few seconds.`);
       }
     } catch (cause) {
-      setError(adminErrorText(cause, 'The sign-in could not be opened.'));
-    } finally { setBusy(false); }
+      if (mine !== attempt.current) return;
+      setSignIn(null); setError(adminErrorText(cause, 'The sign-in could not be opened.'));
+    } finally { if (!source.siwc) setBusy(false); }
   };
 
   return <div className="providerAccounts__accountActions">
