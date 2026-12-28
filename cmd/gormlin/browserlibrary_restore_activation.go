@@ -16,15 +16,10 @@ type browserRestoreActivation struct {
 	hide, presentation *cef.DispatchTicket
 }
 
-// restoreSavedActivation shows the selected tab. The page's place can change
-// while it is being shown (a line above the page comes or goes): it is then
-// measured again, as for a tab a page opens. Only a tab that could not be shown
-// at all says so.
+// restoreSavedActivation shows the selected tab. Only a tab that could not be
+// shown says so.
 func (b *browserWiring) restoreSavedActivation(ctx context.Context, s *browserTabRestoreState) error {
-	err := retryAdoptionPresentation(ctx, func(int) error { return b.restoreTabActivation(ctx, s, nil) }, func(attempt int, err error) bool {
-		b.log.Info("browser tab presentation retry", "module", "browser", "receipt", true, "tab_id", s.activeID, "attempt", attempt, "error", err)
-		return true
-	})
+	err := b.restoreTabActivation(ctx, s, nil)
 	if err != nil {
 		b.mu.Lock()
 		if tab := b.tabs[b.activeHandle]; tab != nil && tab.selection == s && !b.attached {
@@ -157,7 +152,7 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 		b.url, b.title, b.loading = target.URL, target.Title, target.Loading
 		b.attached = false
 		b.reason = "browser_restore_activation_pending"
-		b.stateError = "" // a line here would move the page that is being shown
+		b.stateError = "" // a line here would push down the page that is being shown
 		b.observation.Revision++
 		target.selection = s
 		a.claimed = true
@@ -236,31 +231,27 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 	}
 	if a.presentation == nil {
 		b.mu.Lock()
-		stage, visible, zoom := b.stageRect, b.stageVisible, b.stageZoom
-		holes := cloneStageOcclusions(b.stageOcclusions)
+		stage := b.stageRect
 		b.mu.Unlock()
 		renderer, source, err := b.resolveRendererRect(ctx, s.host, stage)
 		if err != nil {
 			return err
 		}
-		geometryGuard := func() error {
+		guard := func() error {
 			if err := selectionGuard(); err != nil {
 				return err
 			}
 			b.mu.Lock()
 			defer b.mu.Unlock()
-			if b.stageRect != stage || b.stageVisible != visible || b.stageZoom != zoom || !sameBrowserOcclusions(b.stageOcclusions, holes) {
-				return errRestoreGeometrySuperseded
-			}
 			return b.secureHiddenLocked(0, a.target)
 		}
 		b.presentationMu.Lock()
-		if err := geometryGuard(); err != nil {
+		if err := guard(); err != nil {
 			b.presentationMu.Unlock()
 			return err
 		}
 		b.rememberRendererRect(renderer, source)
-		a.presentation = s.host.ApplyBrowserPresentation(ctx, a.target, stage, renderer, holes, zoom, visible, geometryGuard)
+		a.presentation = s.host.PlaceBrowser(ctx, a.target, b.currentPlace, guard)
 		b.presentationMu.Unlock()
 	}
 	if _, err := a.presentation.Wait(ctx); err != nil {
@@ -287,6 +278,17 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 	b.observation.Revision++
 	b.refreshNavFlagsLocked()
 	return nil
+}
+
+// currentPlace is where the page stands now. The window, or a line above the
+// page, can change while a tab is being shown.
+func (b *browserWiring) currentPlace() cef.BrowserPlace {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.stageRect.W > 0 && b.stageRect.H > 0 {
+		b.rendererRect, b.rendererRectSource = b.stageRect, "stage"
+	}
+	return cef.BrowserPlace{Pane: b.stageRect, Rect: b.rendererRect, Holes: cloneStageOcclusions(b.stageOcclusions), Zoom: b.stageZoom, Visible: b.stageVisible}
 }
 
 func sameBrowserOcclusions(a, b []cef.OcclusionRect) bool {

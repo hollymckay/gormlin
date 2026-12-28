@@ -91,12 +91,10 @@ func (b *browserWiring) advanceCreatedTab(op *browserTabCreation) error {
 
 func (b *browserWiring) presentCreatedTab(op *browserTabCreation) error {
 	a := op.adoption
-	// The layout can move while the tab is being shown, which lost a link from
-	// another app (Dec 28 2026): that is tried again. The active tab can change
-	// too, or return to the opener with a newer selection on this child: then
-	// only the presentation yields, creation still owes secure setup and
-	// persistence, not failure cleanup.
-	if err := b.presentPopupActivation(op.ctx, a, op.opts.presentationAttempts); err != nil {
+	// The active tab can change meanwhile, or return to the opener with a newer
+	// selection on this child: then only the presentation yields, creation still
+	// owes secure setup and persistence, not failure cleanup.
+	if err := b.presentPopupActivation(op.ctx, a); err != nil {
 		return err
 	}
 	b.mu.Lock()

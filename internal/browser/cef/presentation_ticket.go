@@ -17,15 +17,32 @@ type PresentationError struct {
 
 func (e *PresentationError) Error() string { return e.Cause.Error() }
 func (e *PresentationError) Unwrap() error { return e.Cause }
+
+// BrowserPlace is where a page stands in the window and how it is shown there.
+type BrowserPlace struct {
+	Pane, Rect Rect
+	Holes      []OcclusionRect
+	Zoom       float64
+	Visible    bool
+}
+
+// ApplyBrowserPresentation places the page as asked now.
 func (h *Host) ApplyBrowserPresentation(ctx context.Context, key BrowserKey, pane, rect Rect, holes []OcclusionRect, zoom float64, visible bool, guards ...func() error) *DispatchTicket {
-	ownedHoles := append([]OcclusionRect(nil), holes...)
+	place := BrowserPlace{Pane: pane, Rect: rect, Holes: append([]OcclusionRect(nil), holes...), Zoom: zoom, Visible: visible}
+	return h.PlaceBrowser(ctx, key, func() BrowserPlace { return place }, guards...)
+}
+
+// PlaceBrowser places the page where current says at the moment it is placed.
+// current runs on the CEF thread and must not wait for it.
+func (h *Host) PlaceBrowser(ctx context.Context, key BrowserKey, current func() BrowserPlace, guards ...func() error) *DispatchTicket {
 	admission, guard := h.presentationDispatch(ctx, key, guards...)
 	return h.Dispatch(ctx, admission, guard, func() error {
-		nativeRect, err := h.prepareBrowserPane(key.handle, pane, rect, visible)
+		p := current()
+		nativeRect, err := h.prepareBrowserPane(key.handle, p.Pane, p.Rect, p.Visible)
 		if err != nil {
 			return &PresentationError{Cause: err}
 		}
-		primary, secondary := h.applyPresentationNative(key.handle, nativeRect, ownedHoles, zoom, visible)
+		primary, secondary := h.applyPresentationNative(key.handle, nativeRect, p.Holes, p.Zoom, p.Visible)
 		if primary != nil {
 			return &PresentationError{Cause: primary}
 		}

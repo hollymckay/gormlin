@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"sync/atomic"
 	"time"
 
 	cef "github.com/jeffpierce/gormlin/internal/browser/cef"
@@ -15,12 +14,6 @@ import (
 const causeExtensionWindow = "extension_window"
 
 func (b *browserWiring) openExtensionWindow(ctx context.Context, host *cef.Host, address string, private bool) (replacement cef.ExtensionWindowReplacement, err error) {
-	var attempts atomic.Int32
-	defer func() {
-		if err != nil {
-			err = &cef.ExtensionWindowOpenError{Cause: err, PresentationAttempts: int(attempts.Load())}
-		}
-	}()
 	b.mu.Lock()
 	available := b.adapter != nil && b.adapter.host == host && (private || (b.attached && b.stageVisible)) &&
 		!b.workClosing && !b.shuttingDown
@@ -36,7 +29,7 @@ func (b *browserWiring) openExtensionWindow(ctx context.Context, host *cef.Host,
 		target = b.newTabURL(address, causeExtensionWindow, true)
 	}
 	tabID, err := b.createTabWith(ctx, target, false, tabCreateOptions{
-		cause: causeExtensionWindow, private: private, presentationAttempts: &attempts,
+		cause: causeExtensionWindow, private: private,
 	})
 	replacement.TabID = tabID
 	if !private && tabID != "" {
@@ -67,7 +60,7 @@ func (b *browserWiring) openExtensionWindow(ctx context.Context, host *cef.Host,
 			if replacement.Unselected {
 				b.log.Info("browser extension replacement accepted unselected", "module", "browser", "receipt", true,
 					"tab_id", tabID, "browser_key", owner.key.String(), "active_tab_id", activeTabID,
-					"private", private, "presentation_attempts", attempts.Load(), "effect", "tab_retained_in_strip")
+					"private", private, "effect", "tab_retained_in_strip")
 			}
 			return replacement, nil
 		}
