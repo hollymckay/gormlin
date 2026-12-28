@@ -133,6 +133,21 @@ func setupSyntheticWait(t *testing.T, manager *Manager, id string) seam.LocalMod
 	return result
 }
 
+// Connecting an AI service while setup runs is another setting: it moves the settings revision and must not stop setup.
+func TestSetupGoesOnWhileOtherSettingsChange(t *testing.T) {
+	manager, transport, _, consent := setupSyntheticManager(t)
+	var revision atomic.Uint64
+	manager.SetEmbeddingSetupConfig(func(context.Context) (uint64, string, string, error) {
+		return revision.Add(1), consent.Endpoint, consent.Model, nil
+	})
+	if _, err := startSetup(manager, "moving", consent); err != nil {
+		t.Fatal(err)
+	}
+	if result := setupSyntheticWait(t, manager, "moving"); result.Status != "succeeded" || transport.pulls.Load() != 1 {
+		t.Fatalf("setup ended %+v after %d pulls", result, transport.pulls.Load())
+	}
+}
+
 // With a provider account as the embedder, the configured model is that
 // provider's (accounts/fireworks/models/qwen3-embedding-8b, observed
 // 2026-12-12 21:34 PST). Before this rule, setup looked for it on the local

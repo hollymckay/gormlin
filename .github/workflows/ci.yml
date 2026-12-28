@@ -190,6 +190,9 @@ jobs:
         uses: ./.github/actions/go
         with:
           go: pinned
+      # A finished ChatGPT sign-in could not be saved on any Mac, and nothing here had tried (gormlin_bugs:824).
+      - name: A full-size sign-in is saved in the real Keychain
+        run: go test -count=1 ./internal/secretstore ./internal/credentialauthority ./internal/onboardinglocal
       - name: Browser that presses the buttons
         run: sh tools/witness/setup.sh
       - name: Build (tools/build-macos.sh)

@@ -35,9 +35,17 @@ func (r *Router) routeProviderAccountSignIn(env Envelope, deps Deps, log *slog.L
 		return
 	}
 	endpoint := *deps.Endpoint
+	// A sign-in waits as long as the person needs; the connection cancel command ends it by its command ID.
+	operation, finish := context.Background(), func() {}
+	if operations, ok := deps.RouteEnrollmentAdmin.(seam.ProviderConnectionOperations); ok {
+		operation, finish = operations.TrackConnection(request.CommandID, endpoint)
+	}
+	env.cancelCleanup = finish
 	job := func(ctx context.Context) {
+		defer finish()
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
+		defer context.AfterFunc(operation, cancel)()
 		reply, err := deps.AccountSignIn.LaunchAccountSignIn(ctx, request, endpoint)
 		if err != nil {
 			message := "Gormlin could not open the sign-in for this account."
@@ -53,6 +61,7 @@ func (r *Router) routeProviderAccountSignIn(env Envelope, deps Deps, log *slog.L
 		r.post(kind, payload, env.CorrelationID)
 	}
 	if ok, rejection := deps.Lanes.SubmitRecoveryRequest(seam.LaneCommand, env, job); !ok {
+		finish()
 		r.replyRejection(env, rejection, log)
 	}
 }

@@ -2,8 +2,12 @@ package onboardinglocal
 
 import "github.com/jeffpierce/gormlin/internal/seam"
 
-func setupConsentMatches(consent seam.LocalModelSetupConsent, revision uint64, endpoint, model string) bool {
-	return consent.ConfigRevision == revision && consent.Endpoint == endpoint && consent.Model == model
+// setupConsentMatches compares what the person agreed to: the server and the model.
+// Any other setting may change while setup runs. The settings revision is not
+// compared: connecting an AI service on the first setup page advances it, and that
+// stopped the Ollama install running beside it.
+func setupConsentMatches(consent seam.LocalModelSetupConsent, endpoint, model string) bool {
+	return consent.Endpoint == endpoint && consent.Model == model
 }
 
 // setupAction describes the next host effect, not a promise that the model
@@ -31,7 +35,7 @@ func setupAction(state *seam.LocalModelSetupState) string {
 }
 
 func (m *Manager) setupStillApproved(op *operation) bool {
-	revision, endpoint, model, err := m.embeddingConfig(op.ctx)
+	_, endpoint, model, err := m.embeddingConfig(op.ctx)
 	if err != nil {
 		if op.ctx.Err() != nil {
 			m.interrupted(op)
@@ -40,7 +44,7 @@ func (m *Manager) setupStillApproved(op *operation) bool {
 		}
 		return false
 	}
-	if !setupConsentMatches(op.consent, revision, endpoint, model) {
+	if !setupConsentMatches(op.consent, endpoint, model) {
 		m.fail(op, "setup_changed")
 		return false
 	}
