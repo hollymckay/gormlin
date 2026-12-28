@@ -2,6 +2,7 @@ import type { RefObject } from 'react';
 import type { OllamaSetupController } from './useOllamaSetup';
 import { ollamaSetupAction, ollamaSetupConfigurationError, ollamaSetupReady, ollamaSetupRunning } from './ollamaSetupState';
 import { ollamaSetupCauseText, setupCause } from './setupDiagnostics';
+import { OllamaPlace } from './OllamaPlace';
 import { OnboardingStateRow } from './OnboardingStateRow';
 import { stateFor } from '../state-vocab';
 
@@ -71,6 +72,7 @@ export function OnboardingMemoryQuestion({ setup, choice, heading, onInstall, on
       <p>You can continue. This goes on by itself while Gormlin is open.</p>
       <div className="setup__actions"><button type="button" disabled={setup.starting || setup.cancelling} onClick={() => void setup.cancel()}>Stop</button></div>
     </>}
-    {page === 'ready' && <OnboardingStateRow state={stateFor('completed')} line="Ollama and the model for the search are in place." />}
+    {page === 'ready' && <OnboardingStateRow state={stateFor('completed')} line="Ollama is running and has the model for the search." />}
+    {page !== 'checking' && state && <OllamaPlace state={state} />}
   </section>;
 }

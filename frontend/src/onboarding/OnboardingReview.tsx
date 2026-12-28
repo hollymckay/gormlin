@@ -4,6 +4,8 @@ import { stateFor } from '../state-vocab';
 import type { AddAccountController } from '../admin/useAddAccount';
 import type { OllamaSetupController } from './useOllamaSetup';
 import { memoryFailure, memoryPage, type MemoryChoice } from './OnboardingMemoryQuestion';
+import { ollamaSetupAction } from './ollamaSetupState';
+import { ollamaPlaceText } from './OllamaPlace';
 import type { StartingModelController } from './useStartingModelPresence';
 
 interface ReviewRow { readonly ok: boolean; readonly what: string; readonly note?: string; readonly action?: ReactNode }
@@ -32,10 +34,12 @@ function startingModelRow(starting: StartingModelController): ReviewRow | null {
 function memoryRow(ollama: OllamaSetupController, choice: MemoryChoice): ReviewRow | null {
   const page = memoryPage(ollama);
   if (page === 'running') return { ok: false, what: 'Ollama is being set up for finding things by meaning.' };
-  if (page === 'ready') return { ok: true, what: 'Gormlin finds things in its memory by exact words. Ollama and the model for finding them by meaning are in place.' };
+  if (page === 'ready') return { ok: true, what: 'Gormlin finds things in its memory by exact words and by meaning. Ollama is running and has the model for it.', note: ollamaPlaceText(ollama.reply?.setup_state) };
   const failure = memoryFailure(ollama, choice);
   if (failure) return { ok: false, what: 'The search setup did not finish. You can try again later in Admin.', note: failure };
   const state = ollama.reply?.setup_state;
+  if (choice !== 'later' && ollamaSetupAction(state) === 'start') return { ok: false, what: 'Ollama is installed but not running. Until it runs, Gormlin finds things in its memory by exact words only.',
+    note: ollamaPlaceText(state), action: <button type="button" onClick={() => void ollama.start({ setup_action: 'start' })}>Start Ollama</button> };
   if (choice === undefined && (!state || state.embedding_state === 'remote')) return null;
   return { ok: true, what: `${choice === 'later' ? 'You chose not now: ' : ''}Gormlin finds things in its memory by exact words. You can add finding by meaning later in Admin.` };
 }

@@ -221,6 +221,7 @@ type LocalModelSetupState struct {
 	MinimumOS        string                   `json:"minimum_os,omitempty"`
 	InstallAvailable bool                     `json:"install_available"`
 	InstallEffects   []string                 `json:"install_effects"`
+	InstallPlace     string                   `json:"install_place,omitempty"`
 	AppPath          string                   `json:"-"`
 }
 
