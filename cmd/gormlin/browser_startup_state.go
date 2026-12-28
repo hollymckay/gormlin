@@ -27,6 +27,7 @@ type browserStartupState struct {
 	handle             cef.Handle
 	key                cef.BrowserKey
 	navigation         *cef.DispatchTicket
+	initialDeferred    bool // first saved tab registered as deferred at attach; set once, never recomputed
 	installCloseSafe   func()
 
 	// Phase B (restore_tabs, initial_navigation, ready) waits for the chat's first paint.

@@ -41,9 +41,16 @@ func (b *browserWiring) normalTabInFrontLocked() bool {
 	return securecapture.Gated(runtime.GOOS) && (active == nil || !active.Secure)
 }
 
-// publishedTabLocked is out, tab's row for the shell, with a neutral label
-// while its identity is held. Each change of that is logged once. Caller holds b.mu.
+// publishedTabLocked is out, tab's row for the shell, with the label the tab
+// was saved with while its page is still deferred, and a neutral label while
+// its identity is held. The saved title is overlaid on an ordinary row only,
+// before any withholding, and never its address: the shell is not told an
+// address the tab has not observed, and a tool row is left as observed. Each
+// change of the held cause is logged once. Caller holds b.mu.
 func (b *browserWiring) publishedTabLocked(tab *browserTabState, out seam.BrowserTab) seam.BrowserTab {
+	if d := tab.deferred; d != nil && d.title != "" && !tab.Secure && !tab.Private {
+		out.Title = d.title
+	}
 	cause := ""
 	if b.identityHeldLocked(tab) {
 		cause = "capture_protection_not_confirmed_yet"

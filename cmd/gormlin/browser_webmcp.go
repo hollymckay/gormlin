@@ -113,6 +113,9 @@ func (b *browserWiring) beginWebMCPAgentAction(ctx context.Context, action strin
 	handle := b.activeHandle
 	secure := b.tabs[handle] != nil && b.tabs[handle].Secure
 	check, err := b.privateReadLocked(ctx, "browser.webmcp_"+action, b.tabs[handle])
+	if err == nil {
+		err = pendingSavedPage(b.tabs[handle])
+	}
 	ctx = withBrowserTarget(ctx, browserTargetBinding{handle: handle, targetID: b.targetID, generation: b.generation})
 	b.mu.Unlock()
 	if err == nil && !secure && handle != 0 && action == "call" {

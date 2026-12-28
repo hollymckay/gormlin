@@ -18,6 +18,17 @@ func (b *browserWiring) issueNavigation(ctx context.Context, action, url string)
 	return b.issueBrowserNavigation(ctx, action, url, nil)
 }
 
+// browserActionNavigates reports whether the adapter dispatches action at all.
+func browserActionNavigates(action string) bool {
+	switch action {
+	case bridge.BrowserActionNavigate, bridge.BrowserActionHome, bridge.BrowserActionBack,
+		bridge.BrowserActionForward, bridge.BrowserActionReload, bridge.BrowserActionReloadHard,
+		bridge.BrowserActionStop:
+		return true
+	}
+	return false
+}
+
 func (b *browserWiring) issueBrowserNavigation(ctx context.Context, action, url string, operatorStop *cef.BrowserKey) seam.BrowserNavigationReceipt {
 	execution := tools.ExecutionContextFrom(ctx)
 	origin := tools.OriginFromContext(ctx)
@@ -43,6 +54,18 @@ func (b *browserWiring) issueBrowserNavigation(ctx context.Context, action, url 
 	if binding, ok := browserTargetFromContext(ctx); ok {
 		handle = binding.handle
 	}
+	// Snapshot the key of the tab this command binds to, once, under this lock.
+	// A stop names its tab itself and a retained navigation names its own; the
+	// later supersession must use this key, never a fresh handle lookup, or it
+	// would retire a replacement tab's pending intent instead of its own.
+	var key cef.BrowserKey
+	if operatorStop != nil {
+		handle, key = operatorStop.Handle(), *operatorStop
+	} else if retained != nil {
+		key = retained.key
+	} else if tab := b.tabs[handle]; tab != nil {
+		key = tab.Key
+	}
 	private, tabID := false, ""
 	if tab := b.tabs[handle]; tab != nil {
 		private, tabID = tab.Private, tab.ID
@@ -51,7 +74,9 @@ func (b *browserWiring) issueBrowserNavigation(ctx context.Context, action, url 
 		r.OperationID, tabID = retained.operation, retained.tabID
 		retained.receipt = r
 	} else if r.ErrorCode == "" {
-		if tab := b.tabs[handle]; tab != nil {
+		// Only this snapshot's tab owns the intent: an operator stop that raced a
+		// replacement must leave the replacement's intent alone.
+		if tab := b.tabs[handle]; tab != nil && tab.Key == key {
 			tab.navigationIntent = r.OperationID
 		}
 	}
@@ -84,10 +109,12 @@ func (b *browserWiring) issueBrowserNavigation(ctx context.Context, action, url 
 	} else if !attached {
 		r.ErrorCode = "host_unavailable"
 	} else {
-		b.supersedeInitialTabNavigation(b.adapter.currentHandle(ctx))
-		if retained == nil && navigationCause(ctx) != "final_tab_home" {
-			b.supersedeFinalHome(b.adapter.currentHandle(ctx))
-		}
+		// Admitted, configured, egress-checked and attached: this command now
+		// owns the supersession of the intents bound to its snapshotted key. An
+		// unknown action dispatches nothing and must not consume them. A tab
+		// still holding its saved page keeps that record until the host answers
+		// (claimNavigationIntents), so a refusal costs it nothing.
+		explicit := b.claimNavigationIntents(ctx, action, key, retained)
 		// Native queue admission is bounded even when a browser callback wedges.
 		dispatchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		refused, stop := b.siteBlocks.awaitRefusal(execution.OperationID, tabID)
@@ -134,6 +161,9 @@ func (b *browserWiring) issueBrowserNavigation(ctx context.Context, action, url 
 				r.ErrorCode, r.Outcome, r.EffectStarted = "native_dispatch_failed", "effect_interrupted", true
 			}
 		}
+		// A refusal proven to have started nothing must not cost the tab the
+		// saved page it still owns; anything else supersedes it for good.
+		b.settleNavigationIntents(explicit, navigationRefusedBeforeEffect(r.ErrorCode, r.EffectStarted))
 	}
 	// An operator navigation hands keyboard focus to the page (the active tab's
 	// view); the focus receipt names the caller's cause. focusNativeTab itself

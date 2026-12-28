@@ -74,19 +74,8 @@ func (b *browserWiring) advanceCreatedTab(op *browserTabCreation) error {
 	// Navigation acceptance is not a load-complete observation. The fanout
 	// owns address/loading state; never overwrite a synchronous native event.
 	if !op.opts.background && b.adoptionSelectionCurrent(a) {
-		if op.opts.cause == causeExtensionWindow {
-			err = b.presentPopupActivation(op.ctx, a, op.opts.presentationAttempts)
-		} else {
-			err = b.restoreSavedActivation(op.ctx, &a.activation)
-		}
-		if err != nil {
+		if err := b.presentCreatedTab(op); err != nil {
 			return err
-		}
-		b.mu.Lock()
-		current, visible := b.activeHandle == a.key.Handle() && b.attached, b.stageVisible
-		b.mu.Unlock()
-		if current {
-			_ = b.focusNativeTab(op.ctx, a.host, a.key.Handle(), a.tabID, "visible_tab_created", visible)
 		}
 	}
 	b.log.Info("browser tab create stages settled", "module", "browser", "receipt", true,
@@ -97,5 +86,36 @@ func (b *browserWiring) advanceCreatedTab(op *browserTabCreation) error {
 		b.ensureSecureSaveLoop()
 	}
 	b.saveLibrary()
+	return nil
+}
+
+func (b *browserWiring) presentCreatedTab(op *browserTabCreation) error {
+	a := op.adoption
+	extension := op.opts.cause == causeExtensionWindow
+	if extension {
+		if err := b.presentPopupActivation(op.ctx, a, op.opts.presentationAttempts); err != nil {
+			return err
+		}
+	} else if err := b.restoreTabActivation(op.ctx, &a.activation, a); err != nil {
+		// The active tab can change after the precheck, or return to the
+		// opener with a newer selection on this child. Yield only presentation:
+		// creation still owes secure setup and persistence, not failure cleanup.
+		if !errors.Is(err, errRestoreSelectionSuperseded) || !b.popupAdoptionLive(a) {
+			return err
+		}
+		b.log.Info("browser tab create presentation yielded selection", "module", "browser", "receipt", true,
+			"tab_id", a.tabID, "browser_key", a.key.String(), "effect", "tab_retained_in_strip", "error", err)
+		return nil
+	}
+	b.mu.Lock()
+	current, visible := b.activeHandle == a.key.Handle() && b.attached, b.stageVisible
+	if !extension {
+		tab := b.tabs[a.key.Handle()]
+		current = current && tab != nil && tab.Key == a.key && tab.ID == a.tabID && tab.selection == &a.activation
+	}
+	b.mu.Unlock()
+	if current {
+		_ = b.focusNativeTab(op.ctx, a.host, a.key.Handle(), a.tabID, "visible_tab_created", visible)
+	}
 	return nil
 }

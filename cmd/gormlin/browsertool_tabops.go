@@ -36,7 +36,11 @@ func (b *browserWiring) listToolTabs() browsertools.TabList {
 // browser mutation admission stamped.
 func (b *browserWiring) switchToolTab(ctx context.Context, tabID string) browsertools.TabChangeReceipt {
 	r := b.toolTabReceipt(ctx, "switch_tab", tabID)
-	if err := b.switchTab(ctx, tabID); err != nil {
+	ctx, err := b.prepareDeferredSwitch(ctx, tabID)
+	if err == nil {
+		err = b.switchTab(ctx, tabID)
+	}
+	if err != nil {
 		r.Outcome, r.ErrorCode, r.Error = "rejected", "tab_switch_failed", err.Error()
 	}
 	return b.settleToolTab(r)

@@ -14,7 +14,7 @@ func closedTabStates(tabs []seam.BrowserTab) []browserTabState {
 	result := make([]browserTabState, 0, len(tabs))
 	for _, tab := range tabs {
 		result = append(result, browserTabState{ID: tab.ID, URL: tab.URL, Title: tab.Title, Loading: tab.Loading, Pinned: tab.Pinned,
-			closedAt: tab.ClosedAt, closeCause: tab.CloseCause})
+			frozenBasis: tab.RestoreBasis, closedAt: tab.ClosedAt, closeCause: tab.CloseCause})
 	}
 	return result
 }
@@ -33,8 +33,8 @@ func (b *browserWiring) saveLibraryContext(parent context.Context) error {
 	if b.sessionSaveFenced() {
 		return errBrowserSessionFenced
 	}
-	snapshot := b.captureSession(b.configuredHomepage())
-	snapshot, _ = b.startupRestartSnapshot(snapshot)
+	snapshot, keys := b.captureSession(b.configuredHomepage())
+	snapshot, _ = b.startupRestartSnapshot(snapshot, keys)
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 	_, sessionErr := b.libraryStore.QueueSession(ctx, snapshot)

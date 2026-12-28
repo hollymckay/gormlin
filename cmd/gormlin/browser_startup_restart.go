@@ -11,6 +11,7 @@ import (
 type browserStartupRestartTab struct {
 	key      cef.BrowserKey
 	accepted bool
+	deferred bool
 }
 type browserStartupRestartState struct {
 	mu                  sync.Mutex
@@ -31,7 +32,11 @@ func (b *browserWiring) publishStartupRestart(host *cef.Host, saved library.Snap
 	s.activeID = saved.ActiveID
 	s.tabs = make(map[string]browserStartupRestartTab)
 }
-func (b *browserWiring) retainStartupTab(id string, key cef.BrowserKey) {
+
+// retainStartupTab latches what registration observed. A deferred row stays
+// deferred for its key; this never sets accepted, so only a real navigation
+// can make the row authoritative.
+func (b *browserWiring) retainStartupTab(id string, key cef.BrowserKey, deferred bool) {
 	s := &b.startupRestart
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -40,7 +45,9 @@ func (b *browserWiring) retainStartupTab(id string, key cef.BrowserKey) {
 	}
 	prior := s.tabs[id]
 	if prior.key != key {
-		prior = browserStartupRestartTab{key: key}
+		prior = browserStartupRestartTab{key: key, deferred: deferred}
+	} else {
+		prior.deferred = prior.deferred || deferred
 	}
 	s.tabs[id] = prior
 }
@@ -66,7 +73,7 @@ func (b *browserWiring) finishStartupRestart() {
 
 // This observes only short published state. It never waits on the startup
 // stage mutex, native dispatch, or callbacks that fanout must keep servicing.
-func (b *browserWiring) startupRestartSnapshot(current library.Snapshot) (library.Snapshot, bool) {
+func (b *browserWiring) startupRestartSnapshot(current library.Snapshot, keys map[string]cef.BrowserKey) (library.Snapshot, bool) {
 	s := &b.startupRestart
 	s.mu.Lock()
 	if !s.published || s.complete {
@@ -92,7 +99,8 @@ func (b *browserWiring) startupRestartSnapshot(current library.Snapshot) (librar
 		if row.key.Valid() && host.BrowserClosed(row.key) {
 			continue
 		}
-		if now, ok := live[tab.ID]; ok && row.accepted {
+		usesLive := row.accepted || (row.deferred && row.key.Valid() && keys[tab.ID] == row.key)
+		if now, ok := live[tab.ID]; ok && usesLive {
 			tab = now
 		}
 		tabs = append(tabs, tab)

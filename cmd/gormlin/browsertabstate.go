@@ -41,6 +41,11 @@ type browserTabState struct {
 	lastGetURL                                                          string
 	initialReplayURL                                                    string
 	initialReplayAccepted, initialReplayObserved, initialReplayCanceled bool
+	// deferred is the saved page a hidden startup-restored tab intends but has
+	// not loaded; nil once it commits, is superseded or the tab is frozen.
+	// frozenBasis is the saved restore basis carried by a frozen close snapshot.
+	deferred    *deferredTabNavigation
+	frozenBasis string
 	// reopenSlot is 1 + the strip position the tab closed from, 0 when unknown
 	// (a closed tab restored from the saved layout): reopen puts it back there.
 	reopenSlot int
@@ -68,6 +73,22 @@ type browserTabState struct {
 	reopenSource     seam.OpaqueID // identifies one process-local final-Home snapshot, not its live tab
 	reopenAttempt    seam.OpaqueID // one claimed ordered snapshot; retained until native acceptance/refusal
 	bookmark         tabBookmark   // the address-bar star, read from the bookmarks store (browserbookmark.go)
+}
+
+// deferredTabNavigation is one saved page a tab holds unloaded: the saved tuple
+// chosen for the tab and the ticket that owns its load. The pointer identity is the
+// authority; the tuple fields are never mutated after publication. Only ticket
+// is assigned later, under browserWiring.mu, by activateDeferredTab when it
+// queues the load or replaces a dispatch the host proved never began.
+type deferredTabNavigation struct {
+	key    cef.BrowserKey
+	url    string
+	title  string
+	basis  string
+	ticket *cef.DispatchTicket
+	// pendingExplicit counts explicit navigations in flight against this saved
+	// page, under browserWiring.mu.
+	pendingExplicit int
 }
 
 // agentTitle is empty until the page has reported its own: Title is still that

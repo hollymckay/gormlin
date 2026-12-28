@@ -24,6 +24,15 @@ func (b *browserWiring) navigateStartupBrowser(ctx context.Context, homepage str
 			"browser_key", state.key.String(), "cause", "initial_tab_already_retired")
 		return nil
 	}
+	if state.initialDeferred {
+		// The initial saved tab was registered deferred: it holds the saved URL as
+		// intent only and waits for an explicit activation. Dispatching a startup
+		// navigation here would accept a load the user never asked for, so skip it
+		// and record the cause instead of a navigation receipt.
+		b.log.Info("browser initial navigation skipped", "module", "browser", "receipt", true,
+			"browser_key", state.key.String(), "cause", "initial_tab_deferred")
+		return nil
+	}
 	saved := state.saved
 	navigationURL := homepage
 	if len(saved.Tabs) > 0 {
