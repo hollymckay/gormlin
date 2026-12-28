@@ -17,10 +17,13 @@ func (s *Store) ReadChildResultNavigation(ctx context.Context, request seam.Chil
 	if err != nil {
 		return out, err
 	}
-	obs, err := readChildResult(ctx, producer, request.ResultID)
+	// Navigation reads only the small observation: it names the publication,
+	// so the whole run an earlier process captured need not be restored here.
+	v, err := readChildSnapshot(ctx, producer, request.ResultID)
 	if err != nil {
 		return out, err
 	}
+	obs := v.obs
 	publication, err := s.readChildPublication(ctx, producer, request.ResultID)
 	if err != nil {
 		return out, err

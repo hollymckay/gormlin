@@ -41,6 +41,12 @@ func (s *Store) workerRosterOrigins(ctx context.Context, trace *rosterTrace) ([]
 	for _, rec := range origins {
 		known[rec.Admission.WorkOriginID] = true
 	}
+	// checked is this walk's immutable snapshot of the child bodies it already
+	// holds. The scan takes it as a pure predicate and, for an entry whose file
+	// it does not read again, returns the same nonzero ReadSeq with no Body: the
+	// roster already decoded that body at that read. Every other entry (a first
+	// read, a changed file, any problem) is visited with its Body, so a body is
+	// never trusted that the store did not validate at the read it reports.
 	checked := s.rosterChecks.snapshot()
 	next := make(map[seam.OpaqueID]uint64, len(checked))
 	envelopes := make(map[seam.OpaqueID]jobfiles.Job, len(origins))
@@ -49,7 +55,9 @@ func (s *Store) workerRosterOrigins(ctx context.Context, trace *rosterTrace) ([]
 	// (10,826 files on Jeff's install) opened every archived job only to drop it below, fought the boot-time
 	// archived-jobs warm-up for the store lock, and made the first roster read take 96 s on 0.1.542
 	// (board.read.failed source=roster at every boot). An archived file is named, not opened.
-	stamp, counts, err := s.homes.Jobs.ScanRetainedHot(ctx, childJobKind, func(entry jobfiles.RetainedEntry) error {
+	stamp, counts, err := s.homes.Jobs.ScanCheckedChildren(ctx, func(id string, readSeq uint64) bool {
+		return readSeq != 0 && checked[seam.OpaqueID(id)] == readSeq
+	}, func(entry jobfiles.RetainedEntry) error {
 		id := seam.OpaqueID(entry.ID)
 		isPending := known[id] && checkPendingChildCaptureOrigin(root, id) != nil
 		if entry.Problem != "" {
@@ -88,6 +96,13 @@ func (s *Store) workerRosterOrigins(ctx context.Context, trace *rosterTrace) ([]
 	if err != nil {
 		return nil, nil, fmt.Errorf("read retained worker assignments: %w", err)
 	}
+	// A failed or partial scan certifies nothing, and neither does one whose
+	// walk was cancelled: only a scan that ran to its end under a live context
+	// publishes what it checked. The caller reads its context error from the
+	// rows it would have shown, not from a snapshot taken after it stopped.
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	s.rosterChecks.replace(next)
-	return origins, envelopes, ctx.Err()
+	return origins, envelopes, nil
 }

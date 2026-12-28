@@ -53,7 +53,8 @@ type turnRig struct {
 	log           *slog.Logger
 	logs          *rigLog
 	usage         *heldUsage
-	turns         seam.TaskTurnOwner // what the executor asks; the DAG store unless a test wraps it
+	turns         seam.TaskTurnOwner                          // what the executor asks; the DAG store unless a test wraps it
+	judge         func(seam.TaskTurnOwner) seam.TaskTurnOwner // wraps the DAG store as the judge of ended turns, when a test does
 	tools         []func(*tools.Registry)
 	ready         chan struct{}         // holds the executor's first pass, as the host does until it is published
 	parked        string                // a tool call that reads as a worker waiting for an answer
@@ -130,7 +131,10 @@ func openTurnRig(t testing.TB, root string, script map[string][]reply, options .
 			return call == r.parked || r.messages != nil && r.messages.IsOperatorWaiting(op, call)
 		}})
 	fatal(err)
-	r.conversations.SetTaskTurnOwner(r.store)
+	if r.judge == nil {
+		r.judge = func(owner seam.TaskTurnOwner) seam.TaskTurnOwner { return owner }
+	}
+	r.conversations.SetTaskTurnOwner(r.judge(r.store))
 	r.conversations.SetDAGNoticeOwner(r.store.ParentNoticeLost, r.store.ParentNoticeOver)
 	r.conversations.SetDAGWorkerTargetQualifier(r.store.QualifyWorkerTarget)
 	switch held := r.turns.(type) {

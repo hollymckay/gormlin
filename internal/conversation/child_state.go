@@ -70,7 +70,8 @@ type childState struct {
 	// They are not active roster entries or candidates for new delivery.
 	recoveredOrigins map[seam.OpaqueID]childOriginRecord
 	results          map[seam.OpaqueID]seam.ChildResultObservation
-	earlier          map[seam.OpaqueID]struct{} // results of an earlier process: never delivered by this one
+	runs             map[seam.OpaqueID]*jobfiles.JobSnapshot // per-result job-file snapshot backing a projection; guarded by mu (child_state_load.go)
+	earlier          map[seam.OpaqueID]struct{}              // results of an earlier process: never delivered by this one
 	resultSeq        int64
 	resultSeqInitMu  sync.Mutex
 	resultSeqReady   bool

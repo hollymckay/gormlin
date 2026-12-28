@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"sync"
 	"sync/atomic"
+	"weak"
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
 	"github.com/jeffpierce/gormlin/internal/homes"
@@ -61,6 +62,14 @@ type Store struct {
 	skipped sync.Map // job id to the last decode error logged for it
 
 	confirming atomic.Bool // a background check of a list served without the full index is waiting (fast_list.go)
+
+	// pageKeys maps the published snapshot of the last indexed listing to the sort
+	// keys decoded from it, so paging that listing merges, sorts and scopes by
+	// those keys and decodes only the selected bodies (index_page.go). Guarded by
+	// mu. The key is weak: a snapshot that a later listing generation replaced is
+	// collectable, and the map is rebuilt for each indexed listing and cleared
+	// when listing falls back to the full path. It holds no job records.
+	pageKeys map[weak.Pointer[jobfiles.JobSnapshot]]pageKey
 
 	archived archivedQuiet // archived job list and DAG evidence (outbox_archived.go)
 	runs     runIndex      // command jobs by DAG run (run_index.go)

@@ -20,7 +20,7 @@ func (s *Store) ContextAttempt(id seam.OpaqueID) (seam.UsageAttribution, bool) {
 // newestContextFirst orders one conversation's requests newest first by
 // sequence (seam.ContextAttemptBefore), not by admission time. The book's
 // clock order is kept only among requests no sequence orders.
-func newestContextFirst(states []attemptState) {
+func newestContextFirst(states []*attemptState) {
 	sort.SliceStable(states, func(i, j int) bool {
 		newer, _ := seam.ContextAttemptBefore(states[j].view.Attribution, states[i].view.Attribution)
 		return newer

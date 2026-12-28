@@ -41,6 +41,14 @@ type RetainedEntry struct {
 	ReadSeq  uint64
 
 	headerOnly bool // Job has no Body because the entry is not of the kind the scan asked for
+
+	// validatedOnly marks a reduced entry: of the kind the scan asked for, so its
+	// envelope and placement were decoded exactly as a full entry's would be, but
+	// its Body was read and validated earlier by this same reader (ReadSeq) and
+	// the caller of a checked scan already holds it. Only ScanCheckedChildren
+	// visits such an entry, and only with the ReadSeq that read produced; every
+	// other scan visits the same file with its Body.
+	validatedOnly bool
 }
 
 // noteRetainedChangeLocked records a write, move or delete of job id: the
@@ -100,7 +108,7 @@ func (s *Store) ScanRetained(ctx context.Context, visit func(RetainedEntry) erro
 // that kind's folders and nothing else. A file in the kind's folder that holds a job of another kind (it was put
 // there by hand) is visited with its envelope fields only, read as far as them. It also reports what the scan opened.
 func (s *Store) ScanRetainedKind(ctx context.Context, kind string, visit func(RetainedEntry) error) (RetainedStamp, RetainedScanCounts, error) {
-	return s.scanRetained(ctx, kind, true, visit)
+	return s.scanRetained(ctx, kind, true, nil, visit)
 }
 
 // ScanRetainedHot is ScanRetainedKind over the kind's active folder only. Its archive folder is listed (so a job
@@ -108,10 +116,28 @@ func (s *Store) ScanRetainedKind(ctx context.Context, kind string, visit func(Re
 // envelopes is opened or decoded and none is visited. For a boot-time reader that bounds what the hot
 // directory holds and must not pay for what the storage sweep has moved out of it.
 func (s *Store) ScanRetainedHot(ctx context.Context, kind string, visit func(RetainedEntry) error) (RetainedStamp, RetainedScanCounts, error) {
-	return s.scanRetained(ctx, kind, false, visit)
+	return s.scanRetained(ctx, kind, false, nil, visit)
 }
 
-func (s *Store) scanRetained(ctx context.Context, kind string, withArchive bool, visit func(RetainedEntry) error) (RetainedStamp, RetainedScanCounts, error) {
+// ScanCheckedChildren is ScanRetainedHot over a child assignment's own folder
+// for a caller that can testify which children it already holds: checked is a
+// pure predicate on a snapshot the caller keeps (it takes no lock, reads no
+// file and never waits), and a true answer for id and the ReadSeq the scan
+// reports means the caller holds the body that read decoded. A child the scan
+// keeps from an earlier read is visited without its Body and with validatedOnly
+// set, and only when checked(id, ReadSeq) is true for that same nonzero ReadSeq;
+// anything else - a first read, any other kind, every problem - is visited
+// exactly as ScanRetainedHot visits it. The archive folder is listed but not
+// opened, as there. A failed or partial scan certifies nothing, so its caller
+// must publish only after it returns nil.
+func (s *Store) ScanCheckedChildren(ctx context.Context, checked func(id string, readSeq uint64) bool, visit func(RetainedEntry) error) (RetainedStamp, RetainedScanCounts, error) {
+	if checked == nil || visit == nil {
+		return RetainedStamp{}, RetainedScanCounts{}, errors.New("checked retained scan requires a check and a visitor")
+	}
+	return s.scanRetained(ctx, TrackedChildKind, false, checked, visit)
+}
+
+func (s *Store) scanRetained(ctx context.Context, kind string, withArchive bool, checked func(id string, readSeq uint64) bool, visit func(RetainedEntry) error) (RetainedStamp, RetainedScanCounts, error) {
 	var counts RetainedScanCounts
 	scanStarted := time.Now()
 	if ctx == nil || visit == nil {
@@ -129,7 +155,7 @@ func (s *Store) scanRetained(ctx context.Context, kind string, withArchive bool,
 	if err != nil {
 		return start, counts, err
 	}
-	if err = s.visitRetained(ctx, listing, kind, withArchive, visit, &counts); err != nil {
+	if err = s.visitRetained(ctx, listing, kind, withArchive, checked, visit, &counts); err != nil {
 		return start, counts, err
 	}
 	if err := ctx.Err(); err != nil {
@@ -139,7 +165,7 @@ func (s *Store) scanRetained(ctx context.Context, kind string, withArchive bool,
 	s.mu.Lock()
 	cacheEntries, cacheBytes := s.scanCacheSizeLocked()
 	s.mu.Unlock()
-	s.log.Debug("retained jobs scan", "module", "jobs", "kind", kind, "folders", len(listing.folders), "archive", withArchive, "caller", callerOutsideJobfiles(), "listed", counts.Listed, "read", counts.Read,
+	s.log.Debug("retained jobs scan", "module", "jobs", "kind", kind, "folders", len(listing.folders), "archive", withArchive, "checked", checked != nil, "caller", callerOutsideJobfiles(), "listed", counts.Listed, "read", counts.Read,
 		"kept", counts.Kept, "not_kept", counts.NotKept, "cache_entries", cacheEntries, "cache_bytes", cacheBytes, "archived_skipped", counts.ArchivedSkipped, "lock_held_ms", counts.LockHeld.Milliseconds(), "elapsed_ms", time.Since(scanStarted).Milliseconds())
 	if counts.Moved != 0 || counts.Gone != 0 {
 		s.log.Info("retained jobs scan: files moved or deleted while it ran", "module", "jobs", "kind", kind, "listed", counts.Listed,
