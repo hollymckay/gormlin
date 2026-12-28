@@ -32,7 +32,7 @@ func (m *Manager) runEmbeddingSetup(op *operation) {
 			}
 			return
 		}
-		if !setupConsentMatches(op.consent, revision, endpoint, model) {
+		if !setupConsentMatches(op.consent, endpoint, model) {
 			m.fail(op, "setup_changed")
 			return
 		}
@@ -55,7 +55,7 @@ func (m *Manager) runEmbeddingSetup(op *operation) {
 					m.fail(op, typedCause(configErr, "config_unavailable"))
 					return
 				}
-				if !setupConsentMatches(op.consent, currentRevision, currentEndpoint, currentModel) {
+				if !setupConsentMatches(op.consent, currentEndpoint, currentModel) {
 					m.fail(op, "setup_changed")
 					return
 				}
@@ -91,7 +91,7 @@ func (m *Manager) runEmbeddingSetup(op *operation) {
 				m.fail(op, typedCause(configErr, "config_unavailable"))
 				return
 			}
-			if !setupConsentMatches(op.consent, currentRevision, currentEndpoint, currentModel) {
+			if !setupConsentMatches(op.consent, currentEndpoint, currentModel) {
 				m.fail(op, "setup_changed")
 				return
 			}
@@ -159,7 +159,7 @@ func (m *Manager) runEmbeddingSetup(op *operation) {
 				return
 			}
 			m.setStage(op, "reconnect", revision, endpoint, model)
-			if !m.waitForDaemon(op, state.Platform == "windows" || state.Platform == "linux") {
+			if !m.waitForDaemon(op, state.Platform == "windows" || state.Platform == "linux" || state.Platform == "darwin") {
 				return
 			}
 			continue
@@ -169,7 +169,7 @@ func (m *Manager) runEmbeddingSetup(op *operation) {
 			m.fail(op, typedCause(err, "config_unavailable"))
 			return
 		}
-		if !setupConsentMatches(op.consent, checkRevision, checkEndpoint, checkModel) {
+		if !setupConsentMatches(op.consent, checkEndpoint, checkModel) {
 			m.fail(op, "setup_changed")
 			return
 		}
@@ -223,7 +223,7 @@ func (m *Manager) runEmbeddingSetup(op *operation) {
 			m.fail(op, typedCause(err, "config_unavailable"))
 			return
 		}
-		if !setupConsentMatches(op.consent, latestRevision, latestEndpoint, latestModel) {
+		if !setupConsentMatches(op.consent, latestEndpoint, latestModel) {
 			m.fail(op, "setup_changed")
 			return
 		}
@@ -237,12 +237,12 @@ func (m *Manager) runEmbeddingSetup(op *operation) {
 			m.interruptedOrFailed(op, err)
 			return
 		}
-		currentRevision, currentEndpoint, currentModel, currentErr := m.embeddingConfig(op.ctx)
+		_, currentEndpoint, currentModel, currentErr := m.embeddingConfig(op.ctx)
 		if currentErr != nil {
 			m.fail(op, typedCause(currentErr, "config_unavailable"))
 			return
 		}
-		if !setupConsentMatches(op.consent, currentRevision, currentEndpoint, currentModel) {
+		if !setupConsentMatches(op.consent, currentEndpoint, currentModel) {
 			m.fail(op, "setup_changed")
 			return
 		}

@@ -40,6 +40,7 @@ const ollamaCauses: Readonly<Record<string, string>> = {
   install_incomplete: 'The existing Ollama installation is incomplete. Repair it before trying again.',
   install_target_exists: 'The installation location is already occupied. Check it before retrying.',
   install_launch_failed: 'Ollama could not be started. Start it separately, then return to this window.',
+  daemon_not_answering: 'Ollama was started but did not answer within 5 minutes. You can try again.',
   daemon_start_failed: 'Ollama did not stay running. Start it separately, then return to this window.',
   process_cleanup_unconfirmed: 'Gormlin could not confirm that the started Ollama process stopped. Check it before trying again.',
   staging_cleanup_unconfirmed: 'Some setup files may be left in the temporary folder. Remove them before trying again.',

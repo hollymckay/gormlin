@@ -3,6 +3,7 @@
 // setup the app was closed in goes on, and what a chat without a model says and offers. On Linux it also has the agent
 // capture the whole app window with harness_screenshot (gormlin_bugs:806) and checks the picture it got.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { sleep } from './lib.mjs';
 import { requireAll, sendPrompt, untilTrue } from './scenarios.mjs';
@@ -14,6 +15,12 @@ const chosenModel = (page) => page.getByRole('button', { name: /^Selected model 
 // Page 1: nothing is chosen and nothing is reported before the person chooses; then the scripted model as a custom host.
 async function connectMock({ page, mock, shot }, label) {
   const service = page.locator('#setup-provider-route');
+  // A Mac without Ollama says so on the first page and offers to install it, before anything is chosen.
+  if (process.platform === 'darwin' && !['/Applications', path.join(os.homedir(), 'Applications')].some((dir) => fs.existsSync(path.join(dir, 'Ollama.app')))) {
+    await page.getByRole('heading', { name: 'Ollama is not installed.', exact: true }).waitFor({ timeout: 30000 });
+    requireAll('setup page 1, Ollama', { 'it can be installed from here': await page.getByRole('button', { name: 'Install Ollama', exact: true }).isEnabled(),
+      'it can be left for later': await page.getByRole('button', { name: 'Not now', exact: true }).isEnabled() });
+  }
   await shot(`${label}-1-start`);
   requireAll('setup page 1', {
     'nothing is chosen at first': await service.inputValue() === '',

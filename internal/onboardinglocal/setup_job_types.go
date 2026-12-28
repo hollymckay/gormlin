@@ -154,7 +154,7 @@ func decodeSetupJob(job jobfiles.Job) (setupJobBody, error) {
 	}
 	op := body.Operation
 	if op.OperationID != body.CommandID || op.Kind != seam.LocalModelEmbeddingSetup || op.ModelBindingID != "" ||
-		op.Endpoint != body.Consent.Endpoint || op.Model != body.Consent.Model || op.ConfigRevision != body.Consent.ConfigRevision ||
+		op.Endpoint != body.Consent.Endpoint || op.Model != body.Consent.Model || op.ConfigRevision == 0 ||
 		op.Completed < 0 || op.Total < 0 {
 		return setupJobBody{}, bad
 	}

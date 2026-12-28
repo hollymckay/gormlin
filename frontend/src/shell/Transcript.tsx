@@ -12,7 +12,8 @@ import { onMessageNavKeyDown } from './transcriptMessageNav';
 import { TranscriptMarkdown } from './TranscriptMarkdown';
 import { TranscriptOperatorText, isOperatorTyped } from './TranscriptPlainText';
 import { ThinkingDisclosure } from './ThinkingDisclosure';
-import { compactStoppedMessages } from './transcriptPresentation';
+import { compactStoppedMessages, isJobNotice } from './transcriptPresentation';
+import { JobNoticeRow } from './JobNoticeRow';
 import { TranscriptOutcomeLabel } from './TranscriptOutcomeLabel';
 import { PendingInboxStatuses, type InboxComposerControl } from './PendingInbox';
 import type { TurnRoute } from '../bridge/generated/turnRoute.gen';
@@ -83,6 +84,8 @@ export interface TranscriptInboxSegment {
   readonly images: readonly Extract<ToolResultBlock, { kind: 'image' }>[];
   readonly files?: readonly ToolResultFileBlock[];
   readonly deliveryState?: string;
+  /** A finished job's own message as the host sent it. JobNoticeRow draws it in words; it is never shown as text. */
+  readonly jobResult?: string;
 }
 
 export interface TranscriptToolCallSegment<TToolCall = unknown> {
@@ -104,6 +107,8 @@ export interface TranscriptInputItemSegment<TToolCall = unknown> {
   readonly kind: 'input-item'; readonly id: string; readonly itemID: string; readonly agentSenderName?: string;
   readonly origin: string; readonly sourceRef?: string; readonly editedBy?: string; readonly transport?: string;
   readonly childResult?: unknown;
+  /** As on TranscriptInboxSegment. */
+  readonly jobResult?: string;
   readonly segments: readonly TranscriptSegment<TToolCall>[];
 }
 
@@ -179,6 +184,8 @@ function TranscriptSegmentView<TToolCall>({ segment, renderToolCall, parentConve
 }) {
   // Every stored value of this segment is keyed under (parent path, segment id): two segments never share state.
   const selfKey = rowStateChild(rowStateKey, segment.id);
+  if (segment.kind === 'input-item' && segment.jobResult !== undefined) return <JobNoticeRow content={segment.jobResult} itemID={segment.itemID} rowStateKey={selfKey} />;
+
   if (segment.kind === 'input-item') {
     const source = segment.agentSenderName ? `Message from ${segment.agentSenderName}`
       : segment.origin === 'dag_hold' ? 'Jobs notice' : segment.origin === 'operator' ? inputLabel({ kind: 'human' })
@@ -211,6 +218,11 @@ function TranscriptSegmentView<TToolCall>({ segment, renderToolCall, parentConve
   }
 
   if (segment.kind === 'file') return <TranscriptFileChip block={segment.block} />;
+
+  if (segment.kind === 'inbox' && segment.jobResult !== undefined) return <>
+    {segment.deliveryState !== 'delivered' && <strong className="gormlinTranscript__roleLabel gormlinTranscript__inboxLabel">Delivery unconfirmed</strong>}
+    <JobNoticeRow content={segment.jobResult} itemID={segment.itemIDs[0] ?? segment.id} rowStateKey={selfKey} />
+  </>;
 
   if (segment.kind === 'inbox') {
     return <aside className="gormlinTranscript__inbox" data-context-menu-message-id={segment.itemIDs[0] ?? segment.id}
@@ -252,6 +264,7 @@ function TranscriptView<TToolCall = unknown>({ messages, renderToolCall, parentC
   const firstOfTurn = firstAssistantPerOperation(presentation.messages);
   const labeled = turnRoutes && turnRoutes.size > 0 ? firstOfTurn : undefined;
   const agentLabel = assistantLabel.startsWith('agent:') ? assistantLabel.split(':')[1] || assistantLabel : assistantLabel;
+  const accumulated = (message: TranscriptMessage<TToolCall>) => message.accumulatedInput && !message.segments.every(isJobNotice);
   const renderMessage = (message: TranscriptMessage<TToolCall>) => (
     <article
       key={message.id}
@@ -260,7 +273,7 @@ function TranscriptView<TToolCall = unknown>({ messages, renderToolCall, parentC
       data-context-menu-message-id={message.chronology?.hostMessageId ?? message.id}
       data-context-menu-markdown={markdownText(message.segments)}
       data-context-menu-failed={message.failed ? 'true' : 'false'}
-      aria-label={`${message.role === 'assistant' ? agentLabel : inputLabel(message.chronology?.provenance, message.accumulatedInput)} message`}
+      aria-label={`${message.role === 'assistant' ? agentLabel : inputLabel(message.chronology?.provenance, accumulated(message))} message`}
     >
       <div className="gormlinTranscript__heading">
         {message.role === 'assistant' ? <>
@@ -269,7 +282,7 @@ function TranscriptView<TToolCall = unknown>({ messages, renderToolCall, parentC
           {firstOfTurn.has(message.id) && <TurnDuration createdAt={message.chronology?.createdAt} endedAt={message.chronology?.endedAt} running={message.chronology?.running} />}
           {labeled?.has(message.id) && <TurnRouteLabel route={turnRoutes?.get(message.chronology?.operationId ?? '')} />}
         </> : <span className="gormlinTranscript__humanHeading">
-          <span className="gormlinTranscript__roleLabel">{inputLabel(message.chronology?.provenance, message.accumulatedInput)}</span>{message.chronology?.provenance?.transport === 'discord' && <DiscordMark />}<MessageTime createdAt={message.chronology?.createdAt} />
+          <span className="gormlinTranscript__roleLabel">{inputLabel(message.chronology?.provenance, accumulated(message))}</span>{message.chronology?.provenance?.transport === 'discord' && <DiscordMark />}<MessageTime createdAt={message.chronology?.createdAt} />
         </span>}
         <TranscriptOutcomeLabel label={presentation.outcomeLabels.get(message.id)} />
         {pendingInbox && <PendingInboxStatuses chips={pendingInbox.chips.filter((chip) => message.inboxItemIDs?.includes(chip.item.item_id))} control={pendingInbox} rowStateKey={rowStatePath(message.id)} />}

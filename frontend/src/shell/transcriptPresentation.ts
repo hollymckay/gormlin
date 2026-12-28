@@ -90,21 +90,21 @@ function jobPayloadSegment<T>(segment: TranscriptSegment<T>): boolean {
     && (segment.editedBy === undefined || segment.editedBy === '');
 }
 
-/** Keep the turn, its siblings, its chronology and its outcome label; drop only
- * the machine payload, and only where it is delivered. A delivery the host has
- * not confirmed keeps its row so the label still shows, without the payload.
- * A row this empties goes with it so no empty shell is drawn. */
-function omitJobPayloads<T>(messages: readonly TranscriptMessage<T>[]): readonly TranscriptMessage<T>[] {
-  return messages.flatMap((message): TranscriptMessage<T>[] => {
-    if (!message.segments.some(jobPayloadSegment)) return [message];
-    const segments = message.segments.flatMap((segment): TranscriptSegment<T>[] => {
-      if (!jobPayloadSegment(segment)) return [segment];
-      return segment.kind === 'inbox' && segment.deliveryState !== 'delivered' ? [{ ...segment, text: '' }] : [];
-    });
-    return segments.length > 0 ? [{ ...message, segments }] : [];
-  });
+/** Move each job payload out of the text and into jobResult, so the transcript draws it as a notice in
+ * words, and Copy, Edit and Send again never carry it. The row, its turn and its delivery state stay. */
+function markJobNotices<T>(messages: readonly TranscriptMessage<T>[]): readonly TranscriptMessage<T>[] {
+  return messages.map((message) => !message.segments.some(jobPayloadSegment) ? message : { ...message,
+    segments: message.segments.map((segment): TranscriptSegment<T> => {
+      if (!jobPayloadSegment(segment)) return segment;
+      if (segment.kind === 'inbox') return { ...segment, text: '', jobResult: segment.text };
+      if (segment.kind === 'input-item') return { ...segment, segments: [], jobResult: segment.segments.map((part) => part.kind === 'text' ? part.text : '').join('') };
+      return segment;
+    }) });
 }
 
+export function isJobNotice<T>(segment: TranscriptSegment<T>): boolean {
+  return (segment.kind === 'inbox' || segment.kind === 'input-item') && segment.jobResult !== undefined;
+}
 /** Join a stopped or interrupted turn's terminal outcome to its message heading
  * as one word. The saved transcript remains unchanged: only that outcome's row
  * and the exact host note for it are omitted, and only for an operation whose
@@ -113,7 +113,7 @@ export function compactStoppedMessages<T>(messages: readonly TranscriptMessage<T
   messages: readonly TranscriptMessage<T>[]; stoppedMessageIDs: ReadonlySet<string>;
   interruptedMessageIDs: ReadonlySet<string>; outcomeLabels: ReadonlyMap<string, TurnOutcomeLabel>;
 } {
-  const visibleMessages = compactFailedMessages(omitJobPayloads(messages));
+  const visibleMessages = compactFailedMessages(markJobNotices(messages));
   const latestOutcomes = new Map<string, { outcome: string; cause?: string }>();
   for (const message of visibleMessages) for (const segment of message.segments) {
     const outcome = outcomeValue(segment);

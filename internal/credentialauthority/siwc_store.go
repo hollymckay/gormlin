@@ -33,7 +33,38 @@ type SIWCStore struct{ homes *homes.Homes }
 
 // One process-wide lock covers all store instances and sources sharing settings.json.
 // It also serializes refresh so a rotating token is never used twice in this process.
+// It is never held while a person signs in, so accounts in use keep working meanwhile.
 var siwcMu sync.Mutex
+
+// At most one sign-in waits for a person: a newer one ends the one before it, so an
+// abandoned browser page never holds a later attempt.
+var siwcWaiting struct {
+	sync.Mutex
+	end context.CancelCauseFunc
+}
+
+// ErrSIWCSuperseded ends a waiting sign-in when a newer one starts.
+var ErrSIWCSuperseded = errors.New("a newer SIWC sign-in started")
+
+// ErrSIWCSave means the person signed in and the session could not be stored.
+var ErrSIWCSave = errors.New("SIWC session could not be saved")
+
+// ErrSIWCStore means the saved sign-ins could not be read, before any page opened.
+var ErrSIWCStore = errors.New("SIWC store could not be read")
+
+// ErrSIWCPlanAccess means the person signed in without granting use of their plan.
+var ErrSIWCPlanAccess = errors.New("SIWC sign-in did not grant plan access")
+
+func siwcWait(ctx context.Context) (context.Context, func()) {
+	ctx, end := context.WithCancelCause(ctx)
+	siwcWaiting.Lock()
+	defer siwcWaiting.Unlock()
+	if siwcWaiting.end != nil {
+		siwcWaiting.end(ErrSIWCSuperseded)
+	}
+	siwcWaiting.end = end
+	return ctx, func() { end(context.Canceled) }
+}
 
 func NewSIWCStore(h *homes.Homes) *SIWCStore { return &SIWCStore{homes: h} }
 
@@ -89,6 +120,8 @@ func (s *SIWCStore) hostID(doc *siwcDocument) error {
 	return s.homes.Settings.Write(siwcSection, *doc)
 }
 
+var errSIWCMissing = errors.New("SIWC session missing")
+
 func (s *SIWCStore) load(doc siwcDocument, sourceID string) (siwc.Session, error) {
 	for _, row := range doc.Rows {
 		if row.SourceID != sourceID {
@@ -110,7 +143,7 @@ func (s *SIWCStore) load(doc siwcDocument, sourceID string) (siwc.Session, error
 		}
 		return session, nil
 	}
-	return siwc.Session{}, errors.New("SIWC session missing")
+	return siwc.Session{}, errSIWCMissing
 }
 
 func (s *SIWCStore) save(doc siwcDocument, sourceID string, session siwc.Session) error {
@@ -132,8 +165,14 @@ func (s *SIWCStore) save(doc siwcDocument, sourceID string, session siwc.Session
 	}
 	for i := range doc.Rows {
 		if doc.Rows[i].SourceID == sourceID {
+			replaced := doc.Rows[i].Blob
 			doc.Rows[i].Blob = blob
-			return s.homes.Settings.Write(siwcSection, doc)
+			if err := s.homes.Settings.Write(siwcSection, doc); err != nil {
+				return err
+			}
+			// The new session is saved; a keychain item left behind is logged by the store.
+			_ = secretstore.Delete(replaced)
+			return nil
 		}
 	}
 	if len(doc.Rows) >= siwcMaxRows {
@@ -148,32 +187,86 @@ func (s *SIWCStore) SignIn(ctx context.Context, sourceID string, open func(strin
 	if ctx == nil || ctx.Err() != nil || sourceID == "" || len(sourceID) > 256 || open == nil {
 		return errors.New("SIWC sign-in requires a live context, source ID and browser opener")
 	}
+	hostID, prior, err := s.registration(ctx, sourceID)
+	if err != nil {
+		return errors.Join(ErrSIWCStore, err)
+	}
+	waiting, done := siwcWait(ctx)
+	defer done()
+	session, err := siwcSignIn(waiting, hostID, prior, open)
+	if err != nil {
+		return err
+	}
+	// Checked before anything is saved, so a sign-in without plan access never replaces one that works.
+	if !session.CanUseDirect() {
+		return ErrSIWCPlanAccess
+	}
+	if err := s.saveSignIn(waiting, sourceID, prior, session); err != nil {
+		return errors.Join(ErrSIWCSave, err)
+	}
+	return nil
+}
+
+// siwcSignIn is the network half of SignIn; tests replace the person and OpenAI.
+var siwcSignIn = siwc.SignIn
+
+// registration reads what a sign-in starts from, creating the host ID on first use.
+func (s *SIWCStore) registration(ctx context.Context, sourceID string) (string, *siwc.Session, error) {
 	siwcMu.Lock()
 	defer siwcMu.Unlock()
 	unlock, err := s.acquire(ctx)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	defer unlock()
 	doc, err := s.read()
 	if err != nil {
-		return err
+		return "", nil, err
 	}
 	if err = s.hostID(&doc); err != nil {
+		return "", nil, err
+	}
+	prior, err := s.load(doc, sourceID)
+	if err == nil {
+		return doc.HostID, &prior, nil
+	}
+	if errors.Is(err, errSIWCMissing) {
+		return doc.HostID, nil, nil
+	}
+	return "", nil, err
+}
+
+// saveSignIn stores a finished sign-in in the document as it is now, which other
+// sources may have changed while the person signed in. An attempt a newer one ended is
+// refused under the lock, so it never replaces what the newer one saved.
+func (s *SIWCStore) saveSignIn(ctx context.Context, sourceID string, prior *siwc.Session, session siwc.Session) error {
+	siwcMu.Lock()
+	defer siwcMu.Unlock()
+	unlock, err := s.acquire(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		return err
 	}
-	var prior *siwc.Session
-	if previous, e := s.load(doc, sourceID); e == nil {
-		prior = &previous
-	} else if e.Error() != "SIWC session missing" {
-		return e
+	defer unlock()
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
 	}
-	session, err := siwc.SignIn(ctx, doc.HostID, prior, open)
+	doc, err := s.read()
 	if err != nil {
 		return err
 	}
-	if prior != nil && prior.Subject != session.Subject {
-		return errors.New("SIWC subject changed; remove the selected source before switching accounts")
+	// Compared with what is saved now, not with what was saved when the page opened.
+	current, err := s.load(doc, sourceID)
+	if prior != nil && errors.Is(err, errSIWCMissing) {
+		return errors.New("SIWC source was removed during sign-in")
+	}
+	if err != nil && !errors.Is(err, errSIWCMissing) {
+		return err // what is saved cannot be compared, so it is not replaced
+	}
+	if err == nil && current.Subject != session.Subject {
+		return fmt.Errorf("%w: another ChatGPT account is saved for this source", siwc.ErrIdentity)
 	}
 	return s.save(doc, sourceID, session)
 }
