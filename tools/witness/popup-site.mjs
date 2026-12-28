@@ -14,10 +14,11 @@ const PAGES = {
     <p><a id="made" download="madefile.txt">Save what the page made</a></p>
     <p><a href="/file/tabfile.txt" target="_blank">Save from a new tab</a></p>
     <p><a href="#" id="own">Save from an own window</a></p><script>
+    let closed = 0;
     const open = (id, url) => document.getElementById(id).onclick = (e) => {
       e.preventDefault();
       const w = window.open(url, id, 'popup,width=520,height=360');
-      const seen = setInterval(() => { if (w && w.closed) { clearInterval(seen); document.getElementById('heading').textContent = 'That window was closed'; } }, 100);
+      const seen = setInterval(() => { if (w && w.closed) { clearInterval(seen); document.getElementById('heading').textContent = 'Windows closed: ' + ++closed; } }, 100);
     };
     open('small', '/small'); open('own', '/file/windowfile.txt');
     document.getElementById('made').href = URL.createObjectURL(new Blob(['bytes of madefile.txt']));</script>`),

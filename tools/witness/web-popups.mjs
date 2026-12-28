@@ -55,7 +55,7 @@ export async function webPopups(ctx) {
       const saved = done?.path || '';
       files[file] = `${done?.to} ${path.basename(saved)}: ${saved && fs.existsSync(saved) ? fs.readFileSync(saved, 'utf8') : 'no file'}`;
       console.log(`${id}: ${files[file]}`);
-      if (saved) fs.rmSync(saved, { force: true });
+      if (files[file].endsWith(`: bytes of ${file}`)) fs.rmSync(saved); // only what this page served
     }
     await start();
     await step({ action: 'click_selector', selector: '#link' }, 'second open');

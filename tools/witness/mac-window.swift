@@ -185,20 +185,34 @@ save("Save an archive", "archive.zip")
 save("Save a program", "program.dmg")
 save("Save what the page made", "madefile.txt")
 
-// The page's address stands in the app's own address bar: it is a tab of the app, not a window over it.
-click(see("1-first-page", ["Open the second page", first])[0])
-click(see("2-new-tab", ["Open the third page", "This is the second page", "\(address)second"], gone: [first])[0])
+// The app has as many windows with one tab as with the next; one more is a window over it. Small ones are hints and lists.
+func windows() -> Int { appWindows().filter { $0.frame.height > 200 }.count }
+func need(_ count: Int, _ when: String) {
+  _ = until(10, "\(count) windows \(when), there are \(windows())") { windows() == count ? true : nil }
+}
+
+// The page's address stands in the app's own address bar.
+let link = see("1-first-page", ["Open the second page", first])[0]
+let usual = windows()
+click(link)
+let next = see("2-new-tab", ["Open the third page", "This is the second page", "\(address)second"], gone: [first])[0]
+need(usual, "with the new tab")
+click(next)
 see("3-tab-from-that-tab", ["This is the third page", "\(address)third"], gone: ["This is the second page"])
+need(usual, "with the tab from that tab")
 
 openFirstPage()
 click(see("4-first-page", ["Open a small window", first])[0])
 click(see("5-new-window", ["Close it again", "This is the small window", "Title of it"])[0])
-click(see("6-closed-by-the-page", ["Open a small window", "That window was closed"], gone: ["This is the small window"])[0])
+let again = see("6-closed-by-the-page", ["Open a small window", "Windows closed: 1"], gone: ["This is the small window"])[0]
+need(usual, "after the page closed the small one")
+click(again)
 see("7-new-window-again", ["This is the small window", "Title of it"])
 guard let small = appWindows().first(where: { $0.frame.width == 520 })?.frame else { fail("no window as wide as the page asked for (520): \(appWindows())") }
 print("small window: \(small)")
 click(CGPoint(x: small.minX + 14, y: small.minY + 14)) // its close button
-see("8-closed-by-its-button", ["That window was closed"], gone: ["This is the small window"])
+see("8-closed-by-its-button", ["Windows closed: 2"], gone: ["This is the small window"])
+need(usual, "after its button closed the small one")
 
 save("Save from a new tab", "tabfile.txt")
 openFirstPage()

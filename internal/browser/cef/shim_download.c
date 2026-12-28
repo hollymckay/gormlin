@@ -364,6 +364,8 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
         suggested_name != NULL ? (int)suggested_name->length : 0,
         target, SHIM_DOWNLOAD_PATH_CAP);
     if (n > 0) {
+      /* Listed now: the tab can be gone by the first update. */
+      report_download(handle, item, SHIM_DOWNLOAD_IN_PROGRESS, 0, suggested_name);
       cef_string_t path;
       shim_set_str(&path, target, n);
       /* CEF copies the path before cont returns; the stack buffer may go. */
