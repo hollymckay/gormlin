@@ -38,7 +38,14 @@ function compareRetained(a: Group, b: Group): number {
 function retainedBeforeBaseline(retained: Group, baseline: Group): boolean {
   const retainedGeneration = retained.chronology?.generation;
   const baselineGeneration = baseline.chronology?.generation;
-  if (retainedGeneration !== undefined && baselineGeneration !== undefined) return retainedGeneration < baselineGeneration;
+  if (retainedGeneration !== undefined && baselineGeneration !== undefined) {
+    // A turn that is not read from history yet has the generation it began at, which is also that of a notice from just before it.
+    const notice = retained.rows[0].notice;
+    if (retainedGeneration === baselineGeneration && notice) {
+      return Date.parse(notice.occurrences[notice.occurrences.length - 1]?.observed_at ?? '') < Date.parse(baseline.chronology?.createdAt ?? '');
+    }
+    return retainedGeneration < baselineGeneration;
+  }
   const retainedSequence = retained.chronology?.sequence;
   const baselineSequence = baseline.chronology?.sequence;
   return retainedSequence !== undefined && baselineSequence !== undefined && retainedSequence < baselineSequence;

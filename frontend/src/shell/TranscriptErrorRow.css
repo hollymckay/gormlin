@@ -11,6 +11,11 @@
   color: var(--color-text-secondary);
 }
 
+/* One line in a target of 44 px: the rest of it lies above and below, not as a gap below. */
+.transcriptErrorRow--historical .transcriptErrorRow__summary {
+  align-items: center;
+}
+
 .transcriptErrorRow__disclosure {
   flex: 1 1 24rem;
   min-width: 0;

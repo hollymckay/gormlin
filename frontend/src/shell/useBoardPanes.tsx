@@ -31,7 +31,7 @@ export interface UseBoardPanesOptions {
 /** The model the next message goes to, in the words Chat's model chip uses. */
 const modelLabel = (choice: RouteModelChoice | null, options: readonly ComposerModelOption[]): string => choice === null ? 'No model chosen'
   : choice.pool_id === AUTO_POOL_ID ? AUTO_LABEL
-    : choice.pool_id ? `Pool · ${options.find((option) => option.routeModel?.pool_id === choice.pool_id)?.label ?? choice.pool_id}` : choice.vendor_model_id;
+    : choice.pool_id ? ['Pool', options.find((option) => option.routeModel?.pool_id === choice.pool_id)?.label].filter(Boolean).join(' · ') : choice.vendor_model_id;
 
 /**
  * Lets an open conversation be shown in a Board pane, by dragging its chat

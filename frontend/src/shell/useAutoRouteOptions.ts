@@ -55,7 +55,7 @@ function levelText(view: RouteAutoView): string {
 function autoOption(base: AutoBase, read: AutoRead | undefined, view: ProviderTopology | null, selected: boolean): ComposerModelOption | null {
   const account = view?.accounts.find((item) => item.account_id === base.accountId);
   const route = view?.routes.find((item) => item.route_instance_id === base.routeId);
-  const row: ComposerModelOption = { key: autoPickerKey(base.key), accountId: base.accountId, shortname: base.shortname ?? account?.label ?? base.accountId,
+  const row: ComposerModelOption = { key: autoPickerKey(base.key), accountId: base.accountId, shortname: base.shortname ?? account?.label ?? '',
     routeId: base.routeId, routeLabel: route?.label ?? 'Automatic routing', modelId: AUTO_LABEL, label: AUTO_LABEL,
     mode: base.choice.execution_mode, routeModel: base.choice,
     // Every Auto member declares effort "auto" (routing.Auto), so the chip says so even before or without a read.

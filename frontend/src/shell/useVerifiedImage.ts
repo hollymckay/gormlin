@@ -86,7 +86,12 @@ async function fetchVerifiedImage(input: VerifiedImageInput, signal: AbortSignal
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
     throw new Error('Image preview was unavailable.');
   }
-  return URL.createObjectURL(new Blob([bytes], { type: input.mediaType }));
+  const src = URL.createObjectURL(new Blob([bytes], { type: input.mediaType }));
+  // Decoded before it is shown, so it is drawn at its size at once. One that cannot be decoded is reported by its <img>.
+  const picture = new Image();
+  picture.src = src;
+  await picture.decode().catch(() => undefined);
+  return src;
 }
 
 /** Loads immutable object images only after byte-count and SHA-256 checks.
