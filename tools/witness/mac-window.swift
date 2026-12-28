@@ -253,7 +253,9 @@ command(38)
 
 // Back on the page while the file still comes; its row moves, stops, goes on and ends.
 func percent(_ lines: [VNRecognizedTextObservation]) -> Int? {
-  words(lines).firstMatch(of: /(\d+) ?%/).flatMap { Int($0.1) }
+  let text = words(lines)
+  guard let found = text.range(of: "[0-9]+ ?%", options: .regularExpression) else { return nil }
+  return Int(text[found].filter(\.isNumber))
 }
 files.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/slowfile.txt"))
 click(see("11-before-slow-file", ["Slow file", address], gone: ["DOWNLOADS"])[0])
