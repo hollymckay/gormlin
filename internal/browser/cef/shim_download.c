@@ -329,8 +329,8 @@ void shim_download_browser_gone(cef_browser_t* browser) {
   }
 }
 
-/* The answer to a download asked for again joins its row. Another file than the first one, such as a page that says the
- * link has expired, is refused and the row fails. */
+/* The answer to a download asked for again joins its row. Another type than the first one's, such as a page that says
+ * the link has expired, is refused and the row fails. The size may differ: sites build archives anew each time. */
 static void adopt_again(cef_browser_t* browser, cef_download_item_t* item, unsigned int id) {
   if (browser == NULL || item == NULL || id == 0 || authorized_find(id) != NULL || refused_contains(id)) return;
   text_t url = {0}, mime = {0};
@@ -339,9 +339,8 @@ static void adopt_again(cef_browser_t* browser, cef_download_item_t* item, unsig
   int browser_id = browser->get_identifier(browser);
   while (e != NULL && !(e->id == 0 && e->browser_id == browser_id && text_same(&e->url, &url))) e = e->next;
   if (e != NULL) {
-    long long total = item->get_total_bytes(item);
     text_take(&mime, item->get_mime_type(item));
-    int other = (e->total > 0 && total > 0 && total != e->total) || (e->mime.n > 0 && mime.n > 0 && !text_same(&e->mime, &mime));
+    int other = e->mime.n > 0 && mime.n > 0 && !text_same(&e->mime, &mime);
     if (e->cancelled || other) {
       refused_remember(id);
       if (!e->cancelled) report_row(e, SHIM_DOWNLOAD_INTERRUPTED, SHIM_DOWNLOAD_PAGE_CLOSED);
