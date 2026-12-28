@@ -6,7 +6,7 @@ import { transportDropCause } from './transportDropCause';
  * What a person asked for goes on over a dropped connection: it is sent again on the next one, so they wait instead of
  * being told about a connection that is back (RemoteConnectionStatus says it while it is down). There is one send per
  * connection, and what the host itself answers, a refusal too, ends it. When the page cannot connect again by itself,
- * the wait ends with the cause.
+ * an action ends with the cause; what the page shows by itself waits for the person's Retry.
  */
 type PageConnection = Pick<ReconnectController, 'snapshot' | 'subscribe'>;
 let connection: PageConnection | undefined;
@@ -23,8 +23,9 @@ export class NoLongerWanted extends Error {
   constructor() { super('Cancelled while the connection to Gormlin was down.'); this.name = 'NoLongerWanted'; }
 }
 
-/** Resolves on the next connection after the drop that cause tells of; throws cause when it is not a drop. */
-function nextConnection(cause: unknown, signal?: AbortSignal): Promise<void> {
+/** Resolves on the next connection after the drop that cause tells of; throws cause when it is not a drop. standing
+ * waits also while the page cannot connect by itself. */
+function nextConnection(cause: unknown, signal?: AbortSignal, standing = false): Promise<void> {
   const page = connection;
   if (transportDropCause(cause) === null || !page) return Promise.reject(cause);
   return new Promise((resolve, reject) => {
@@ -33,7 +34,7 @@ function nextConnection(cause: unknown, signal?: AbortSignal): Promise<void> {
       const now = page.snapshot();
       if (signal?.aborted) settle(() => reject(new NoLongerWanted()));
       else if (now.phase === 'ready') settle(resolve);
-      else if (now.action !== 'none') settle(() => reject({ ...cause as object, message: `The connection to Gormlin ended and does not come back by itself (${now.cause}).` }));
+      else if (now.action !== 'none' && !standing) settle(() => reject({ ...cause as object, message: `The connection to Gormlin ended and does not come back by itself (${now.cause}).` }));
     };
     const stop = page.subscribe(look);
     signal?.addEventListener('abort', look);
@@ -41,11 +42,19 @@ function nextConnection(cause: unknown, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** For a read, or a cancel: asked again of whichever app answers next. */
+/** For a read that belongs to an action: asked again of whichever app answers next. */
 export async function acrossDrops<T>(send: () => Promise<T>): Promise<T> {
   for (;;) {
     try { return await send(); }
     catch (cause) { await nextConnection(cause); }
+  }
+}
+
+/** For what the page shows by itself, and for a cancel, which is delivered whenever the page is connected again. */
+export async function acrossEveryDrop<T>(send: () => Promise<T>): Promise<T> {
+  for (;;) {
+    try { return await send(); }
+    catch (cause) { await nextConnection(cause, undefined, true); }
   }
 }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
-import { acrossDrops } from '../bridge/acrossDrops';
+import { acrossEveryDrop } from '../bridge/acrossDrops';
 import type { ProviderModel } from '../bridge/generated/providers.gen';
 import type { SourceModelStartWindow, SourceModelsReply } from '../bridge/generated/providers.gen';
 import { createUIEventReporter } from '../diagnostic/uiEvent';
@@ -53,7 +53,7 @@ export function useRouteModels(client: HostClient, target: { readonly accountId:
       if (!target || !valid()) return;
       setState((old) => ({ ...old, listing: true }));
       try {
-        const reply = await acrossDrops(() => client.listSourceModels({ command_id: crypto.randomUUID(), account_id: target.accountId,
+        const reply = await acrossEveryDrop(() => client.listSourceModels({ command_id: crypto.randomUUID(), account_id: target.accountId,
           route_instance_id: target.routeInstanceId, start_windows: true, ...(force ? { force: true } : {}) }));
         if (!valid()) return;
         const choices = modelChoices(reply.models, reply.start_windows);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
-import { acrossDrops, commandAcrossDrops, HostRestarted } from '../bridge/acrossDrops';
+import { acrossEveryDrop, commandAcrossDrops, HostRestarted } from '../bridge/acrossDrops';
 import type { APIKeyConnectReply, APIKeyConnectCommand, APIKeyProvider } from '../bridge/generated/providers.gen';
 import { connectionCancelLine } from '../bridge/providerConnectionCancel';
 export type APIKeyMetadata = Omit<APIKeyConnectCommand, 'secret'>;
@@ -49,7 +49,7 @@ export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboarding
                 attempts.current.get(provider)?.abort();
                 const id = recordsRef.current[provider]?.request.command_id;
                 if (id)
-                    void acrossDrops(() => client.cancelOnboardingAPIKey(id)).catch(() => undefined);
+                    void acrossEveryDrop(() => client.cancelOnboardingAPIKey(id)).catch(() => undefined);
             }
             valuesRef.current = {};
             recordsRef.current = {};
@@ -149,7 +149,7 @@ export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboarding
         if (!record)
             throw new Error('There is no connection command to cancel.');
         attempts.current.get(provider)?.abort();
-        const reply = await acrossDrops(() => client.cancelOnboardingAPIKey(record.request.command_id));
+        const reply = await acrossEveryDrop(() => client.cancelOnboardingAPIKey(record.request.command_id));
         if (generation.current === epoch) {
             const current = recordsRef.current[provider] ?? record;
             publish({

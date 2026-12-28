@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
-import { acrossDrops, commandAcrossDrops } from '../bridge/acrossDrops';
+import { acrossEveryDrop, commandAcrossDrops } from '../bridge/acrossDrops';
 import type { ProviderAccountAction } from '../bridge/generated/providers.gen';
 import { providerKeyGuidance } from '../providers/providerKeyGuidance';
 import { StatusIndicator } from '../primitives/status-indicator/StatusIndicator';
@@ -58,7 +58,7 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
     const running = attempt.current;
     if (!running) return;
     running.stop.abort(); setSignIn('Cancelling the sign-in.');
-    void acrossDrops(() => client.cancelProviderRouteEnrollment(running.id)).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
+    void acrossEveryDrop(() => client.cancelProviderRouteEnrollment(running.id)).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
   };
   const launchSignIn = async () => {
     const mine = { id: crypto.randomUUID(), stop: new AbortController() }; attempt.current?.stop.abort(); attempt.current = mine; setWaiting(source.siwc);

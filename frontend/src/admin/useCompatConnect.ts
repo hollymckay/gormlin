@@ -5,6 +5,7 @@ import type { APIKeyConnectReply } from '../bridge/generated/providers.gen';
 import { apiKeyMetadata } from '../onboarding/apiKeyMetadata';
 import { useOnboardingAPIKeys } from '../onboarding/useOnboardingAPIKeys';
 import { connectionCancelLine } from '../bridge/providerConnectionCancel';
+import { NoLongerWanted } from '../bridge/acrossDrops';
 import { adminErrorText } from './adminErrorText';
 import { enrollmentFailureLine } from './providerAddAccount';
 import { hostCauseWords } from './compatHostWords';
@@ -71,6 +72,7 @@ export function useCompatConnect(client: HostClient, refreshTopology: () => Prom
       void refreshTopology().catch(() => undefined);
       return reply;
     } catch (cause) {
+      if (cause instanceof NoLongerWanted) { setNote(cause.message); receipt('info', 'cancelled'); return null; }
       const text = cause instanceof Error ? cause.message : '';
       const words = text !== '' && hostCauseWords(text) !== text ? `${hostCauseWords(text)}.` : enrollmentFailureLine(cause) || adminErrorText(cause, 'Not confirmed');
       setFailure(words);

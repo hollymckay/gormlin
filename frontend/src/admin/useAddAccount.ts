@@ -1,7 +1,7 @@
 /** One route setup session shared by Admin and onboarding. Connect enrolls through the canonical host authority. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
-import { acrossDrops, commandAcrossDrops, NoLongerWanted } from '../bridge/acrossDrops';
+import { acrossEveryDrop, commandAcrossDrops, NoLongerWanted } from '../bridge/acrossDrops';
 import { transportDropCause } from '../bridge/transportDropCause';
 import type { ProviderTopology } from '../bridge/generated/providers.gen';
 import { type ProviderRouteEnrollment } from '../bridge/generated/providers.gen';
@@ -53,7 +53,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
             // ChatGPT opens a browser tab that can unmount Admin. Explicit Cancel still owns cancellation.
             const running = connectionRunning.current ? sourceIntent.current : undefined;
             if (running && running.route_type_id !== 'openai.subscription.responses')
-                void acrossDrops(() => client.cancelProviderRouteEnrollment(running.command_id)).catch(() => undefined);
+                void acrossEveryDrop(() => client.cancelProviderRouteEnrollment(running.command_id)).catch(() => undefined);
         };
     }, [active, client]);
     const route = providerRoute(routeId);
@@ -258,7 +258,11 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
             }
         }
         catch (e) {
-            if (lifetime.current === session) {
+            if (lifetime.current === session && e instanceof NoLongerWanted) {
+                setConnectError(e.message);
+                setConnectErrorState(stateFor('cancelled'));
+            }
+            else if (lifetime.current === session) {
                 void client.uiEvent({ level: 'warn', event: 'provider.route_connect_failed', surface: 'admin', cause: errorText(e).slice(0, 200) }).catch(() => undefined);
                 setConnectError(enrollmentFailureLine(e));
                 setConnectErrorState(enrollmentFailureState(e));
@@ -284,7 +288,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         const running = sourceIntent.current?.command_id;
         try {
             const reply = running !== undefined
-                ? await acrossDrops(() => client.cancelProviderRouteEnrollment(running))
+                ? await acrossEveryDrop(() => client.cancelProviderRouteEnrollment(running))
                 : keyProvider !== undefined ? await apiKeys.cancel(keyProvider) : null;
             if (reply && lifetime.current === epoch && attempt.current === cancelled) {
                 setConnectError(connectionCancelLine(reply));

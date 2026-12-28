@@ -77,8 +77,15 @@ function notingBrowser(dir) {
 }
 
 export async function setupReconnect(ctx) {
-  const { page, shot, log, restartApp } = ctx;
   const seen = {};
+  // What was seen is printed when a step fails too.
+  try { await walk(ctx, seen); } finally { for (const [what, ok] of Object.entries(seen)) console.log(`setup-reconnect: ${ok ? 'yes' : 'NO '} ${what}`); }
+  ctx.results.push({ name: 'setup-reconnect', ...seen });
+  requireAll('setup-reconnect', seen);
+}
+
+async function walk(ctx, seen) {
+  const { page, shot, log, restartApp } = ctx;
   const notice = page.locator('.remote-connection-status');
   const service = page.locator('#setup-provider-route');
   const next = page.locator('.onboarding__continue');
@@ -132,6 +139,7 @@ export async function setupReconnect(ctx) {
       await next.click();
       await waiting.click();
       seen['a cancelled sign-in does not wait for the connection'] = await waiting.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false);
+      seen['it is not shown as a failure'] = await page.locator('.setup__row--failed').count() === 0;
     }, false);
     seen['a sign-in cancelled while down opens no page'] = opened().length === 1;
 
@@ -203,12 +211,13 @@ export async function setupReconnect(ctx) {
     await step('AI service').click();
     await service.selectOption('claude-api');
   }, false);
+  seen['what the page read by itself is no error either'] = !/disconnected|connection to Gormlin/.test(await page.locator('.onboarding__content').innerText());
   seen['a Continue left behind does not move setup'] = await service.isVisible() && await service.inputValue() === 'claude-api';
 
   // Admin: the app saves, and its answer is lost with the connection. The page asks for it again; nothing failed.
   await page.getByRole('button', { name: 'Skip setup', exact: true }).click();
   await page.getByRole('tab', { name: 'Admin', exact: true }).first().click();
-  const general = page.locator('.generalPanel'), wrong = general.getByRole('alert');
+  const general = page.locator('.generalPanel'), refusal = general.locator('.generalPanel__capability');
   const save = general.getByRole('button', { name: 'Save changes', exact: true });
   const width = general.getByLabel(/^Sidebar width/);
   await untilTrue(async () => await width.inputValue() !== '', 30000, 'Admin shows the settings');
@@ -218,7 +227,7 @@ export async function setupReconnect(ctx) {
   await untilTrue(async () => (await settings()).general.browser_sidebar_width === 300, 15000, 'the app saves the width');
   const { revision } = await settings();
   await drop('saved but not heard', undefined, false);
-  seen['a save whose answer was lost is no error'] = await wrong.count() === 0;
+  seen['a save whose answer was lost is no error'] = await general.getByRole('alert').count() === 0;
   seen['Admin shows it as saved'] = await shown(general.getByText('All changes saved', { exact: true })) && await width.inputValue() === '300';
   seen['it was saved once'] = (await settings()).revision === revision;
   // A refusal whose answer was lost is still a refusal.
@@ -227,8 +236,9 @@ export async function setupReconnect(ctx) {
   await save.click();
   await sleep(2000);
   await drop('refused but not heard', undefined, false);
-  seen['a refused save says so after the drop'] = await wrong.count() === 1 && !/Gormlin ended|1001/.test(await wrong.innerText());
-  if (await wrong.count()) console.log(`setup-reconnect: the refusal reads: ${await wrong.innerText()}`);
+  seen['a refused save says so after the drop'] = await refusal.filter({ hasText: 'the download folder does not exist' }).count() === 1;
+  await general.getByRole('heading', { name: 'General', exact: true }).scrollIntoViewIfNeeded();
+  await shot('refusal');
 
   // A command sent again gets its answer again; once that is no longer kept, it is refused and not run a second time.
   const setWidth = (command_id, browser_sidebar_width) => app.ask('command', 'gormlin.config.apply.v1', { command_id, patch: { general: { browser_sidebar_width } } });
@@ -240,7 +250,4 @@ export async function setupReconnect(ctx) {
   seen['and does not run again'] = (await settings()).general.browser_sidebar_width === 273;
   await app.close();
   host.close();
-  for (const [what, ok] of Object.entries(seen)) console.log(`setup-reconnect: ${ok ? 'yes' : 'NO '} ${what}`);
-  ctx.results.push({ name: 'setup-reconnect', ...seen });
-  requireAll('setup-reconnect', seen);
 }
