@@ -2,13 +2,11 @@ import { useContext, useEffect, useMemo, useState } from 'react';
 import { adminErrorText } from '../admin/adminErrorText';
 import { StatusIndicator } from '../primitives/status-indicator';
 import { stateFor } from '../state-vocab';
-import { JobNoticeSource, endingText, jobResultOf, readOutputTail, useJobStatus, type OutputTail } from './jobNotice';
+import { JOB_STATE, JobNoticeSource, endingText, jobResultOf, readOutputTail, useJobStatus, type OutputTail } from './jobNotice';
 import { TranscriptRow } from './TranscriptRow';
 import { useTranscriptRowValue } from './TranscriptRowState';
 import { elapsedBetween, formatDuration, formatFullDate, spokenDuration } from './transcriptTiming';
 import './JobNoticeRow.css';
-
-const STATE = { succeeded: 'completed', failed: 'failed', cancelled: 'cancelled', interrupted: 'interrupted' } as const;
 
 /** A background command that ended, in the one transcript row: what ran, how it ended and how long it
  * took, with its output behind the row. The message the agent receives is data and is never drawn. */
@@ -20,7 +18,7 @@ export function JobNoticeRow({ content, itemID, rowStateKey }: { readonly conten
   const command = job ? [job.command.command, ...(job.command.args ?? [])].join(' ').trim() : '';
   const endedAt = result?.exit?.observed_at ?? result?.observed_at;
   const took = elapsedBetween(job?.created_at, endedAt);
-  const state = stateFor(result ? STATE[result.outcome] : 'unavailable');
+  const state = stateFor(result ? JOB_STATE[result.outcome] : 'unavailable');
   const word = result ? state.word : 'ended';
   const summary = command.replace(/\s+/g, ' ');
   return <TranscriptRow kind="tool" stateKind={state.kind} name="Background command" summary={summary}
@@ -34,11 +32,12 @@ export function JobNoticeRow({ content, itemID, rowStateKey }: { readonly conten
         <dt>How it ended</dt><dd>{endingText(result)}</dd>
         {took !== undefined && <><dt>Time taken</dt><dd>{spokenDuration(took)}</dd></>}
         <dt>Ended</dt><dd>{formatFullDate(endedAt)}</dd>
+        {job?.cause && <><dt>Cause</dt><dd>{job.cause}</dd></>}
         {job && <><dt>Folder</dt><dd>{job.command.resolved_workdir}</dd></>}
       </dl>
       {error && <p role="status">{error}</p>}
       {command && <><div className="toolCallRow__auditLabel">What ran</div><pre className="toolCallRow__sourceText">{command}</pre></>}
-      {status && <JobOutputTail target={result.source} end={status.output?.durable_through ?? 0} />}
+      {status && (status.output ? <JobOutputTail target={result.source} end={status.output.durable_through} /> : <p>Its output is not available.</p>)}
     </>}
   </TranscriptRow>;
 }

@@ -94,20 +94,21 @@ export const scenarios = {
     reap(92); // the command ends with an error
     const notice = ctx.page.getByRole('button', { name: /^Background command, sleep 92, failed, took / });
     const drawn = async () => {
-      await notice.waitFor({ state: 'visible', timeout: 30000 });
+      await notice.waitFor({ state: 'visible', timeout: 30000 }); // fails when there are two
       return !(await ctx.page.locator('.gormlinTranscript').innerText()).includes('schema_version');
     };
     const live = await drawn();
     await ctx.shot('bg-ended');
     await notice.click();
-    const facts = await ctx.page.getByText(/^(It failed with exit code \d+|Something outside Gormlin ended it)\.$/).waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    const facts = await ctx.page.getByText(/^(It failed with exit code \d+|The system or another program ended it)\.$/).waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
     const output = await ctx.page.getByText('The command wrote no output.').waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    const open = await drawn();
     await ctx.shot('bg-ended-open');
     await ctx.restartApp();
     const restored = await drawn();
     await ctx.shot('bg-ended-restored');
     report(ctx, 'background', t0, { click_to_turn_continues_ms: Math.round(turn - t0.mono), process_alive_after: stillRunning }, { 'the moved command still runs': stillRunning,
-      'the chat says that the command ended, without its data': live, 'the row opens to how it ended': facts, 'and to its output': output, 'the row is there after a restart': restored });  },
+      'the chat says that the command ended, without its data': live, 'the row opens to how it ended': facts, 'the open row has no data either': open, 'and to its output': output, 'the row is there after a restart': restored });  },
 
   // Send now: a typed message interrupts the running turn and is delivered at once.
   async 'send-now'(ctx) {
