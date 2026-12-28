@@ -174,7 +174,8 @@ int shim_close_ask(int handle) {
 }
 
 int shim_page_close_ready(void) {
-  for (int handle = shim_table_next(0); handle; handle = shim_table_next(handle))
+  /* WM_CLOSE can also belong to a browser kept after its tab went away. */
+  for (int handle = shim_native_next(0); handle; handle = shim_native_next(handle))
     if (finish_if_ready(handle, shim_lifecycle_creation_key(handle), 1)) return handle;
   return 0;
 }

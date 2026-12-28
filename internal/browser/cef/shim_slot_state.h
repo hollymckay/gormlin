@@ -9,9 +9,9 @@
  * Lookup returns live records during ordered retirement; shim_table_get
  * excludes retiring records. Never retain a slot pointer across a callback
  * that can retire that lifetime. Iterate by handle and re-lookup each record. */
-enum { SHIM_SLOT_FREEING = 1, SHIM_SLOT_KEPT };
 typedef struct shim_slot_t {
   int handle, browser_id, context_kind, retiring;
+  int kept; /* no tab lookups; the native close still uses its exact handle */
   int close_detached; /* Windows: page window moved under the close sink */
   int capture_wanted_shown; /* Windows: Go asked to show this Secure tab; the capture gate may hold it hidden */
   int shell_menu_surface_valid, shell_menu_surface_token, shell_menu_surface_count;
@@ -43,6 +43,7 @@ typedef struct shim_slot_t {
 } shim_slot_t;
 
 shim_slot_t* shim_slot_get(int handle);
+int shim_native_next(int after_handle); /* native teardown includes kept browsers */
 int shim_table_next(int after_handle); /* smallest live handle greater than after */
 const char* shim_creation_error(void);
 void shim_creation_begin(void);

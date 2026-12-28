@@ -63,7 +63,9 @@ static void CEF_CALLBACK view_browser_destroyed(cef_browser_view_delegate_t* sel
     cef_browser_view_t* view, cef_browser_t* browser) {
   (void)self; (void)view;
   if (!browser) goto done;
-  int handle = shim_table_find_by_browser_id(browser->get_identifier(browser));
+  /* The view also goes when a download releases a browser no longer in the tab strip. */
+  shim_lifecycle_browser_t* entry = shim_lifecycle_find_browser(browser);
+  int handle = entry ? entry->handle : 0;
   shim_mac_content_t* r = handle ? shim_mac_content_get(handle) : NULL;
   if (r) shim_mac_page_window_browser_gone(handle);
 done:

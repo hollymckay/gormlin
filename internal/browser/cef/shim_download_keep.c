@@ -45,7 +45,7 @@ static void keep(shim_lifecycle_browser_t* e) {
 #endif
   }
   /* Stop tab lookups now. Only the lifecycle entry keeps the handle for native teardown. */
-  if (handle > 0) shim_slot_get(handle)->retiring = SHIM_SLOT_KEPT;
+  if (handle > 0) shim_slot_get(handle)->kept = 1;
   goCefBrowserKept(handle, e->browser_id, hidden ? EV_KEPT : EV_STILL_ON_SCREEN);
   shim_page_access_browser_kept(browser); /* its questions and popups, and a popup's own close event */
   if (handle > 0) {

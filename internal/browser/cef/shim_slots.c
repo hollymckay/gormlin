@@ -34,9 +34,15 @@ shim_slot_t* shim_slot_get(int handle) {
   return NULL;
 }
 
-int shim_table_next(int after_handle) {
+int shim_native_next(int after_handle) {
   for (shim_slot_t* slot = first_slot; slot; slot = slot->next)
     if (!slot->retiring && slot->handle > after_handle) return slot->handle;
+  return 0;
+}
+
+int shim_table_next(int after_handle) {
+  for (shim_slot_t* slot = first_slot; slot; slot = slot->next)
+    if (!slot->retiring && !slot->kept && slot->handle > after_handle) return slot->handle;
   return 0;
 }
 
@@ -69,14 +75,14 @@ cef_browser_t* shim_table_get(int handle) {
 int shim_table_find_by_browser_id(int browser_id) {
   if (browser_id < 0) return 0;
   for (shim_slot_t* slot = first_slot; slot; slot = slot->next)
-    if (!slot->retiring && slot->browser_id == browser_id) return slot->handle;
+    if (!slot->retiring && !slot->kept && slot->browser_id == browser_id) return slot->handle;
   return 0;
 }
 
 void shim_table_free(int handle) {
   shim_slot_t* slot = shim_slot_get(handle);
-  if (!slot || slot->retiring == SHIM_SLOT_FREEING) return;
-  slot->retiring = SHIM_SLOT_FREEING;
+  if (!slot || slot->retiring) return;
+  slot->retiring = 1;
   /* Keep lookup available to subsystem cleanup, but exclude new operations
    * and browser-ID callbacks before any native release can re-enter CEF. */
 #if defined(__APPLE__)
