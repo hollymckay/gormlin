@@ -1,3 +1,4 @@
+import { connectionCancelLine, type ProviderConnectionCancelReply } from '../bridge/providerConnectionCancel';
 import type { EnrollmentRoute } from '../bridge/enrollmentRoute';
 import type { ProviderEnrollment } from '../bridge/generated/providers.gen';
 import type { ProviderTopology } from '../bridge/generated/providers.gen';
@@ -224,6 +225,12 @@ export function enrollmentFailureLine(error: unknown): string {
     const tag = /^ERR-[A-Z0-9-]{1,80}$/.test(code) ? ` (${code})` : '';
     const classified = refusalPresentation(causeTypeOf(error));
     return message ? `${message}${tag}` : `${classified?.word ?? 'Provider connection failed'}${tag}`;
+}
+/** What a cancel came to. The app had nothing running: whether the account was added is looked up, not left to the person. */
+export async function cancelledLine(reply: ProviderConnectionCancelReply, routeInstanceId: string | undefined, refreshTopology: () => Promise<ProviderTopology | undefined>): Promise<string> {
+    const seen = reply.status === 'not_running' && routeInstanceId !== undefined ? await refreshTopology().catch(() => undefined) : undefined;
+    if (!seen) return connectionCancelLine(reply);
+    return seen.routes.some((row) => row.route_instance_id === routeInstanceId) ? 'The account was connected before you cancelled. It is kept.' : 'Cancelled. No account was added.';
 }
 /** The glyph half of enrollmentFailureLine's word, for a caller that pairs both. Falls back to the generic failed state. */
 export function enrollmentFailureState(error: unknown): PresentationState {

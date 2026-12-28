@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { unanswered } from '../bridge/acrossDrops';
 import { createPushedReadController } from '../bridge/stateTopic';
 import { createUIEventReporter } from '../diagnostic/uiEvent';
 import { setupCause } from './setupDiagnostics';
@@ -80,7 +81,7 @@ export function usePersonName(client: HostClient, active: boolean): PersonNameFi
       return true;
     } catch (cause) {
       const code = setupCause(cause);
-      if (alive.current) setError(`What to call you was not saved: ${causeWords(code)}.`);
+      if (alive.current) setError(`What to call you ${unanswered(cause) ? 'could not be confirmed as saved' : 'was not saved'}: ${causeWords(code)}.`);
       reporter.current?.report({ level: 'warn', event: 'onboarding.person_name_save_failed', surface: 'onboarding', cause: code,
         fields: { ...facts(name), effect: 'stays on the step; nothing retried on its own' } });
       return false;

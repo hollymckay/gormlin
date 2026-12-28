@@ -154,7 +154,7 @@ export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboarding
             const current = recordsRef.current[provider] ?? record;
             publish({
                 ...recordsRef.current, [provider]: {
-                    ...current, error: connectionCancelLine(reply)
+                    ...current, error: reply.status === 'not_running' ? 'Cancelled.' : connectionCancelLine(reply) // whoever asked looks whether it was added
                 }
             });
         }

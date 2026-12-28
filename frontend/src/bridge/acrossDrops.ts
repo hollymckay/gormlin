@@ -78,3 +78,6 @@ export async function commandAcrossDrops<T>(button: string, send: () => Promise<
 export function requestAcrossDrops(request: ClientRequest): ClientRequest {
   return (kind, ...rest) => kind === 'command' ? commandAcrossDrops('Save', () => request(kind, ...rest)) : acrossDrops(() => request(kind, ...rest));
 }
+
+/** The command had no answer: it may have been done all the same, so nobody may say that it was not. */
+export const unanswered = (cause: unknown): boolean => transportDropCause(cause) !== null || cause instanceof HostRestarted;

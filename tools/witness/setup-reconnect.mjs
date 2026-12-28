@@ -115,8 +115,18 @@ async function walk(ctx, seen) {
   await page.locator('input[id$="-name"]').fill('Witness slow host');
   await key.fill('witness-not-a-secret');
   await page.locator('input[type=radio][value=unpriced]').check();
-  await drop('half filled in');
+  // By keyboard: from the field to Retry, pressed while there is no connection yet. Then the person is in the field again.
+  const retry = notice.getByRole('button', { name: 'Retry', exact: true });
+  await key.focus();
+  await drop('half filled in', async () => {
+    await retry.focus();
+    await page.keyboard.press('Enter');
+    await sleep(2000);
+    seen['Retry keeps the focus from one try to the next'] = await retry.evaluate((button) => button === document.activeElement);
+  });
   await noError('half filled in, connection back');
+  seen['the focus is back in the field'] = await key.evaluate((field) => field === document.activeElement);
+  seen['a screen reader is told that the connection is back'] = await page.locator('#gormlin-announcer').textContent() === 'Connected to Gormlin again.';
   seen['what was typed is still there'] = await address.inputValue() === host.url && await key.inputValue() === 'witness-not-a-secret';
   await next.click();
   await untilTrue(() => host.asked > 0, 15000, 'the app asks the model host');

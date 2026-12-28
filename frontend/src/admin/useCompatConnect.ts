@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
 import type { CompatHostKind } from '../bridge/compatConnect';
-import type { APIKeyConnectReply } from '../bridge/generated/providers.gen';
+import type { APIKeyConnectReply, ProviderTopology } from '../bridge/generated/providers.gen';
 import { apiKeyMetadata } from '../onboarding/apiKeyMetadata';
 import { useOnboardingAPIKeys } from '../onboarding/useOnboardingAPIKeys';
-import { connectionCancelLine } from '../bridge/providerConnectionCancel';
 import { NoLongerWanted } from '../bridge/acrossDrops';
 import { adminErrorText } from './adminErrorText';
-import { enrollmentFailureLine } from './providerAddAccount';
+import { cancelledLine, enrollmentFailureLine } from './providerAddAccount';
 import { hostCauseWords } from './compatHostWords';
 import { useCompatPresets } from './useCompatPresets';
 import { compatBlock, compatFormFromPreset, compatFormPlace, compatFormProblems, editCompatForm, type CompatFormState, type CompatFormValues } from './compatFormValues';
@@ -22,7 +21,7 @@ export { compatBlock };
  * hook and is cleared on success. `step` names the first-run step; when set, each attempt reports a receipt line.
  * The price choices follow where the typed URL is (compatFormValues); Connect waits for a price the host accepts.
  */
-export function useCompatConnect(client: HostClient, refreshTopology: () => Promise<unknown>, step?: string) {
+export function useCompatConnect(client: HostClient, refreshTopology: () => Promise<ProviderTopology | undefined>, step?: string) {
   const apiKeys = useOnboardingAPIKeys(client, step !== undefined);
   const { presets, failure: presetFailure, retry: retryPresets } = useCompatPresets(client);
   const [form, setForm] = useState<CompatFormState>(() => compatFormFromPreset('openrouter', null));
@@ -81,9 +80,10 @@ export function useCompatConnect(client: HostClient, refreshTopology: () => Prom
     }
   }, [apiKeys, canConnect, receipt, refreshTopology, values]);
   const cancel = useCallback(async () => {
-    try { setNote(connectionCancelLine(await apiKeys.cancel(PROVIDER))); receipt('info', 'cancel_requested'); }
+    const added = apiKeys.request(PROVIDER)?.route_instance_id;
+    try { setNote(await cancelledLine(await apiKeys.cancel(PROVIDER), added, refreshTopology)); receipt('info', 'cancel_requested'); }
     catch (cause) { setNote(`Cancellation was not confirmed: ${adminErrorText(cause, 'Not confirmed')}`); }
-  }, [apiKeys, receipt]);
+  }, [apiKeys, receipt, refreshTopology]);
   return { values, place, priceNote: form.priceNote, presets, presetFailure, retryPresets, choosePreset, change, key, setKey,
     problem, formProblem, canConnect, connecting, connect, cancel, failure, success, note, status };
 }

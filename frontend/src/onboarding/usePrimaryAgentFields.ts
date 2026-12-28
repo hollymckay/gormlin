@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { unanswered } from '../bridge/acrossDrops';
 import { createPushedReadController } from '../bridge/stateTopic';
 import type { StandingAgentDefinition } from '../bridge/configClient';
 import { AGENTS_DATABASE, PRIME_ID, commandId, writeAgentDefFields } from '../admin/agentEntries';
@@ -106,7 +107,7 @@ export function usePrimaryAgentFields(client: HostClient, active: boolean): Prim
       return true;
     } catch (cause) {
       const code = setupCause(cause);
-      if (alive.current) setError(`The primary agent's ${step === 'name' ? 'name' : 'thinking level'} was not saved: ${causeWords(code)}.`);
+      if (alive.current) setError(`The primary agent's ${step === 'name' ? 'name' : 'thinking level'} ${unanswered(cause) ? 'could not be confirmed as saved' : 'was not saved'}: ${causeWords(code)}.`);
       reporter.current?.report({ level: 'warn', event: 'onboarding.primary_agent_save_failed', surface: 'onboarding', cause: code,
         fields: { standing_agent_id: PRIME_ID, step, effect: 'stays on the step; nothing retried on its own' } });
       return false;

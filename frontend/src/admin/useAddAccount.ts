@@ -17,9 +17,8 @@ import { DEFAULT_PROVIDER_ROUTE, providerRoute, type ProviderRouteId, } from '..
 import { providerChoiceForRoute, routeKeyProvider } from './addAccountRoute';
 import { codexAccountCount, codexSignInLine, effectiveScreen, ollamaCloudLine, ollamaCloudSource, ollamaHalfAccount, sourceInUse, type KeyChoice } from './addAccountExisting';
 import { useOllamaEndpoint } from './ollamaEndpoint';
-import { routeForSource, defaultAccountName, enrollmentFailureLine, enrollmentFailureState, observedRouteEnrollment, } from './providerAddAccount';
+import { cancelledLine, routeForSource, defaultAccountName, enrollmentFailureLine, enrollmentFailureState, observedRouteEnrollment, } from './providerAddAccount';
 import { routeKind } from './providerAccounts';
-import { connectionCancelLine } from '../bridge/providerConnectionCancel';
 import { stateFor, type PresentationState } from '../state-vocab';
 import { adminErrorText } from './adminErrorText';
 const errorText = (e: unknown) => adminErrorText(e, 'Not confirmed');
@@ -286,12 +285,14 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         setCancelPending(true);
         const epoch = lifetime.current;
         const running = sourceIntent.current?.command_id;
+        const added = sourceIntent.current?.route_instance_id ?? (keyProvider === undefined ? undefined : apiKeys.request(keyProvider)?.route_instance_id);
         try {
             const reply = running !== undefined
                 ? await acrossEveryDrop(() => client.cancelProviderRouteEnrollment(running))
                 : keyProvider !== undefined ? await apiKeys.cancel(keyProvider) : null;
-            if (reply && lifetime.current === epoch && attempt.current === cancelled) {
-                setConnectError(connectionCancelLine(reply));
+            const line = reply && await cancelledLine(reply, added, refreshTopology);
+            if (line && lifetime.current === epoch && attempt.current === cancelled) {
+                setConnectError(line);
                 setConnectErrorState(stateFor('cancelled'));
             }
         }
@@ -303,7 +304,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
             if (lifetime.current === epoch)
                 setCancelPending(false);
         }
-    }, [apiKeys, cancelPending, client, fail, keyProvider]);
+    }, [apiKeys, cancelPending, client, fail, keyProvider, refreshTopology]);
     return {
         route, chosen, setRoute, screen, discoveryReading: discovery.reading, setup, codexInstall, runSetupCommand, recheck, apiKeyProvider: keyProvider, keyGuidance: route.keyGuidance, apiKeys, keyChoice, setKeyChoice,
         keyChoiceOffered: Boolean(baseScreen.alternativePaste && !inUseBy), codexSignInLine: codexSignInLine(codexAccountCount(existing)),

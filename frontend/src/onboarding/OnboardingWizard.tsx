@@ -103,6 +103,13 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
   const disabled = flow.step === 'provider' ? flow.busy || !flow.canContinueProvider
     : flow.step === 'model' ? !flow.modelId || !flow.models.observed || primary.saving || person.saving || person.problem !== ''
       : flow.step !== 'ollama' && (onOpenGormlin === undefined || modelDefault.persisting);
+  // Continue and Cancel lose the focus when they are switched off or go. Once Continue can be pressed again, a person
+  // whose place was lost that way is on it.
+  const continueButton = useRef<HTMLButtonElement>(null), wasDisabled = useRef(disabled);
+  useEffect(() => {
+    if (wasDisabled.current && !disabled && document.activeElement === document.body) continueButton.current?.focus();
+    wasDisabled.current = disabled;
+  }, [disabled]);
   // Setup ends only with the chosen model saved; Skip does not wait for it.
   const modelWait = flow.step !== 'done' || !modelDefault.persisting ? '' : modelDefault.error ? 'The starting model is not saved yet' : 'Saving the starting model';
   return <div className="onboarding setup" aria-label="Gormlin first-run setup">
@@ -143,7 +150,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       <footer className="onboarding__footer">
         <button type="button" onClick={onSkip} disabled={onSkip === undefined}>Skip setup</button>
         <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : modelWait || (asking ? 'Your choice' : footNote(designStep, flow.connected !== null, pendingReview))}</span>
-        {!asking && (flow.step !== 'accessibility' || !accessibilityCurrent) ? <button type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
+        {!asking && (flow.step !== 'accessibility' || !accessibilityCurrent) ? <button ref={continueButton} type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
       </footer>
     </main>
   </div>;

@@ -2,18 +2,10 @@ package bridge
 
 import (
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"sync"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
-)
-
-const (
-	// keptAnswers bounds the answers kept for a page that sends an answered command again.
-	keptAnswers = 64
-	// maxCommands bounds the command IDs one run of the app remembers. Each stands for something a person pressed.
-	maxCommands = 1 << 16
 )
 
 // onceCommands are the commands a page sends again, with the same command ID, when its connection dropped before the
@@ -25,22 +17,20 @@ var onceCommands = map[string]bool{
 	SchemaPalaceMemoryMutate: true, SchemaPalaceDatabaseCreate: true,
 }
 
-// commandCalls runs each of onceCommands once in the life of the app. The same command sent again, on the page's next
-// connection, gets the first one's answer: at once, or when it comes. A sign-in that still waits for the person so goes
-// on in the browser page it already opened. An answer that is no longer kept is never replaced by a second run: the
-// command is refused as too old. It hangs on Lanes, which every page of the app shares.
+// commandCalls runs each of onceCommands once. The same command sent again, on the page's next connection, gets the
+// first one's answer: at once, or when it comes. A sign-in that still waits for the person so goes on in the browser
+// page it already opened. The answers stay until the app ends: each is one thing a person pressed, a few kilobytes at
+// most. It hangs on Lanes, which every page of the app shares.
 type commandCalls struct {
-	mu       sync.Mutex
-	calls    map[commandKey]*commandCall
-	running  map[string]*commandCall // by the correlation ID of the request that runs it
-	answered []*commandCall          // oldest first, at most keptAnswers
+	mu      sync.Mutex
+	calls   map[commandKey]*commandCall
+	running map[string]*commandCall // by the correlation ID of the request that runs it
 }
 
 type commandKey struct{ schema, id string }
 
 type commandCall struct {
-	done   bool
-	answer any // the first reply; nil while it runs, and once it is no longer kept
+	answer any // the first reply; nil while it runs
 	// waiting is the last request that sent the command again while it ran. An earlier one came over a connection that
 	// has ended since, so one is enough, and no goroutine waits.
 	waiting *waitingRequest
@@ -87,7 +77,7 @@ func (r *Router) answerRepeat(env Envelope, log *slog.Logger) bool {
 	c := &lanes.commands
 	c.mu.Lock()
 	call := c.calls[key]
-	if call == nil && len(c.calls) < maxCommands {
+	if call == nil {
 		if c.calls == nil {
 			c.calls, c.running = map[commandKey]*commandCall{}, map[string]*commandCall{}
 		}
@@ -96,24 +86,13 @@ func (r *Router) answerRepeat(env Envelope, log *slog.Logger) bool {
 		c.mu.Unlock()
 		return false
 	}
-	if call != nil && !call.done {
+	answer := call.answer
+	if answer == nil {
 		call.waiting = &waitingRequest{router: r, corr: env.CorrelationID}
-		c.mu.Unlock()
-		log.Info("bridge: command sent again", "receipt", true, "command_id", key.id, "schema", key.schema, "outcome", "waits for the first answer")
-		return true
-	}
-	var answer any
-	if call != nil {
-		answer = call.answer
 	}
 	c.mu.Unlock()
-	switch {
-	case call == nil:
-		r.replyError(env, seam.CodeRouteUnavailable, fmt.Sprintf("Gormlin has taken %d commands since it was started and takes no more. Restart Gormlin.", maxCommands), log)
-	case answer == nil:
-		r.replyError(env, seam.CodeUnsafeRetry, "Gormlin no longer has the answer to this, and did not do it a second time. Look whether it is done before you try again.", log)
-	default:
-		log.Info("bridge: command sent again", "receipt", true, "command_id", key.id, "schema", key.schema, "outcome", "answered")
+	log.Info("bridge: command sent again", "receipt", true, "command_id", key.id, "schema", key.schema, "answered", answer != nil)
+	if answer != nil {
 		r.post(string(KindReply), answerFor(answer, env.CorrelationID), env.CorrelationID)
 	}
 	return true
@@ -134,12 +113,7 @@ func (r *Router) keepAnswer(kind string, payload any, corr string) {
 	}
 	delete(c.running, corr)
 	waiting := call.waiting
-	call.done, call.answer, call.waiting = true, payload, nil
-	c.answered = append(c.answered, call)
-	if len(c.answered) > keptAnswers {
-		c.answered[0].answer = nil
-		c.answered = c.answered[1:]
-	}
+	call.answer, call.waiting = payload, nil
 	c.mu.Unlock()
 	if waiting != nil {
 		waiting.router.post(kind, answerFor(payload, waiting.corr), waiting.corr)
