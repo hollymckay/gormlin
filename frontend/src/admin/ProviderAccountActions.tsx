@@ -66,7 +66,7 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
       setWaiting(false);
       if (source.siwc) {
         if (reply.state !== 'signed_in') throw new Error('ChatGPT reauthorization was not confirmed.');
-        setSignIn('ChatGPT account reauthorized.');
+        setSignIn('Signed in to ChatGPT. This account keeps its chats, settings and usage.');
         await onChanged();
       } else {
         setSignIn(`Codex sign-in opened for ${reply.sign_in_location}. Finish in the browser; the account picks the new sign-in up within a few seconds.`);

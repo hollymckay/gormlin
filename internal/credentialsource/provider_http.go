@@ -252,6 +252,9 @@ func providerHTTPFailure(reason string) error {
 	if reason == "credential_unavailable" {
 		message = "The selected credential is unavailable. Set the explicitly configured environment variable, then retry."
 	}
+	if reason == "siwc_sign_in_again" {
+		message = "ChatGPT ended this account's sign-in. Sign in again: Admin > Providers, this account, Continue with ChatGPT. Its chats and settings stay."
+	}
 	return seam.TypedError{Code: seam.CodeCredentialUnavailable, Phase: seam.PhaseCredential,
 		Retryability: seam.RetryExplicitPolicyOnly, Fallback: seam.FallbackNever,
 		Resumption: seam.ResumptionManual, Presentation: seam.PresentationOperatorAttention,

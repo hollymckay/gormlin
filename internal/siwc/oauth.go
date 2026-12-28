@@ -52,12 +52,9 @@ func random() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-func (c client) signIn(ctx context.Context, hostID string, prior *Session, open func(string) error) (Session, error) {
+func (c client) signIn(ctx context.Context, hostID string, open func(string) error) (Session, error) {
 	if hostID == "" || open == nil {
 		return Session{}, errors.New("siwc: host ID and browser opener required")
-	}
-	if prior != nil && (prior.ClientID == "" || prior.Subject == "") {
-		return Session{}, errors.New("siwc: prior registration is incomplete")
 	}
 	state, err := random()
 	if err != nil {
@@ -99,21 +96,14 @@ func (c client) signIn(ctx context.Context, hostID string, prior *Session, open 
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	defer server.Close()
 	go server.Serve(listener)
-	id := "dynamic_agent_client"
-	if prior != nil {
-		id = prior.ClientID
-	}
+	const id = "dynamic_agent_client"
 	challenge := sha256.Sum256([]byte(verifier))
 	q := url.Values{
 		"client_id": {id}, "ext_agent_host_id": {hostID}, "response_type": {"code"},
 		"redirect_uri": {callback}, "scope": {"openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"},
 		"resource": {resource}, "state": {state}, "nonce": {nonce},
 		"code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])},
-	}
-	if prior == nil {
-		q.Set("agent_name_hint", "Gormlin")
-	} else if prior.IDToken != "" {
-		q.Set("id_token_hint", prior.IDToken)
+		"agent_name_hint": {"Gormlin"},
 	}
 	if err := open(c.authorize + "?" + q.Encode()); err != nil {
 		return Session{}, ErrBrowser
@@ -136,15 +126,8 @@ func (c client) signIn(ctx context.Context, hostID string, prior *Session, open 
 		return Session{}, errors.New("siwc: callback missing code")
 	}
 	issued := cb.Get("client_id")
-	if prior == nil {
-		if issued == "" || issued == id || len(cb["client_id"]) != 1 {
-			return Session{}, errors.New("siwc: registration missing issued client ID")
-		}
-	} else {
-		if len(cb["client_id"]) > 1 || issued != "" && issued != id {
-			return Session{}, errors.New("siwc: registration client changed")
-		}
-		issued = id
+	if issued == "" || issued == id || len(cb["client_id"]) != 1 {
+		return Session{}, errors.New("siwc: registration missing issued client ID")
 	}
 	form := url.Values{"grant_type": {"authorization_code"}, "client_id": {issued}, "code": {cb.Get("code")},
 		"code_verifier": {verifier}, "redirect_uri": {callback}, "resource": {resource}}
@@ -155,9 +138,6 @@ func (c client) signIn(ctx context.Context, hostID string, prior *Session, open 
 	subject, err := c.verifyID(ctx, t.IDToken, issued, nonce)
 	if err != nil {
 		return Session{}, errors.Join(ErrIdentity, err)
-	}
-	if prior != nil && subject != prior.Subject {
-		return Session{}, ErrIdentity
 	}
 	return session(t, issued, subject, nil), nil
 }
@@ -172,13 +152,12 @@ func (c client) refresh(ctx context.Context, prior Session) (Session, error) {
 	if err != nil {
 		return Session{}, err
 	}
+	// The old token is already spent here: a user ID that changed is taken over, because
+	// refusing it would leave the account without any usable token.
+	subject := prior.Subject
 	if t.IDToken != "" {
-		sub, e := c.verifyID(ctx, t.IDToken, prior.ClientID, "")
-		if e != nil {
-			return Session{}, e
-		}
-		if sub != prior.Subject {
-			return Session{}, errors.New("siwc: refreshed account identity changed")
+		if subject, err = c.verifyID(ctx, t.IDToken, prior.ClientID, ""); err != nil {
+			return Session{}, err
 		}
 	} else {
 		t.IDToken = prior.IDToken
@@ -186,7 +165,7 @@ func (c client) refresh(ctx context.Context, prior Session) (Session, error) {
 	if t.RefreshToken == "" {
 		return Session{}, errors.New("siwc: refresh response missing rotating token")
 	}
-	return session(t, prior.ClientID, prior.Subject, &prior), nil
+	return session(t, prior.ClientID, subject, &prior), nil
 }
 
 func session(t tokenReply, id, subject string, prior *Session) Session {
@@ -232,7 +211,8 @@ func (c client) exchange(ctx context.Context, form url.Values) (tokenReply, erro
 	}
 	if resp.StatusCode != 200 {
 		switch t.Error {
-		case "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused":
+		case "invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired", "refresh_token_invalidated", "refresh_token_reused",
+			"invalid_client", "unauthorized_client":
 			return tokenReply{}, ErrReauthorize
 		}
 		return tokenReply{}, fmt.Errorf("siwc: token endpoint HTTP %d (%s)", resp.StatusCode, safeCode(t.Error))

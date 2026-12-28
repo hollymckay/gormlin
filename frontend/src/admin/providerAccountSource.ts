@@ -44,7 +44,7 @@ export function accountSource(view: ProviderTopology | null, row: ProviderAccoun
   const keyed = route ? KEYED_ROUTES[route.route_type_id] : undefined;
   const keyGuidance = keyed === 'anthropic-subscription-token' && credential?.source_class !== 'pasted_key' ? undefined : keyed;
   const base = { credential, keyGuidance, codex, siwc, ...(credential?.sign_in_notice ? { notice: credential.sign_in_notice } : {}) };
-  if (siwc) return { ...base, summary: 'ChatGPT sign-in', detail: 'Gormlin keeps this account’s ChatGPT authorization in its protected credential store. Use Sign in to reauthorize it.' };
+  if (siwc) return { ...base, summary: credential?.sign_in_email ? `ChatGPT sign-in · ${credential.sign_in_email}` : 'ChatGPT sign-in', detail: 'Gormlin keeps this account’s ChatGPT authorization in its protected credential store. To sign in again, also after your ChatGPT email changed, use Continue with ChatGPT.' };
   switch (credential?.source_class) {
     case 'environment':
       return { ...base, summary: 'Key from your environment',
