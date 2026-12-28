@@ -138,9 +138,12 @@ func look<T>(_ name: String, _ what: String, _ answer: ([VNRecognizedTextObserva
 func click(_ at: CGPoint) { clicked = at; press(at) }
 
 // Then the pointer goes to the title bar: over a link the page shows its address, which can cover the text looked for.
-func press(_ at: CGPoint) {
-  for (type, to) in [(CGEventType.mouseMoved, at), (.leftMouseDown, at), (.leftMouseUp, at), (.mouseMoved, CGPoint(x: screen.midX, y: screen.minY + 38))] {
-    CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: to, mouseButton: .left)!.post(tap: .cghidEventTap)
+func press(_ at: CGPoint, holding: CGEventFlags = [], right: Bool = false) {
+  let aside = CGPoint(x: screen.midX, y: screen.minY + 38)
+  for (type, to) in [(CGEventType.mouseMoved, at), (right ? .rightMouseDown : .leftMouseDown, at), (right ? .rightMouseUp : .leftMouseUp, at), (.mouseMoved, right ? at : aside)] {
+    let event = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: to, mouseButton: right ? .right : .left)!
+    event.flags = holding
+    event.post(tap: .cghidEventTap)
     usleep(100_000)
   }
 }
@@ -190,10 +193,10 @@ func openFirstPage() { run("/usr/bin/open", "-a", app, address) }
 
 // Clicks the link on the first page and waits for the file, whole, in the Downloads folder.
 var files: [URL] = []
-func save(_ link: String, _ file: String) {
+func save(_ link: String, _ file: String, with press: (CGPoint) -> Void = click) {
   let saved = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/\(file)")
   if FileManager.default.fileExists(atPath: saved.path) { fail("\(saved.path) is there already; move it away first") }
-  click(see("before-\(file)", [link, address])[0])
+  press(see("before-\(file)", [link, address])[0])
   look("after-\(file)", "\(saved.path) with its bytes") { _ in (try? String(contentsOf: saved, encoding: .utf8)) == "bytes of \(file)" ? () : nil }
   print("saved: \(saved.path)")
   files.append(saved)
@@ -241,15 +244,27 @@ need(usual, "after its button closed the small one")
 
 // The tab and the window are gone by themselves, and the page the link was on is there again (gormlin_bugs:834).
 save("Save from a new tab", "newtab.txt")
-see("9-back-from-the-tab", ["Windows closed: 2", "Save from an own window", address])
+let left = ["+1", "+2"] // what the strip shows when it has more tabs than the six before
+see("9-back-from-the-tab", ["Windows closed: 2", "Save from an own window", address], gone: left)
 need(usual, "after the file from a new tab")
 save("Save from an own window", "windowfile.txt")
 need(usual, "after the file from an own window")
-see("9-back-from-the-window", ["Windows closed: 3", "Save from an own window", address])
+see("9-back-from-the-window", ["Windows closed: 3", "Save from an own window", address], gone: left)
+save("Command file", "besidefile.txt") { press($0, holding: .maskCommand) }
+see("9-back-from-the-tab-beside", ["Windows closed: 3", "Command file", address], gone: left)
+need(usual, "after the file from a tab beside")
+save("Menu file", "menufile.txt") {
+  press($0, right: true)
+  press(see("9-menu", ["Open link in new tab"])[0])
+}
+see("9-back-from-the-menu", ["Windows closed: 3", "Menu file", address], gone: left)
+need(usual, "after the file from the page's menu")
 command(38) // J
 // The newest stand on top; the list has room for four and a half.
 see("10-downloads", files.suffix(4).flatMap { [$0.lastPathComponent, "Done, \("bytes of \($0.lastPathComponent)".count) B"] }, gone: ["Cancelled", "Failed after", "Not saved"])
-command(38)
+// The list has its Close button right of "Clear finished".
+func closeDownloads(_ name: String) { let clear = see(name, ["Clear finished"])[0]; press(CGPoint(x: clear.x + 75, y: clear.y)) }
+closeDownloads("10-close")
 
 // Back on the page while the file still comes; its row moves, stops, goes on and ends.
 func percent(_ lines: [VNRecognizedTextObservation]) -> Int? {
@@ -259,19 +274,19 @@ func percent(_ lines: [VNRecognizedTextObservation]) -> Int? {
 }
 files.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/slowfile.txt"))
 click(see("11-before-slow-file", ["Slow file", address], gone: ["DOWNLOADS"])[0])
-see("12-back-while-it-comes", ["Windows closed: 3", "Slow file", address])
+see("12-back-while-it-comes", ["Windows closed: 3", "Slow file", address], gone: left)
 command(38)
 let part = look("13-it-comes", "how much of the file is there") { place("slowfile.txt", $0) == nil ? nil : percent($0) }
 look("14-it-moves", "more than \(part)% of the file") { (percent($0) ?? 0) > part ? () : nil }
 click(see("15-before-pause", ["Pause", "slowfile.txt"])[0])
 click(see("16-paused", ["Resume", "Paused, "])[0])
 see("17-done", ["slowfile.txt", "Done, \(30 * "bytes of slowfile.txt".count) B"], gone: ["Paused, "])
-command(38)
+closeDownloads("17-close")
 for file in files { try! FileManager.default.moveItem(at: file, to: out.appendingPathComponent(file.lastPathComponent)) }
 
 // Quitting does not wait for a file that is still on its way.
 click(see("18-before-endless-file", ["Endless file", address], gone: ["DOWNLOADS"])[0])
-see("19-back-while-it-comes", ["Windows closed: 3", "Endless file", address])
+see("19-back-while-it-comes", ["Windows closed: 3", "Endless file", address], gone: left)
 command(12) // Q
 let pressed = Date()
 _ = until(60, "the app gone after Cmd+Q") { kill(pid, 0) == 0 ? nil : true }

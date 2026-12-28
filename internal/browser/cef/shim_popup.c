@@ -227,7 +227,11 @@ void shim_page_access_browser_closing(cef_browser_t* browser) {
 
 void shim_popup_address(cef_browser_t* browser, const cef_string_t* url) {
   popup_t* p = popup_find(browser->get_identifier(browser));
-  if (p != NULL) shim_emit_event(p->opener_handle, SHIM_EV_POPUP_ADDRESS, url, p->browser_id);
+  if (p == NULL) return;
+#if defined(__linux__)
+  shim_lifecycle_bind_browser_window(shim_lifecycle_find_browser(browser)); /* it has its own window now */
+#endif
+  shim_emit_event(p->opener_handle, SHIM_EV_POPUP_ADDRESS, url, p->browser_id);
 }
 
 void shim_popup_title(cef_browser_t* browser, const cef_string_t* title) {

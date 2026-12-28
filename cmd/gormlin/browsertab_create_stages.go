@@ -29,7 +29,7 @@ func (b *browserWiring) advanceCreatedTab(op *browserTabCreation) error {
 		b.mu.Unlock()
 		return fmt.Errorf("created tab already retired")
 	}
-	tab := &browserTabState{ID: a.tabID, Handle: o.Handle, Key: o.Key, URL: "about:blank", Title: "New tab", Pinned: op.pinned, Secure: op.opts.secure, adoption: a, creation: op}
+	tab := &browserTabState{ID: a.tabID, Handle: o.Handle, Key: o.Key, URL: "about:blank", Title: "New tab", Pinned: op.pinned, Secure: op.opts.secure, adoption: a, creation: op, openerHandle: op.opts.openerHandle}
 	if op.opts.private {
 		b.initializeCreatedPrivateTabLocked(tab, op.opts.privateOpener)
 	}

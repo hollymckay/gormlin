@@ -24,6 +24,8 @@ int shim_app_link_popup_kept(cef_browser_t* opener, int opener_handle,
                              const cef_string_t* target_url, int user_gesture);
 /* shim_popup_history.c: SHIM_POPUP_HISTORY_* (shim_page_access.h). */
 int shim_popup_history(cef_browser_t* browser);
+/* The same of any browser, popup or not: never NONE. */
+int shim_page_history(cef_browser_t* browser);
 /* about:blank, with or without a query or fragment, or no address at all. */
 int shim_url_is_blank(const cef_string_t* url);
 

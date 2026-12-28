@@ -177,7 +177,9 @@ func (b *browserWiring) closeBlankPopup(work context.Context, p blankPopup) {
 			b.log.Warn("browser blank popup opener not shown", append(args, "effect", "the_tab_beside_the_popup_shows_instead", "error", err)...)
 		}
 	}
-	if _, err := b.requestBlankPopupClose(ctx, p.key, p.tabID); err != nil {
+	// The close only stands in the queue when this returns, and ctx ends then: it would be taken back before it began.
+	closing := withVisibilityCause(context.Background(), p.openedFor)
+	if _, err := b.requestBlankPopupClose(closing, p.key, p.tabID); err != nil {
 		b.log.Warn("browser blank popup close failed", append(args, "effect", "empty_popup_tab_stays_open", "error", err)...)
 		return
 	}

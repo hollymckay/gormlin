@@ -9,7 +9,7 @@
  *
  * What it showed is left first: about:blank takes its place, which stops its
  * sound and scripts and asks its beforeunload question as a close does (Stay
- * keeps the tab). A popup that never had a page of its own has nothing to leave.
+ * keeps the tab). One that never had a page of its own has nothing to leave.
  *
  * Only an ordinary close keeps a browser. A quit closes it for good, kept or
  * not. Secure and Private pages have no downloads. CEF UI thread only. */
@@ -57,7 +57,7 @@ int shim_download_keep(shim_lifecycle_browser_t* e, uint64_t attempt) {
   static const unsigned short blank[] = {'a','b','o','u','t',':','b','l','a','n','k',0};
   if (e->kept) return shim_download_keeps(e);
   if (!shim_download_keeps(e)) return 0;
-  int own = shim_popup_history(e->browser) != SHIM_POPUP_HISTORY_BLANK;
+  int own = shim_page_history(e->browser) != SHIM_POPUP_HISTORY_BLANK;
   cef_frame_t* frame = own ? e->browser->get_main_frame(e->browser) : NULL;
   if (own && frame == NULL) return 0; /* no page to leave: closed as any other */
   e->close_attempt = e->join_attempt = attempt;
@@ -126,7 +126,7 @@ void shim_download_placed(cef_browser_t* browser) {
   shim_lifecycle_browser_t* e = shim_lifecycle_find_browser(browser);
   if (e == NULL || e->download_placed) return;
   e->download_placed = 1;
-  if (shim_popup_history(browser) != SHIM_POPUP_HISTORY_BLANK) return;
+  if (shim_page_history(browser) != SHIM_POPUP_HISTORY_BLANK) return;
   goCefDownloadPopup(e->handle > 0 ? e->handle : e->popup.opener_handle, e->browser_id,
                      e->epoch, e->token, e->profile, e->kind);
 }

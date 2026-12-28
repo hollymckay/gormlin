@@ -11,7 +11,7 @@ import path from 'node:path';
 import { mac, sleep } from './lib.mjs';
 import { sendPrompt, report, untilLine, untilTrue } from './scenarios.mjs';
 
-const page = (name, body) => `<!doctype html><meta charset="utf-8"><title>${name}</title><h1>${name}</h1><script>
+const page = (name, body) => `<!doctype html><meta charset="utf-8"><title>${name}</title><style>a, button { display: block }</style><h1>${name}</h1><script>
   const tell = (what) => navigator.sendBeacon('/state', what);</script>${body}<script>
   tell('${name} open' + (window.opener ? ' with opener' : ''));</script>`;
 const PAGES = {
@@ -20,20 +20,26 @@ const PAGES = {
     <a id="file-tab" href="/file/tab.txt" target="_blank">a file in a new tab</a> <button id="file-window">a file in a window</button>
     <a id="slow-tab" href="/file/slowtab.txt" target="_blank">a slow file in a new tab</a> <button id="slow-window">a slow file in a window</button>
     <a id="slow-here" href="/file/slowhere.txt">a slow file</a>
+    <a id="beside" href="/file/slowbeside.txt">a slow file, for a tab beside</a> <button id="slow-beside">${mac ? 'Cmd' : 'Ctrl'}+click on it</button>
+    <button id="slow-closes">a window that closes itself while its file comes</button>
     <a id="file-made" download="made.txt">a file the page made</a><script>
     document.getElementById('window').onclick = () => {
       const w = window.open('/window', 'w', 'popup,width=480,height=360');
       const seen = setInterval(() => { if (w && w.closed) { clearInterval(seen); tell('start saw the window closed'); } }, 100);
     };
     document.getElementById('file-window').onclick = () => window.open('/file/window.txt', 'f', 'popup,width=480,height=360');
+    document.getElementById('slow-beside').onclick = () => document.getElementById('beside').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, ${mac ? 'metaKey' : 'ctrlKey'}: true }));
+    document.getElementById('slow-closes').onclick = () => window.open('/closes', 'c', 'popup,width=480,height=360');
     document.getElementById('slow-window').onclick = () => window.open('/file/slowwindow.txt', 's', 'popup,width=480,height=360');
     document.getElementById('file-made').href = URL.createObjectURL(new Blob(['bytes of made.txt']));</script>`),
   '/second': page('second', ''),
   '/window': page('window', '<script>setTimeout(() => window.close(), 1500);</script>'),
-  '/asks': page('asks', '<a id="slow-asks" href="/file/slowasks.txt">a slow file</a><script>onbeforeunload = (e) => e.preventDefault();</script>'),
+  '/closes': page('closes', '<a id="own" download href="/file/slowcloses.txt">a slow file</a><script>document.getElementById("own").click(); setTimeout(() => window.close(), 2000);</script>'),
+  '/asks': page('asks', '<a id="slow-asks" download href="/file/slowasks.txt">a slow file</a><script>onbeforeunload = (e) => e.preventDefault();</script>'),
 };
-const PIECES = 24; // of a slow file, one each half second
-const bytesOf = (file) => `bytes of ${file}`.repeat(file.startsWith('slow') ? PIECES : 1);
+// Of a slow file, one each half second: long enough for what the agent does meanwhile.
+const pieces = (file) => file === 'slowasks.txt' ? 60 : file.startsWith('slow') ? 24 : 1;
+const bytesOf = (file) => `bytes of ${file}`.repeat(pieces(file));
 const listed = (r) => r.msg === 'browser download state';
 const ended = (r) => listed(r) && ['complete', 'failed', 'cancelled', 'interrupted'].includes(r.to);
 
@@ -80,10 +86,12 @@ export async function webPopups(ctx) {
   // What is open: the tabs, the one that shows, the page windows the app opened since t and has not closed, and the windows
   // on the screen.
   const look = async (t) => {
-    const tabs = await ask({ action: 'list_tabs' });
+    const asked = ctx.log.mark();
+    await ask({ action: 'list_tabs' });
+    const listing = await untilLine(ctx, asked, (r) => r.msg === 'browser tabs listed', 5000);
     const popups = ctx.log.after(t).filter((r) => r.msg === 'browser popup');
     const count = (kind) => popups.filter((r) => r.kind === kind).length;
-    return { tabs: tabs.match(/"loading":/g)?.length, shows: /"active_tab_id":"([^"]+)"/.exec(tabs)?.[1], windows: count('popup_opened') - count('popup_closed'), screen: mac ? [] : xWindows(ctx.display) };
+    return { tabs: listing.tabs, shows: listing.active_tab_id, windows: count('popup_opened') - count('popup_closed'), screen: mac ? [] : xWindows(ctx.display) };
   };
   const same = (a, b) => a.tabs === b.tabs && a.shows === b.shows && a.windows === b.windows && a.screen.length === b.screen.length;
   const back = async (id, before, t) => {
@@ -105,12 +113,12 @@ export async function webPopups(ctx) {
 
   try {
     for (const [id, file] of [['file-plain', 'plain.txt'], ['file-zip', 'archive.zip'], ['file-dmg', 'program.dmg'], ['file-made', 'made.txt'], ['file-tab', 'tab.txt'],
-      ['file-window', 'window.txt'], ['slow-tab', 'slowtab.txt'], ['slow-window', 'slowwindow.txt']]) {
+      ['file-window', 'window.txt'], ['slow-tab', 'slowtab.txt'], ['slow-window', 'slowwindow.txt'], ['slow-beside', 'slowbeside.txt'], ['slow-closes', 'slowcloses.txt']]) {
       await start();
-      const t = ctx.log.mark(), before = await look(t);
+      const t = ctx.log.mark(), elsewhere = /-(tab|window|beside|closes)$/.test(id), before = elsewhere && await look(t);
       await ask({ action: 'click_selector', selector: `#${id}` });
       await untilLine(ctx, t, listed, 30000);
-      needed[`${id} leaves nothing open${file.startsWith('slow') ? ', while the file still comes' : ''}`] = await back(id, before, t) && (!file.startsWith('slow') || running(t));
+      if (elsewhere) needed[`${id} leaves nothing open${file.startsWith('slow') ? ', while the file still comes' : ''}`] = await back(id, before, t) && (!file.startsWith('slow') || running(t));
       await arrived(id, file, t);
     }
 
@@ -125,7 +133,8 @@ export async function webPopups(ctx) {
     needed['a tab closes while its file still comes'] = await back('slow-here', first, t) && running(t);
     await arrived('slow-here', 'slowhere.txt', t);
 
-    // The same with a page that asks first: Stay keeps the tab, Leave closes it.
+    // The same with a page that asks first: Stay keeps the tab, Leave closes it. Its link has the download attribute, for
+    // Chromium asks the question already at the click on a link that leaves the page.
     await step({ action: 'new_tab', url: `${home}asks` }, 'asks open');
     t = ctx.log.mark();
     const asks = await look(t);

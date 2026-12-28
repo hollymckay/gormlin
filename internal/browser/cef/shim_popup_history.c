@@ -42,11 +42,15 @@ static int CEF_CALLBACK visit_entry(cef_navigation_entry_visitor_t* self,
 
 /* SHIM_POPUP_HISTORY_*: NONE for a browser that is not a popup. CEF UI thread. */
 int shim_popup_history(cef_browser_t* browser) {
+  if (browser == NULL || browser->is_popup == NULL || !browser->is_popup(browser))
+    return SHIM_POPUP_HISTORY_NONE;
+  return shim_page_history(browser);
+}
+
+int shim_page_history(cef_browser_t* browser) {
   cef_browser_host_t* host;
   history_visitor_t* v;
   int result;
-  if (browser == NULL || browser->is_popup == NULL || !browser->is_popup(browser))
-    return SHIM_POPUP_HISTORY_NONE;
   host = browser->get_host != NULL ? browser->get_host(browser) : NULL;
   if (host == NULL) return SHIM_POPUP_HISTORY_UNREADABLE;
   v = host->get_navigation_entries != NULL

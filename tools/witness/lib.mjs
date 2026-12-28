@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import net from 'node:net';
+import zlib from 'node:zlib';
 import { performance } from 'node:perf_hooks';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -74,28 +75,30 @@ const parse = (text) => {
 
 // The jsonl diagnostic log of a data root, read fresh on every call.
 export class HostLog {
-  constructor(dataRoot) { this.file = path.join(dataRoot, 'logs', 'gormlin.log.jsonl'); this.rotationSeen = false; }
+  constructor(dataRoot) { this.file = path.join(dataRoot, 'logs', 'gormlin.log.jsonl'); this.unpacked = new Map(); }
   all() { return fs.existsSync(this.file) ? parse(fs.readFileSync(this.file, 'utf8')) : []; }
   // A point in the log, taken when the harness acts: the file's length then, plus both clocks.
   // Lines are later selected by their position after it, never by their time field: after a
   // backwards clock step, lines written BEFORE the action carry later times than lines after it.
   mark() {
     const st = fs.existsSync(this.file) ? fs.statSync(this.file) : null;
-    return { offset: st ? st.size : 0, ino: st ? st.ino : null, mono: mono(), wall: Date.now() };
+    return { offset: st ? st.size : 0, segments: this.segments(), mono: mono(), wall: Date.now() };
+  }
+  // A full log is packed beside the file and begins anew (internal/diag/file_sink_retention.go); the names sort by time.
+  segments() {
+    const dir = path.dirname(this.file), name = `${path.basename(this.file)}.segment-`;
+    return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.startsWith(name) && f.endsWith('.gz')).sort() : [];
+  }
+  unpack(segment) {
+    if (!this.unpacked.has(segment)) this.unpacked.set(segment, zlib.gunzipSync(fs.readFileSync(path.join(path.dirname(this.file), segment))));
+    return this.unpacked.get(segment);
   }
   // Records written after the mark, in file order.
   after(m) {
     if (!m || typeof m.offset !== 'number') throw new Error('HostLog.after needs a mark from HostLog.mark(), not a time');
     if (!fs.existsSync(this.file)) return [];
-    const st = fs.statSync(this.file);
-    const buf = fs.readFileSync(this.file);
-    if (st.ino !== m.ino || buf.length < m.offset) {
-      // The host rotated its log since the mark: the lines between the mark and the rotation are
-      // in a compressed segment this reader does not open. Say so once instead of guessing.
-      if (!this.rotationSeen) console.log(`host log: ${this.file} was rotated after a mark; lines written between that mark and the rotation are not read`);
-      this.rotationSeen = true;
-      return parse(buf.toString('utf8'));
-    }
+    const packed = this.segments().filter((s) => !m.segments.includes(s)).map((s) => this.unpack(s));
+    const buf = Buffer.concat([...packed, fs.readFileSync(this.file)]);
     let start = m.offset;
     if (start > 0 && buf[start - 1] !== 0x0a) { // the mark fell inside a line being written: that line began before the action
       const nl = buf.indexOf(0x0a, start);

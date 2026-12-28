@@ -10,8 +10,8 @@ const PAGES = {
   '/': page('First', 'This is the first page', `<p><a href="/file/plainfile.txt">Save an ordinary file</a></p>
     <p><a href="/file/archive.zip">Save an archive</a> <a class="second" href="/file/slowfile.txt" target="_blank">Slow file</a></p>
     <p><a href="/file/program.dmg">Save a program</a> <a class="second" href="/file/endless.txt" target="_blank">Endless file</a></p>
-    <p><a href="/second" target="_blank">Open the second page</a></p>
-    <p><a href="#" id="small">Open a small window</a></p>
+    <p><a href="/second" target="_blank">Open the second page</a> <a class="second" href="/file/besidefile.txt">Command file</a></p>
+    <p><a href="#" id="small">Open a small window</a> <a class="second" href="/file/menufile.txt">Menu file</a></p>
     <p><a id="made" download="madefile.txt">Save what the page made</a></p>
     <p><a href="/file/newtab.txt" target="_blank">Save from a new tab</a></p>
     <p><a href="#" id="own">Save from an own window</a></p><script>

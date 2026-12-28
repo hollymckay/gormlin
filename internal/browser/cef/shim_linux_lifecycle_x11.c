@@ -120,15 +120,29 @@ int shim_linux_lifecycle_windows_watch(Display* cef_display, Window window,
   return 1;
 }
 
+static Window browser_window(cef_browser_t* browser) {
+  cef_browser_host_t* host = browser->get_host(browser);
+  Window window = host ? (Window)host->get_window_handle(host) : 0;
+  if (host) host->base.release(&host->base);
+  return window;
+}
+
+/* Until a popup has its own window, CEF names its opener's. */
+static int openers_window(const shim_lifecycle_browser_t* entry, Window window) {
+  for (shim_lifecycle_browser_t* e = shim_lifecycle_browsers; e; e = e->next)
+    if (e->browser && e->browser_id == entry->opener_id)
+      return browser_window(e->browser) == window;
+  return 0;
+}
+
 /* Bind native-default popup and DevTools windows to their exact lifecycle
- * entry. A missing XID is retried by the common lifecycle drain. */
+ * entry. A missing XID is asked for again: when the popup shows an address,
+ * when it is hidden or closed, and by the common lifecycle drain. */
 void shim_lifecycle_bind_browser_window(shim_lifecycle_browser_t* entry) {
   if (!entry || !entry->window_token || entry->window_bound || !entry->browser)
     return;
-  cef_browser_host_t* host = entry->browser->get_host(entry->browser);
-  Window window = host ? (Window)host->get_window_handle(host) : 0;
-  if (host) host->base.release(&host->base);
-  if (!window) return;
+  Window window = browser_window(entry->browser);
+  if (!window || openers_window(entry, window)) return;
 
   shim_lifecycle_window_bind(entry->window_token, (uintptr_t)window);
   if (!shim_linux_lifecycle_windows_watch(p_cef_get_xdisplay(), window,

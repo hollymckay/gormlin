@@ -35,6 +35,7 @@ func (b *browserWiring) openPageMenuTab(handle cef.Handle, target, item, logTarg
 	active := b.activeHandle == handle && opener != nil && !b.shuttingDown
 	sourceTabID := b.activeTabID
 	opts := tabOptionsFromOpener(opener, item)
+	opts.openerHandle = handle
 	b.mu.Unlock()
 	if !active {
 		b.log.Info("browser context menu tab refused", "module", string(seam.ModuleBrowser),

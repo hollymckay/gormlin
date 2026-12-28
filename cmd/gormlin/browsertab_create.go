@@ -16,6 +16,7 @@ type tabCreateOptions struct {
 	secure               bool
 	private              bool
 	privateOpener        *privateTabOpener
+	openerHandle         cef.Handle // the tab whose page menu opened this one on a link
 	presentationAttempts *atomic.Int32
 }
 

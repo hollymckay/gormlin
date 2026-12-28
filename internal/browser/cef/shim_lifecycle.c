@@ -128,6 +128,10 @@ void shim_lifecycle_before_close(cef_browser_t* browser) {
 #if defined(__APPLE__)
  shim_mac_popup_browser_before_close(browser);
 #endif
+#if defined(__linux__)
+ shim_lifecycle_bind_browser_window(e);
+ if(e->window_token && !e->window_bound){shim_lifecycle_window_retire(e->window_token);e->window_token=0;} /* it never had a window of its own */
+#endif
  // An opener closing is not CEF's OnBeforePopupAborted witness. Keep its
  // admitted child reservations and window owners until their own callbacks.
  if(!shim_profile_show_allowed(e->profile))

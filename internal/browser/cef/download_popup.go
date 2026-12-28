@@ -7,8 +7,8 @@ package cef
 */
 import "C"
 
-// EventDownloadPopup is a page's tab or popup window that never showed a page
-// of its own and whose download has its file now, or was refused one: nothing
+// EventDownloadPopup is a tab or popup window that never showed a page of its
+// own and whose download has its file now, or was refused one: nothing
 // is left for it to show. Handle is its own tab, or the opener's tab for a
 // popup window. Go-only: never a SHIM_EV code.
 const EventDownloadPopup EventKind = 74
