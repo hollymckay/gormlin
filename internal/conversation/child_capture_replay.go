@@ -18,7 +18,13 @@ func (s *Store) replayCapturedChildResult(ctx context.Context, st *childState, c
 	if !found {
 		return seam.ChildResultObservation{}, false, nil
 	}
-	current, err := s.qualifyCapturedCloseout(ctx, st, saved)
+	obs, err := saved.full()
+	if err != nil {
+		// The replay answer is the whole saved result; a backing that cannot
+		// yield it is reported rather than settled from a partial row.
+		return seam.ChildResultObservation{}, true, err
+	}
+	current, err := s.qualifyCapturedCloseout(ctx, st, obs)
 	if err == nil {
 		err = s.checkCapturedResultSettlement(current)
 	}
