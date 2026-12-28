@@ -121,7 +121,7 @@ void shim_lifecycle_adopted(cef_browser_t* browser,int handle) {
 void shim_lifecycle_presented(cef_browser_t* browser) {
  shim_lifecycle_browser_t* e=shim_lifecycle_find_browser(browser);if(e)e->presented=1;
 }
-void shim_lifecycle_kept(shim_lifecycle_browser_t* e) { e->kept=1; publish(e,2); }
+void shim_lifecycle_kept(shim_lifecycle_browser_t* e) { publish(e,2); }
 void shim_lifecycle_before_close(cef_browser_t* browser) {
  shim_lifecycle_browser_t* e=shim_lifecycle_find_browser(browser);
  if(!e) return;

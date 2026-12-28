@@ -23,7 +23,7 @@ typedef struct popup_frame {
 } popup_frame_t;
 
 static Display* frames_display;
-static Atom wm_delete, net_wm_name, utf8_string;
+static Atom wm_take_focus, wm_delete, net_wm_name, utf8_string;
 static popup_frame_t* frames;
 static XErrorHandler previous_error;
 
@@ -63,6 +63,7 @@ static int frames_open(void) {
   Display* cef = p_cef_get_xdisplay ? p_cef_get_xdisplay() : NULL;
   frames_display = cef ? XOpenDisplay(DisplayString(cef)) : NULL;
   if (!frames_display) return 0;
+  wm_take_focus = XInternAtom(frames_display, "WM_TAKE_FOCUS", False);
   wm_delete = XInternAtom(frames_display, "WM_DELETE_WINDOW", False);
   net_wm_name = XInternAtom(frames_display, "_NET_WM_NAME", False);
   utf8_string = XInternAtom(frames_display, "UTF8_STRING", False);
@@ -105,13 +106,17 @@ int shim_popup_frame_prepare(int opener_handle, int opener_id, int popup_id,
   y = clamp(asked && asked->ySet ? asked->y : y + (over.height - h) / 2, 0, screen_h - h);
   f->window = XCreateSimpleWindow(frames_display, root, x, y, (unsigned int)w, (unsigned int)h, 0, 0,
                                   WhitePixel(frames_display, DefaultScreen(frames_display)));
-  XSelectInput(frames_display, f->window, StructureNotifyMask | FocusChangeMask);
-  XSetWMProtocols(frames_display, f->window, &wm_delete, 1);
+  XSelectInput(frames_display, f->window, StructureNotifyMask);
+  Atom protocols[] = {wm_delete, wm_take_focus};
+  XSetWMProtocols(frames_display, f->window, protocols, 2);
   /* A transient window never goes behind the one it belongs to; a link's own window can. */
   if (popup_id <= 0 || !(popup_id & SHIM_LINK_WINDOW_ID)) XSetTransientForHint(frames_display, f->window, shell);
   XSizeHints size = {.flags = PPosition | PSize, .x = x, .y = y, .width = w, .height = h};
   XSetWMNormalHints(frames_display, f->window, &size);
-  XWMHints hints = {.flags = InputHint, .input = True};
+  /* The child takes focus directly (ICCCM globally active). If the manager
+   * focuses this frame on a click, the child has focus only under the pointer.
+   * Opening the menu then takes that away and Chromium dismisses it (52354818123). */
+  XWMHints hints = {.flags = InputHint, .input = False};
   XSetWMHints(frames_display, f->window, &hints);
   frame_icon(f->window, shell);
   loud(); /* CEF uses another connection: the window has to be there for it */
@@ -197,10 +202,9 @@ void shim_popup_frame_abort(int opener_id, int popup_id, int opener_handle) {
 static void frame_event(popup_frame_t* f, const XEvent* event) {
   if (event->type == ConfigureNotify) {
     frame_fit(f, event->xconfigure.width, event->xconfigure.height);
-  } else if (event->type == MapNotify || event->type == FocusIn) {
-    /* The keyboard goes to the page, not to the plain window around it. */
-    Window child = event->type == FocusIn && event->xfocus.detail == NotifyInferior ? 0 : frame_child(f->window);
-    if (child) XSetInputFocus(frames_display, child, RevertToParent, CurrentTime);
+  } else if (event->type == ClientMessage && (Atom)event->xclient.data.l[0] == wm_take_focus) {
+    Window child = frame_child(f->window);
+    if (child) XSetInputFocus(frames_display, child, RevertToParent, (Time)event->xclient.data.l[1]);
   } else if (event->type == ClientMessage && (Atom)event->xclient.data.l[0] == wm_delete) {
     for (shim_lifecycle_browser_t* e = shim_lifecycle_browsers; e; e = e->next) {
       if (!e->browser || e->retired || e->browser_id != f->browser_id) continue;
