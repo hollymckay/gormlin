@@ -47,7 +47,6 @@ export interface SessionView {
   readonly roles: readonly string[];
   readonly reach_origins: readonly string[];
   readonly expires_at?: string;
-  readonly sign_in_deadline?: string;
   readonly cause?: string;
   readonly persist_error?: string;
 }

@@ -132,6 +132,7 @@ export function Ms365TeamsPanel({ client, visible = true }: {
     <p>One-time approval covers new mail and new calendar invitations whose addresses and details can be shown. A different From mailbox on new mail is shown for approval. If the launch, account or tool schema cannot be verified, those actions are marked unreviewed and are not sent. Replies, forwards, draft sends, Teams messages, and other Microsoft 365 actions are not covered by this approval.</p>
     <div className="mcpServers__runtime"><strong>{stateText[state] ?? state}{status?.account ? ` as ${status.account}` : ''}</strong>
       {status?.cause && <span role="alert" className="mcpServers__error">{status.cause}</span>}</div>
+    {state === 'signing_in' && <p>Take the time you need. The sign-in waits until you finish or cancel it. If you closed the browser page, cancel it and sign in again.</p>}
     <div className="mcpServers__actions">
       <button disabled={busy || state === 'signing_in' || state === 'signed_in'} type="button" className="mcpServers__primary" onClick={() => void signIn()}>Sign in to Microsoft 365</button>
       <button disabled={busy || !connected} type="button" onClick={() => void act('sign_out', 'Signing out...')}>{state === 'signing_in' ? 'Cancel sign-in' : 'Sign out'}</button>

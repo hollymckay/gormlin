@@ -35,8 +35,8 @@ Scopes are fixed: `openid profile offline_access`.
    Entra ignores the port of a loopback redirect). It accepts one callback,
    checks the Host header (DNS rebinding), answers it with a 303 to
    `/sso/result` so the code leaves the address bar and history, and closes
-   after the result page is served. One sign-in may be pending; it times out
-   after 5 minutes; 16 stray requests end it.
+   after the result page is served. One sign-in may be pending. It
+   waits until the callback, a cancel or shutdown; 16 stray requests end it.
 3. The authorize URL (code, S256 PKCE, state, nonce, `response_mode=query`)
    opens in a secure tab, so the provider's session cookie lands in the secure
    jar.
@@ -85,8 +85,8 @@ editing or clearing SSO applies to the next navigation without a restart;
 `reply.session` is the signed-in state any surface can show: `state`
 (not_configured, config_invalid, signed_out, restoring, signing_in,
 signed_in), `name` and `preferred_username` (display only), `roles`,
-`reach_origins` (the union for those roles), `expires_at`, `sign_in_deadline`,
-`cause` and `persist_error`.
+`reach_origins` (the union for those roles), `expires_at`, `cause`
+and `persist_error`.
 
 ## Providers
 
@@ -105,7 +105,7 @@ origins yet.
 ## Observability (`--debug=sso`)
 
 Receipts (Info or Warn, always kept): `sso.sign_in.started` (op_id, issuer,
-authorization_origin, redirect_port, deadline), `sso.sign_in.completed`
+authorization_origin, redirect_port), `sso.sign_in.completed`
 (op_id, subject, roles, expires_at, exchange_ms), `sso.sign_in.failed` (op_id,
 cause, detail), `sso.refresh.completed` / `sso.refresh.failed` (subject, cause,
 retry, restore), `sso.sign_out` (subject, reason), `sso.settings.saved`.

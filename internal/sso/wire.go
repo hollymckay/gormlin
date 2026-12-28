@@ -67,8 +67,6 @@ type SessionView struct {
 	ReachOrigins []string `json:"reach_origins"`
 	// ExpiresAt is the ID token's expiry (RFC 3339); it is refreshed before then.
 	ExpiresAt string `json:"expires_at,omitempty"`
-	// SignInDeadline is when a pending sign-in times out (RFC 3339).
-	SignInDeadline string `json:"sign_in_deadline,omitempty"`
 	// Cause is why the last sign-in, refresh or session ended, when it failed.
 	Cause string `json:"cause,omitempty"`
 	// PersistError is set when the refresh token cannot be sealed on disk, so

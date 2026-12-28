@@ -20,31 +20,35 @@ type pendingSignIn struct {
 	state, nonce, verifier string
 	entry                  *providerEntry
 	loop                   *loopback // nil until the listener is bound
-	deadline               time.Time
 	ctx                    context.Context
 	cancel                 context.CancelCauseFunc
+	failure                error // under a.mu; success also cancels ctx
 }
 
 // SignIn starts the authorization code + PKCE flow and opens the authorize
 // URL in a secure tab. It returns once the tab was asked to open; the
-// callback completes the sign-in. One sign-in may be pending at a time.
+// callback completes the sign-in. One sign-in may be pending at a time. It
+// waits as long as the person needs: only the callback, a cancel or Gormlin's
+// shutdown ends it.
 func (a *Authority) SignIn(ctx context.Context) error {
+	a.mu.Lock()
 	policy, err := a.Policy()
 	if err != nil {
+		a.mu.Unlock()
 		return err
 	}
 	if !policy.Configured() {
+		a.mu.Unlock()
 		return errors.New("sso_not_configured: save an issuer and client ID first")
 	}
 	p := &pendingSignIn{op: string(seam.NewOpaqueID()), issuer: policy.issuer, clientID: policy.clientID,
 		state: randomToken(), nonce: randomToken(), verifier: randomToken()}
 	p.ctx, p.cancel = context.WithCancelCause(a.cfg.Lifetime)
-	a.mu.Lock()
 	if held := a.pending; held != nil {
 		a.mu.Unlock()
 		p.cancel(nil)
 		a.log.Info("sso: sign-in refused", "op_id", p.op, "cause", "sign_in_pending", "pending_op_id", held.op)
-		return fmt.Errorf("sign_in_pending: a sign-in is already waiting until %s; cancel it or finish it first", held.deadline.Local().Format(time.TimeOnly))
+		return errors.New("sign_in_pending: a sign-in is already waiting; cancel it or finish it first")
 	}
 	a.pending = p
 	a.changed()
@@ -67,18 +71,43 @@ func (a *Authority) SignIn(ctx context.Context) error {
 		a.failSignIn(p, causeText(p.ctx), "the sign-in was cancelled before the tab opened")
 		return fmt.Errorf("sign_in_cancelled: %s", causeText(p.ctx))
 	}
-	p.entry, p.loop, p.deadline = entry, loop, a.now().Add(SignInTimeout)
+	p.entry, p.loop = entry, loop
 	a.loops[loop] = struct{}{} // its origin is reachable until it closes
 	a.mu.Unlock()
 	a.log.Info("sso.sign_in.started", "receipt", true, "op_id", p.op, "issuer", p.issuer,
-		"authorization_origin", originText(entry.authorization), "redirect_port", loop.port(),
-		"deadline", p.deadline.UTC().Format(time.RFC3339))
+		"authorization_origin", originText(entry.authorization), "redirect_port", loop.port())
+	openCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(p.ctx, func() {
+		// Success ends p.ctx too, but the tab still needs to show the result.
+		a.mu.Lock()
+		stopOpening := a.pending == p || p.failure != nil
+		a.mu.Unlock()
+		if stopOpening {
+			cancel()
+		}
+	})
 	go a.awaitCallback(p)
-	if err := a.cfg.Open(ctx, authorizeURL(entry.authorization, p, loop.redirectURI)); err != nil {
-		p.cancel(fmt.Errorf("secure_tab_open_failed: %w", err))
-		return fmt.Errorf("secure_tab_open_failed: %w", err)
+	if p.ctx.Err() == nil {
+		err = a.cfg.Open(openCtx, authorizeURL(entry.authorization, p, loop.redirectURI))
 	}
-	return nil
+	stop()
+	cancel()
+
+	// A remembered account can finish before Open returns. Its result wins even if Open reports cancellation.
+	a.mu.Lock()
+	var cause, detail string
+	if p.ctx.Err() != nil {
+		cause, detail = causeText(p.ctx), signInCancelled
+	} else if err != nil {
+		cause, detail = "secure_tab_open_failed", err.Error()
+	}
+	ended := cause != "" && a.claimFailureLocked(p, cause, detail)
+	failure := p.failure
+	a.mu.Unlock()
+	if ended {
+		a.signInFailed(p, cause, detail)
+	}
+	return failure
 }
 
 func authorizeURL(endpoint string, p *pendingSignIn, redirectURI string) string {
@@ -103,25 +132,21 @@ func (a *Authority) CancelSignIn(reason string) {
 	p := a.pending
 	a.mu.Unlock()
 	if p != nil {
-		p.cancel(errors.New(reason))
-		a.failSignIn(p, reason, "the pending sign-in was cancelled")
+		a.failSignIn(p, reason, signInCancelled)
 	}
 }
 
+const signInCancelled = "the pending sign-in was cancelled"
+
 func (a *Authority) awaitCallback(p *pendingSignIn) {
-	timer := time.NewTimer(p.deadline.Sub(a.now()))
-	defer timer.Stop()
 	var cb callback
 	select {
 	case cb = <-p.loop.callbacks:
-	case <-timer.C:
-		a.failSignIn(p, "sign_in_timeout", fmt.Sprintf("no callback within %s", SignInTimeout))
-		return
 	case <-p.loop.overflow:
 		a.failSignIn(p, "loopback_stray_requests", fmt.Sprintf("the listener received %d requests that were not the callback", maxStrayRequests))
 		return
 	case <-p.ctx.Done():
-		a.failSignIn(p, causeText(p.ctx), "the pending sign-in was cancelled")
+		a.failSignIn(p, causeText(p.ctx), signInCancelled)
 		return
 	}
 	switch {
@@ -162,6 +187,13 @@ func (a *Authority) awaitCallback(p *pendingSignIn) {
 		a.mu.Unlock()
 		return // cancelled while exchanging; failSignIn already reported it
 	}
+	if p.ctx.Err() != nil {
+		cause := causeText(p.ctx)
+		a.claimFailureLocked(p, cause, signInCancelled)
+		a.mu.Unlock()
+		a.signInFailed(p, cause, signInCancelled)
+		return
+	}
 	a.pending = nil
 	gen := a.installLocked(s)
 	a.mu.Unlock()
@@ -174,21 +206,35 @@ func (a *Authority) awaitCallback(p *pendingSignIn) {
 	a.closeLoop(p.loop)
 }
 
-// failSignIn reports the failure once, shows it on the tab, and closes the
-// listener after the tab has loaded the result.
+// failSignIn ends p with cause, unless it has already ended.
 func (a *Authority) failSignIn(p *pendingSignIn, cause, detail string) {
 	a.mu.Lock()
-	current, loop := a.pending == p, p.loop
-	if current {
-		a.pending = nil
-		a.cause = cause + ": " + detail
-		a.changed()
-	}
+	claimed := a.claimFailureLocked(p, cause, detail)
 	a.mu.Unlock()
-	p.cancel(errors.New(cause))
-	if !current {
-		return
+	if claimed {
+		a.signInFailed(p, cause, detail)
 	}
+}
+
+// claimFailureLocked decides that p ends with cause. A sign-in ends once: the
+// callback installs its session only while p is still pending, under the same
+// lock. The caller that gets true calls signInFailed after it has unlocked.
+func (a *Authority) claimFailureLocked(p *pendingSignIn, cause, detail string) bool {
+	if p == nil || a.pending != p {
+		return false
+	}
+	a.pending = nil
+	a.cause = cause + ": " + detail
+	p.failure = errors.New(a.cause)
+	a.changed()
+	return true
+}
+
+// signInFailed reports a claimed failure, shows it on the tab, and closes the
+// listener after the tab has loaded the result.
+func (a *Authority) signInFailed(p *pendingSignIn, cause, detail string) {
+	p.cancel(errors.New(cause))
+	loop := p.loop
 	a.log.Warn("sso.sign_in.failed", "effect", "the sign-in did not complete; the tab shows the failure and no session was started", "receipt", true, "op_id", p.op, "cause", cause, "detail", detail)
 	if loop != nil {
 		loop.finish("Sign-in failed: " + cause + ". Start again from Gormlin Admin, Secure browsing.")
