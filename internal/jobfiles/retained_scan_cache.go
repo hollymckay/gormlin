@@ -74,7 +74,7 @@ func scanCost(entry *RetainedEntry) int64 { return int64(len(entry.Job.Body)) + 
 // envelope fields, plus the variable envelope strings it actually holds. Counting the strings keeps a set
 // of long titles from being charged as so many bare map entries.
 func scanEnvelopeCost(job *Job) int64 {
-	return scanEntryCost + int64(len(job.ID)+len(job.Kind)+len(job.Title)+len(job.Cause)+
+	return scanEntryCost + int64(len(job.ID)+len(job.Kind)+len(job.Title)+len(job.State)+len(job.Cause)+
 		len(job.Owner.ConversationID)+len(job.Owner.StandingAgentID))
 }
 

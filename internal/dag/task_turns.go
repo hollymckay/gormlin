@@ -68,6 +68,14 @@ func (s *Store) JudgeTaskTurn(ctx context.Context, obs seam.ChildResultObservati
 		if !facts.FinishOnly && !restarted { // nothing says what else a turn cut by a restart did
 			before = nil
 		}
+		if before != nil && before.FinalAssistantReport == nil {
+			// Its final message is in Response, which the store leaves out for a turn an earlier process captured.
+			whole, err := s.conversations.ReadChildResultObservation(ctx, seam.ChildResultObservationRequest{ResultID: before.ResultID})
+			if err != nil {
+				return obs, fmt.Errorf("read the final message of turn %d (result %s): %w", before.TaskTurn.Turn, before.ResultID, err)
+			}
+			before = &whole
+		}
 		if report != "" || before != nil {
 			obs = childreport.WithTaskReport(obs, report, before)
 		}
