@@ -2,7 +2,7 @@
 .gormlinComposer__accessChip { gap: 6px; padding: 0 9px; cursor: pointer; }
 .gormlinComposer__accessChip:disabled { cursor: not-allowed; }
 .gormlinComposer__accessMenu {
-  position: absolute; z-index: 20; inset-inline-start: 0; bottom: calc(100% + var(--space-xs)); min-width: 11rem; padding: var(--space-xs);
+  position: absolute; z-index: 31; inset-inline-start: 0; bottom: calc(100% + var(--space-xs)); min-width: 11rem; padding: var(--space-xs);
   border: 1px solid var(--color-border-default); border-radius: var(--radius-control); background: var(--color-surface-overlay);
   box-shadow: 0 8px 24px var(--color-shadow-menu); display: grid; gap: 2px;
 }

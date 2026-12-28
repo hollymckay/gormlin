@@ -220,7 +220,10 @@ export function useConversationControllers(options: UseConversationControllersOp
     preferenceTail.current = run.catch(() => undefined);
     await run;
   }, [captureTabGuard, client, current, mutate, write]);
-  const setDraft = useCallback((draft: string) => { const id = activeID.current; if (id !== null) setDraftFor(id, draft); }, [activeID, setDraftFor]);
+  const boxChanged = useRef(inbox.boxChanged); boxChanged.current = inbox.boxChanged;
+  const typeInto = useCallback((id: string, draft: string) => { setDraftFor(id, draft); boxChanged.current(id); }, [setDraftFor]);
+  const removeImage = useCallback((image: Parameters<typeof images.remove>[0]) => { images.remove(image); boxChanged.current(image.capture.controllerId); }, [images.remove]);
+  const setDraft = useCallback((draft: string) => { const id = activeID.current; if (id !== null) typeInto(id, draft); }, [activeID, typeInto]);
   const appendDraft = useCallback((text: string): boolean => {
     const id = activeID.current;
     if (id === null || !current.current[id]) return false;
@@ -278,7 +281,7 @@ export function useConversationControllers(options: UseConversationControllersOp
       messages: item.messages, hydrated: item.hydrated })),
     loadBrowserConversation,
     tabs: tabsFor(controllers, catalog, tabs.tabOrder, activeId, tabs.openingIds), tabOrder: tabs.tabOrder, tabsSettled: tabs.settled, conversations: controllers,
-    active, activeId, select, setDraft, setDraftFor, draftStore, appendDraft, send: inbox.send, inbox, sendBrowserAsk: operations.sendBrowserAsk, sendPreparedBrowserAnswer,
+    active, activeId, select, setDraft, setDraftFor: typeInto, draftStore, appendDraft, send: inbox.send, inbox, sendBrowserAsk: operations.sendBrowserAsk, sendPreparedBrowserAnswer,
     recoverableDrafts: Object.values(current.current).filter((item) => (item.id !== activeId || !item.attachment) && (item.draft || item.images.length > 0)),
     reconcileBrowserAnswerPrime: operations.reconcileBrowserAnswerPrime, cancel: operations.cancel,
     create, createForAgent, resume, promote, detach: tabs.closeTab, closeTab: tabs.closeTab,
@@ -288,7 +291,7 @@ export function useConversationControllers(options: UseConversationControllersOp
     conversationCount: catalog.length || Object.keys(controllers).length,
     modelLabel: active?.selectedRouteModel?.vendor_model_id ?? (client.hostState() === 'no-host' ? 'No host' : 'Choose model'),
     messages: active?.messages ?? [], images: active?.images ?? [], imageImportAvailable: ready?.image_import_available === true,
-    captureImageChooser: images.captureChooser, addImageFiles: images.addFiles, removeImage: images.remove, retryImage: images.retry,
+    captureImageChooser: images.captureChooser, addImageFiles: images.addFiles, removeImage, retryImage: images.retry,
     selectedRouteModel: active?.selectedRouteModel ?? null, permissionTier, defaultPermissionTier,
     modelChoiceSource: active?.modelChoiceSource ?? 'none', modelChoiceEffort: active?.modelChoiceEffort ?? '',
     modelChoiceEffortOverride: active?.modelChoiceEffortOverride ?? '',

@@ -203,11 +203,12 @@ export function mergeControllerFrames(item: ConversationController, incoming: re
       ? 'held' : liveByOperation.has(op.operationId) ? 'pending' : 'interrupted',
   }));
   const settled = new Set(projected.operations.filter((op) => op.state !== 'pending').map((op) => op.operationId));
-  return { ...item, frameLog, throughSequence: through, localOperations,
-    operations: [...localOperations, ...foreign], messages: mergeLocalNotices(item, projected.messages,
+  // The rows are drawn for the head these frames lead to, so a notice folds with the turn that made it an earlier one.
+  const coordinate = projected.committedHead !== null && projected.committedHead.generation >= item.coordinate.generation
+    ? { ...item.coordinate, ...projected.committedHead } : item.coordinate;
+  return { ...item, frameLog, throughSequence: through, localOperations, coordinate,
+    operations: [...localOperations, ...foreign], messages: mergeLocalNotices({ ...item, coordinate }, projected.messages,
       [...localOperations, ...foreign].some((op) => ['requested', 'pending', 'cancelling'].includes(op.state))),
-    coordinate: projected.committedHead !== null && projected.committedHead.generation >= item.coordinate.generation
-      ? { ...item.coordinate, ...projected.committedHead } : item.coordinate,
     dispatches: item.dispatches.filter((dispatch) => !settled.has(dispatch.operation_id)),
     stale: frameLog.some((frame) => frame.conversation_sequence > through) ? `Waiting for saved frame ${through + 1}.` : null };
 }

@@ -137,8 +137,11 @@ func operatorGrantFailure(err error) seam.TypedError {
 		UnderlyingCause: seam.UnderlyingCause{Source: "message.operator_grant", Type: cause, Message: err.Error()}}
 }
 
+// checkWorkOperatorGrant is for delegated work, whose grant names the chat that
+// started it. A chat's own message is not refused because its access or folder
+// changed after it was sent.
 func (a *Authority) checkWorkOperatorGrant(ctx context.Context, job *dispatchJob) *seam.TypedError {
-	if job.op.operatorGrant == nil {
+	if job.op.operatorGrant == nil || job.op.operatorGrant.ConversationID == job.op.conversationID {
 		return nil
 	}
 	if a.checkOperatorGrant == nil {

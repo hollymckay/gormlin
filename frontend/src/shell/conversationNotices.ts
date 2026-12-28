@@ -3,6 +3,7 @@ import { mergeChronologyGroups } from './conversationFrameChronology';
 import { outcomeRow, typedErrorRow, type ShellMessage } from './transcriptModel';
 import type { ConversationNotice } from '../bridge/generated/conversationNotice.gen';
 import { asRefusalCause, type RefusalCause } from '../bridge/refusalCause';
+import { queuedInChat } from './pendingInboxLine';
 
 function noticeKey(notice: ConversationNotice): string { return JSON.stringify([notice.code, notice.message, notice.anchor_operation_id || '']); }
 export function noticeFromRow(item: ConversationController, row: ShellMessage): ConversationNotice | null {
@@ -61,11 +62,13 @@ export function mergeNoticeHistory(item: ConversationController, durable: readon
 }
 
 export function mergeLocalNotices(item: ConversationController, messages: readonly ShellMessage[], busy: boolean): ShellMessage[] {
+  // The reason a message came back is not an earlier one while that message is still unsent; the host folds it when the message goes.
+  const unsent = new Set(item.inbox.filter((row) => row.state === 'failed' && queuedInChat(row.origin)).map((row) => row.item_id));
   const notices = mergeNoticeHistory(item, []).map((notice) => ({ ...notice, segments: notice.segments.map((segment) => {
     if (segment.kind !== 'tool-call' || segment.toolCall.kind !== 'typed-error') return segment;
     const failure = segment.toolCall;
     const busyRefusal = failure.code === 'ERR-CONVERSATION-BUSY' || /conversation is busy|reply is still running/i.test(failure.message);
-    const laterHead = notice.chronology?.generation !== undefined && item.coordinate.generation > notice.chronology.generation;
+    const laterHead = !unsent.has(notice.chronology?.operationId ?? '') && notice.chronology?.generation !== undefined && item.coordinate.generation > notice.chronology.generation;
     return (busyRefusal && !busy) || laterHead ? { ...segment, toolCall: { ...failure, historical: true } } : segment;
   }) }));
   // Keep a notice beside its owning operation even after hydration replaces

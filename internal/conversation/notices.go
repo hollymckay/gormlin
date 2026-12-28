@@ -27,6 +27,14 @@ func (s *Store) RecordConversationNotice(ctx context.Context, coord seam.Attachm
 	if eventID == "" || notice.Code == "" || notice.Message == "" {
 		return notice, admissionProtocol("notice_empty", "An error notice needs its event identity and cause.")
 	}
+	if notice.Generation == 0 {
+		// A host notice belongs to the chat as it is now; the page folds a notice from before the last turn to "Earlier error".
+		current, err := s.ReadConversationCoordinate(ctx, coord.ConversationID)
+		if err != nil {
+			return notice, err
+		}
+		notice.Generation = int64(current.Generation)
+	}
 	notices.mu.Lock()
 	defer notices.mu.Unlock()
 	if attempted, ok := notices.pending[coord.ConversationID][eventID]; ok && !sameNoticeCondition(attempted, notice) {
@@ -64,6 +72,7 @@ func (s *Store) RecordConversationNotice(ctx context.Context, coord seam.Attachm
 		next.Sequence = notices.sequence + 1.5
 	} else {
 		next = *target
+		next.Generation = notice.Generation
 		next.Occurrences = append([]seam.ConversationNoticeOccurrence(nil), target.Occurrences...)
 	}
 	next.Occurrences = append(next.Occurrences, seam.ConversationNoticeOccurrence{EventID: eventID, ObservedAt: time.Now().UTC()})
@@ -95,6 +104,33 @@ func (s *Store) RecordConversationNotice(ctx context.Context, coord seam.Attachm
 	s.log.Info("conversation.notice.recorded", "module", "conversation", "conversation_id", coord.ConversationID,
 		"notice_id", target.NoticeID, "operation_id", target.AnchorOperationID, "code", target.Code, "occurrences", len(target.Occurrences))
 	return *target, nil
+}
+
+// foldRefusalNotice makes the notice of a refused message a past one once the
+// message is gone: it was sent again or deleted, so "it is back in the message
+// box" is no longer true in any window.
+func (s *Store) foldRefusalNotice(ctx context.Context, item seam.InboxItem) {
+	notices.mu.Lock()
+	defer notices.mu.Unlock()
+	err := s.loadNotices(ctx, item.ConversationID)
+	for _, n := range notices.byConv[item.ConversationID] {
+		if err != nil {
+			break
+		}
+		if n.AnchorOperationID != item.ItemID || n.Historical {
+			continue
+		}
+		folded := *n
+		folded.Historical = true
+		if err = s.keepNotice(ctx, folded); err == nil {
+			*n = folded
+			notifyState(seam.StateTopicConversationNotices, string(item.ConversationID), int64(len(n.Occurrences)))
+		}
+	}
+	if err != nil {
+		s.log.Warn("conversation.notice.fold_failed", "module", "conversation", "conversation_id", item.ConversationID,
+			"item_id", item.ItemID, "cause", err.Error(), "effect", "the chat still says that the message is back in the message box")
+	}
 }
 
 func (s *Store) ListConversationNotices(ctx context.Context, coord seam.AttachmentCoordinate) ([]seam.ConversationNotice, error) {

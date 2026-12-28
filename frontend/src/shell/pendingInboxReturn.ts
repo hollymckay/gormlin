@@ -10,6 +10,15 @@ import type { PendingInboxChip } from './useConversationInbox';
 export const inboxText = (item: InboxItem): string =>
   item.content.blocks.filter((block) => block.type === 'text').map((block) => block.text).join('\n');
 
+/** The box without a returned message that was sent or cleared in another window. Text the person has changed stays. */
+export function withoutReturned(controller: ConversationController, item: InboxItem): ConversationController {
+  const text = inboxText(item); const lines = `\n${controller.draft}\n`; const at = lines.indexOf(`\n${text}\n`);
+  if (text !== '' && at < 0) return controller;
+  const uris = new Set(item.content.blocks.map((block) => (block as { uri?: string }).uri).filter(Boolean));
+  return { ...controller, draft: text === '' ? controller.draft : (lines.slice(0, at) + lines.slice(at + text.length + 1)).slice(1, -1),
+    images: controller.images.filter((image) => !uris.has(image.canonical?.uri)) };
+}
+
 /** The composer images a restored message carries back with its text. */
 export function restoredInboxImages(item: InboxItem, controller: ConversationController): ComposerImage[] {
   return item.content.blocks.filter((block) => block.type === 'image' || block.type === 'document').map((block) => {
