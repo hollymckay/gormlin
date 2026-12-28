@@ -1,0 +1,35 @@
+// The web site mac-window.swift walks through: ordinary links to files, links that open a tab or a window, and files offered
+// in those ways. Its texts are large and each stands on a line of its own, so that they can be read off the screen.
+// Prints its address and runs until it is stopped.
+import http from 'node:http';
+
+const page = (title, heading, body) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
+  <style>body { font: 24px/1.5 sans-serif; margin: 16px; background: #fff; color: #000 } p { margin: 0 }</style><p id="heading">${heading}</p>${body}`;
+const PAGES = {
+  '/': page('First', 'This is the first page', `<p><a href="/file/plainfile.txt">Save an ordinary file</a></p>
+    <p><a href="/file/archive.zip">Save an archive</a></p>
+    <p><a href="/file/program.dmg">Save a program</a></p>
+    <p><a href="/second" target="_blank">Open the second page</a></p>
+    <p><a href="#" id="small">Open a small window</a></p>
+    <p><a id="made" download="madefile.txt">Save what the page made</a></p>
+    <p><a href="/file/newtab.txt" target="_blank">Save from a new tab</a></p>
+    <p><a href="#" id="own">Save from an own window</a></p><script>
+    let closed = 0;
+    const open = (id, url) => document.getElementById(id).onclick = (e) => {
+      e.preventDefault();
+      const w = window.open(url, id, 'popup,width=520,height=360');
+      const seen = setInterval(() => { if (w && w.closed) { clearInterval(seen); document.getElementById('heading').textContent = 'Windows closed: ' + ++closed; } }, 100);
+    };
+    open('small', '/small'); open('own', '/file/windowfile.txt');
+    document.getElementById('made').href = URL.createObjectURL(new Blob(['bytes of madefile.txt']));</script>`),
+  '/second': page('Second', 'This is the second page', '<p><a href="/third" target="_blank">Open the third page</a></p>'),
+  '/third': page('Third', 'This is the third page', ''),
+  '/small': page('Title of it', 'This is the small window', '<p><a href="#" onclick="window.close()">Close it again</a></p>'),
+};
+
+const server = http.createServer((req, res) => {
+  const file = /^\/file\/(\w+\.\w+)$/.exec(req.url)?.[1];
+  if (file) return res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${file}"` }).end(`bytes of ${file}`);
+  res.writeHead(PAGES[req.url] ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[req.url] || '');
+});
+server.listen(0, '127.0.0.1', () => console.log(`http://127.0.0.1:${server.address().port}/`));

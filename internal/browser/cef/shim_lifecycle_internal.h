@@ -49,6 +49,13 @@ typedef struct shim_lifecycle_browser {
  LONG envelope_released;
  /* shim_webrtc_browser.c: no page has loaded; one is on its way. */
  int rtc_fresh, rtc_navigating;
+#if defined(__APPLE__)
+ /* A popup's view, owned here from the opener's view callback until
+  * on_after_created, which CEF calls next (shim_mac_popup_window_darwin.m). */
+ struct _cef_browser_view_t* popup_view;
+ int popup_is_devtools;
+ int popup_width, popup_height; /* what the page asked for, 0: nothing */
+#endif
  cef_browser_t* browser; /* census owner until BeforeClose epilogue */
 } shim_lifecycle_browser_t;
 
@@ -114,6 +121,10 @@ uint64_t shim_lifecycle_close_attempt(cef_browser_t* browser);
  * Other handler callbacks and process-message callbacks consume CEF transfers.
  * The backing client and its lifespan handler are retained independently. */
 cef_client_t* shim_lifecycle_client(cef_client_t* backing, shim_lifecycle_browser_t* entry);
+#if defined(__APPLE__)
+/* The reservation of a browser whose on_after_created is still to come, else NULL. */
+shim_lifecycle_browser_t* shim_lifecycle_reservation(cef_browser_t* browser);
+#endif
 void shim_lifecycle_envelope_released(shim_lifecycle_browser_t* entry);
 shim_lifecycle_browser_t* shim_lifecycle_popup_scope_enter(shim_lifecycle_browser_t* entry);
 void shim_lifecycle_popup_scope_leave(shim_lifecycle_browser_t* previous);

@@ -3,6 +3,9 @@
 #include "shim_internal.h"
 #include "shim_presentation_trace.h"
 #include "shim_secure_capture.h"
+#if defined(__APPLE__)
+#include "shim_mac_popup_window.h"
+#endif
 
 /*
  * Web-page popups (window.open, target=_blank), routed by CEF's declared
@@ -211,6 +214,9 @@ void shim_popup_address(cef_browser_t* browser, const cef_string_t* url) {
 }
 
 void shim_popup_title(cef_browser_t* browser, const cef_string_t* title) {
+#if defined(__APPLE__)
+  shim_mac_popup_title(browser->get_identifier(browser), title);
+#endif
   popup_t* p = popup_find(browser->get_identifier(browser));
   if (p == NULL) return;
   int handle=p->opener_handle, id=p->browser_id;
