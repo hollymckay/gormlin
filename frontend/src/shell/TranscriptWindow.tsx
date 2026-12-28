@@ -39,9 +39,11 @@ export function TranscriptWindow<T extends TranscriptItem>({ items, renderItem }
   let last = first;
   while (last < items.length && offsets[last] < scroll.top + scroll.height + OVERSCAN_PX) last += 1;
 
-  // Rows inserted above the anchor (an older-history page) move it by their estimated height. Shift by the
-  // anchor's own offset change, by id, before anything recomputes the anchor from the old scrollTop.
+  // Rows inserted above the anchor (an older-history page) move it by their estimated height, and the last page takes the
+  // button above the rows away. Shift by the anchor's own change, by id, before anything recomputes the anchor from the old
+  // scrollTop. rootAt is where the rows begin inside the scroller.
   const committedRef = useRef<{ items: readonly T[]; offsets: number[] } | null>(null);
+  const rootAtRef = useRef(0);
   useLayoutEffect(() => {
     const before = committedRef.current;
     committedRef.current = { items, offsets };
@@ -51,8 +53,11 @@ export function TranscriptWindow<T extends TranscriptItem>({ items, renderItem }
     if (!before || before.items === items || !anchor || !scroller) return;
     const was = before.items.findIndex((item) => item.id === anchor.id);
     const now = items.findIndex((item) => item.id === anchor.id);
-    if (was < 0 || now < 0 || before.offsets[was] === offsets[now]) return;
-    writeTranscriptScrollTop(scroller, scroller.scrollTop + offsets[now] - before.offsets[was]);
+    if (was < 0 || now < 0) return;
+    const rootAt = rootRef.current!.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    const shift = rootAt + offsets[now] - rootAtRef.current - before.offsets[was];
+    if (Math.abs(shift) < 1) return;
+    writeTranscriptScrollTop(scroller, scroller.scrollTop + shift);
     reportActiveUIEvent({ level: 'debug', event: 'transcript.window.anchor_shifted', surface: 'chat', fields: {
       anchor_id: anchor.id, offset_before: before.offsets[was], offset_after: offsets[now], scroll_top: Math.round(scroller.scrollTop) } });
   }, [items, offsets]);
@@ -62,6 +67,7 @@ export function TranscriptWindow<T extends TranscriptItem>({ items, renderItem }
     if (!scroller) return;
     const top = scroller.getBoundingClientRect().top;
     const rootTop = rootRef.current?.getBoundingClientRect().top ?? top;
+    rootAtRef.current = rootTop - top + scroller.scrollTop;
     let lo = 0; let hi = items.length;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
@@ -69,6 +75,8 @@ export function TranscriptWindow<T extends TranscriptItem>({ items, renderItem }
       if (rootTop + offsets[mid] + height <= top) lo = mid + 1;
       else hi = mid;
     }
+    // A row of unknown height is no anchor: the text below it moves when it is measured.
+    while (lo < items.length && !heightsRef.current.has(items[lo].id ?? '')) lo += 1;
     if (items[lo]?.id) anchorRef.current = { id: items[lo].id!, offset: rootTop + offsets[lo] - top };
     setScroll({ top: scroller.scrollTop, height: scroller.clientHeight || 600 });
   }, [items, offsets]);
@@ -88,7 +96,7 @@ export function TranscriptWindow<T extends TranscriptItem>({ items, renderItem }
     if (!scroller) return;
     const viewportTop = scroller.getBoundingClientRect().top;
     const row = [...scroller.querySelectorAll<HTMLElement>('[data-transcript-row-id]')]
-      .find((candidate) => candidate.getBoundingClientRect().bottom > viewportTop);
+      .find((candidate) => heightsRef.current.has(candidate.dataset.transcriptRowId!) && candidate.getBoundingClientRect().bottom > viewportTop);
     if (row) anchorRef.current = { id: row.dataset.transcriptRowId!, offset: row.getBoundingClientRect().top - viewportTop };
   }, [scroll]);
 
