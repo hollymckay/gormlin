@@ -72,13 +72,13 @@ func Handler(cfg Config) tools.RichHandler {
 		if call.Name != ToolName || call.ID == "" {
 			return invalid("tool call identity is invalid")
 		}
-		p, err := decode(call.Arguments)
-		if err != nil {
-			return invalid("invalid context_compact arguments")
-		}
 		execution, origin, writer, err := acceptedCaller(ctx)
 		if err != nil {
 			return invalid("context_compact: " + err.Error())
+		}
+		p, err := decode(call.Arguments, cfg.HostRequested(execution.OperationID))
+		if err != nil {
+			return invalid("invalid context_compact arguments")
 		}
 		requestID := commandID(execution.OperationID, call.ID)
 		switch p.Action {
@@ -97,9 +97,6 @@ func Handler(cfg Config) tools.RichHandler {
 		case "controlled":
 			if err := validateControlled(p); err != nil {
 				return invalid(err.Error())
-			}
-			if cfg.HostRequested(execution.OperationID) {
-				p.Profile, p.Scope = "", nil
 			}
 			scope, refusal, err := handoffScope(ctx, cfg, execution, origin.ConversationID, p)
 			if err != nil {
@@ -141,9 +138,12 @@ func Handler(cfg Config) tools.RichHandler {
 	}
 }
 
-func decode(raw []byte) (params, error) {
+func decode(raw []byte, hostRequested bool) (params, error) {
 	if len(raw) == 0 || len(raw) > maxArgumentsBytes || !utf8.Valid(raw) {
 		return params{}, errors.New("arguments outside bound")
+	}
+	if hostRequested {
+		raw = withoutRoute(raw)
 	}
 	var p params
 	d := json.NewDecoder(bytes.NewReader(raw))
