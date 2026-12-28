@@ -55,12 +55,24 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
   const [memoryChoice, setMemoryChoice] = useState<MemoryChoice>();
   const memory = memoryPage(ollama);
   // Nothing is missing, or nothing Gormlin can add: there is no question. A setup started here stays on the page to its end.
-  const memoryLeftOut = flow.step === 'ollama' && memoryChoice !== 'install' && (memory === 'ready' || memory === 'nothing');
-  useEffect(() => { if (memoryLeftOut) flow.finishOllama(`left_out_${memory}`); }, [flow, memory, memoryLeftOut]);
+  // Not now on the first page answers it too.
+  const memoryLeftOut = flow.step === 'ollama' && memoryChoice !== 'install' && (memoryChoice === 'later' || memory === 'ready' || memory === 'nothing');
+  useEffect(() => { if (memoryLeftOut) flow.finishOllama(memoryChoice === 'later' ? 'later' : `left_out_${memory}`); }, [flow, memory, memoryChoice, memoryLeftOut]);
   const installMemory = () => {
     const action = ollamaSetupAction(ollama.reply?.setup_state); if (!action) return;
     setMemoryChoice('install'); void ollama.start({ setup_action: action });
   };
+  // The first page says that Ollama is missing and offers to install it. Not now takes the offer away, until the person
+  // chooses Ollama as their AI service: then it is the way there.
+  const ollamaChosen = !flow.compat.kind && flow.account.chosen && flow.account.route.id === 'ollama-local';
+  const ollamaAction = ollamaSetupAction(ollama.reply?.setup_state);
+  const offerOllama = memoryChoice === 'install' ? memory !== 'nothing' && memory !== 'checking'
+    : memory === 'ask' && ollamaAction !== 'pull' && (memoryChoice === undefined || ollamaChosen);
+  // Ollama came up through the setup started here: the choice of Ollama is read again, once.
+  const ollamaUp = ollamaChosen && memoryChoice === 'install' && ollama.reply?.setup_state?.daemon_state === 'reachable';
+  useEffect(() => { if (ollamaUp) void flow.account.recheck();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ollamaUp]);
   const accessibilityCurrent = accessibilityEntry.current !== undefined && accessibility.version > accessibilityEntry.current;
   useEffect(() => { heading.current?.focus({ preventScroll: true }); }, [flow.step, accessibilityCurrent]);
   useEffect(() => {
@@ -100,7 +112,9 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
         {modelDefault.error && <OnboardingStateRow state={stateFor('unavailable')} line={modelDefault.error} live="alert" retry={{ run: modelDefault.read, label: 'Try again' }} />}
         {modelDefault.persisting && !modelDefault.error && <OnboardingStateRow state={stateFor('loading')} line="Saving the starting model" />}
         {flow.step === 'provider' && <OnboardingProviderQuestion account={flow.account} compat={flow.compat} busy={flow.busy} heading={heading} selectedAccount={flow.chosenAccount}
-          otherAccounts={flow.existingAccounts} onSetUpAnother={flow.declineExisting} onVerify={() => void flow.continueProvider()} canVerify={flow.canContinueProvider} />}
+          otherAccounts={flow.existingAccounts} onSetUpAnother={flow.declineExisting} onVerify={() => void flow.continueProvider()} canVerify={flow.canContinueProvider}
+          ollamaOffer={offerOllama ? <OnboardingMemoryQuestion setup={ollama} choice={memoryChoice} onInstall={installMemory}
+            onLater={ollamaChosen ? undefined : () => { setMemoryChoice('later'); heading.current?.focus({ preventScroll: true }); }} /> : undefined} />}
         {flow.step === 'model' && <>
           <OnboardingModelQuestion route={flow.compat.kind ? { label: flow.compat.controller.values.displayName || 'Host' } : flow.account.route} models={flow.models} modelId={flow.modelId} busy={false} onModel={flow.setModelId} primary={primary} person={person} heading={heading} />
           {flow.route && flow.route.execution_modes.length > 1 && <label>Execution mode<select value={flow.mode}

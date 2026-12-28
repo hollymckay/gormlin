@@ -25,7 +25,8 @@ func (m *Manager) resolveSetupTarget(ctx context.Context, commandID string, cons
 // the setup is recorded; a save between the two reads moves the target and is
 // logged, never refused.
 func (m *Manager) adoptSetupTarget(commandID string, consent seam.LocalModelSetupConsent, revision uint64, endpoint, model string) seam.LocalModelSetupConsent {
-	if setupConsentMatches(consent, revision, endpoint, model) {
+	if setupConsentMatches(consent, endpoint, model) {
+		consent.ConfigRevision = revision
 		return consent
 	}
 	m.log.Info("onboarding setup target moved during admission", "module", "onboarding.local", "operation_id", commandID, "action", consent.Action,

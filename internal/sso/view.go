@@ -68,9 +68,6 @@ func (a *Authority) View(commandID seam.OpaqueID) Reply {
 		view.State = StateNotConfigured
 	case a.pending != nil:
 		view.State = StateSigningIn
-		if !a.pending.deadline.IsZero() {
-			view.SignInDeadline = a.pending.deadline.UTC().Format(time.RFC3339)
-		}
 	case view.State == StateSignedIn:
 	case a.restoring:
 		view.State = StateRestoring

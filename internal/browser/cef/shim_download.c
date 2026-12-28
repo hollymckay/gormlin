@@ -201,25 +201,28 @@ static void refused_remember(unsigned int id) {
 }
 
 /* Detached updates can have no usable browser after a normal tab closes.
- * Remember only IDs whose before-download call proved the public context;
- * a missing browser on the first callback is never authorization. */
+ * Remember only IDs whose before-download call proved the public context, with
+ * the tab the download is listed under; a missing browser on the first callback
+ * is never authorization. */
 typedef struct authorized_download {
   unsigned int id;
+  int handle;
   struct authorized_download* next;
 } authorized_download_t;
 static authorized_download_t* g_authorized;
 
-static int authorized_contains(unsigned int id) {
+static authorized_download_t* authorized_find(unsigned int id) {
   for (authorized_download_t* e = g_authorized; e != NULL; e = e->next)
-    if (e->id == id) return 1;
-  return 0;
+    if (e->id == id) return e;
+  return NULL;
 }
 
-static int authorized_remember(unsigned int id) {
-  if (id == 0 || authorized_contains(id)) return 1;
+static int authorized_remember(unsigned int id, int handle) {
+  if (id == 0 || authorized_find(id) != NULL) return 1;
   authorized_download_t* e = calloc(1, sizeof(*e));
   if (e == NULL) return 0;
   e->id = id;
+  e->handle = handle;
   e->next = g_authorized;
   g_authorized = e;
   return 1;
@@ -274,19 +277,16 @@ int shim_download_control(unsigned int id, int op) {
 /* fallback_name is the name CEF hands on_before_download. The item has no
  * suggested name until a target is chosen, so a download cancelled at the Save
  * dialog would otherwise be listed without one. */
-static void report_download(cef_browser_t* browser,
+static void report_download(int handle,
                             cef_download_item_t* item, int state,
                             int cancellable, const cef_string_t* fallback_name) {
   int paused = state == SHIM_DOWNLOAD_IN_PROGRESS && item != NULL &&
                item->is_paused != NULL && item->is_paused(item);
-  if (browser == NULL || item == NULL || item->is_valid == NULL ||
-      !item->is_valid(item))
+  if (handle == 0 || item == NULL || item->is_valid == NULL || !item->is_valid(item))
     return;
   int reason = 0;
   if (state == SHIM_DOWNLOAD_INTERRUPTED && item->get_interrupt_reason != NULL)
     reason = (int)item->get_interrupt_reason(item);
-  int handle = shim_table_find_by_browser_id(browser->get_identifier(browser));
-  if (handle == 0) return;
   static const unsigned short empty[] = {0};
   cef_string_userfree_t name =
       item->get_suggested_file_name != NULL ? item->get_suggested_file_name(item) : NULL;
@@ -335,20 +335,19 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
     int gate_only) {
   unsigned int id = item != NULL && item->get_id != NULL ? item->get_id(item) : 0;
   if (refused_contains(id)) return 1;
-  int owner, refusal = shim_download_boundary(browser, &owner);
+  /* A window a page opened has no tab: its download belongs to the page's. */
+  int handle, refusal = shim_download_boundary(browser, &handle);
   if (refusal != SHIM_DOWNLOAD_ALLOWED) {
-    shim_download_report_refusal(refusal, owner, SHIM_DOWNLOAD_BEFORE, item, NULL);
+    shim_download_report_refusal(refusal, handle, SHIM_DOWNLOAD_BEFORE, item, NULL);
     refused_remember(id);
     return 1; /* Never continue or fall through to Chromium's save UI. */
   }
-  if (!authorized_remember(id)) {
-    shim_download_report_refusal(SHIM_DOWNLOAD_CONTEXT_UNTRACKED, owner, SHIM_DOWNLOAD_BEFORE, NULL, NULL);
+  if (!authorized_remember(id, handle)) {
+    shim_download_report_refusal(SHIM_DOWNLOAD_CONTEXT_UNTRACKED, handle, SHIM_DOWNLOAD_BEFORE, NULL, NULL);
     refused_remember(id);
     return 1;
   }
   if (gate_only || callback == NULL || callback->cont == NULL) return 0;
-  int handle = browser != NULL && browser->get_identifier != NULL
-      ? shim_table_find_by_browser_id(browser->get_identifier(browser)) : 0;
   int n = -1;
   /* Only a download the Save image as... command started asks where to save. */
   int dialog = 0;
@@ -365,6 +364,8 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
         suggested_name != NULL ? (int)suggested_name->length : 0,
         target, SHIM_DOWNLOAD_PATH_CAP);
     if (n > 0) {
+      /* Listed now: the tab can be gone by the first update. */
+      report_download(handle, item, SHIM_DOWNLOAD_IN_PROGRESS, 0, suggested_name);
       cef_string_t path;
       shim_set_str(&path, target, n);
       /* CEF copies the path before cont returns; the stack buffer may go. */
@@ -377,7 +378,7 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
       return 1; /* never continued; on_download_updated cancels it */
     }
   }
-  report_download(browser, item, SHIM_DOWNLOAD_AWAITING_SAVE, 0, suggested_name);
+  report_download(handle, item, SHIM_DOWNLOAD_AWAITING_SAVE, 0, suggested_name);
   cef_string_t empty_path = {0};
   /* Synchronous continuation needs no retained callback reference. */
   callback->cont(callback, &empty_path, 1);
@@ -422,8 +423,10 @@ static void download_updated(cef_browser_t* browser,
   int terminal = (item->is_canceled != NULL && item->is_canceled(item)) ||
       (item->is_complete != NULL && item->is_complete(item)) ||
       (item->is_interrupted != NULL && item->is_interrupted(item));
-  if (browser == NULL && refusal == SHIM_DOWNLOAD_CONTEXT_UNKNOWN && authorized_contains(id))
+  authorized_download_t* authorized = authorized_find(id);
+  if (browser == NULL && refusal == SHIM_DOWNLOAD_CONTEXT_UNKNOWN && authorized != NULL)
     refusal = SHIM_DOWNLOAD_ALLOWED;
+  if (authorized != NULL) handle = authorized->handle; /* its tab or window may be gone by now */
   if (refusal != SHIM_DOWNLOAD_ALLOWED || refused_contains(id)) {
     if (!refused_contains(id)) {
       shim_download_report_refusal(refusal, handle, SHIM_DOWNLOAD_UPDATE, item, NULL);
@@ -450,7 +453,7 @@ static void download_updated(cef_browser_t* browser,
         callback);
   else
     cancel_forget(id);
-  report_download(browser, item, state, cancellable, NULL);
+  report_download(handle, item, state, cancellable, NULL);
 }
 
 static void CEF_CALLBACK on_download_updated(

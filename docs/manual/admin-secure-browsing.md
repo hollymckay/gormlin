@@ -18,7 +18,7 @@ When you are signed in it also shows **Name**, **Username**, **Roles** (`None as
 
 Buttons:
 
-- **Sign in** (or **Sign in again** when signed in) opens the provider's sign-in in a secure tab. Finish it there. It is disabled until an issuer and client ID are saved, the saved settings are valid, and your edits are saved. While a sign-in is waiting, **Cancel sign-in** is offered. A sign-in not finished within five minutes times out.
+- **Sign in** (or **Sign in again** when signed in) opens the provider's sign-in in a secure tab. Finish it there. It is disabled until an issuer and client ID are saved, the saved settings are valid, and your edits are saved. While a sign-in is waiting, **Cancel sign-in** is offered. A sign-in has no time limit.
 - **Sign out** clears the sign-in and removes the sealed copy (`Signed out. The sealed sign-in was removed.`).
 
 Changing the issuer or client ID signs you out.

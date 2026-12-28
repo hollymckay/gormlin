@@ -31,7 +31,6 @@ func (s Session) CanUseDirect() bool {
 
 var (
 	ErrBrowser  = errors.New("siwc: browser opener failed")
-	ErrTimeout  = errors.New("siwc: authorization timed out")
 	ErrDenied   = errors.New("siwc: authorization denied")
 	ErrExchange = errors.New("siwc: code exchange failed")
 	ErrIdentity = errors.New("siwc: identity verification failed")
@@ -39,7 +38,8 @@ var (
 
 var ErrReauthorize = errors.New("siwc: refresh grant is unusable; sign in again")
 
-// SignIn performs one bounded loopback authorization attempt.
+// SignIn performs one loopback authorization attempt. It waits for the person as
+// long as ctx lives; the caller bounds how many attempts wait at once.
 func SignIn(ctx context.Context, hostID string, prior *Session, open func(string) error) (Session, error) {
 	return defaultClient.signIn(ctx, hostID, prior, open)
 }

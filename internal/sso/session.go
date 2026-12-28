@@ -165,18 +165,34 @@ func (a *Authority) endSession(gen uint64, end, cause string, removeSealed bool)
 		a.mu.Unlock()
 		return
 	}
+	finish := a.endSessionLocked(end, cause, removeSealed)
+	a.mu.Unlock()
+	finish()
+}
+
+// endSessionLocked publishes the end of the current session. The caller must
+// release a.mu before running the returned work, which calls the browser and the vault.
+func (a *Authority) endSessionLocked(end, cause string, removeSealed bool) func() {
 	subject := a.session.subject
 	a.stopTimerLocked()
 	a.session, a.cause = nil, cause
 	a.gen++
 	a.changed()
-	a.mu.Unlock()
-	a.sessionEnding(end) // before the vault: the browser hides first
-	removed := false
-	if removeSealed {
-		removed = a.unseal(end) == nil && a.cfg.Vault != nil
+	// The browser retires every secure tab with the session, the tab of a sign-in under way included, so that
+	// sign-in ends here too. Under this lock it either has replaced the session already or never will.
+	pending := a.pending
+	ended := a.claimFailureLocked(pending, cause, signInCancelled)
+	return func() {
+		if ended {
+			a.signInFailed(pending, cause, signInCancelled)
+		}
+		a.sessionEnding(end) // before the vault: the browser hides first
+		removed := false
+		if removeSealed {
+			removed = a.unseal(end) == nil && a.cfg.Vault != nil
+		}
+		a.sessionEnded(SessionEnd{Cause: end, Subject: subject, SealedRemoved: removed})
 	}
-	a.sessionEnded(SessionEnd{Cause: end, Subject: subject, SealedRemoved: removed})
 }
 
 // SignOut clears the session, any pending sign-in and the sealed state.

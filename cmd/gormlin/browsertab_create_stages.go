@@ -91,25 +91,17 @@ func (b *browserWiring) advanceCreatedTab(op *browserTabCreation) error {
 
 func (b *browserWiring) presentCreatedTab(op *browserTabCreation) error {
 	a := op.adoption
-	extension := op.opts.cause == causeExtensionWindow
-	if extension {
-		if err := b.presentPopupActivation(op.ctx, a, op.opts.presentationAttempts); err != nil {
-			return err
-		}
-	} else if err := b.restoreTabActivation(op.ctx, &a.activation, a); err != nil {
-		// The active tab can change after the precheck, or return to the
-		// opener with a newer selection on this child. Yield only presentation:
-		// creation still owes secure setup and persistence, not failure cleanup.
-		if !errors.Is(err, errRestoreSelectionSuperseded) || !b.popupAdoptionLive(a) {
-			return err
-		}
-		b.log.Info("browser tab create presentation yielded selection", "module", "browser", "receipt", true,
-			"tab_id", a.tabID, "browser_key", a.key.String(), "effect", "tab_retained_in_strip", "error", err)
-		return nil
+	// The layout can move while the tab is being shown, which lost a link from
+	// another app (Dec 28 2026): that is tried again. The active tab can change
+	// too, or return to the opener with a newer selection on this child: then
+	// only the presentation yields, creation still owes secure setup and
+	// persistence, not failure cleanup.
+	if err := b.presentPopupActivation(op.ctx, a, op.opts.presentationAttempts); err != nil {
+		return err
 	}
 	b.mu.Lock()
 	current, visible := b.activeHandle == a.key.Handle() && b.attached, b.stageVisible
-	if !extension {
+	if op.opts.cause != causeExtensionWindow {
 		tab := b.tabs[a.key.Handle()]
 		current = current && tab != nil && tab.Key == a.key && tab.ID == a.tabID && tab.selection == &a.activation
 	}

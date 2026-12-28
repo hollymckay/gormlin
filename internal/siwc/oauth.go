@@ -118,15 +118,13 @@ func (c client) signIn(ctx context.Context, hostID string, prior *Session, open 
 	if err := open(c.authorize + "?" + q.Encode()); err != nil {
 		return Session{}, ErrBrowser
 	}
-	timer := time.NewTimer(3 * time.Minute)
-	defer timer.Stop()
+	// No clock runs while a person signs in: some people need a long time to type a
+	// password and a code. The wait ends with the callback or when ctx is cancelled.
 	var cb url.Values
 	select {
 	case cb = <-result:
 	case <-ctx.Done():
-		return Session{}, ctx.Err()
-	case <-timer.C:
-		return Session{}, ErrTimeout
+		return Session{}, context.Cause(ctx)
 	}
 	if x := cb.Get("iss"); len(cb["iss"]) > 1 || x != "" && x != issuer {
 		return Session{}, errors.New("siwc: callback issuer mismatch")

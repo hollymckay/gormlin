@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/procspawn"
@@ -38,11 +40,14 @@ func helperEnv(extra ...string) []string {
 // capped keeps the first maxCaptured bytes of a helper stream and records when it had to drop the rest, so a
 // cause built from the capture can say it is partial (implementation directive 7: report a reached bound).
 type capped struct {
+	mu   sync.Mutex // On macOS a copier can still be writing after WaitDelay closes its pipe.
 	buf  bytes.Buffer
 	over bool
 }
 
 func (c *capped) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	room := maxCaptured - c.buf.Len()
 	if room > 0 {
 		c.buf.Write(p[:min(len(p), room)])
@@ -51,6 +56,12 @@ func (c *capped) Write(p []byte) (int, error) {
 		c.over = true
 	}
 	return len(p), nil
+}
+
+func (c *capped) snapshot() (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String(), c.over
 }
 
 type childResult struct {
@@ -67,10 +78,18 @@ func runChild(ctx context.Context, dir, executable string, args []string, env []
 	var out, errOut capped
 	command := procspawn.CommandContext(ctx, executable, args...)
 	command.Dir, command.Env, command.Stdout, command.Stderr = dir, env, &out, &errOut
+	// A browser can keep the pipes open after the helper exits or is killed.
+	command.WaitDelay = 5 * time.Second
 	hide(command)
 	started := time.Now()
 	err := command.Run()
-	result := childResult{stdout: out.buf.String(), stderr: errOut.buf.String(), duration: time.Since(started), truncated: out.over || errOut.over}
+	if err == exec.ErrWaitDelay {
+		// The helper exited successfully. Only cancellation still matters.
+		err = ctx.Err()
+	}
+	stdout, outOver := out.snapshot()
+	stderr, errOver := errOut.snapshot()
+	result := childResult{stdout: stdout, stderr: stderr, duration: time.Since(started), truncated: outOver || errOver}
 	if err != nil {
 		if exit := exitCode(err); exit >= 0 {
 			result.exit = exit

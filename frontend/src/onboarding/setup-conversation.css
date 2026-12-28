@@ -11,6 +11,9 @@
 .setup__agent { max-width: 980px; }
 .setup__review { max-width: 1060px; }
 .setup__question h2 { margin: 0 0 6px; }
+/* The first page's offer to install Ollama. */
+.setup__offer { margin-top: 22px; padding: 18px 20px; border: 1.5px solid var(--onboarding-selected-border); border-radius: 12px; background: var(--onboarding-selected-bg); }
+.setup__offer h3 { margin: 0 0 6px; font-size: var(--font-size-18); font-weight: 600; }
 
 .setup__field { display: flex; flex-direction: column; gap: 6px; margin: 22px 0 18px; max-width: 460px; }
 .setup__field > label { color: var(--onboarding-neutral); font-size: var(--font-size-13); }

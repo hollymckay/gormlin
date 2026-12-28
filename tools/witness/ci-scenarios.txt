@@ -12,6 +12,7 @@ compact-in-place
 browser-download
 hidden-screenshot
 agent-typing
+web-popups
 quit-after-fetch
 image-read
 goal-move

@@ -1,6 +1,9 @@
 //go:build windows || darwin || linux
 #include "shim_internal.h"
 #include "shim_site_policy.h"
+#if defined(__APPLE__)
+#include "shim_mac_popup_window.h"
+#endif
 
 /* CEF transfers one reference for each non-self RefPtr callback argument.
  * Lifespan backing hooks borrow browser/frame; this proxy consumes them
@@ -46,17 +49,19 @@ static int CEF_CALLBACK client_release(cef_base_ref_counted_t* b) {
  p->life->api.base.release(&p->life->api.base);
  p->backing->base.release(&p->backing->base);free(p);return 1;
 }
+/* The entry of a browser that carries this handler. A DevTools proxy
+ * allocation can fail after CEF admits its void callback; the browser then
+ * carries its opener's handler, which keeps the reservation in fallback. */
+static shim_lifecycle_browser_t* handler_entry(life_handler_t* p,int browser_id) {
+ shim_lifecycle_browser_t* e=p->entry;
+ if(!e->created || e->browser_id==browser_id)return e;
+ for(e=p->fallback;e;e=e->fallback_next)if(!e->created && !e->retired)return e;
+ return NULL;
+}
 static void CEF_CALLBACK after_created(cef_life_span_handler_t* self,cef_browser_t* browser) {
  life_handler_t* p=(life_handler_t*)self;
  shim_lifecycle_callbacks++;
- shim_lifecycle_browser_t* e=p->entry;
- if(e->created && e->browser_id!=browser->get_identifier(browser)){
-  // A DevTools proxy allocation can fail after CEF admits its void callback.
-  // The original handler retains that reservation; never reuse the opener key.
-  e=NULL;
-  for(shim_lifecycle_browser_t* pending=p->fallback;pending;pending=pending->fallback_next)
-   if(!pending->created && !pending->retired){e=pending;break;}
- }
+ shim_lifecycle_browser_t* e=handler_entry(p,browser->get_identifier(browser));
  if(!e)goto done;
  shim_lifecycle_created(e,browser);
  int old=g_pending_handle;g_pending_handle=e->handle;
@@ -64,6 +69,9 @@ static void CEF_CALLBACK after_created(cef_life_span_handler_t* self,cef_browser
  g_pending_handle=old;
  int handle=shim_table_find_by_browser_id(e->browser_id);
  if(handle)shim_lifecycle_adopted(browser,handle);
+#if defined(__APPLE__)
+ shim_mac_popup_place(e);
+#endif
  if(e->close_on_created && !e->retired){
   int cleanup=(e->secure_devtools || (e->profile && !e->presented))?SHIM_LIFECYCLE_CLOSE_NEVER_SHOWN:0;
   int rc=shim_lifecycle_close(e->token,shim_lifecycle_attempt,cleanup);
@@ -77,8 +85,11 @@ done:
 static void CEF_CALLBACK before_close(cef_life_span_handler_t* self,cef_browser_t* browser) {
  life_handler_t* p=(life_handler_t*)self;
  shim_lifecycle_callbacks++;
+ /* Only a DevTools browser whose reservation failed has no entry; its failure ends here. */
+ int unreserved=!shim_lifecycle_find_browser(browser);
  if(p->backing && p->backing->on_before_close)p->backing->on_before_close(p->backing,browser);
  shim_lifecycle_before_close(browser);browser->base.release(&browser->base);
+ if(unreserved)shim_lifecycle_native_reservation_settled();
  shim_lifecycle_callbacks--;shim_lifecycle_changed();
 }
 static int CEF_CALLBACK do_close(cef_life_span_handler_t* self,cef_browser_t* browser) {
@@ -141,6 +152,8 @@ static int before_popup_impl(cef_life_span_handler_t* self,cef_browser_t* browse
  int native_window=1;
 #if defined(__APPLE__)
  native_window=!shim_popup_tab_reserved(e->opener_id,popup_id);
+ e->popup_width=features && features->widthSet?features->width:0;
+ e->popup_height=features && features->heightSet?features->height:0;
 #endif
  if(native_window){
   e->window_token=shim_lifecycle_window_reserve(SHIM_WINDOW_POPUP);
@@ -221,7 +234,12 @@ static void before_devtools_impl(cef_life_span_handler_t* self,cef_browser_t* br
  }
 #endif
 #if defined(__linux__) || defined(__APPLE__)
- if(e){e->window_token=shim_lifecycle_window_reserve(SHIM_WINDOW_POPUP);shim_lifecycle_window_profile(e->window_token,e->profile);if(!e->window_token)shim_lifecycle_native_reservation_failed();}
+ if(e){
+  e->window_token=shim_lifecycle_window_reserve(SHIM_WINDOW_POPUP);shim_lifecycle_window_profile(e->window_token,e->profile);
+#if defined(__linux__)
+  if(!e->window_token)shim_lifecycle_native_reservation_failed();
+#endif /* on a Mac shim_mac_popup_place asks again, and closes the browser when that fails too */
+ }
 #endif
  if(!e || !client)return;
  cef_client_t* source=*client==p->owner?p->client:*client;
@@ -289,6 +307,17 @@ cef_client_t* shim_lifecycle_client(cef_client_t* backing,shim_lifecycle_browser
  p->api.get_life_span_handler=get_life;p->api.on_process_message_received=message;
  return &p->api;
 }
+#if defined(__APPLE__)
+shim_lifecycle_browser_t* shim_lifecycle_reservation(cef_browser_t* browser) {
+ cef_browser_host_t* host=browser->get_host(browser);
+ cef_client_t* client=host?host->get_client(host):NULL;
+ shim_lifecycle_browser_t* e=client && client->base.release==client_release
+  ?handler_entry(((life_client_t*)client)->life,browser->get_identifier(browser)):NULL;
+ if(client)client->base.release(&client->base);
+ if(host)host->base.release(&host->base);
+ return e && !e->created?e:NULL;
+}
+#endif
 cef_client_t* shim_lifecycle_client_for(cef_client_t* backing,int handle,int kind) {
  uint64_t profile=kind==SHIM_CONTEXT_SECURE?shim_lifecycle_secure_generation():0;
  shim_lifecycle_browser_t* e=shim_lifecycle_reserve(handle,kind,profile,0,-1);
