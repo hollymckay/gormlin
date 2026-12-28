@@ -69,7 +69,8 @@ func (b *browserWiring) settleBlankPopup(handle cef.Handle, popup cef.PagePopup,
 func (b *browserWiring) blankPopupLocked(handle cef.Handle, popup cef.PagePopup) blankPopup {
 	p := blankPopup{decision: "keep_popup", anchor: handle, browserID: popup.BrowserID, opener: handle}
 	tab := b.tabs[handle]
-	adopted := tab != nil && tab.NativeBrowserID == popup.BrowserID
+	// By key: a tab we made ourselves (Ctrl+click) learns its browser ID only from a page, and a download never shows one.
+	adopted := tab != nil && tab.Key.Valid() && tab.Key == popup.Browser
 	if adopted {
 		p.tabHandle, p.tabID, p.opener, p.key = handle, tab.ID, tab.openerHandle, tab.Key
 	}
