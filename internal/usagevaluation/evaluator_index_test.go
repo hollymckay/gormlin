@@ -169,17 +169,26 @@ func newValuationFixture(t *testing.T) *valuationFixture {
 	}
 }
 
-func (f *valuationFixture) check(t *testing.T, reply seam.UsageValuationReply) {
+// check compares a reply with the fixture. A reply by requested ID carries a
+// missing attempt between a and b; a reply for captured views never does.
+func (f *valuationFixture) check(t *testing.T, reply seam.UsageValuationReply, withMissing bool) {
 	t.Helper()
-	if len(reply.Attempts) != 3 {
-		t.Fatalf("attempts = %d, want 3: %+v", len(reply.Attempts), reply.Attempts)
+	if withMissing {
+		if len(reply.Attempts) != 3 {
+			t.Fatalf("attempts = %d, want 3: %+v", len(reply.Attempts), reply.Attempts)
+		}
+		missing := reply.Attempts[1]
+		if missing.AttemptID != testMissing || missing.State != seam.UsageValuationUnavailable || missing.Reason != "usage_attempt_not_found" || missing.Estimate != nil {
+			t.Fatalf("missing attempt = %+v, want unavailable/usage_attempt_not_found", missing)
+		}
+		reply.Attempts = []seam.UsageAttemptValuation{reply.Attempts[0], reply.Attempts[2]}
 	}
-	a, missing, b := reply.Attempts[0], reply.Attempts[1], reply.Attempts[2]
-	if a.AttemptID != testAttemptA || missing.AttemptID != testMissing || b.AttemptID != testAttemptB {
-		t.Fatalf("attempt order = %q, %q, %q", a.AttemptID, missing.AttemptID, b.AttemptID)
+	if len(reply.Attempts) != 2 {
+		t.Fatalf("attempts = %d, want 2 (a, b): %+v", len(reply.Attempts), reply.Attempts)
 	}
-	if missing.State != seam.UsageValuationUnavailable || missing.Reason != "usage_attempt_not_found" || missing.Estimate != nil {
-		t.Fatalf("missing attempt = %+v, want unavailable/usage_attempt_not_found", missing)
+	a, b := reply.Attempts[0], reply.Attempts[1]
+	if a.AttemptID != testAttemptA || b.AttemptID != testAttemptB {
+		t.Fatalf("attempt order = %q, %q", a.AttemptID, b.AttemptID)
 	}
 	if a.State != seam.UsageValuationEstimated || a.Reason != "" || a.Kind != seam.PricingAPIEquivalent {
 		t.Fatalf("attempt a = %+v, want an estimated %q valuation", a, seam.PricingAPIEquivalent)
@@ -224,7 +233,7 @@ func TestValueAttemptsServesRetainedPriorInRequestedOrder(t *testing.T) {
 	if len(pricing.unexpected) != 0 {
 		t.Fatalf("unexpected price decisions: %v", pricing.unexpected)
 	}
-	fixture.check(t, reply)
+	fixture.check(t, reply, true)
 	if !reflect.DeepEqual(pricing.records, retained) {
 		t.Fatalf("valuation mutated the retained estimates")
 	}
@@ -254,7 +263,7 @@ func TestValueCapturedAttemptsPricesViewsWithoutRereadingUsage(t *testing.T) {
 	if pricing.bulkCalls != 1 || len(pricing.unexpected) != 0 {
 		t.Fatalf("pricing reads = %d with %v unexpected, want one retained read", pricing.bulkCalls, pricing.unexpected)
 	}
-	fixture.check(t, reply)
+	fixture.check(t, reply, false)
 	if !reflect.DeepEqual(pricing.records, retained) {
 		t.Fatalf("valuation mutated the retained estimates")
 	}

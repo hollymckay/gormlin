@@ -62,14 +62,15 @@ func (e *Evaluator) ValueCapturedAttempts(ctx context.Context, views []seam.Usag
 
 func (e *Evaluator) valueCaptured(ctx context.Context, ids []seam.OpaqueID, views []seam.UsageAttemptView) (seam.UsageValuationReply, error) {
 	reply := seam.UsageValuationReply{ObservedAt: time.Now().UTC(), Attempts: make([]seam.UsageAttemptValuation, 0, len(ids))}
-	// Index the views by position; the last view for an ID wins. Copying a whole
-	// view into the map cost 1.4 GiB/min of allocation on a large retained set.
+	// Index the views by position instead of copying each whole view into the
+	// map; the last view for an ID wins.
 	byID := make(map[seam.OpaqueID]int, len(views))
 	for i := range views {
 		byID[views[i].Attribution.AttemptID] = i
 	}
-	// Point at the retained results instead of copying them; the last estimate for
-	// a key wins, as before. The hint is capped by the real retained length.
+	// Point at the retained results instead of copying them; per key the estimate
+	// kept is the latest by estimateLater. The hint is capped by the real retained
+	// length.
 	var prior map[estimateKey]*seam.PricingEstimate
 	if retained, readErr := e.pricing.EstimatesByAttemptIDs(ctx, ids); readErr == nil {
 		prior = make(map[estimateKey]*seam.PricingEstimate, min(len(ids), len(retained)))
