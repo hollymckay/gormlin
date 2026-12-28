@@ -16,6 +16,10 @@ import (
 
 type darwinInstaller struct{}
 
+// darwinDetachWait bounds the detach of the installer's disk image. The image is read-only and everything on it has been
+// copied and checked by then, so it is forced: Spotlight and the signature check otherwise hold the volume for seconds.
+const darwinDetachWait = 30 * time.Second
+
 func newPlatformInstaller() platformInstaller { return darwinInstaller{} }
 
 func (darwinInstaller) observe(ctx context.Context, m *Manager, op *operation) installObservation {
@@ -61,7 +65,12 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 	if err != nil {
 		return &Error{Cause: "install_staging_failed"}
 	}
-	defer func() { _ = m.removeOwnedPath(op, staging) }()
+	stagingRemoved := false
+	defer func() {
+		if !stagingRemoved {
+			_ = m.removeOwnedPath(op, staging)
+		}
+	}()
 	dmg := filepath.Join(staging, "Ollama.dmg")
 	if err := downloadFile(ctx, m.downloadClient, "https://ollama.com/download/Ollama.dmg", dmg); err != nil {
 		return err
@@ -79,9 +88,9 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 	mountAttempted := false
 	mountAttached := false
 	detachMount := func() error {
-		cleanup, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		cleanup, cancel := context.WithTimeout(context.Background(), darwinDetachWait)
 		defer cancel()
-		_, _, err := runOwnedCommandForCleanup(cleanup, m, op, staging, "/usr/bin/hdiutil", "detach", mount)
+		_, _, err := runOwnedCommandForCleanup(cleanup, m, op, staging, "/usr/bin/hdiutil", "detach", "-force", mount)
 		if err != nil {
 			return err
 		}
@@ -112,7 +121,15 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 				"operation_id", operationID(op), "cause_type", "mount_detach_waiting_for_owned_process", "resource_retained", true)
 			return
 		}
-		if !m.waitRetainedPath(context.Background(), staging) {
+		// Ollama is started only once the image is gone: while it is being detached, every
+		// other launch of this setup is refused. The detach took more than 4 s on GitHub's Mac.
+		for deadline := time.Now().Add(darwinDetachWait); !stagingRemoved && time.Now().Before(deadline); {
+			stagingRemoved = m.waitRetainedPath(context.Background(), staging)
+			if ctx.Err() != nil {
+				break
+			}
+		}
+		if !stagingRemoved {
 			m.log.Warn("Ollama installer mount detach remains unconfirmed", "module", "onboarding.local",
 				"operation_id", operationID(op), "cause_type", "mount_detach_unconfirmed", "resource_retained", true)
 		}
