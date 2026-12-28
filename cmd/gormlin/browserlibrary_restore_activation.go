@@ -16,8 +16,23 @@ type browserRestoreActivation struct {
 	hide, presentation *cef.DispatchTicket
 }
 
+// restoreSavedActivation shows the selected tab. The page's place can change
+// while it is being shown (a line above the page comes or goes): it is then
+// measured again, as for a tab a page opens. Only a tab that could not be shown
+// at all says so.
 func (b *browserWiring) restoreSavedActivation(ctx context.Context, s *browserTabRestoreState) error {
-	return b.restoreTabActivation(ctx, s, nil)
+	err := retryAdoptionPresentation(ctx, func(int) error { return b.restoreTabActivation(ctx, s, nil) }, func(attempt int, err error) bool {
+		b.log.Info("browser tab presentation retry", "module", "browser", "receipt", true, "tab_id", s.activeID, "attempt", attempt, "error", err)
+		return true
+	})
+	if err != nil {
+		b.mu.Lock()
+		if tab := b.tabs[b.activeHandle]; tab != nil && tab.selection == s && !b.attached {
+			b.stateError = "This tab could not be shown. Select it again."
+		}
+		b.mu.Unlock()
+	}
+	return err
 }
 
 func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabRestoreState, adoption *browserPopupAdoption) error {
@@ -142,7 +157,7 @@ func (b *browserWiring) restoreTabActivation(ctx context.Context, s *browserTabR
 		b.url, b.title, b.loading = target.URL, target.Title, target.Loading
 		b.attached = false
 		b.reason = "browser_restore_activation_pending"
-		b.stateError = "Tab presentation is pending."
+		b.stateError = "" // a line here would move the page that is being shown
 		b.observation.Revision++
 		target.selection = s
 		a.claimed = true

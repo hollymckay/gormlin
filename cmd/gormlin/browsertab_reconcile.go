@@ -137,7 +137,7 @@ func (b *browserWiring) reconcileClosedTabExactLocked(handle cef.Handle, expecte
 		}
 		next.selection = s
 		b.attached = false
-		b.reason, b.stateError = "browser_successor_presentation_pending", "The surviving page is open. Its presentation is pending."
+		b.reason, b.stateError = "browser_successor_presentation_pending", ""
 		if !retiring && workErr == nil {
 			presentation, successorStage = s, "dispatched"
 		} else {
