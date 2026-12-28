@@ -195,8 +195,18 @@ async function walk(ctx, seen) {
     await shot(`same-key-${where}`);
   };
   await page.locator('.onboarding__step--done').filter({ hasText: 'AI service' }).click();
+  // Another service picked, and nothing typed for it: the person goes on with the account that is connected.
+  await service.selectOption('claude-api');
+  seen['another service picked: the page says which account Continue uses'] = await shown(page.getByText('Connected. Continue uses Witness slow host'));
+  await shot('another-service-picked');
+  await next.click();
+  await page.locator('#setup-model').waitFor({ timeout: 30000 });
+  await untilTrue(async () => await page.locator('#setup-model').inputValue() === 'witness-model', 30000, 'the model of the connected account');
+  await page.locator('.onboarding__step--done').filter({ hasText: 'AI service' }).click();
   await service.selectOption('claude-api');
   await service.selectOption('compat:custom');
+  seen['the host picked again has its account'] = await shown(page.getByText('Use Witness slow host'));
+  await page.getByRole('button', { name: 'Set up a different account', exact: true }).click();
   await sameKey('setup', page.locator('.setup__question'), next);
   await page.getByRole('button', { name: 'Skip setup', exact: true }).click();
   await page.getByRole('tab', { name: 'Admin', exact: true }).first().click();

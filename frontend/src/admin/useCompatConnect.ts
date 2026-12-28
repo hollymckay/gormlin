@@ -52,6 +52,8 @@ export function useCompatConnect(client: HostClient, refreshTopology: () => Prom
   const setKey = useCallback((value: string) => { if (!connecting) { apiKeys.setValue(PROVIDER, value); setFailure(null); setNote(null); } }, [apiKeys, connecting]);
 
   const canConnect = !connecting && presets !== null && key.length > 0 && problem === undefined;
+  /** The person has put something into the form. */
+  const typed = key.length > 0 || JSON.stringify(values) !== JSON.stringify(compatFormFromPreset(values.kind, presets).values);
   const receipt = useCallback((level: 'info' | 'warn', outcome: string, cause?: string) => {
     if (step === undefined) return;
     void client.uiEvent({ level, event: 'onboarding.compat_connect', surface: 'onboarding', ...(cause ? { cause } : {}),
@@ -85,6 +87,6 @@ export function useCompatConnect(client: HostClient, refreshTopology: () => Prom
     catch (cause) { setNote(`Cancellation was not confirmed: ${adminErrorText(cause, 'Not confirmed')}`); }
   }, [apiKeys, receipt, refreshTopology]);
   return { values, place, priceNote: form.priceNote, presets, presetFailure, retryPresets, choosePreset, change, key, setKey,
-    problem, formProblem, canConnect, connecting, connect, cancel, failure, success, note, status };
+    problem, formProblem, typed, canConnect, connecting, connect, cancel, failure, success, note, status };
 }
 export type CompatConnectController = ReturnType<typeof useCompatConnect>;

@@ -35,7 +35,7 @@ export interface OnboardingProviderQuestionProps {
   readonly heading: RefObject<HTMLHeadingElement>;
   /** The existing account Continue keeps (the saved default's, or a healthy one the graph already holds). */
   readonly selectedAccount?: string;
-  /** How many healthy accounts the graph holds for this provider route. */
+  /** How many healthy accounts the graph holds for this service. */
   readonly otherAccounts?: number;
   /** Turns the offered existing account down, so the route's own connect form shows. */
   readonly onSetUpAnother?: () => void;
@@ -82,8 +82,7 @@ export function OnboardingProviderQuestion({ account, compat, busy, heading, sel
       {!nothingChosen && <span className={`onboarding__chip onboarding__chip--${compat.kind ? 'metered' : route.cost.kind}`}>{compat.kind ? 'Billed by the host' : route.cost.text}</span>}
     </div>
     {compat.kind && !selectedAccount && <CompatHostForm compat={compat.controller} embedded />}
-    {compat.kind && selectedAccount && <p>Current account: <strong>{selectedAccount}</strong>. Continue keeps this exact account and provider route.</p>}
-    {!compat.kind && selectedAccount && <ExistingAccountChoice label={selectedAccount} count={otherAccounts} busy={busy} onSetUpAnother={onSetUpAnother} />}
+    {selectedAccount && <ExistingAccountChoice label={selectedAccount} count={otherAccounts} busy={busy} onSetUpAnother={onSetUpAnother} />}
     {!nothingChosen && !compat.kind && !selectedAccount && <OnboardingRouteBody account={account} busy={busy} onVerify={onVerify} canVerify={canVerify} ollamaOffered={Boolean(ollamaOffer)} />}
     {ollamaOffer}
     {!nothingChosen && compat.controller.presetFailure && !hosts && <p className="providerAccounts__meta" role="status">

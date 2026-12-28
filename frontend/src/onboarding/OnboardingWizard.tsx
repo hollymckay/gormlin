@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { HostClient, HostReady } from '../bridge/client';
-import { useKeptTopology, type ProviderTopologyObservation } from '../admin/providerTopologyObservation';
+import type { ProviderTopologyObservation } from '../admin/providerTopologyObservation';
 import type { PageAccessibilityController } from './usePageAccessibilityPreference';
 import type { ModelDefaultController } from './useModelDefaultPreference';
 import { useOnboardingFlow } from './useOnboardingFlow';
@@ -79,8 +79,6 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
     if (flow.step === 'accessibility' && accessibilityCurrent && accessibility.preference !== '') flow.answerAccessibility();
   }, [flow, accessibilityCurrent, accessibility.preference]);
   const designStep = designStepOf(flow.step);
-  // Another service picked in the list does not disconnect the account that is there.
-  const anyConnected = (useKeptTopology(topology).view?.accounts.length ?? 0) > 0 || flow.connected !== null;
   const pendingReview = (memoryFailure(ollama, memoryChoice) ? 1 : 0) + (starting.presence === 'absent' ? 1 : 0);
   // The page's own two buttons are the answer; Continue is for the pages without a question.
   const asking = flow.step === 'ollama' && memory === 'ask';
@@ -121,7 +119,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       <p>{RAIL_COPY[designStep].body}</p>
       <OnboardingStepper current={designStep} onGoto={goto} />
       <div className="onboarding__skipNote"><strong>SKIPPABLE</strong>
-        <p>{anyConnected ? 'You can do all of this later in Admin. What you connected stays connected.' : 'You can do all of this later in Admin. Gormlin cannot answer you until an AI service is connected.'}</p></div>
+        <p>{flow.anyConnected ? 'You can do all of this later in Admin. What you connected stays connected.' : 'You can do all of this later in Admin. Gormlin cannot answer you until an AI service is connected.'}</p></div>
     </aside>
     <main className="onboarding__main">
       <div className="onboarding__content">
@@ -130,11 +128,11 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
         {modelDefault.error && <OnboardingStateRow state={stateFor('unavailable')} line={modelDefault.error} live="alert" retry={{ run: modelDefault.read, label: 'Try again' }} />}
         {modelDefault.persisting && !modelDefault.error && <OnboardingStateRow state={stateFor('loading')} line="Saving the starting model" />}
         {flow.step === 'provider' && <OnboardingProviderQuestion account={flow.account} compat={flow.compat} busy={flow.busy} heading={heading} selectedAccount={flow.chosenAccount}
-          otherAccounts={flow.existingAccounts} onSetUpAnother={flow.declineExisting} onVerify={() => void flow.continueProvider()} canVerify={flow.canContinueProvider}
+          otherAccounts={flow.existingAccounts} onSetUpAnother={flow.declineExisting} onVerify={() => void flow.continueProvider()} canVerify={flow.canConnectProvider}
           ollamaOffer={offerOllama ? <OnboardingMemoryQuestion setup={ollama} choice={memoryChoice} onInstall={installMemory}
             onLater={ollamaChosen ? undefined : () => { setMemoryChoice('later'); heading.current?.focus({ preventScroll: true }); }} /> : undefined} />}
         {flow.step === 'model' && <>
-          <OnboardingModelQuestion route={flow.compat.kind ? { label: flow.compat.controller.values.displayName || 'Host' } : flow.account.route} models={flow.models} modelId={flow.modelId} busy={false} onModel={flow.setModelId} primary={primary} person={person} heading={heading} />
+          <OnboardingModelQuestion route={flow.compat.kind ? { label: flow.route?.compat?.display_name || 'Host' } : flow.account.route} models={flow.models} modelId={flow.modelId} busy={false} onModel={flow.setModelId} primary={primary} person={person} heading={heading} />
           {flow.route && flow.route.execution_modes.length > 1 && <label>Execution mode<select value={flow.mode}
             onChange={(event) => flow.setMode(event.target.value as typeof flow.mode)}>{flow.route.execution_modes.map((mode) => <option key={mode} value={mode}>{mode === 'ordinary' ? 'Chat' : 'Native agent'}</option>)}</select></label>}
         </>}
@@ -151,7 +149,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       </div>
       <footer className="onboarding__footer">
         <button type="button" onClick={onSkip} disabled={onSkip === undefined}>Skip setup</button>
-        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : modelWait || (asking ? 'Your choice' : footNote(designStep, anyConnected, pendingReview))}</span>
+        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : modelWait || (asking ? 'Your choice' : footNote(designStep, flow.anyConnected, flow.goesOnWith, pendingReview))}</span>
         {!asking && (flow.step !== 'accessibility' || !accessibilityCurrent) ? <button ref={continueButton} type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
       </footer>
     </main>
