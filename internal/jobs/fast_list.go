@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
-	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 // allForPage is s.all() for a job list page that starts at the newest job. It must not wait for the full jobs
@@ -14,15 +13,12 @@ import (
 // job the page needs. A page is `limit` jobs and one more to tell whether another follows, merged with the archived
 // jobs read so far, so at most limit+1 hot jobs can appear on it; twice that is read, which also covers a few jobs
 // of another host or machine that the query then leaves out. A page that continues from a cursor needs jobs older
-// than any window, so it uses the full index as before (by then boot has built it in the background).
+// than any window, so the caller reads it from the full index (ListSnapshots) and does not come here.
 //
 // When the answer did not come from the index, one check is registered to run right after the index is built (boot
 // builds it in the background): it logs what the index held that the page did not read (the older jobs), then tells
 // the Jobs views to read again.
-func (s *Store) allForPage(query seam.JobListQuery, limit int) ([]body, error) {
-	if query.BeforeJobID != "" {
-		return s.all()
-	}
+func (s *Store) allForPage(limit int) ([]body, error) {
 	started := time.Now()
 	fast, err := s.jobs.ListNewestFast(Kind, 2*limit+1)
 	if err != nil {
