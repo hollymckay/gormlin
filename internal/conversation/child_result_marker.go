@@ -25,7 +25,12 @@ func (s *Store) ReadChildResultLabel(ctx context.Context, request seam.ChildResu
 	producer, err := s.navigationProducer(request.ResultID)
 	var obs seam.ChildResultObservation
 	if err == nil {
-		obs, err = readChildResult(ctx, producer, request.ResultID)
+		// A label needs the identity fields only, so it reads the snapshot and
+		// leaves an earlier process's backing run unexpanded.
+		var v childResultSnapshot
+		if v, err = readChildSnapshot(ctx, producer, request.ResultID); err == nil {
+			obs = v.obs
+		}
 	}
 	if childResultMissing(err) {
 		return s.readFallbackChildResultLabel(ctx, request.ResultID)
