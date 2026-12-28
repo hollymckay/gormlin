@@ -62,26 +62,32 @@ func (e *Evaluator) ValueCapturedAttempts(ctx context.Context, views []seam.Usag
 
 func (e *Evaluator) valueCaptured(ctx context.Context, ids []seam.OpaqueID, views []seam.UsageAttemptView) (seam.UsageValuationReply, error) {
 	reply := seam.UsageValuationReply{ObservedAt: time.Now().UTC(), Attempts: make([]seam.UsageAttemptValuation, 0, len(ids))}
-	byID := make(map[seam.OpaqueID]seam.UsageAttemptView, len(views))
-	for _, view := range views {
-		byID[view.Attribution.AttemptID] = view
+	// Index the views by position; the last view for an ID wins. Copying a whole
+	// view into the map cost 1.4 GiB/min of allocation on a large retained set.
+	byID := make(map[seam.OpaqueID]int, len(views))
+	for i := range views {
+		byID[views[i].Attribution.AttemptID] = i
 	}
-	prior := make(map[estimateKey]seam.PricingEstimate)
+	// Point at the retained results instead of copying them; the last estimate for
+	// a key wins, as before. The hint is capped by the real retained length.
+	var prior map[estimateKey]*seam.PricingEstimate
 	if retained, readErr := e.pricing.EstimatesByAttemptIDs(ctx, ids); readErr == nil {
-		for _, estimate := range retained {
+		prior = make(map[estimateKey]*seam.PricingEstimate, min(len(ids), len(retained)))
+		for i := range retained {
+			estimate := &retained[i]
 			key := estimateKey{estimate.AttemptID, estimate.MeasurementFingerprint, estimate.Kind}
-			if current, exists := prior[key]; !exists || estimateLater(estimate, current) {
+			if current, exists := prior[key]; !exists || estimateLater(*estimate, *current) {
 				prior[key] = estimate
 			}
 		}
 	}
 	for _, id := range uniqueIDs(ids) {
-		view, ok := byID[id]
+		index, ok := byID[id]
 		if !ok {
 			reply.Attempts = append(reply.Attempts, seam.UsageAttemptValuation{AttemptID: id, State: seam.UsageValuationUnavailable, Reason: "usage_attempt_not_found"})
 			continue
 		}
-		item, err := e.valueOne(ctx, view, prior)
+		item, err := e.valueOne(ctx, views[index], prior)
 		if err != nil {
 			return seam.UsageValuationReply{}, err
 		}
@@ -95,7 +101,7 @@ type estimateKey struct {
 	fingerprint, kind string
 }
 
-func (e *Evaluator) valueOne(ctx context.Context, view seam.UsageAttemptView, prior map[estimateKey]seam.PricingEstimate) (seam.UsageAttemptValuation, error) {
+func (e *Evaluator) valueOne(ctx context.Context, view seam.UsageAttemptView, prior map[estimateKey]*seam.PricingEstimate) (seam.UsageAttemptValuation, error) {
 	request, state, reason := e.requestFor(view)
 	item := seam.UsageAttemptValuation{AttemptID: view.Attribution.AttemptID, State: state, Reason: reason}
 	if state != "estimable" {
@@ -130,7 +136,10 @@ func (e *Evaluator) valueOne(ctx context.Context, view seam.UsageAttemptView, pr
 		}
 		return item, nil
 	}
-	if old, ok := prior[estimateKey{request.AttemptID, fingerprint, request.Kind}]; ok {
+	// Copy the selected prior result before touching it: the reader's result is
+	// never mutated and the reply never aliases the whole retained slice.
+	if entry, ok := prior[estimateKey{request.AttemptID, fingerprint, request.Kind}]; ok {
+		old := *entry
 		// An estimate without an amount is valued again against the vendor's current
 		// snapshot when that is another one; RecalculateIfAbsent keeps this to one
 		// stored result per (estimate, snapshot). An estimate with any known money (amount, subtotal or priced component) is never repriced.
