@@ -89,36 +89,52 @@ func textLines(_ image: CGImage) -> [VNRecognizedText] {
   return (request.results ?? []).compactMap { $0.topCandidates(1).first }
 }
 
-// Looks at the whole screen until every wanted text is on it and none of the gone ones; answers where each wanted one is.
-// What it saw stays in <name>.png.
-@discardableResult func see(_ name: String, _ wanted: [String], gone: [String] = []) -> [CGPoint] {
-  let screen = CGDisplayBounds(CGMainDisplayID())
-  var last = "nothing"
-  let places = until(40, "\(name): \(wanted) on the screen, \(gone) gone; last seen: \(last)") { () -> [CGPoint]? in
+let screen = CGDisplayBounds(CGMainDisplayID())
+var clicked: CGPoint? // the click whose effect is awaited
+
+// Where on the screen the text is.
+func place(_ part: String, _ lines: [VNRecognizedText]) -> CGPoint? {
+  for line in lines {
+    guard let range = line.string.range(of: part, options: .caseInsensitive), let box = try? line.boundingBox(for: range)?.boundingBox else { continue }
+    return CGPoint(x: screen.minX + box.midX * screen.width, y: screen.minY + (1 - box.midY) * screen.height)
+  }
+  return nil
+}
+
+// Looks at the whole screen until the answer is there. What it saw stays in <name>.png. macOS may ask at any time whether
+// the app may look for devices on the network: a person answers that, and clicks once more if the question took the click.
+func look<T>(_ name: String, _ what: String, _ answer: ([VNRecognizedText]) -> T?) -> T {
+  var last = "nothing", asked = false
+  let found = until(40, "\(name): \(what); last seen: \(last)") { () -> T? in
     guard let image = picture(screen, "\(name).png") else { return nil }
     let lines = textLines(image)
     last = lines.map(\.string).joined(separator: " | ")
-    func place(_ part: String) -> CGPoint? {
-      for line in lines {
-        guard let range = line.string.range(of: part, options: .caseInsensitive), let box = try? line.boundingBox(for: range)?.boundingBox else { continue }
-        return CGPoint(x: screen.minX + box.midX * screen.width, y: screen.minY + (1 - box.midY) * screen.height)
-      }
-      return nil
-    }
-    // macOS may ask at any time whether the app may look for devices on the network. A person answers it.
-    if place("find devices") != nil, let no = place("t Allow") {
+    if place("find devices", lines) != nil, let no = place("t Allow", lines) {
       print("\(name): macOS asks about devices on the local network; answered Don't Allow")
-      click(no)
+      press(no)
+      asked = true
       return nil
     }
-    let found = wanted.compactMap(place)
-    return found.count == wanted.count && gone.allSatisfy { place($0) == nil } ? found : nil
+    if let found = answer(lines) { return found }
+    if asked, let at = clicked { asked = false; press(at) }
+    return nil
   }
+  clicked = nil
   print("\(name): \(last)")
-  return places
+  return found
 }
 
-func click(_ at: CGPoint) {
+// Every wanted text is on the screen and none of the gone ones; answers where each wanted one is.
+@discardableResult func see(_ name: String, _ wanted: [String], gone: [String] = []) -> [CGPoint] {
+  look(name, "\(wanted) on the screen, \(gone) gone") { lines in
+    let found = wanted.compactMap { place($0, lines) }
+    return found.count == wanted.count && gone.allSatisfy { place($0, lines) == nil } ? found : nil
+  }
+}
+
+func click(_ at: CGPoint) { clicked = at; press(at) }
+
+func press(_ at: CGPoint) {
   for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
     CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: at, mouseButton: .left)!.post(tap: .cghidEventTap)
     usleep(100_000)
@@ -168,15 +184,15 @@ let first = "This is the first page"
 // The first page in a tab of its own, opened from outside as a link in a mail is.
 func openFirstPage() { run("/usr/bin/open", "-a", app, address) }
 
-// Clicks the link on the first page and waits for the file, whole, in the Downloads folder. It ends up with the pictures.
+// Clicks the link on the first page and waits for the file, whole, in the Downloads folder.
+var files: [URL] = []
 func save(_ link: String, _ file: String) {
   let saved = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/\(file)")
   if FileManager.default.fileExists(atPath: saved.path) { fail("\(saved.path) is there already; move it away first") }
   click(see("before-\(file)", [link, address])[0])
-  _ = until(30, "\(saved.path) with its bytes") { (try? String(contentsOf: saved, encoding: .utf8)) == "bytes of \(file)" ? true : nil }
-  run("/usr/sbin/screencapture", "-x", out.appendingPathComponent("after-\(file).png").path)
+  look("after-\(file)", "\(saved.path) with its bytes") { _ in (try? String(contentsOf: saved, encoding: .utf8)) == "bytes of \(file)" ? () : nil }
   print("saved: \(saved.path)")
-  try! FileManager.default.moveItem(at: saved, to: out.appendingPathComponent(file))
+  files.append(saved)
 }
 
 openFirstPage()
@@ -220,7 +236,8 @@ save("Save from an own window", "windowfile.txt")
 openFirstPage()
 see("9-first-page", [first])
 command(38) // J
-see("10-downloads", ["plainfile.txt", "archive.zip", "program.dmg", "madefile.txt", "tabfile.txt", "windowfile.txt"])
+see("10-downloads", files.map(\.lastPathComponent), gone: ["Failed after", "Not saved"])
+for file in files { try! FileManager.default.moveItem(at: file, to: out.appendingPathComponent(file.lastPathComponent)) }
 site.terminate()
 
 command(12) // Q

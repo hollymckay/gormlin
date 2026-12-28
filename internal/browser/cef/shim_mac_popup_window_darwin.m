@@ -171,8 +171,6 @@ static int popup_native_window_create(shim_lifecycle_browser_t* entry,
     if (!entry->window_token)
       return popup_window_failed(entry, NULL, "popup_window_reservation_missing");
   }
-  if (!p_cef_window_create_top_level)
-    return popup_window_failed(entry, NULL, "cef_window_create_top_level_unavailable");
   popup_window_t* popup = (popup_window_t*)shim_nav_rc_new(
       sizeof(cef_window_delegate_t), sizeof(popup_window_t));
   if (!popup)
@@ -252,21 +250,37 @@ static int popup_native_window_create(shim_lifecycle_browser_t* entry,
   return 1;
 }
 
-/* Releases a popup's view once CEF has finished making the browser, which reads
- * the view until then: on the next turn of the main loop. A browser that got no
- * window is closed there first: nobody could see it, answer it or close it.
- * cef_shutdown waits for this as for a callback. */
-static void popup_view_release_later(cef_browser_view_t* view, cef_browser_t* windowless) {
-  if (windowless) windowless->base.add_ref(&windowless->base);
-  shim_lifecycle_callbacks++;
+/* A popup that got no window cannot be refused any more, and CEF stops the app
+ * when its view is in no window at the next step (chrome_browser_delegate.cc
+ * AddWebContents; seen Dec 28 2026). It is put into a window that is never shown
+ * and closed with it on the next turn of the main loop. The delegate is static:
+ * the lack of memory may be what brought the popup here. */
+static cef_window_delegate_t g_unseen;
+static cef_runtime_style_t g_unseen_style;
+static void CEF_CALLBACK unseen_add_ref(cef_base_ref_counted_t* self) { (void)self; }
+static int CEF_CALLBACK unseen_release(cef_base_ref_counted_t* self) { (void)self; return 0; }
+static int CEF_CALLBACK unseen_has_refs(cef_base_ref_counted_t* self) { (void)self; return 1; }
+static cef_runtime_style_t CEF_CALLBACK unseen_style(cef_window_delegate_t* self) {
+  (void)self;
+  return g_unseen_style;
+}
+
+static void popup_close_unseen(cef_browser_view_t* view) {
+  g_unseen.base.base.base.size = sizeof(g_unseen);
+  g_unseen.base.base.base.add_ref = unseen_add_ref;
+  g_unseen.base.base.base.release = unseen_release;
+  g_unseen.base.base.base.has_one_ref = unseen_has_refs;
+  g_unseen.base.base.base.has_at_least_one_ref = unseen_has_refs;
+  g_unseen.get_window_runtime_style = unseen_style;
+  g_unseen.can_close = popup_window_allows;
+  g_unseen_style = view->get_runtime_style(view);
+  cef_window_t* window = p_cef_window_create_top_level(&g_unseen);
+  view->base.base.add_ref(&view->base.base); /* add_child_view consumes this ref */
+  window->base.add_child_view(&window->base, &view->base);
+  shim_lifecycle_callbacks++; /* cef_shutdown waits for this as for a callback */
   dispatch_async(dispatch_get_main_queue(), ^{
-    cef_browser_host_t* host = windowless ? windowless->get_host(windowless) : NULL;
-    if (host) {
-      host->close_browser(host, 1);
-      host->base.release(&host->base);
-    }
-    if (windowless) windowless->base.release(&windowless->base);
-    view->base.base.release(&view->base.base);
+    window->close(window);
+    window->base.base.base.release(&window->base.base.base);
     shim_lifecycle_callbacks--;
     shim_lifecycle_changed();
   });
@@ -279,7 +293,7 @@ static void popup_view_release_later(cef_browser_view_t* view, cef_browser_t* wi
  * reservation keeps it, and shim_mac_popup_place gives it its window. */
 int CEF_CALLBACK shim_mac_popup_view_created(cef_browser_view_delegate_t* self,
     cef_browser_view_t* browser_view, cef_browser_view_t* popup_view, int is_devtools) {
-  cef_browser_t* browser = popup_view ? popup_view->get_browser(popup_view) : NULL;
+  cef_browser_t* browser = popup_view->get_browser(popup_view);
   shim_lifecycle_browser_t* entry = browser ? shim_lifecycle_reservation(browser) : NULL;
   (void)self;
   if (entry) {
@@ -288,7 +302,8 @@ int CEF_CALLBACK shim_mac_popup_view_created(cef_browser_view_delegate_t* self,
   } else {
     shim_mac_page_receipt("popup_window_failed", 0, browser ? browser->get_identifier(browser) : 0,
         0, 0, 0, 0, 0, "popup_reservation_missing");
-    if (popup_view) popup_view_release_later(popup_view, browser);
+    popup_close_unseen(popup_view);
+    popup_view->base.base.release(&popup_view->base.base);
   }
   if (browser) browser->base.release(&browser->base);
   if (browser_view) browser_view->base.base.release(&browser_view->base.base);
@@ -296,19 +311,22 @@ int CEF_CALLBACK shim_mac_popup_view_created(cef_browser_view_delegate_t* self,
 }
 
 /* From on_after_created, once the popup is adopted: a tab gets its page window,
- * any other popup a window of its own. One that gets none is closed. */
+ * any other popup a window of its own, which then keeps the view. A private one
+ * that was not adopted is being closed already (shim_private_popup_adopt). */
 void shim_mac_popup_place(shim_lifecycle_browser_t* entry) {
   cef_browser_view_t* view = entry->popup_view;
   if (!view) return;
   entry->popup_view = NULL;
   int private_popup = entry->kind == SHIM_CONTEXT_PRIVATE && entry->popup_id >= 0;
-  int placed = 1;
-  if (entry->handle > 0) placed = shim_mac_page_window_for_popup(entry->handle, view);
-  else if (!private_popup) placed = popup_native_window_create(entry, view, entry->popup_is_devtools);
-  if (!placed && private_popup)
-    shim_private_popup_refused(entry->popup.opener_handle, NULL, "popup_window_creation_failed");
-  if (!placed) entry->close_on_created = 0; /* the forced close replaces the ordinary one */
-  popup_view_release_later(view, placed ? NULL : entry->browser);
+  int placed = entry->handle > 0 ? shim_mac_page_window_for_popup(entry->handle, view)
+      : !private_popup && popup_native_window_create(entry, view, entry->popup_is_devtools);
+  if (!placed) {
+    if (private_popup && entry->handle > 0)
+      shim_private_popup_refused(entry->popup.opener_handle, NULL, "popup_window_creation_failed");
+    entry->close_on_created = 0; /* closed with the unseen window */
+    popup_close_unseen(view);
+  }
+  view->base.base.release(&view->base.base);
 }
 
 void shim_mac_popup_title(int browser_id, const cef_string_t* title) {
