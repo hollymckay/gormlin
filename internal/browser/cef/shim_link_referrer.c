@@ -205,6 +205,17 @@ int shim_link_referrer_note(cef_browser_t* browser, cef_frame_t* frame, const ce
   cef_string_userfree_t page = frame ? frame->get_url(frame) : NULL;
   int ticket = 0;
   (void)browser;
+  /* Blink's OutgoingReferrerUrl walks only srcdoc parents. Stop at the
+   * first other document, even about:blank: its writer is not necessarily
+   * its parent. The address and response policy come from the same frame. */
+  cef_frame_t* owner = NULL;
+  while (bare(page) == 12 && shim_utf16_has_prefix((const unsigned short*)page->str, 12, "about:srcdoc")) {
+    cef_frame_t* parent = frame->get_parent(frame);
+    p_cef_string_userfree_utf16_free(page);
+    if (owner) owner->base.release(&owner->base);
+    owner = frame = parent;
+    page = frame ? frame->get_url(frame) : NULL;
+  }
   if (web(page) && web(url)) {
     cef_string_userfree_t key = frame->get_identifier(frame);
     document_t* d = key ? *document(key) : NULL;
@@ -218,6 +229,7 @@ int shim_link_referrer_note(cef_browser_t* browser, cef_frame_t* frame, const ce
     if (key) p_cef_string_userfree_utf16_free(key);
   }
   if (page) p_cef_string_userfree_utf16_free(page);
+  if (owner) owner->base.release(&owner->base);
   return ticket;
 }
 
