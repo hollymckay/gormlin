@@ -55,7 +55,7 @@ void shim_find_stop(int handle) {
   if (br == NULL) return;
   cef_browser_host_t* host = br->get_host(br);
   if (host == NULL) return;
-  host->stop_finding(host, 1);
+  host->stop_finding(host, 0);
   host->base.release(&host->base);
 }
 

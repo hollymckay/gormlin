@@ -43,8 +43,10 @@ func goCefFindResult(handle C.int, identifier C.int, count C.int, active C.int, 
 			ActiveOrdinal: int(active), Final: final != 0}})
 }
 
-// Find searches handle's page for text. findNext false starts a new search;
-// true steps to the next or previous match of the current one.
+// Find searches handle's page for text. findNext true goes to a match: the
+// first one of a new text, the next or previous one of the same text. false
+// only counts and marks the matches. An empty text ends the search and clears
+// the current match.
 func (h *Host) Find(ctx context.Context, handle Handle, text string, forward, findNext bool) error {
 	return h.DoContext(ctx, func() error {
 		u := utf16Units(text)
@@ -61,7 +63,8 @@ func (h *Host) Find(ctx context.Context, handle Handle, text string, forward, fi
 	})
 }
 
-// StopFinding ends the current search and clears its highlights.
+// StopFinding ends the current search. Its current match becomes the page's
+// selection, as in Chrome, so the next search goes on from there.
 func (h *Host) StopFinding(ctx context.Context, handle Handle) error {
 	return h.DoContext(ctx, func() error { C.shim_find_stop(C.int(handle)); return nil })
 }

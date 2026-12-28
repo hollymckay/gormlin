@@ -36,7 +36,7 @@ func (b *browserWiring) routeChromeEvent(ev cef.Event) bool {
 // addChromeState adds the downloads list and find state to the posted browser state.
 func (b *browserWiring) addChromeState(state *seam.BrowserStateEvent) {
 	state.Downloads = b.chrome.downloadsCopy()
-	state.Find = b.chrome.findCopy()
+	state.Find = b.findCopyLocked()
 	state.PageRules = b.pageRules()
 	page := b.publishPageTextLocked()
 	state.PagePermissions, state.Popups, state.JSDialogs, state.SecureTextSeq = page.prompts, page.popups, page.dialogs, page.seq

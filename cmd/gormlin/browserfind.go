@@ -9,22 +9,21 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// findInPage searches the active tab. next false starts a new search; true
-// steps to the next or previous match of the running one. The query text is
-// not logged.
+// findInPage searches the active tab. next true goes to a match: the first one
+// of a new text, the next or previous one of the same text. next false only
+// counts and marks them (the bar was opened with the last text in it). An empty
+// query clears the search. The query text is not logged.
 func (b *browserWiring) findInPage(ctx context.Context, query string, forward, next bool) error {
-	if query == "" {
-		return errors.New("find query is empty")
-	}
 	b.mu.Lock()
-	handle := b.activeHandle
-	if handle == 0 || b.adapter == nil {
+	handle, tab := b.activeHandle, b.activeTabLocked()
+	if tab == nil || b.adapter == nil {
 		b.mu.Unlock()
 		return errors.New("no active browser tab to search")
 	}
-	if !next || b.chrome.find == nil || b.chrome.find.Query != query {
-		b.chrome.find = &bridge.BrowserFind{Query: query}
-		next = false
+	if query == "" {
+		tab.find = nil
+	} else if tab.find == nil || tab.find.Query != query {
+		tab.find = &bridge.BrowserFind{Query: query}
 	}
 	b.mu.Unlock()
 	if err := b.adapter.host.Find(ctx, handle, query, forward, next); err != nil {
@@ -38,52 +37,66 @@ func (b *browserWiring) findInPage(ctx context.Context, query string, forward, n
 	return nil
 }
 
-// stopFind ends the active tab's search and drops its result.
+// stopFind ends the active tab's search as the find bar closes, and gives the
+// keyboard back to the page.
 func (b *browserWiring) stopFind(ctx context.Context) error {
 	b.mu.Lock()
-	handle := b.activeHandle
-	had := b.chrome.find != nil
-	b.chrome.find = nil
+	handle, tabID, visible := b.activeHandle, b.activeTabID, b.stageVisible
 	b.mu.Unlock()
 	if handle == 0 || b.adapter == nil {
 		return nil
 	}
-	if err := b.adapter.host.StopFinding(ctx, handle); err != nil {
-		b.log.Warn("browser find stop failed", "effect", "find_highlights_may_remain", "module", string(seam.ModuleBrowser), "handle", handle, "error", err)
+	if err := b.endFind(ctx, handle, "bar_closed"); err != nil {
 		return err
 	}
-	b.log.Debug("browser find stopped", "module", string(seam.ModuleBrowser), "handle", handle, "had_search", had)
 	b.postState()
+	return b.focusNativeTab(ctx, b.adapter.host, handle, tabID, "find_closed", visible)
+}
+
+// endFind ends the search of one tab, if it has one.
+func (b *browserWiring) endFind(ctx context.Context, handle cef.Handle, cause string) error {
+	b.mu.Lock()
+	tab := b.tabs[handle]
+	had := tab != nil && tab.find != nil
+	if had {
+		tab.find = nil
+	}
+	b.mu.Unlock()
+	if !had || b.adapter == nil {
+		return nil
+	}
+	if err := b.adapter.host.StopFinding(ctx, handle); err != nil {
+		b.log.Warn("browser find stop failed", "effect", "find_highlights_may_remain", "module", string(seam.ModuleBrowser), "handle", handle, "cause", cause, "error", err)
+		return err
+	}
+	b.log.Debug("browser find stopped", "module", string(seam.ModuleBrowser), "handle", handle, "cause", cause)
 	return nil
 }
 
-// stopFindOnTabChange ends a search left on the tab the operator just left.
-func (b *browserWiring) stopFindOnTabChange(old cef.Handle) {
-	b.mu.Lock()
-	had := b.chrome.find != nil
-	b.chrome.find = nil
-	b.mu.Unlock()
-	if !had || old == 0 || b.adapter == nil {
-		return
-	}
+// endFindOnNewDocument ends a search when its tab shows another document.
+// Chromium would otherwise take the same text for the old search and find
+// nothing on the new page.
+func (b *browserWiring) endFindOnNewDocument(handle cef.Handle) {
 	ctx, cancel := context.WithTimeout(context.Background(), keyboardActionTimeout)
 	defer cancel()
-	if err := b.adapter.host.StopFinding(ctx, old); err != nil {
-		b.log.Warn("browser find stop on tab change failed", "effect", "find_highlights_may_remain_on_previous_tab", "module", string(seam.ModuleBrowser), "handle", old, "error", err)
-	}
+	_ = b.endFind(ctx, handle, "new_document") // endFind logged it
 }
 
-// observeFindResult records CEF's match count for the active tab's search.
+// observeFindResult records CEF's match count for a tab's search.
 func (b *browserWiring) observeFindResult(ev cef.Event) {
+	count, active, done := ev.Find.Count, ev.Find.ActiveOrdinal, ev.Find.Final
+	b.log.Debug("browser find result", "module", string(seam.ModuleBrowser), "handle", ev.Handle,
+		"identifier", ev.Find.Identifier, "count", count, "active", active, "final", done)
+	if !done && active == 0 {
+		return // a count on its way, before the match is chosen: it would flash "0 of 1" at every letter
+	}
 	b.mu.Lock()
-	if ev.Handle != b.activeHandle || b.chrome.find == nil {
+	tab := b.tabs[ev.Handle]
+	if tab == nil || tab.find == nil {
 		b.mu.Unlock()
 		return
 	}
-	b.chrome.find.Count, b.chrome.find.Active, b.chrome.find.Done = ev.Find.Count, ev.Find.ActiveOrdinal, ev.Find.Final
-	count, active, done := ev.Find.Count, ev.Find.ActiveOrdinal, ev.Find.Final
+	tab.find.Count, tab.find.Active, tab.find.Done = count, active, done
 	b.mu.Unlock()
-	b.log.Debug("browser find result", "module", string(seam.ModuleBrowser), "handle", ev.Handle,
-		"identifier", ev.Find.Identifier, "count", count, "active", active, "final", done)
 	b.postState()
 }

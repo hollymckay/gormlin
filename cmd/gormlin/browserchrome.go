@@ -20,11 +20,10 @@ const (
 )
 
 // browserChromeState is the browser chrome's in-process state: this run's
-// downloads and the active tab's find result. It ends with the process.
+// downloads. It ends with the process.
 type browserChromeState struct {
 	downloads    []bridge.BrowserDownload // oldest first
 	lastProgress time.Time
-	find         *bridge.BrowserFind
 	// zoomSeenHandle is the active tab whose zoom was last read for the chrome.
 	zoomSeenHandle cef.Handle
 }
@@ -37,17 +36,19 @@ func (c *browserChromeState) downloadsCopy() []bridge.BrowserDownload {
 	return out
 }
 
-func (c *browserChromeState) findCopy() *bridge.BrowserFind {
-	if c.find == nil {
+// findCopyLocked is the active tab's search, nil when it has none.
+func (b *browserWiring) findCopyLocked() *bridge.BrowserFind {
+	tab := b.activeTabLocked()
+	if tab == nil || tab.find == nil {
 		return nil
 	}
-	f := *c.find
+	f := *tab.find
 	return &f
 }
 
 func (b *browserWiring) populateChromeLocked(result *bridge.BrowserControlResult) {
 	result.Downloads = b.chrome.downloadsCopy()
-	result.Find = b.chrome.findCopy()
+	result.Find = b.findCopyLocked()
 	result.PagePermissionRules = b.pageRules()
 	page := b.publishPageTextLocked()
 	result.PagePermissions, result.Popups, result.JSDialogs, result.SecureTextSeq = page.prompts, page.popups, page.dialogs, page.seq

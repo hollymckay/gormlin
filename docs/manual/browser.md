@@ -67,7 +67,7 @@ If the Browser says "Browser input is unavailable until human ownership is obser
 
 ## Find in page
 
-Press Ctrl+F. A **Find in page** bar opens with the match count ("3 of 12", or "No matches"). Enter goes to the next match, Shift+Enter to the previous one, and the **Prev** and **Next** buttons do the same. Press Escape or **Close** to close it. Switching tabs closes it.
+Press Ctrl+F (Command+F on macOS). A **Find in page** bar opens. The page moves to the first match as you type, and the bar shows the match count ("3 of 12", or "No matches"). Enter goes to the next match, Shift+Enter to the previous one, and the **Prev** and **Next** buttons do the same. Press Escape or **Close** to close it; the bar holds the same text when you open it again. Each tab keeps its own search. A site with its own find (Google Docs, a code editor) gets the key first.
 
 ## Zoom
 

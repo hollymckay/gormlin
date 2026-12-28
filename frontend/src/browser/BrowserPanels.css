@@ -16,7 +16,8 @@
 .browser-downloads__actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .browser-downloads__actions button { background: var(--color-shell-menu-selected); }
 .browser-downloads__empty, .browser-downloads__note { margin: 0; padding: 0 6px; color: var(--color-shell-grip); font-size: .6875rem; line-height: 1.45; }
-.browser-find { position: absolute; z-index: 40; top: 112px; right: 18px; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--color-shell-menu-border); border-radius: 8px; background: var(--color-shell-menu); box-shadow: 0 8px 28px var(--color-shadow-menu); }
+/* Above the page, never over it: a match in the page's first line would stand behind the bar. */
+.browser-find { position: absolute; z-index: 40; bottom: 0; right: 18px; display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--color-shell-menu-border); border-radius: 8px; background: var(--color-shell-menu); box-shadow: 0 8px 28px var(--color-shadow-menu); }
 .browser-find input { width: 200px; height: 30px; padding: 0 8px; border: 1px solid var(--color-shell-divider); border-radius: 4px; background: transparent; color: var(--color-shell-control-text); font: inherit; }
 .browser-find__count { min-width: 64px; color: var(--color-shell-grip); font-size: .75rem; text-align: center; }
 @media (forced-colors: active) { .browser-tab-menu, .browser-downloads__panel, .browser-find { border-color: CanvasText; } }
