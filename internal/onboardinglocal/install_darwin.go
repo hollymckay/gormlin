@@ -56,7 +56,7 @@ func (darwinInstaller) observe(ctx context.Context, m *Manager, op *operation) i
 	return obs
 }
 
-func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) error {
+func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) (err error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return &Error{Cause: "install_path_unavailable"}
@@ -135,6 +135,10 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 		if !stagingRemoved {
 			m.log.Warn("Ollama installer mount detach remains unconfirmed", "module", "onboarding.local",
 				"operation_id", operationID(op), "cause_type", "mount_detach_unconfirmed", "resource_retained", true)
+			// Ollama is copied, but it cannot be started while its image is still held.
+			if err == nil {
+				err = &Error{Cause: "staging_cleanup_unconfirmed"}
+			}
 		}
 	}()
 	if op != nil {

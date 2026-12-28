@@ -51,6 +51,27 @@ func TestChatGPTSessionIsSavedAndReplaced(t *testing.T) {
 	}
 }
 
+// A sign-in without plan access is refused before it can replace the session that works.
+func TestSignInWithoutPlanAccessKeepsTheSavedSession(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	t.Cleanup(func() { siwcSignIn = siwc.SignIn; _ = store.Remove(context.Background(), "source") })
+	result := bigSession(3800)
+	siwcSignIn = func(context.Context, string, *siwc.Session, func(string) error) (siwc.Session, error) {
+		return result, nil
+	}
+	open := func(string) error { return nil }
+	if err := store.SignIn(t.Context(), "source", open); err != nil {
+		t.Fatal(err)
+	}
+	result.Scopes, result.RefreshToken = nil, "no plan"
+	if err := store.SignIn(t.Context(), "source", open); !errors.Is(err, ErrSIWCPlanAccess) {
+		t.Fatalf("a sign-in without plan access ended with %v", err)
+	}
+	if got, err := store.Load(t.Context(), "source"); err != nil || got.RefreshToken != "refresh" {
+		t.Fatalf("the working session is gone: %v", err)
+	}
+}
+
 // An attempt that ends its exchange after a newer one has saved must not replace the newer session.
 func TestEndedSignInNeverReplacesANewerOne(t *testing.T) {
 	store := openStore(t, t.TempDir())

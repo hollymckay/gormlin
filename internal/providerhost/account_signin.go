@@ -114,6 +114,8 @@ func (r *Resources) signInChatGPT(ctx context.Context, sourceID string) error {
 			cause = "chatgpt_browser_failed"
 		case errors.Is(err, credentialauthority.ErrSIWCSuperseded):
 			cause = "chatgpt_signin_superseded"
+		case errors.Is(err, credentialauthority.ErrSIWCPlanAccess):
+			cause = "chatgpt_plan_permission_missing"
 		case errors.Is(err, credentialauthority.ErrSIWCSave):
 			cause = "chatgpt_save_failed"
 			slog.Default().Error("chatgpt session not saved", "module", "providerhost", "receipt", true, "source_id", sourceID, "cause", err.Error())
@@ -126,12 +128,8 @@ func (r *Resources) signInChatGPT(ctx context.Context, sourceID string) error {
 		}
 		return signInError(cause, "")
 	}
-	session, err := r.SIWC.Load(ctx, sourceID)
-	if err != nil {
+	if _, err := r.SIWC.Load(ctx, sourceID); err != nil {
 		return signInError("chatgpt_store_unavailable", "")
-	}
-	if !session.CanUseDirect() {
-		return signInError("chatgpt_plan_permission_missing", "")
 	}
 	return nil
 }
@@ -140,13 +138,16 @@ func signInError(cause, detail string) error {
 	message := "Gormlin could not open the sign-in for this account."
 	code := seam.CodeConfigConflict
 	switch cause {
-	case "chatgpt_signin_failed", "chatgpt_store_unavailable", "chatgpt_browser_failed",
+	case "chatgpt_signin_failed", "chatgpt_browser_failed",
 		"chatgpt_signin_denied", "chatgpt_exchange_failed", "chatgpt_identity_failed", "chatgpt_plan_permission_missing":
 		code = seam.CodeCredentialUnavailable
 		message = "ChatGPT sign-in did not complete. Sign in with the selected account and allow plan access."
 	case "chatgpt_signin_superseded":
 		code = seam.CodeCredentialUnavailable
 		message = "A newer ChatGPT sign-in was started, so this one ended."
+	case "chatgpt_store_unavailable":
+		code = seam.CodeCredentialUnavailable
+		message = "Gormlin could not open its store for sign-ins on this computer. The reason is in Gormlin's log."
 	case "chatgpt_save_failed":
 		code = seam.CodeCredentialUnavailable
 		message = "ChatGPT signed you in, but Gormlin could not save the sign-in on this computer. The reason is in Gormlin's log."

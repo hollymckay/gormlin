@@ -49,6 +49,9 @@ var ErrSIWCSuperseded = errors.New("a newer SIWC sign-in started")
 // ErrSIWCSave means the person signed in and the session could not be stored.
 var ErrSIWCSave = errors.New("SIWC session could not be saved")
 
+// ErrSIWCPlanAccess means the person signed in without granting use of their plan.
+var ErrSIWCPlanAccess = errors.New("SIWC sign-in did not grant plan access")
+
 func siwcWait(ctx context.Context) (context.Context, func()) {
 	ctx, end := context.WithCancelCause(ctx)
 	siwcWaiting.Lock()
@@ -190,6 +193,10 @@ func (s *SIWCStore) SignIn(ctx context.Context, sourceID string, open func(strin
 	session, err := siwcSignIn(waiting, hostID, prior, open)
 	if err != nil {
 		return err
+	}
+	// Checked before anything is saved, so a sign-in without plan access never replaces one that works.
+	if !session.CanUseDirect() {
+		return ErrSIWCPlanAccess
 	}
 	if prior != nil && prior.Subject != session.Subject {
 		return errors.New("SIWC subject changed; remove the selected source before switching accounts")

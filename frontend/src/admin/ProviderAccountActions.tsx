@@ -51,10 +51,11 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
   // page, the host ends the earlier attempt, and only the newest attempt reports here.
   const attempt = useRef('');
   const [waiting, setWaiting] = useState(false);
+  // The host answers the sign-in itself with how it ended: cancelled, or saved a moment before the cancel arrived.
+  const cancelled = useRef('');
   const cancelSignIn = () => {
-    const ended = attempt.current; attempt.current = '';
-    setWaiting(false); setSignIn('ChatGPT sign-in cancelled. The account is as it was.');
-    void client.cancelProviderRouteEnrollment(ended).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
+    cancelled.current = attempt.current; setSignIn('Cancelling the sign-in.');
+    void client.cancelProviderRouteEnrollment(attempt.current).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
   };
   const launchSignIn = async () => {
     const mine = crypto.randomUUID(); attempt.current = mine; setWaiting(source.siwc);
@@ -71,6 +72,7 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
       }
     } catch (cause) {
       if (mine !== attempt.current) return;
+      if (mine === cancelled.current) { setSignIn('ChatGPT sign-in cancelled.'); return; }
       setSignIn(null); setError(adminErrorText(cause, 'The sign-in could not be opened.'));
     } finally { if (mine === attempt.current) setWaiting(false); if (!source.siwc) setBusy(false); }
   };

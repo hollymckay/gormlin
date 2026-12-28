@@ -26,7 +26,9 @@ func providerEnrollmentError(err error) (seam.Code, string) {
 	switch providerEnrollmentCause(err) {
 	case "chatgpt_signin_superseded":
 		return code, "A newer ChatGPT sign-in was started, so this one ended."
-	case "chatgpt_save_failed", "chatgpt_store_unavailable":
+	case "chatgpt_store_unavailable":
+		return code, "Gormlin could not open its store for sign-ins on this computer. The reason is in Gormlin's log."
+	case "chatgpt_save_failed":
 		return code, "ChatGPT signed you in, but Gormlin could not save the sign-in on this computer. The reason is in Gormlin's log."
 	case "chatgpt_signin_denied", "chatgpt_plan_permission_missing":
 		return code, "ChatGPT plan access was not granted. Allow plan access to use this route."

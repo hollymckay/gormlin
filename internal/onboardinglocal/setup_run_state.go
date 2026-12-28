@@ -18,6 +18,10 @@ import (
 // failed poll starts 29 s or more after the first.
 const daemonWaitWarnAfter = 30
 
+// daemonAnswerLimit ends the wait for a server Gormlin started that runs but never
+// answers. The first start took 30 s on GitHub's Mac. This bounds a program, not a person.
+const daemonAnswerLimit = 5 * time.Minute
+
 // probeTags reads the server's model list as one try of the running setup
 // (diag.WithRetry): setup reads it again (the next poll or inspection) or
 // gives up, and a give-up names this read's failure (probeFailed). So a
@@ -81,6 +85,7 @@ func (m *Manager) waitForDaemon(op *operation, managedServe bool) bool {
 	defer ticker.Stop()
 	var first, last slog.Attr
 	failed := 0
+	started := time.Now()
 	for {
 		if op.ctx.Err() != nil {
 			m.interrupted(op)
@@ -120,6 +125,10 @@ func (m *Manager) waitForDaemon(op *operation, managedServe bool) bool {
 			m.mu.Lock()
 			processEnded := op.process == nil
 			m.mu.Unlock()
+			if !processEnded && time.Since(started) > daemonAnswerLimit {
+				m.fail(op, "daemon_not_answering", "failed_polls", failed, first, last)
+				return false
+			}
 			if processEnded {
 				// The give-up line, after the start-failing one if that was
 				// written: the intended two.
