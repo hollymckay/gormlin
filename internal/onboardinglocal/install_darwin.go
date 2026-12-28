@@ -24,7 +24,7 @@ func newPlatformInstaller() platformInstaller { return darwinInstaller{} }
 
 func (darwinInstaller) observe(ctx context.Context, m *Manager, op *operation) installObservation {
 	obs := installObservation{platform: "darwin", state: "missing", minimumOS: "14.0", available: true,
-		effects: []string{"Download the official Ollama disk image.", "Copy Ollama.app into your user Applications folder if it is absent.", "Open Ollama.app; macOS may ask to add its command-line tool."}}
+		effects: []string{"Download the official Ollama disk image.", "Copy Ollama.app into your user Applications folder if it is absent.", "Start its server while Gormlin is open and pull the configured embedding model. macOS asks nothing and no administrator password is needed."}}
 	osVersion, err := darwinOSVersion(ctx, m, op)
 	if err != nil {
 		obs.cause = "os_version_unavailable"
@@ -226,6 +226,9 @@ func darwinBundleExecutable(ctx context.Context, m *Manager, op *operation, appP
 	return strings.TrimSpace(string(output)), err
 }
 
+// start runs the bundled server itself, as on Windows and Linux. Opening Ollama.app instead shows two questions before
+// its server starts: whether to move it to /Applications, and an administrator password for its command-line tool. Setup
+// waited behind them without end (GitHub's Mac, run 52231373712).
 func (darwinInstaller) start(ctx context.Context, m *Manager, op *operation, appPath string) error {
 	if cause := ownedEndpointCause("darwin", op.endpoint); cause != "" {
 		return &Error{Cause: cause}
@@ -233,7 +236,13 @@ func (darwinInstaller) start(ctx context.Context, m *Manager, op *operation, app
 	if !filepath.IsAbs(appPath) || !strings.HasSuffix(appPath, ".app") {
 		return &Error{Cause: "install_launch_failed"}
 	}
-	if _, err := runOwnedCommand(ctx, m, op, "/usr/bin/open", "-a", appPath); err != nil {
+	host, ok := ownedOllamaHost(op.endpoint)
+	if !ok {
+		return &Error{Cause: "owned_endpoint_unsupported"}
+	}
+	env := withOwnedEnvironment(os.Environ(), "OLLAMA_HOST", host, false)
+	m.log.Info("starting owned Ollama server", "module", "onboarding.local", "operation_id", operationID(op), "config_revision", op.revision, "target", host)
+	if err := startOwnedCommandWithEnv(ctx, m, op, filepath.Join(appPath, "Contents", "Resources", "ollama"), env, "serve"); err != nil {
 		return &Error{Cause: "install_launch_failed"}
 	}
 	return nil

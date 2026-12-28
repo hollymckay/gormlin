@@ -159,7 +159,7 @@ func (m *Manager) runEmbeddingSetup(op *operation) {
 				return
 			}
 			m.setStage(op, "reconnect", revision, endpoint, model)
-			if !m.waitForDaemon(op, state.Platform == "windows" || state.Platform == "linux") {
+			if !m.waitForDaemon(op, state.Platform == "windows" || state.Platform == "linux" || state.Platform == "darwin") {
 				return
 			}
 			continue
