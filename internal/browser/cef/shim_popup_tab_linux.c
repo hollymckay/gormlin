@@ -116,7 +116,7 @@ int shim_popup_tab_adopt(cef_browser_t* browser, int opener_id) {
 void shim_linux_popup_attach(shim_slot_t* slot, shim_linux_native_t* state) {
   shim_lifecycle_browser_t* entry = slot->browser ? shim_lifecycle_find_browser(slot->browser) : NULL;
   Display* display = p_cef_get_xdisplay ? p_cef_get_xdisplay() : NULL;
-  if (!display || !entry || !entry->window_token) return;
+  if (!display || !entry || entry->popup_id < 0 || !entry->window_token) return; /* popup_id < 0: no page opened it */
   shim_lifecycle_bind_browser_window(entry);
   if (!entry->window_bound) return;
   cef_browser_host_t* host = slot->browser->get_host(slot->browser);
