@@ -63,7 +63,7 @@ import { useArtifactSurfaceOwner } from '../artifacts/useArtifactSurfaceOwner';
 import { ArtifactSurfaceContext } from '../artifacts/artifactSurface';
 import { ArtifactsStage } from '../artifacts/ArtifactsStage';
 import { BoardPanesProvider } from './BoardPaneDragLayer';
-import { useBackgroundCalls } from './useBackgroundCalls'; import { BackgroundCallsContext } from './backgroundCallsContext';
+import { useBackgroundCalls } from './useBackgroundCalls'; import { BackgroundCallsContext } from './backgroundCallsContext'; import { JobNoticeSource } from './jobNotice';
 function LayoutContent() {
   const remoteRecovery = useBrowserPaneRecovery();
   const shell = useShellState();
@@ -232,7 +232,7 @@ function LayoutContent() {
       {controlPanels.admin}
     </Stage>
   ); return (
-    <WebMCPContext.Provider value={webmcp}><ArtifactSurfaceContext.Provider value={artifactSurface.value}><BackgroundCallsContext.Provider value={background}><LocalFileContext.Provider value={localFiles.actions}><BoardPanesProvider value={boardPanes.context} store={boardPanes.store}>
+    <WebMCPContext.Provider value={webmcp}><ArtifactSurfaceContext.Provider value={artifactSurface.value}><BackgroundCallsContext.Provider value={background}><JobNoticeSource.Provider value={host.client}><LocalFileContext.Provider value={localFiles.actions}><BoardPanesProvider value={boardPanes.context} store={boardPanes.store}>
     <div
       className="layout"
       data-shell-mode={compact ? 'compact' : responsive.mode}
@@ -288,7 +288,7 @@ function LayoutContent() {
         )}
       </div>
     </div>
-    </BoardPanesProvider></LocalFileContext.Provider></BackgroundCallsContext.Provider></ArtifactSurfaceContext.Provider></WebMCPContext.Provider>
+    </BoardPanesProvider></LocalFileContext.Provider></JobNoticeSource.Provider></BackgroundCallsContext.Provider></ArtifactSurfaceContext.Provider></WebMCPContext.Provider>
   );
 }
 export function Layout() {

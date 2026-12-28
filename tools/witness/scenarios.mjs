@@ -80,7 +80,8 @@ export const scenarios = {
     report(ctx, 'stop', t0, { click_to_process_gone_ms: Math.round(gone - t0.mono), click_to_ui_idle_ms: Math.round(ui - t0.mono), process_alive_after: alive(91) });
   },
 
-  // Move the running exec to the background: the process keeps running, the turn goes on.
+  // Move the running exec to the background: the process keeps running, the turn goes on. When it ends, the chat says so
+  // in one row of words (gormlin_bugs:825), before and after a restart, and never shows the message the agent received.
   async background(ctx) {
     await startLongExec(ctx, 92, 'bg');
     const t0 = ctx.log.mark();
@@ -90,9 +91,23 @@ export const scenarios = {
     await ctx.shot('bg-after');
     await sleep(500);
     const stillRunning = alive(92) > 0;
-    report(ctx, 'background', t0, { click_to_turn_continues_ms: Math.round(turn - t0.mono), process_alive_after: stillRunning }, { 'the moved command still runs': stillRunning });
-    reap(92); // the moved job belongs to this scratch host; end it so the next scenario starts clean
-  },
+    reap(92); // the command ends with an error
+    const notice = ctx.page.getByRole('button', { name: /^Background command, sleep 92, failed, took / });
+    const drawn = async () => {
+      await notice.waitFor({ state: 'visible', timeout: 30000 });
+      return !(await ctx.page.locator('.gormlinTranscript').innerText()).includes('schema_version');
+    };
+    const live = await drawn();
+    await ctx.shot('bg-ended');
+    await notice.click();
+    const facts = await ctx.page.getByText(/^(It failed with exit code \d+|Something outside Gormlin ended it)\.$/).waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    const output = await ctx.page.getByText('The command wrote no output.').waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false);
+    await ctx.shot('bg-ended-open');
+    await ctx.restartApp();
+    const restored = await drawn();
+    await ctx.shot('bg-ended-restored');
+    report(ctx, 'background', t0, { click_to_turn_continues_ms: Math.round(turn - t0.mono), process_alive_after: stillRunning }, { 'the moved command still runs': stillRunning,
+      'the chat says that the command ended, without its data': live, 'the row opens to how it ended': facts, 'and to its output': output, 'the row is there after a restart': restored });  },
 
   // Send now: a typed message interrupts the running turn and is delivered at once.
   async 'send-now'(ctx) {

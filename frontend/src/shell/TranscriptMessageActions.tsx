@@ -1,4 +1,5 @@
 import type { TranscriptMessage, TranscriptSegment } from './Transcript';
+import { isJobNotice } from './transcriptPresentation';
 import './TranscriptMessageActions.css';
 
 /** Parts of a sent message that Edit and resend cannot put back in the composer. */
@@ -56,6 +57,7 @@ export function TranscriptMessageActions<TToolCall>({ message, onBranch }: {
       aria-label={`Branch from this answer: open a new conversation with exchanges 1 to ${generation}`}
       title="Open a new conversation that continues from this answer. This conversation stays as it is.">Branch from here</button>;
   }
+  if (message.segments.every(isJobNotice)) return null; // nobody typed it, so there is nothing to edit
   const segments = message.segments as readonly TranscriptSegment<unknown>[];
   const draft = segmentText(segments).join('\n\n');
   const omitted = omittedParts(segments);
