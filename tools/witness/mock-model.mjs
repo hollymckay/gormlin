@@ -39,7 +39,9 @@ export function startMockModel({ port = 0, logPath }) {
       if (req.method === 'GET' && url.endsWith('/models')) {
         log({ kind: 'models' });
         res.setHeader('content-type', 'application/json');
-        return res.end(JSON.stringify({ object: 'list', data: [{ id: 'witness-model', object: 'model', architecture: { input_modalities: ['text', 'image'] } }] }));
+        // Only the account of the image-notice scenario has a model that says it takes pictures.
+        const pictures = /witness-pictures/.test(req.headers.authorization || '') ? { architecture: { input_modalities: ['text', 'image'] } } : {};
+        return res.end(JSON.stringify({ object: 'list', data: [{ id: 'witness-model', object: 'model', ...pictures }] }));
       }
       if (req.method === 'POST' && url.endsWith('/chat/completions')) {
         let body = {};
