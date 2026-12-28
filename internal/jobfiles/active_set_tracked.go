@@ -34,15 +34,17 @@ func (s *Store) ListUnfinished(kind string) ([]Job, error) {
 	indexed := s.kindIndexedLocked(kind)
 	s.mu.Unlock()
 	if indexed {
-		all, err := s.List(kind)
+		// Filter under the index lock and materialise only the entries that
+		// survive it: listing every job first cloned (or decoded) every body
+		// only to throw the finished ones away. Interrupted is not terminal, so
+		// those jobs still come back here, as the active-set path returns them.
+		snapshots, err := s.unfinishedSnapshots(kind)
 		if err != nil {
 			return nil, err
 		}
-		out := all[:0]
-		for _, job := range all {
-			if !isTerminalState(job.State) {
-				out = append(out, job)
-			}
+		out := make([]Job, 0, len(snapshots))
+		for _, snap := range snapshots {
+			out = append(out, snap.Job())
 		}
 		return out, nil
 	}
