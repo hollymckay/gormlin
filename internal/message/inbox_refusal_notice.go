@@ -9,11 +9,11 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// noticeInboxRefusal shows a named admission refusal of queued input where the
-// user is looking. Inbox sends discard Send's error events, and the failed
-// chip shows only the cause code, so the refusal's fixed sentence is recorded
-// as a conversation notice anchored to the refused item. A refusal without a
-// named reason keeps its existing chip-only presentation.
+// noticeInboxRefusal says in the chat why queued input was refused before its
+// turn began. Inbox sends discard Send's error events, and the page puts the
+// person's text back into the message box, so the reason is recorded as a
+// conversation notice anchored to the refused item: the fixed sentence of a
+// named reason, else the refusal's own message, for input the person typed.
 func (a *Authority) noticeInboxRefusal(coord seam.AttachmentCoordinate, ids []seam.OpaqueID, err error) {
 	var typed seam.TypedError
 	if !errors.As(err, &typed) || len(ids) == 0 {
@@ -21,7 +21,10 @@ func (a *Authority) noticeInboxRefusal(coord seam.AttachmentCoordinate, ids []se
 	}
 	sentence, named := outcome.RefusalMessage(typed.UnderlyingCause.Reason)
 	if !named {
-		return
+		if _, mine := a.hostSentInbox(ids, nil); len(mine) == 0 || typed.Message == "" {
+			return
+		}
+		sentence = "Your message was not sent and is back in the message box. " + typed.Message
 	}
 	if typed.UnderlyingCause.Reason == reasonImageInputNotAccepted && typed.Message != "" {
 		sentence = typed.Message // the same refusal with the selected model named

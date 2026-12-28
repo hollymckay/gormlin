@@ -2,7 +2,6 @@ package toolperm
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -10,13 +9,12 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// CaptureOperatorGrant detaches permission facts at the same config revision
-// as turn admission. Temporary grants remain bounded by this process's epoch.
-func (a *Authority) CaptureOperatorGrant(_ context.Context, g seam.OperatorGrantSnapshot) (*seam.OperatorGrantSnapshot, error) {
-	security, revision := a.security()
-	if !g.Valid() || g.PermissionTier.ConfigRevision.String() != fmt.Sprint(revision) {
-		return nil, fmt.Errorf("the operator permissions changed before this task was accepted")
-	}
+// CaptureOperatorGrant adds the live security rules and temporary grants to an
+// accepted turn's grant. A settings save since the turn read its tier refuses
+// nothing here (gormlin_bugs:836); every action is judged by the live rules
+// anyway. Temporary grants remain bounded by this process's epoch.
+func (a *Authority) CaptureOperatorGrant(g seam.OperatorGrantSnapshot) *seam.OperatorGrantSnapshot {
+	security, _ := a.security()
 	g.SecurityRules = slices.Clone(security.Permissions)
 	g.ConversationGrantEpoch = a.grantEpoch
 	a.mu.Lock()
@@ -29,7 +27,7 @@ func (a *Authority) CaptureOperatorGrant(_ context.Context, g seam.OperatorGrant
 		}
 	}
 	a.mu.Unlock()
-	return g.Clone(), nil
+	return g.Clone()
 }
 
 func disabledOperatorGrant(v Verdict) Verdict {

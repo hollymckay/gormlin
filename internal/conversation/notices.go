@@ -27,6 +27,14 @@ func (s *Store) RecordConversationNotice(ctx context.Context, coord seam.Attachm
 	if eventID == "" || notice.Code == "" || notice.Message == "" {
 		return notice, admissionProtocol("notice_empty", "An error notice needs its event identity and cause.")
 	}
+	if notice.Generation == 0 {
+		// A host notice belongs to the chat as it is now; the page folds a notice from before the last turn to "Earlier error".
+		current, err := s.ReadConversationCoordinate(ctx, coord.ConversationID)
+		if err != nil {
+			return notice, err
+		}
+		notice.Generation = int64(current.Generation)
+	}
 	notices.mu.Lock()
 	defer notices.mu.Unlock()
 	if attempted, ok := notices.pending[coord.ConversationID][eventID]; ok && !sameNoticeCondition(attempted, notice) {
@@ -64,6 +72,7 @@ func (s *Store) RecordConversationNotice(ctx context.Context, coord seam.Attachm
 		next.Sequence = notices.sequence + 1.5
 	} else {
 		next = *target
+		next.Generation = notice.Generation
 		next.Occurrences = append([]seam.ConversationNoticeOccurrence(nil), target.Occurrences...)
 	}
 	next.Occurrences = append(next.Occurrences, seam.ConversationNoticeOccurrence{EventID: eventID, ObservedAt: time.Now().UTC()})

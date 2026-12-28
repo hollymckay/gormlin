@@ -11,7 +11,7 @@ import (
 )
 
 func captureOperatorGrantFor(reg *tools.Registry) func(context.Context, seam.OperatorGrantSnapshot) (*seam.OperatorGrantSnapshot, error) {
-	return func(ctx context.Context, g seam.OperatorGrantSnapshot) (*seam.OperatorGrantSnapshot, error) {
+	return func(_ context.Context, g seam.OperatorGrantSnapshot) (*seam.OperatorGrantSnapshot, error) {
 		if reg == nil {
 			return nil, operatorGrantRecheckFailure("operator_grant_authority_unavailable")
 		}
@@ -19,7 +19,7 @@ func captureOperatorGrantFor(reg *tools.Registry) func(context.Context, seam.Ope
 		if !ok {
 			return nil, operatorGrantRecheckFailure("operator_grant_authority_unavailable")
 		}
-		return a.CaptureOperatorGrant(ctx, g)
+		return a.CaptureOperatorGrant(g), nil
 	}
 }
 

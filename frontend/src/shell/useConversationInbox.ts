@@ -15,6 +15,7 @@ import { reportControlMiss } from './controlMiss';
 import { createReturnLedger, removeInboxItem, type InboxRemoval } from './inboxRemove';
 import { inboxDeliveryUncertain, submissionFailure } from './pendingInboxLine';
 import { inboxText, restoredInboxImages, returnUndeliveredMessage } from './pendingInboxReturn';
+import { accessSave } from './accessSave';
 import { noteGoneMessage } from './goneInboxMessage';
 import { escapeAfterHold, logStopRequest } from './inboxEscape';
 import { useStopNotes } from './useStopNotes';
@@ -100,6 +101,18 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
   const submit = useCallback(async (id: string, itemID: string, mode: 'accumulate' | 'interrupt') => {
     const local = held.current.get(itemID);
     if (!local || local.inFlight || local.phase === 'relocated') return;
+    // A message sent after an access choice goes once that choice is saved; until then it stays held, and Esc or Edit still take it.
+    const saving = local.phase === 'held' ? accessSave(id) : undefined;
+    if (saving) {
+      const timer = local.timer;
+      const saved = await saving.then(() => true, () => false);
+      if (held.current.get(itemID) !== local || local.phase !== 'held' || local.timer !== timer) return;
+      if (!saved) {
+        const error = 'Your message was not sent, because the access you chose could not be saved.';
+        local.phase = 'waiting'; local.chip = { ...local.chip, held: false, error, restorable: true, retryable: true };
+        changed(); announce?.('assertive', error); return;
+      }
+    }
     if (local.phase === 'held') {
       local.mode = mode;
       local.route = current.current[id]?.selectedRouteModel ?? undefined;

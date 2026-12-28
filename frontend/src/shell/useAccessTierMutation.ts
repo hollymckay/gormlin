@@ -1,4 +1,5 @@
 import { failureSentence } from './failureSentence';
+import { trackAccessSave } from './accessSave';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
 import type { PermissionTier, ResolvedPermissionTier } from '../bridge/permissionTierProjection';
@@ -22,13 +23,18 @@ export function useAccessTierMutation(client: HostClient, conversationId: string
     const commandId = crypto.randomUUID();
     setState({ conversationId: id, busy: true, error: null });
     // The host remembers the tier a conversation leaves for Plan, whichever path changed it.
-    void client.applyConfig({ command_id: commandId,
+    const save = client.applyConfig({ command_id: commandId,
       patch: { conversation_permission_tier: { conversation_id: id, ...(tier === null ? {} : { tier }) } } })
       .then((receipt) => {
         if (receipt.outcome !== 'applied') {
           throw Object.assign(new Error(receipt.message || 'Gormlin could not save the new access tier.'),
             { code: receipt.error_code ?? 'config_not_applied' });
         }
+        return receipt;
+      });
+    trackAccessSave(id, save);
+    void save
+      .then((receipt) => {
         if (epoch.current === startedAt) announce('polite', `Access: ${tier === null ? 'Default' : tier === 'full' ? 'Full access' : tier === 'project' ? 'Project' : 'Plan'}`);
         void client.uiEvent({ level: 'info', event: 'composer.access_tier.set', surface: 'chat',
           operation_id: receipt.command_id, conversation_id: id, cause: 'composer_access_picker',
