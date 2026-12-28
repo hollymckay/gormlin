@@ -14,6 +14,10 @@ func (a *Authority) dispatchProviderRounds(dispatchCtx context.Context, job *dis
 	req seam.DispatchRequest, wrapped *sequencedSink, working *seam.WorkingTurnSequence, ordinaryWorking bool) (seam.DispatchOutcome, []seam.ContentBlock, error) {
 	op, cmd := job.op, job.cmd
 	log := a.logWith(op.operationID, op.traceID)
+	if err := a.useCurrentAccess(job, &req); err != nil {
+		started := false
+		return seam.DispatchOutcome{Started: &started}, nil, err
+	}
 	if req.Binding.ExecutionMode == seam.ExecutionModeNativeAgent && req.PermissionTier.Tier == seam.PermissionTierProject && a.readProjectBoundary != nil {
 		boundary, err := a.readProjectBoundary(dispatchCtx, req.WorkspaceRoot, op.standingAgentID)
 		if err != nil {
@@ -108,6 +112,9 @@ func (a *Authority) dispatchProviderRounds(dispatchCtx context.Context, job *dis
 				}
 				wireSeen = len(parts)
 				a.deliverToolPalace(job, &req)
+				if err := a.useCurrentAccess(job, &req); err != nil {
+					return ToolLoopOutcome{}, err
+				}
 				job.policyResponseParts = append([]seam.ContentBlock(nil), responseParts...)
 				// Adapters number their emissions from 0 per Dispatch, but the
 				// operation's stream continues across redispatches; offset the

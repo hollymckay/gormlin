@@ -62,11 +62,6 @@ func (s *Store) copyRun(id seam.OpaqueID) (*runDoc, error) {
 // readiness checks.
 func (s *Store) planTaskAdmission(ctx context.Context, producer *conversation.WorkProducer, run *runDoc, taskID seam.OpaqueID, retry bool) (taskAdmissionPlan, error) {
 	var plan taskAdmissionPlan
-	if run.OperatorGrant != nil && s.checkOperatorGrant != nil {
-		if err := s.checkOperatorGrant(ctx, run.OperatorGrant); err != nil {
-			return plan, err
-		}
-	}
 	if run.StopRequested && runReopenFrom(ctx) == nil {
 		return plan, held("run_stop_requested", "This run was stopped, so it starts nothing by itself. Retry one of its tasks to reopen it.")
 	}

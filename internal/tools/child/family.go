@@ -162,17 +162,11 @@ func spawn(ctx context.Context, cfg Config, call tools.ToolCall, p params, execu
 	if p.Effort != "" && !seam.ValidReasoningEffort(p.Effort) {
 		return nil, fmt.Errorf("%s: spawn effort is not a valid native effort token", seam.CodeConfigInvalid)
 	}
-	if execution.CheckOperatorGrant != nil && !accepted.OperatorGrant.Valid() {
-		return nil, seam.TypedError{Code: seam.CodePolicyUnavailable, Phase: seam.PhaseValidation,
-			Retryability: seam.RetryNever, Fallback: seam.FallbackNever, Resumption: seam.ResumptionNone,
-			Presentation:    seam.PresentationUserAction,
-			Message:         "The parent turn has no saved operator permissions. Start a new turn before delegating this work.",
-			UnderlyingCause: seam.UnderlyingCause{Source: "tools.child", Type: "parent_operator_grant_missing"}}
-	}
 	producer, _, _, err := cfg.Store.OpenMessageWorkProducer(ctx, cfg.Lifetime, execution.OperationID)
 	if err != nil {
 		return nil, err
 	}
+	producer.DelegateGrant(execution.OperatorGrant)
 	source := seam.ConversationCoordinate{ConversationID: accepted.ConversationID, StandingAgentID: accepted.StandingAgentID, HeadID: accepted.ConversationHeadID, Generation: accepted.ExpectedConversationGeneration}
 	raw, _ := json.Marshal([]string{"gormlin.child.spawn.v1", string(execution.OperationID), call.ID})
 	sum := sha256.Sum256(raw)

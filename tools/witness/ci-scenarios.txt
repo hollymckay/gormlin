@@ -53,4 +53,6 @@ send-after-access
 send-during-save
 send-without-access
 image-notice
+access-in-turn
+helper-and-folder
 returned-messages

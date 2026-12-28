@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
+	"github.com/jeffpierce/gormlin/internal/workspace"
 )
 
 type WorkspaceResolver func(context.Context, seam.OpaqueID) (seam.ConfigRevision, seam.AcceptedWorkspace, error)
@@ -34,9 +35,13 @@ func (s *Store) createWorkspace(ctx context.Context, cmd seam.DAGCreateCommand, 
 		if err != nil || caller.Workspace == nil {
 			return nil, err
 		}
-		// Preserve the accepted path/source/revision even after General or the
-		// parent selector changed. Do not re-resolve or filesystem-check it here.
-		prepared = &seam.DAGRunWorkspace{Selection: *caller.Workspace, ConfigRevision: caller.ConfigRevision}
+		// The run starts in the folder this tool call has: the accepted one, or
+		// the one the person has chosen since. Do not filesystem-check it here.
+		selection := *caller.Workspace
+		if pinned, ok := workspace.PinnedRoot(ctx); ok && pinned.Path != selection.Path {
+			selection.Path, selection.Source = pinned.Path, "operation"
+		}
+		prepared = &seam.DAGRunWorkspace{Selection: selection, ConfigRevision: caller.ConfigRevision}
 	}
 
 	if prepared != nil {

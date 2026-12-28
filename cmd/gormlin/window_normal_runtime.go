@@ -48,7 +48,6 @@ func (c *normalComposition) runtime(ctx context.Context) error {
 		ReadSkillCatalog:     skillCatalogReader(d.configAuthority),
 		ReadConfigRevision:   messageConfigRevisionReader(d.configAuthority),
 		CaptureOperatorGrant: captureOperatorGrantFor(w.registry),
-		CheckOperatorGrant:   checkOperatorGrantFor(d.configAuthority, w.store, d.workspaceRoot),
 		ReadAdmissionConfig: func(ctx context.Context) (seam.ConfigRevision, seam.GeneralSettings, error) {
 			snapshot, err := d.configAuthority.Read(ctx)
 			if err != nil {

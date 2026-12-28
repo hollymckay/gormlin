@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/jeffpierce/gormlin/internal/seam"
+	"github.com/jeffpierce/gormlin/internal/workspace"
 )
 
 func (r *Registry) run(ctx context.Context, call ToolCall) (result ToolResult, err error) {
@@ -20,8 +21,17 @@ func (r *Registry) run(ctx context.Context, call ToolCall) (result ToolResult, e
 	}
 	execution := ExecutionContextFrom(ctx)
 	execution.ToolCallID = call.ID
-	if err := checkOperatorGrant(ctx, execution); err != nil {
-		return errorToolResultFromError(call.ID, err), nil
+	var folderError error
+	if execution.CurrentAccess != nil {
+		access, err := execution.CurrentAccess()
+		if err != nil {
+			return errorToolResultFromError(call.ID, err), nil
+		}
+		execution.PermissionTier, execution.WorkspaceRoot, execution.OperatorGrant = access.Tier, access.WorkspaceRoot, access.Grant
+		folderError = access.FolderError
+		if access.WorkspaceRoot != "" {
+			ctx = workspace.Override(ctx, access.WorkspaceRoot)
+		}
 	}
 	ctx = WithExecutionContext(ctx, execution)
 	var workspaceRoots []string
@@ -37,6 +47,9 @@ func (r *Registry) run(ctx context.Context, call ToolCall) (result ToolResult, e
 		return errorToolResultFromError(call.ID, err), nil
 	}
 	resource := admissionResource(family, action, args, workspaceRoots)
+	if folderError != nil && needsFolder(execution, family, action, resource) {
+		return refusedResult(call.ID, "ERR-TOOL-PATH", "folder_unavailable", "ERR-TOOL-PATH: "+folderUnavailable(execution.WorkspaceRoot, folderError)), nil
+	}
 	origin := OriginFromContext(ctx)
 	origin.PermissionTier = execution.PermissionTier
 	origin.OperationID, origin.ToolCallID = string(execution.OperationID), call.ID

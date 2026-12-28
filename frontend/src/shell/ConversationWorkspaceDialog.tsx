@@ -26,7 +26,7 @@ export function ConversationWorkspaceDialog({ client, principal, target, open, o
     : control.picker?.selection?.status === 'cancelled' ? 'Repository selection cancelled.'
     : control.saved ? 'Repository setting saved and read back.'
     : control.intent ? 'A repository request is retained. Read its state or retry that request.'
-    : control.busy ? 'Reading repository settings…' : 'Applies to new work in this conversation. Accepted work keeps its original repository.');
+    : control.busy ? 'Reading repository settings…' : 'Applies to this conversation at once, also while it is working. Helpers and jobs already running keep their folder.');
   return <Modal open={open} onClose={onClose} title={`Repository · ${target.title}`} initialFocusRef={chooseRef} className="conversationWorkspaceDialog">
     <dl className="conversationWorkspaceDialog__selection">
       <dt>Conversation repository</dt><dd>{control.selection ? control.selection.path || 'Use default repository' : 'Not observed'}</dd>

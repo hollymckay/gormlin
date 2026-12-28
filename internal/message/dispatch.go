@@ -40,11 +40,6 @@ func (a *Authority) runDispatch(job *dispatchJob) {
 		}
 	}
 	defer cancel()
-	if failure := a.checkWorkOperatorGrant(dispatchCtx, job); failure != nil {
-		stamp(&timing)
-		a.recordNonCompleted(job, nil, nil, seam.DispatchOutcome{}, *failure, timing, nil, "", log)
-		return
-	}
 	a.applyFullAuthorityCatalog(dispatchCtx, job)
 	dispatchCtx = a.captureSkillContext(dispatchCtx, job)
 	if captureErr := job.op.goalCaptureErr; captureErr != nil {
