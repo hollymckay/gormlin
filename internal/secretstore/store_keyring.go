@@ -35,13 +35,21 @@ func (goKeyring) Delete(service, user string) error        { return keyring.Dele
 var keychainOps keyringOps = goKeyring{}
 
 func platformProtect(id string, plain []byte) (string, error) {
+	wire, value := keyringPrefix+id, plain
+	if len(plain) > maxKeychainValue {
+		var err error
+		if wire, value, err = seal(id, plain); err != nil {
+			return "", err
+		}
+		defer clear(value)
+	}
 	started := time.Now()
-	err := keychainOps.Set(KeyringService, id, string(plain))
+	err := keychainOps.Set(KeyringService, id, string(value))
 	keyringReceipt("set", id, started, err)
 	if err != nil {
 		return "", err
 	}
-	return keyringPrefix + id, nil
+	return wire, nil
 }
 
 func platformDPAPIOpen([]byte) ([]byte, error) {

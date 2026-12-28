@@ -1,6 +1,7 @@
 // Package secretstore protects secrets at rest with the platform's own store:
 // DPAPI on Windows, the OS keychain on macOS and Linux. A protected value is a
-// self-describing string ("gormsec1:dpapi:<base64>" or "gormsec1:keyring:<id>");
+// self-describing string ("gormsec1:dpapi:<base64>", "gormsec1:keyring:<id>" or,
+// for a value too large for a keychain item, "gormsec1:sealed:<base64>:<id>");
 // anything without that prefix is plaintext and is returned as it is.
 //
 // A missing store is never a hold: Protect reports the cause and the caller
@@ -21,6 +22,7 @@ const (
 	prefix        = "gormsec1:"
 	dpapiPrefix   = prefix + "dpapi:"
 	keyringPrefix = prefix + "keyring:"
+	sealedPrefix  = prefix + "sealed:"
 	// KeyringService is the OS keychain service every keyring-held secret uses.
 	KeyringService = "gormlin-secret"
 	maxSecret      = 1 << 20
@@ -71,6 +73,9 @@ func Unprotect(wire string) (plain []byte, protected bool, err error) {
 	case strings.HasPrefix(wire, keyringPrefix):
 		plain, err = platformKeyringGet(strings.TrimPrefix(wire, keyringPrefix))
 		return plain, true, err
+	case strings.HasPrefix(wire, sealedPrefix):
+		plain, err = openSealed(wire)
+		return plain, true, err
 	case strings.HasPrefix(wire, prefix):
 		return nil, true, errors.New("protected secret names an unknown store")
 	}
@@ -80,6 +85,10 @@ func Unprotect(wire string) (plain []byte, protected bool, err error) {
 // Delete removes the keychain item a protected value refers to; plaintext and
 // DPAPI values hold nothing outside themselves.
 func Delete(wire string) error {
+	if sealed, ok := strings.CutPrefix(wire, sealedPrefix); ok {
+		_, id, _ := strings.Cut(sealed, ":")
+		return platformKeyringDelete(id)
+	}
 	if !strings.HasPrefix(wire, keyringPrefix) {
 		return nil
 	}

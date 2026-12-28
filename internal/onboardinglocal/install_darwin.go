@@ -16,11 +16,15 @@ import (
 
 type darwinInstaller struct{}
 
+// darwinDetachWait bounds the detach of the installer's disk image. The image is read-only and everything on it has been
+// copied and checked by then, so it is forced: Spotlight and the signature check otherwise hold the volume for seconds.
+const darwinDetachWait = 30 * time.Second
+
 func newPlatformInstaller() platformInstaller { return darwinInstaller{} }
 
 func (darwinInstaller) observe(ctx context.Context, m *Manager, op *operation) installObservation {
 	obs := installObservation{platform: "darwin", state: "missing", minimumOS: "14.0", available: true,
-		effects: []string{"Download the official Ollama disk image.", "Copy Ollama.app into your user Applications folder if it is absent.", "Open Ollama.app; macOS may ask to add its command-line tool."}}
+		effects: []string{"Download the official Ollama disk image.", "Copy Ollama.app into your user Applications folder if it is absent.", "Start its server while Gormlin is open and pull the configured embedding model. macOS asks nothing and no administrator password is needed."}}
 	osVersion, err := darwinOSVersion(ctx, m, op)
 	if err != nil {
 		obs.cause = "os_version_unavailable"
@@ -52,7 +56,7 @@ func (darwinInstaller) observe(ctx context.Context, m *Manager, op *operation) i
 	return obs
 }
 
-func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) error {
+func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) (err error) {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return &Error{Cause: "install_path_unavailable"}
@@ -61,7 +65,12 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 	if err != nil {
 		return &Error{Cause: "install_staging_failed"}
 	}
-	defer func() { _ = m.removeOwnedPath(op, staging) }()
+	stagingRemoved := false
+	defer func() {
+		if !stagingRemoved {
+			_ = m.removeOwnedPath(op, staging)
+		}
+	}()
 	dmg := filepath.Join(staging, "Ollama.dmg")
 	if err := downloadFile(ctx, m.downloadClient, "https://ollama.com/download/Ollama.dmg", dmg); err != nil {
 		return err
@@ -77,18 +86,15 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 		return errors.Join(&Error{Cause: "install_staging_failed"}, m.settleSetupResource(op, mountID, "not_created"))
 	}
 	mountAttempted := false
-	mountAttached := false
 	detachMount := func() error {
-		cleanup, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+		cleanup, cancel := context.WithTimeout(context.Background(), darwinDetachWait)
 		defer cancel()
-		_, _, err := runOwnedCommandForCleanup(cleanup, m, op, staging, "/usr/bin/hdiutil", "detach", mount)
-		if err != nil {
+		_, _, err := runOwnedCommandForCleanup(cleanup, m, op, staging, "/usr/bin/hdiutil", "detach", "-force", mount)
+		// Stop can end the attach before it says whether it mounted the image, and a detach of nothing
+		// fails. What counts is that no volume is left on the owned folder: it is then on its parent's.
+		if err != nil && darwinVolumeMounted(staging, mount) {
 			return err
 		}
-		if !mountAttached {
-			return errors.New("mount attachment outcome is unconfirmed")
-		}
-		// This is same-owner live detach evidence, not a cold mount identity.
 		return m.settleSetupResource(op, mountID, "released")
 	}
 	// Reserve the one cleanup obligation before attach can have an effect.
@@ -107,14 +113,25 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 			_ = m.settleSetupResource(op, mountID, "not_created")
 			return
 		}
-		if m.hasOwnedProcessFor(op) {
-			m.log.Warn("Ollama installer mount detach remains unconfirmed", "module", "onboarding.local",
-				"operation_id", operationID(op), "cause_type", "mount_detach_waiting_for_owned_process", "resource_retained", true)
-			return
+		// Ollama is started only once the image is gone: while it is being detached, every
+		// other launch of this setup is refused. The detach took more than 4 s on GitHub's Mac.
+		// The cleanup of the last command may have begun it already; this then waits for that one.
+		for deadline := time.Now().Add(darwinDetachWait); !stagingRemoved && time.Now().Before(deadline); {
+			stagingRemoved = m.waitRetainedPath(context.Background(), staging)
+			if m.ctx.Err() != nil {
+				break // Gormlin is closing
+			}
+			if !stagingRemoved {
+				<-time.After(250 * time.Millisecond) // a detach that fails at once is not repeated in a tight loop
+			}
 		}
-		if !m.waitRetainedPath(context.Background(), staging) {
+		if !stagingRemoved {
 			m.log.Warn("Ollama installer mount detach remains unconfirmed", "module", "onboarding.local",
 				"operation_id", operationID(op), "cause_type", "mount_detach_unconfirmed", "resource_retained", true)
+			// Ollama is copied, but it cannot be started while its image is still held.
+			if err == nil {
+				err = &Error{Cause: "staging_cleanup_unconfirmed"}
+			}
 		}
 	}()
 	if op != nil {
@@ -127,7 +144,6 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 	mountAttempted = true
 	_, created, err := runOwnedCommandWithCreation(ctx, m, op, "/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
 	mountAttempted = created
-	mountAttached = err == nil && created
 	if err != nil {
 		return &Error{Cause: "installer_mount_failed"}
 	}
@@ -161,6 +177,7 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 	}
 	copyPath, copyID, err := m.createSetupStage(op, applications, ".Ollama.app-install-", ".app", "macos_copy_stage")
 	if err != nil {
+		m.log.Warn("Ollama installer copy folder could not be prepared", "effect", "Ollama was not installed; the person can press Install Ollama again", "module", "onboarding.local", "operation_id", operationID(op), "cause", err.Error())
 		return &Error{Cause: "install_staging_failed"}
 	}
 	published := false
@@ -205,6 +222,9 @@ func darwinBundleExecutable(ctx context.Context, m *Manager, op *operation, appP
 	return strings.TrimSpace(string(output)), err
 }
 
+// start runs the bundled server itself, as on Windows and Linux. Opening Ollama.app instead shows two questions before
+// its server starts: whether to move it to /Applications, and an administrator password for its command-line tool. Setup
+// waited behind them without end (GitHub's Mac, run 52231373712).
 func (darwinInstaller) start(ctx context.Context, m *Manager, op *operation, appPath string) error {
 	if cause := ownedEndpointCause("darwin", op.endpoint); cause != "" {
 		return &Error{Cause: cause}
@@ -212,10 +232,25 @@ func (darwinInstaller) start(ctx context.Context, m *Manager, op *operation, app
 	if !filepath.IsAbs(appPath) || !strings.HasSuffix(appPath, ".app") {
 		return &Error{Cause: "install_launch_failed"}
 	}
-	if _, err := runOwnedCommand(ctx, m, op, "/usr/bin/open", "-a", appPath); err != nil {
+	host, ok := ownedOllamaHost(op.endpoint)
+	if !ok {
+		return &Error{Cause: "owned_endpoint_unsupported"}
+	}
+	env := withOwnedEnvironment(os.Environ(), "OLLAMA_HOST", host, false)
+	m.log.Info("starting owned Ollama server", "module", "onboarding.local", "operation_id", operationID(op), "config_revision", op.revision, "target", host)
+	if err := startOwnedCommandWithEnv(ctx, m, op, filepath.Join(appPath, "Contents", "Resources", "ollama"), env, "serve"); err != nil {
 		return &Error{Cause: "install_launch_failed"}
 	}
 	return nil
+}
+
+// darwinVolumeMounted reports whether mount is a volume of its own. A folder that cannot be read counts as one.
+func darwinVolumeMounted(parent, mount string) bool {
+	var outer, inner unix.Stat_t
+	if unix.Lstat(parent, &outer) != nil || unix.Lstat(mount, &inner) != nil {
+		return true
+	}
+	return outer.Dev != inner.Dev
 }
 
 func darwinAppPaths() []string {

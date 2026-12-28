@@ -23,6 +23,12 @@ func (m *Manager) retryRetainedPathsFor(ctx context.Context, op *operation) bool
 	m.mu.Lock()
 	paths := make([]string, 0, len(m.retainedPaths))
 	for path, owner := range m.retainedPaths {
+		// A reserved cleanup whose effect is still running cannot be retried. An
+		// attempt here did nothing but save the status once more in the background,
+		// and that write in flight made the installer's next step refuse itself.
+		if lock := m.retainedPathLocks[path]; lock != nil && lock.cleanup != nil && !lock.cleanup.ready {
+			continue
+		}
 		if owner == op {
 			paths = append(paths, path)
 		}
@@ -125,20 +131,6 @@ func (m *Manager) retainOwnedPathUntil(op *operation, path string, cleanup func(
 		return err
 	}
 	return m.persistSetup(op)
-}
-
-func (m *Manager) hasOwnedProcessFor(op *operation) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if op != nil && op.cleanupProducers != 0 {
-		return true
-	}
-	for process := range m.ownedProcesses {
-		if m.processOperations[process] == op {
-			return true
-		}
-	}
-	return m.hasLaunchForLocked(op)
 }
 
 // forgetPersistedReleasedPathsLocked retires only a live owner's already
