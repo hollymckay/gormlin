@@ -3,6 +3,7 @@ package pricing
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -85,19 +86,40 @@ func (s *Store) EstimateByID(ctx context.Context, id seam.OpaqueID) (seam.Pricin
 	return rec.result, nil
 }
 
+// EstimatesByAttemptIDs returns every retained estimate for each nonempty ID,
+// in input-ID order and oldest first per ID, keeping duplicates and skipping
+// missing IDs. Retained records are immutable once published by addEstimate, so
+// pointers to them are gathered under the lock (at most maxEstimates at a time)
+// and their values are copied into the one result slice outside it.
 func (s *Store) EstimatesByAttemptIDs(ctx context.Context, ids []seam.OpaqueID) ([]seam.PricingEstimate, error) {
-	result := make([]seam.PricingEstimate, 0)
+	// scratch holds retained record pointers only, never their values.
+	scratch := make([]*estimateRecord, 0, min(len(ids), maxEstimates))
+	out := []seam.PricingEstimate{}
+	flush := func() {
+		out = slices.Grow(out, len(scratch))
+		for _, rec := range scratch {
+			out = append(out, rec.result)
+		}
+		scratch = scratch[:0]
+	}
 	for _, id := range ids {
 		if id == "" {
 			continue
 		}
-		for _, rec := range s.mem.forAttempt(id) {
-			result = append(result, rec.result)
+		s.mem.mu.Lock()
+		if len(scratch) > 0 && len(scratch)+len(s.mem.byAttempt[id]) > maxEstimates {
+			s.mem.mu.Unlock()
+			flush()
+			s.mem.mu.Lock()
 		}
+		for _, key := range s.mem.byAttempt[id] {
+			scratch = append(scratch, s.mem.estimates[key])
+		}
+		s.mem.mu.Unlock()
 	}
-	return result, nil
+	flush()
+	return out, nil
 }
-
 func validEstimateRequest(request seam.PricingEstimateRequest) error {
 	if request.AttemptID == "" || request.AccountID == "" || request.RouteInstanceID == "" || request.VendorID == "" {
 		return fmt.Errorf("pricing: exact attempt, account, route and vendor attribution required")
