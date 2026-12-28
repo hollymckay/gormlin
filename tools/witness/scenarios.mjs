@@ -94,8 +94,8 @@ export const scenarios = {
     reap(92); // the command ends with an error
     const notice = ctx.page.getByRole('button', { name: /^Background command, sleep 92, failed, took / });
     const drawn = async () => {
-      await notice.waitFor({ state: 'visible', timeout: 30000 }); // fails when there are two
-      return !(await ctx.page.locator('.gormlinTranscript').innerText()).includes('schema_version');
+      await notice.waitFor({ state: 'visible', timeout: 30000 });
+      return await ctx.page.getByRole('button', { name: /^Background command/ }).count() === 1 && !(await ctx.page.locator('.gormlinTranscript').innerText()).includes('schema_version');
     };
     const live = await drawn();
     await ctx.shot('bg-ended');
@@ -108,7 +108,7 @@ export const scenarios = {
     const restored = await drawn();
     await ctx.shot('bg-ended-restored');
     report(ctx, 'background', t0, { click_to_turn_continues_ms: Math.round(turn - t0.mono), process_alive_after: stillRunning }, { 'the moved command still runs': stillRunning,
-      'the chat says that the command ended, without its data': live, 'the row opens to how it ended': facts, 'the open row has no data either': open, 'and to its output': output, 'the row is there after a restart': restored });  },
+      'the chat says once that the command ended, without its data': live, 'the row opens to how it ended': facts, 'the open row has no data either': open, 'and to its output': output, 'the row is there after a restart': restored });  },
 
   // Send now: a typed message interrupts the running turn and is delivered at once.
   async 'send-now'(ctx) {

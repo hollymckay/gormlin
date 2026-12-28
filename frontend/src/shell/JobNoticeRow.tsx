@@ -1,5 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { adminErrorText } from '../admin/adminErrorText';
+import type { JobOutputCoverage, JobTarget } from '../bridge/generated/jobs.gen';
 import { StatusIndicator } from '../primitives/status-indicator';
 import { stateFor } from '../state-vocab';
 import { JOB_STATE, JobNoticeSource, endingText, jobResultOf, readOutputTail, useJobStatus, type OutputTail } from './jobNotice';
@@ -37,12 +38,14 @@ export function JobNoticeRow({ content, itemID, rowStateKey }: { readonly conten
       </dl>
       {error && <p role="status">{error}</p>}
       {command && <><div className="toolCallRow__auditLabel">What ran</div><pre className="toolCallRow__sourceText">{command}</pre></>}
-      {status && (status.output ? <JobOutputTail target={result.source} end={status.output.durable_through} /> : <p>Its output is not available.</p>)}
+      {status && (status.output ? <JobOutputTail target={result.source} coverage={status.output} /> : <p>Its output is not available.</p>)}
     </>}
   </TranscriptRow>;
 }
 
-function JobOutputTail({ target, end }: { readonly target: { readonly job_id: string; readonly job_attempt_id: string }; readonly end: number }) {
+function JobOutputTail({ target, coverage }: { readonly target: JobTarget; readonly coverage: JobOutputCoverage }) {
+  const end = coverage.durable_through;
+  const whole = coverage.closed && !coverage.unobserved_tail && coverage.dropped_bytes === 0;
   const source = useContext(JobNoticeSource);
   const [tail, setTail] = useState<OutputTail | null>(null);
   const [error, setError] = useState('');
@@ -53,9 +56,9 @@ function JobOutputTail({ target, end }: { readonly target: { readonly job_id: st
       (cause: unknown) => { if (live) setError(adminErrorText(cause, 'The output could not be read.')); });
     return () => { live = false; };
   }, [source, target.job_id, target.job_attempt_id, end]);
-  if (end === 0) return <p>The command wrote no output.</p>;
+  if (end === 0) return <p>{whole ? 'The command wrote no output.' : 'None of its output was kept.'}</p>;
   return <>
-    <div className="toolCallRow__auditLabel">{tail?.cut ? 'End of its output (Jobs has all of it)' : 'Its output'}</div>
+    <div className="toolCallRow__auditLabel">{tail?.cut ? 'End of its output (Jobs has the rest)' : 'Its output'}{whole ? '' : ', as far as it was kept'}</div>
     {error ? <p role="status">{error}</p> : <pre className="toolCallRow__sourceText jobNotice__output" tabIndex={0} aria-label="Command output">{tail?.text ?? 'Reading.'}</pre>}
   </>;
 }

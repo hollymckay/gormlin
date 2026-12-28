@@ -15,7 +15,7 @@ export function jobResultOf(content: string): JobTerminalResult | null {
   try {
     const message = JSON.parse(content) as { readonly schema_version?: string; readonly result?: Partial<JobTerminalResult> } | null;
     const result = message?.schema_version === 'gormlin.job.terminal-result.v1' ? message.result : undefined;
-    return result?.outcome !== undefined && result.outcome in JOB_STATE && typeof result.source?.job_id === 'string' ? result as JobTerminalResult : null;
+    return result?.outcome !== undefined && Object.keys(JOB_STATE).includes(result.outcome) && typeof result.source?.job_id === 'string' ? result as JobTerminalResult : null;
   } catch { return null; }
 }
 
@@ -41,7 +41,7 @@ function read(source: Pick<JobsClient, 'jobsStatus'>, key: string, target: JobTa
   const reading: Reading = { answer: source.jobsStatus(target) };
   readings.set(key, reading);
   if (readings.size > LIMIT) readings.delete(readings.keys().next().value!);
-  reading.answer.then((status) => { reading.status = status; }, () => { readings.delete(key); });
+  reading.answer.then((status) => { reading.status = status; }, () => { if (readings.get(key) === reading) readings.delete(key); });
   return reading;
 }
 
