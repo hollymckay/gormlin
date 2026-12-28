@@ -105,15 +105,14 @@ func (r *Resources) signInChatGPT(ctx context.Context, sourceID string) error {
 		return signInError("chatgpt_store_unavailable", "")
 	}
 	if err := r.SIWC.SignIn(ctx, sourceID, applink.Open); err != nil {
-		if ctx.Err() != nil {
-			return signInError("chatgpt_signin_cancelled", "")
-		}
 		cause := "chatgpt_signin_failed"
 		switch {
 		case errors.Is(err, siwc.ErrBrowser):
 			cause = "chatgpt_browser_failed"
 		case errors.Is(err, credentialauthority.ErrSIWCSuperseded):
 			cause = "chatgpt_signin_superseded"
+		case errors.Is(err, context.Canceled):
+			cause = "chatgpt_signin_cancelled"
 		case errors.Is(err, credentialauthority.ErrSIWCStore):
 			cause = "chatgpt_store_unavailable"
 			slog.Default().Error("chatgpt sign-in store not readable", "module", "providerhost", "receipt", true, "source_id", sourceID, "cause", err.Error())
@@ -130,11 +129,6 @@ func (r *Resources) signInChatGPT(ctx context.Context, sourceID string) error {
 			cause = "chatgpt_exchange_failed"
 		}
 		return signInError(cause, "")
-	}
-	// The session is saved: a cancel that arrives now does not undo that, so it does not stop this read.
-	if _, err := r.SIWC.Load(context.WithoutCancel(ctx), sourceID); err != nil {
-		slog.Default().Error("chatgpt session not readable after it was saved", "module", "providerhost", "receipt", true, "source_id", sourceID, "cause", err.Error())
-		return signInError("chatgpt_store_unavailable", "")
 	}
 	return nil
 }

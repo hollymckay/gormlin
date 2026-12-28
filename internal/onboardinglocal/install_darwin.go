@@ -86,18 +86,15 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) (
 		return errors.Join(&Error{Cause: "install_staging_failed"}, m.settleSetupResource(op, mountID, "not_created"))
 	}
 	mountAttempted := false
-	mountAttached := false
 	detachMount := func() error {
 		cleanup, cancel := context.WithTimeout(context.Background(), darwinDetachWait)
 		defer cancel()
 		_, _, err := runOwnedCommandForCleanup(cleanup, m, op, staging, "/usr/bin/hdiutil", "detach", "-force", mount)
-		if err != nil {
+		// Stop can end the attach before it says whether it mounted the image, and a detach of nothing
+		// fails. What counts is that no volume is left on the owned folder: it is then on its parent's.
+		if err != nil && darwinVolumeMounted(staging, mount) {
 			return err
 		}
-		if !mountAttached {
-			return errors.New("mount attachment outcome is unconfirmed")
-		}
-		// This is same-owner live detach evidence, not a cold mount identity.
 		return m.settleSetupResource(op, mountID, "released")
 	}
 	// Reserve the one cleanup obligation before attach can have an effect.
@@ -121,8 +118,8 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) (
 		// The cleanup of the last command may have begun it already; this then waits for that one.
 		for deadline := time.Now().Add(darwinDetachWait); !stagingRemoved && time.Now().Before(deadline); {
 			stagingRemoved = m.waitRetainedPath(context.Background(), staging)
-			if ctx.Err() != nil {
-				break
+			if m.ctx.Err() != nil {
+				break // Gormlin is closing
 			}
 			if !stagingRemoved {
 				<-time.After(250 * time.Millisecond) // a detach that fails at once is not repeated in a tight loop
@@ -147,7 +144,6 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) (
 	mountAttempted = true
 	_, created, err := runOwnedCommandWithCreation(ctx, m, op, "/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg)
 	mountAttempted = created
-	mountAttached = err == nil && created
 	if err != nil {
 		return &Error{Cause: "installer_mount_failed"}
 	}
@@ -246,6 +242,15 @@ func (darwinInstaller) start(ctx context.Context, m *Manager, op *operation, app
 		return &Error{Cause: "install_launch_failed"}
 	}
 	return nil
+}
+
+// darwinVolumeMounted reports whether mount is a volume of its own. A folder that cannot be read counts as one.
+func darwinVolumeMounted(parent, mount string) bool {
+	var outer, inner unix.Stat_t
+	if unix.Lstat(parent, &outer) != nil || unix.Lstat(mount, &inner) != nil {
+		return true
+	}
+	return outer.Dev != inner.Dev
 }
 
 func darwinAppPaths() []string {

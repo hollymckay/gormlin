@@ -262,6 +262,9 @@ func (s *SIWCStore) saveSignIn(ctx context.Context, sourceID string, prior *siwc
 	if prior != nil && errors.Is(err, errSIWCMissing) {
 		return errors.New("SIWC source was removed during sign-in")
 	}
+	if err != nil && !errors.Is(err, errSIWCMissing) {
+		return err // what is saved cannot be compared, so it is not replaced
+	}
 	if err == nil && current.Subject != session.Subject {
 		return fmt.Errorf("%w: another ChatGPT account is saved for this source", siwc.ErrIdentity)
 	}

@@ -100,7 +100,7 @@ func (m *Manager) waitForDaemon(op *operation, managedServe bool) bool {
 			}
 			return false
 		}
-		if !setupConsentMatches(op.consent, revision, endpoint, model) {
+		if !setupConsentMatches(op.consent, endpoint, model) {
 			m.fail(op, "setup_changed")
 			return false
 		}
