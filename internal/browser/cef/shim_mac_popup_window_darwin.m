@@ -56,9 +56,13 @@ static int CEF_CALLBACK popup_window_allows(cef_window_delegate_t* self, cef_win
   return 1;
 }
 
-/* Centered, as large as the page asked for its content to be (800 by 600 when
- * it did not ask), and no larger than the screen. */
-static void popup_window_size(cef_window_t* window, int width, int height) {
+/* As large as the page asked for its content to be (800 by 600 when it did not
+ * ask), and no larger than the screen. Where the page asked, wholly on the
+ * screen that place is on; in the middle when it did not ask, or no screen is
+ * there. A page counts from the top left of the first screen, Cocoa from its
+ * bottom left. */
+static void popup_window_place(cef_window_t* window, const shim_lifecycle_browser_t* entry) {
+  int width = entry->popup_width, height = entry->popup_height;
   NSView* view = (NSView*)window->get_window_handle(window);
   NSWindow* native = [view window];
   NSSize outer = [native frameRectForContentRect:NSMakeRect(0, 0, width > 0 ? width : 800,
@@ -66,6 +70,19 @@ static void popup_window_size(cef_window_t* window, int width, int height) {
   NSSize screen = [[NSScreen mainScreen] visibleFrame].size;
   cef_size_t size = {(int)MIN(outer.width, screen.width), (int)MIN(outer.height, screen.height)};
   window->center_window(window, &size);
+  if (!entry->popup_x_set && !entry->popup_y_set) return;
+  CGFloat top = NSMaxY([[[NSScreen screens] firstObject] frame]);
+  NSRect frame = [native frame];
+  CGFloat x = entry->popup_x_set ? entry->popup_x : NSMinX(frame);
+  CGFloat y = entry->popup_y_set ? top - entry->popup_y : NSMaxY(frame); /* the window's upper edge */
+  for (NSScreen* at in [NSScreen screens]) {
+    NSRect all = [at frame], free = [at visibleFrame];
+    if (x < NSMinX(all) || x >= NSMaxX(all) || y <= NSMinY(all) || y > NSMaxY(all)) continue;
+    x = MAX(NSMinX(free), MIN(x, NSMaxX(free) - NSWidth(frame)));
+    y = MIN(NSMaxY(free), MAX(y, NSMinY(free) + NSHeight(frame)));
+    [native setFrameTopLeftPoint:NSMakePoint(x, y)];
+    return;
+  }
 }
 
 static void CEF_CALLBACK popup_window_created(cef_window_delegate_t* self,
@@ -233,7 +250,7 @@ static int popup_native_window_create(shim_lifecycle_browser_t* entry,
     window->base.add_child_view(&window->base, &view->base);
     popup->browser_id = entry->browser_id; /* a link's own window makes its browser only here */
   }
-  if (!popup->destroyed) popup_window_size(window, entry->popup_width, entry->popup_height);
+  if (!popup->destroyed) popup_window_place(window, entry);
   /* The one native show gate, sign-out first: a popup or DevTools window of a
    * profile a sign-out has hidden is never ordered in, before or after its
    * bind, and is closed. */

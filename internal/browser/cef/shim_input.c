@@ -15,6 +15,7 @@
  * sequence, so the Go host can drive down/char/up independently. */
 
 #include "shim_internal.h"
+#include "shim_link_referrer.h"
 #if defined(__APPLE__)
 #include "shim_presentation_mac.h"
 #include "shim_views_private.h"
@@ -184,6 +185,12 @@ int shim_load_url(int handle, const unsigned short* url, int len) {
   f->load_url(f, &u);
   release_ref(&f->base);
   return 1;
+}
+
+int shim_load_link(int handle, const unsigned short* url, int len, int ticket) {
+  cef_browser_t* br = shim_table_get(handle);
+  if (br != NULL) shim_link_referrer_bind(ticket, br->get_identifier(br));
+  return shim_load_url(handle, url, len);
 }
 
 int shim_go_back(int handle) {

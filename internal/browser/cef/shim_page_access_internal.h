@@ -81,8 +81,10 @@ static inline void shim_popup_frame_release(void* f) { (void)f; }
 static inline void shim_popup_frame_abort(int o, int p, int h) { (void)o; (void)p; (void)h; }
 #endif
 
-/* shim_link_window.c */
-int shim_link_window_open(cef_browser_t* browser, const cef_string_t* url);
+/* shim_link_window.c: ticket is the referrer's (shim_link_referrer.h). A popup_id with this bit is such a window:
+ * above the ids CEF counts for a page's popups; 20 bits reach Go. */
+#define SHIM_LINK_WINDOW_ID 0x80000
+int shim_link_window_open(cef_browser_t* browser, const cef_string_t* url, int ticket);
 
 /* Page popups adopted as Gormlin tabs (shim_popup_tab_windows.c,
  * shim_popup_tab_darwin.m, shim_popup_tab_linux.c). */

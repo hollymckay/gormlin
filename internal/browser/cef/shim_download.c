@@ -219,6 +219,7 @@ typedef struct authorized_download {
   int handle, browser_id;
   int once;         /* a form, a blob:, a Save As dialog: cannot be asked for again */
   int again, paused, hold, cancelled; /* hold: to be paused at its first update */
+  int waiting;      /* to be asked for again after another one of the same address */
   long long received, total;
   text_t url, mime;
   struct authorized_download* next;
@@ -287,6 +288,26 @@ static void report_row(const authorized_download_t* e, int state, int reason) {
     goCefDownloadEvent(e->handle, e->row, e->received, e->total, state, reason, runs, runs && e->hold, empty, 0, empty, 0);
 }
 
+/* CEF does not say which request an answer belongs to. So of one address only one is out at a time. */
+static void ask_next(void) {
+  for (authorized_download_t* e = g_authorized; e != NULL; e = e->next) {
+    if (!e->waiting) continue;
+    int out = 0;
+    for (authorized_download_t* o = g_authorized; o != NULL; o = o->next) out |= o->id == 0 && !o->waiting && text_same(&o->url, &e->url);
+    if (out) continue;
+    e->waiting = 0;
+    if (e->cancelled) { authorized_drop(e); ask_next(); return; }
+    shim_lifecycle_browser_t* from = shim_lifecycle_browsers;
+    while (from != NULL && (from->browser == NULL || from->browser_id != e->browser_id)) from = from->next;
+    cef_browser_host_t* host = from != NULL ? from->browser->get_host(from->browser) : NULL;
+    if (host == NULL) continue; /* on its way out: shim_download_browser_gone takes it up */
+    cef_string_t url;
+    shim_set_str(&url, e->url.s, e->url.n);
+    host->start_download(host, &url);
+    host->base.release(&host->base);
+  }
+}
+
 /* From the page that opened the one that is gone, else from any other of its profile. No referrer goes with it. */
 static int ask_again(authorized_download_t* e, const shim_lifecycle_browser_t* gone) {
   shim_lifecycle_browser_t* from = NULL;
@@ -294,15 +315,10 @@ static int ask_again(authorized_download_t* e, const shim_lifecycle_browser_t* g
     if (o == gone || o->browser == NULL || o->retired || o->closing || o->kept || o->kind != gone->kind || o->profile != gone->profile) continue;
     if (from == NULL || o->browser_id == gone->opener_id) from = o;
   }
-  cef_browser_host_t* host = from != NULL ? from->browser->get_host(from->browser) : NULL;
-  if (host == NULL) return 0;
+  if (from == NULL) return 0;
   e->browser_id = from->browser_id;
-  e->again = 1;
+  e->again = e->waiting = 1;
   e->received = 0;
-  cef_string_t url;
-  shim_set_str(&url, e->url.s, e->url.n);
-  host->start_download(host, &url);
-  host->base.release(&host->base);
   return 1;
 }
 
@@ -327,6 +343,7 @@ void shim_download_browser_gone(cef_browser_t* browser) {
     report_row(e, asked ? SHIM_DOWNLOAD_IN_PROGRESS : SHIM_DOWNLOAD_INTERRUPTED, asked ? 0 : SHIM_DOWNLOAD_PAGE_CLOSED);
     if (!asked) authorized_drop(e);
   }
+  ask_next();
 }
 
 /* The answer to a download asked for again joins its row. Another type than the first one's, such as a page that says
@@ -337,7 +354,7 @@ static void adopt_again(cef_browser_t* browser, cef_download_item_t* item, unsig
   text_take(&url, item->get_original_url(item));
   authorized_download_t* e = g_authorized;
   int browser_id = browser->get_identifier(browser);
-  while (e != NULL && !(e->id == 0 && e->browser_id == browser_id && text_same(&e->url, &url))) e = e->next;
+  while (e != NULL && !(e->id == 0 && !e->waiting && e->browser_id == browser_id && text_same(&e->url, &url))) e = e->next;
   if (e != NULL) {
     text_take(&mime, item->get_mime_type(item));
     int other = e->mime.n > 0 && mime.n > 0 && !text_same(&e->mime, &mime);
@@ -348,6 +365,7 @@ static void adopt_again(cef_browser_t* browser, cef_download_item_t* item, unsig
     } else {
       e->id = id;
     }
+    ask_next();
   }
   free(url.s);
   free(mime.s);

@@ -1,6 +1,7 @@
 //go:build windows || darwin || linux
 
 #include "shim_navigation_private.h"
+#include "shim_link_referrer.h"
 #include "shim_webrtc.h"
 #include "shim_attachment_download.h"
 #include "shim_secure.h"
@@ -87,7 +88,8 @@ static int CEF_CALLBACK on_before_browse(cef_request_handler_t* self,
  * Chromium opens a window of its own for it, which a file never leaves again
  * (Dec 28 2026). It is a tab behind this one, as the page menu's "Open link in
  * new tab"; Ctrl+Shift puts it in front, and Shift alone asks for a window of
- * its own (shim_link_window.c). */
+ * its own (shim_link_window.c). From a Private or Secure tab that is a tab of
+ * the same kind instead. */
 static int CEF_CALLBACK on_open_urlfrom_tab(cef_request_handler_t* self,
     cef_browser_t* browser, cef_frame_t* frame, const cef_string_t* url,
     cef_window_open_disposition_t disposition, int user_gesture) {
@@ -101,8 +103,9 @@ static int CEF_CALLBACK on_open_urlfrom_tab(cef_request_handler_t* self,
       (disposition == CEF_WOD_NEW_FOREGROUND_TAB || disposition == CEF_WOD_NEW_BACKGROUND_TAB ||
        disposition == CEF_WOD_NEW_WINDOW) &&
       (shim_utf16_has_prefix(text, length, "http://") || shim_utf16_has_prefix(text, length, "https://"));
-  if (ours && disposition == CEF_WOD_NEW_WINDOW) ours = shim_link_window_open(browser, url);
-  else if (ours) shim_emit_event(handle, SHIM_EV_OPEN_LINK_TAB, url, disposition == CEF_WOD_NEW_BACKGROUND_TAB);
+  int ticket = ours ? shim_link_referrer_note(browser, frame, url) : 0;
+  if (ours && disposition == CEF_WOD_NEW_WINDOW && slot->context_kind == SHIM_CONTEXT_CONTENT) ours = shim_link_window_open(browser, url, ticket);
+  else if (ours) shim_emit_event(handle, SHIM_EV_OPEN_LINK_TAB, url, (disposition == CEF_WOD_NEW_BACKGROUND_TAB) | (ticket << 1));
   release_nav_args(browser, frame, NULL);
   return ours;
 }

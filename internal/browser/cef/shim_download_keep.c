@@ -17,6 +17,7 @@
 #include "shim_download.h"
 #include "shim_presentation_trace.h"
 #include "include/capi/cef_task_capi.h"
+#include "include/capi/cef_string_visitor_capi.h"
 #if defined(__APPLE__)
 #include "shim_mac_popup_window.h"
 #endif
@@ -57,7 +58,7 @@ int shim_download_keep(shim_lifecycle_browser_t* e, uint64_t attempt) {
   static const unsigned short blank[] = {'a','b','o','u','t',':','b','l','a','n','k',0};
   if (e->kept) return shim_download_keeps(e);
   if (!shim_download_keeps(e)) return 0;
-  int own = shim_page_history(e->browser) != SHIM_POPUP_HISTORY_BLANK;
+  int own = !e->showed_nothing || shim_page_history(e->browser) != SHIM_POPUP_HISTORY_BLANK;
   cef_frame_t* frame = own ? e->browser->get_main_frame(e->browser) : NULL;
   if (own && frame == NULL) return 0; /* no page to leave: closed as any other */
   e->close_attempt = e->join_attempt = attempt;
@@ -122,11 +123,68 @@ void shim_download_ended(cef_browser_t* browser) {
   if (e->kept || (e->leaving && !shim_jsdialog_leave_open(e->browser_id))) close_soon(e);
 }
 
+static void showed_nothing(shim_lifecycle_browser_t* e) {
+  e->showed_nothing = 1;
+  goCefDownloadPopup(e->handle > 0 ? e->handle : shim_popup_opener_handle(e->browser_id), e->browser_id,
+                     e->epoch, e->token, e->profile, e->kind);
+}
+
+static int at(const cef_string_t* s, int i, const char* word) {
+  return shim_utf16_has_prefix((const unsigned short*)s->str + i, (int)s->length - i, word);
+}
+
+static int after(const cef_string_t* s, int i, const char* word) {
+  while (i < (int)s->length && !at(s, i, word)) i++;
+  return i < (int)s->length ? i + (int)strlen(word) : (int)s->length;
+}
+
+/* Whether a document, as Chromium writes it out, has anything in its body but scripts and styles. */
+static int shows(const cef_string_t* source) {
+  if (source == NULL || source->str == NULL) return 0;
+  int end = (int)source->length, i = after(source, 0, "<body");
+  if (i >= end) return after(source, 0, "<frameset") < end;
+  i = after(source, i, ">");
+  while (i < end) {
+    unsigned int c = source->str[i];
+    if (c == ' ' || c == '\n' || c == '\r' || c == '\t') i++;
+    else if (at(source, i, "<script")) i = after(source, i, "</script>");
+    else if (at(source, i, "<style")) i = after(source, i, "</style>");
+    else if (at(source, i, "<!--")) i = after(source, i, "-->");
+    else return !at(source, i, "</body>");
+  }
+  return 0;
+}
+
+typedef struct {
+  cef_string_visitor_t api;
+  uint64_t key;
+} source_visitor_t;
+
+static void CEF_CALLBACK read_source(cef_string_visitor_t* self, const cef_string_t* source) {
+  shim_lifecycle_browser_t* e = shim_lifecycle_find(((source_visitor_t*)self)->key);
+  if (e != NULL && !e->retired && e->browser != NULL && !shows(source)) showed_nothing(e);
+}
+
+void shim_download_frame_attached(cef_browser_t* browser, cef_frame_t* frame) {
+  shim_lifecycle_browser_t* e = browser != NULL ? shim_lifecycle_find_browser(browser) : NULL;
+  if (e != NULL && frame != NULL && frame->is_main(frame)) e->attached = 1;
+}
+
+/* The address alone does not say that a popup is empty: the page that opened it can have written into its about:blank. */
 void shim_download_placed(cef_browser_t* browser) {
   shim_lifecycle_browser_t* e = shim_lifecycle_find_browser(browser);
   if (e == NULL || e->download_placed) return;
   e->download_placed = 1;
   if (shim_page_history(browser) != SHIM_POPUP_HISTORY_BLANK) return;
-  goCefDownloadPopup(e->handle > 0 ? e->handle : e->popup.opener_handle, e->browser_id,
-                     e->epoch, e->token, e->profile, e->kind);
+  cef_frame_t* frame = e->attached ? browser->get_main_frame(browser) : NULL; /* no renderer: nothing was written */
+  source_visitor_t* visitor = frame != NULL
+      ? (source_visitor_t*)shim_nav_rc_new(sizeof(cef_string_visitor_t), sizeof(*visitor)) : NULL;
+  if (visitor != NULL) {
+    visitor->api.visit = read_source;
+    visitor->key = e->token;
+    frame->get_source(frame, &visitor->api); /* CEF adopts the visitor's reference */
+  } else {
+    showed_nothing(e);
+  }
+  if (frame != NULL) frame->base.release(&frame->base);
 }

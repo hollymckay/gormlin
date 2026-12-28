@@ -6,11 +6,10 @@
 /* Shift+click on a link: a window of its own, as in every browser. The page has
  * no part in it: the window has no window.opener, and the popup blocker is not
  * asked. It stands in the same window as a page's popup and is tracked like one
- * (shim_popup.c), so its closing and a file in it go the same way. */
+ * (shim_popup.c), but it stays when the tab it came from closes. */
 
 #define LINK_WINDOW_W 1000
 #define LINK_WINDOW_H 720
-#define LINK_WINDOW_ID 0x80000 /* above the ids CEF counts for a page's popups; 20 bits reach Go */
 
 #if defined(__APPLE__)
 int shim_mac_link_window_create(shim_lifecycle_browser_t* entry, cef_client_t* client,
@@ -24,15 +23,16 @@ static void refused(int handle, int opener_id, int popup_id, const cef_string_t*
   shim_emit_event(handle, SHIM_EV_POPUP_REFUSED, url, (int)shim_lifecycle_popup_capacity_count());
 }
 
-static void open_window(shim_lifecycle_browser_t* from, const cef_string_t* url) {
+static void open_window(shim_lifecycle_browser_t* from, const cef_string_t* url, int ticket) {
   static int count;
-  int opener_id = from->browser_id, popup_id = LINK_WINDOW_ID | (++count & (LINK_WINDOW_ID - 1));
+  int opener_id = from->browser_id, popup_id = SHIM_LINK_WINDOW_ID | (++count & (SHIM_LINK_WINDOW_ID - 1));
   int handle = shim_table_find_by_browser_id(opener_id);
   if (handle == 0) handle = shim_popup_opener_handle(opener_id);
   cef_request_context_t* context = shim_context_for_kind(from->kind);
   shim_lifecycle_browser_t* e = context
       ? shim_lifecycle_reserve(0, from->kind, from->profile, opener_id, popup_id) : NULL;
   if (e == NULL) { refused(handle, opener_id, popup_id, url); return; }
+  e->link_ticket = ticket;
   uint64_t window = shim_lifecycle_window_reserve(SHIM_WINDOW_POPUP);
   cef_client_t* client = window ? shim_lifecycle_client(shim_client(), e) : NULL;
   if (client == NULL) {
@@ -91,7 +91,7 @@ static void open_window(shim_lifecycle_browser_t* from, const cef_string_t* url)
 typedef struct {
   cef_task_t api;
   uint64_t from;
-  int length;
+  int length, ticket;
   unsigned short* url;
 } link_task_t;
 
@@ -100,13 +100,13 @@ static void CEF_CALLBACK link_window(cef_task_t* self) {
   shim_lifecycle_browser_t* from = shim_lifecycle_find(task->from);
   cef_string_t url;
   shim_set_str(&url, task->url, task->length);
-  if (from != NULL && !from->retired && shim_lifecycle_admits_creation()) open_window(from, &url);
+  if (from != NULL && !from->retired && shim_lifecycle_admits_creation()) open_window(from, &url, task->ticket);
   free(task->url);
   task->url = NULL;
 }
 
 /* 1 when the window will be made, on the next turn: not from inside the click's own callback. */
-int shim_link_window_open(cef_browser_t* browser, const cef_string_t* url) {
+int shim_link_window_open(cef_browser_t* browser, const cef_string_t* url, int ticket) {
   shim_lifecycle_browser_t* from = shim_lifecycle_find_browser(browser);
   if (from == NULL || url == NULL || url->length == 0 || p_cef_post_task == NULL) return 0;
   link_task_t* task = (link_task_t*)shim_nav_rc_new(sizeof(cef_task_t), sizeof(*task));
@@ -116,6 +116,7 @@ int shim_link_window_open(cef_browser_t* browser, const cef_string_t* url) {
   task->api.execute = link_window;
   task->from = from->token;
   task->length = (int)url->length;
+  task->ticket = ticket;
   task->url = copy;
   return p_cef_post_task(TID_UI, &task->api); /* CEF adopts the task's reference */
 }

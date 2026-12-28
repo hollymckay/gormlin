@@ -59,7 +59,7 @@ func (b *browserWiring) advanceCreatedTab(op *browserTabCreation) error {
 				return fmt.Errorf("new agent tab site rules unavailable: %w", err)
 			}
 		}
-		op.navigate = a.host.NavigateBrowser(op.ctx, a.key, op.url, b.initialTabNavigationGuard(a.key))
+		op.navigate = a.host.NavigateLink(op.ctx, a.key, op.url, op.opts.linkReferrer, b.initialTabNavigationGuard(a.key))
 		if _, err = op.navigate.Wait(context.Background()); err != nil {
 			if errors.Is(err, errInitialTabIntentSuperseded) {
 				return nil

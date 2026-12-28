@@ -89,6 +89,12 @@ func (h *Host) showBrowser(ctx context.Context, key BrowserKey, visible, paneHid
 	})
 }
 func (h *Host) NavigateBrowser(ctx context.Context, key BrowserKey, url string, guards ...func() error) *DispatchTicket {
+	return h.NavigateLink(ctx, key, url, 0, guards...)
+}
+
+// NavigateLink loads a link with the referrer of the page it was clicked on
+// (Event.LinkReferrer).
+func (h *Host) NavigateLink(ctx context.Context, key BrowserKey, url string, referrer int, guards ...func() error) *DispatchTicket {
 	return h.Dispatch(ctx, DispatchContent, func() error {
 		if err := h.browserGuard(key, guards...)(); err != nil {
 			return err
@@ -96,7 +102,7 @@ func (h *Host) NavigateBrowser(ctx context.Context, key BrowserKey, url string, 
 		return checkNativeInput(ctx, key.handle)
 	}, func() error {
 		u := utf16Units(url)
-		accepted := C.shim_load_url(C.int(key.handle), u16ptr(u), C.int(len(u)))
+		accepted := C.shim_load_link(C.int(key.handle), u16ptr(u), C.int(len(u)), C.int(referrer))
 		runtime.KeepAlive(u)
 		if accepted == 0 {
 			return &NavigationNotStartedError{}

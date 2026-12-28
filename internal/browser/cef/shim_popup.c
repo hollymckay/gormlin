@@ -3,6 +3,8 @@
 #include "shim_internal.h"
 #include "shim_presentation_trace.h"
 #include "shim_secure_capture.h"
+#include "shim_link_referrer.h"
+#include "shim_ext.h"
 #if defined(__APPLE__)
 #include "shim_mac_popup_window.h"
 #endif
@@ -37,10 +39,25 @@ static popup_t* popup_next(uint64_t after) {
   return found?&found->popup:NULL;
 }
 
+static int link_window(const popup_t* p) {
+  shim_lifecycle_browser_t* e = shim_lifecycle_find(p->key);
+  return e != NULL && e->popup_id >= 0 && (e->popup_id & SHIM_LINK_WINDOW_ID) != 0;
+}
+
+/* The tab this window's questions and downloads are shown with. A link's own window whose tab has closed goes to any other
+ * tab of its profile. */
+static int owner_of(popup_t* p) {
+  if (p->opener_handle != 0 || !link_window(p)) return p->opener_handle;
+  for (shim_lifecycle_browser_t* e = shim_lifecycle_browsers; e != NULL; e = e->next)
+    if (e->handle > 0 && e->browser != NULL && e->kind == SHIM_CONTEXT_CONTENT && !e->retired && !e->closing && !e->kept &&
+        !shim_ext_is_control(e->handle)) return p->opener_handle = e->handle;
+  return 0;
+}
+
 /* Tab handle that owns this browser as a popup (through any chain), else 0. */
 int shim_popup_opener_handle(int browser_id) {
   popup_t* p = popup_find(browser_id);
-  return p != NULL ? p->opener_handle : 0;
+  return p != NULL ? owner_of(p) : 0;
 }
 
 /* A popup already in a Gormlin frame can open another one. */
@@ -77,7 +94,7 @@ static void emit_opened(cef_browser_t* browser, int opener_handle, int opener, i
   if (n >= 0) {
     shim_set_str(&target, buf, n);
     shim_emit_event(opener_handle, SHIM_EV_POPUP_OPENED, &target,
-                    (id & 0xffffff) | ((popup_id >= 0 ? 1 : 2) << 24));
+                    (id & 0xffffff) | ((popup_id < 0 ? 2 : popup_id & SHIM_LINK_WINDOW_ID ? 4 : 1) << 24));
     return;
   }
   frame = browser->get_main_frame(browser);
@@ -106,8 +123,9 @@ int shim_popup_after_created(cef_browser_t* browser) {
   cef_browser_host_t* host;
   int id, opener, popup_id = -1;
   shim_lifecycle_browser_t* entry=shim_lifecycle_find_browser(browser);
-  int link_window = entry && entry->popup_id >= 0; /* Gormlin made it: no popup for CEF */
-  if (browser == NULL || (!link_window && !browser->is_popup(browser))) return 0;
+  int ours = entry && entry->popup_id >= 0; /* a link's own window is no popup for CEF */
+  if (browser == NULL || (!ours && !browser->is_popup(browser))) return 0;
+  if (ours) shim_link_referrer_bind(entry->link_ticket, entry->browser_id);
   host = browser->get_host(browser);
   opener = host != NULL ? host->get_opener_identifier(host) : -1;
   if (host != NULL) host->base.release(&host->base);
@@ -196,7 +214,9 @@ static void close_dependents(int id) {
   uint64_t cursor=0;
   for(popup_t* child;(child=popup_next(cursor))!=NULL;) {
     cursor=child->key;
-    if(child->opener_browser_id==id)close_popup(child,1);
+    if(child->opener_browser_id!=id)continue;
+    if(link_window(child)){child->opener_browser_id=-1;child->opener_handle=0;} /* a window of its own stays */
+    else close_popup(child,1);
   }
 }
 
@@ -211,7 +231,7 @@ void shim_page_access_browser_kept(cef_browser_t* browser) {
   popup_t* p = popup_find(id);
   if (p == NULL || p->withheld) return;
   p->withheld = p->closing = 1; /* closed for the person, and not reported again */
-  emit_closed(p->opener_handle, id);
+  emit_closed(owner_of(p), id);
 }
 
 /* Closes popups opened by this browser, then forgets it if it is a popup. */
@@ -220,6 +240,7 @@ void shim_page_access_browser_closing(cef_browser_t* browser) {
   close_dependents(id);
   popup_t* p = popup_find(id);
   if (p == NULL) return;
+  owner_of(p);
   popup_t closed=*p;
   memset(p,0,sizeof(*p)); /* Clear before any native/event reentry. */
   if(!closed.withheld)emit_closed(closed.opener_handle, id);
@@ -233,7 +254,7 @@ void shim_popup_address(cef_browser_t* browser, const cef_string_t* url) {
 #if defined(__linux__)
   shim_lifecycle_bind_browser_window(shim_lifecycle_find_browser(browser)); /* it has its own window now */
 #endif
-  shim_emit_event(p->opener_handle, SHIM_EV_POPUP_ADDRESS, url, p->browser_id);
+  shim_emit_event(owner_of(p), SHIM_EV_POPUP_ADDRESS, url, p->browser_id);
 }
 
 void shim_popup_title(cef_browser_t* browser, const cef_string_t* title) {

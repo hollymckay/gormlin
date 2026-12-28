@@ -3,6 +3,7 @@
 #include "shim_internal.h"
 #include "shim_context_menu_filter.h"
 #include "shim_shell_menu.h"
+#include "shim_link_referrer.h"
 #include "include/capi/cef_context_menu_handler_capi.h"
 #include "include/capi/cef_menu_model_capi.h"
 #include "include/cef_command_ids.h"
@@ -169,7 +170,7 @@ static int CEF_CALLBACK context_menu_command(
           cef_string_userfree_t link = params->get_link_url(params);
           if (link != NULL && link->length > 0) {
             goCefEvent(handle, SHIM_EV_OPEN_LINK_TAB, link->str,
-                       (int)link->length, 0);
+                       (int)link->length, shim_link_referrer_note(browser, frame, link) << 1);
             performed = 1; /* queued; tab creation has a separate receipt */
             cause = 4;
           }

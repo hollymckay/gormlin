@@ -51,7 +51,9 @@ type PopupInfo struct {
 	Generation SecureGeneration
 	// URLSource names where popup_opened's URL came from.
 	URLSource string
-	TrackedAt int // refused: popups already tracked at the cap
+	// Standalone: a link's own window (Shift+click). It stays when the tab it came from closes.
+	Standalone bool
+	TrackedAt  int // refused: popups already tracked at the cap
 	// WindowError is set on a refusal because Gormlin's popup window could
 	// not be created: the Win32 error (refusals at the cap leave it -1).
 	WindowError int64
@@ -70,7 +72,7 @@ const (
 	DispositionNewPopup         = 5
 )
 
-var popupURLSources = map[int64]string{0: "none", 1: "popup_request", 2: "opener_only_request", 3: "main_frame"}
+var popupURLSources = map[int64]string{0: "none", 1: "popup_request", 2: "opener_only_request", 3: "main_frame", 4: "link_window"}
 
 // DispositionName names a CEF window-open disposition for receipts.
 func DispositionName(d int) string {
@@ -90,7 +92,7 @@ func decodePopupEvent(kind EventKind, str string, aux int64) PopupInfo {
 			NoJavaScriptAccess: aux>>21&1 != 0, AsTab: aux>>22&1 != 0,
 			Disposition: int(aux >> 23 & 0x3f), URL: str}
 	case EventPopupOpened:
-		return PopupInfo{BrowserID: aux & 0xffffff, URLSource: popupURLSources[aux>>24&3], URL: str}
+		return PopupInfo{BrowserID: aux & 0xffffff, URLSource: popupURLSources[aux>>24&7], Standalone: aux>>24&7 == 4, URL: str}
 	case EventPopupRefused:
 		if aux == popupRefusedCaptureWithheld {
 			return PopupInfo{URL: str, TrackedAt: -1, WindowError: -1, CaptureWithheld: true}

@@ -189,6 +189,8 @@ int shim_zoom_apply(int handle, int action, double restore_level,
                     shim_zoom_state_t* out);
 /* Returns 1 when a live main frame accepted the request, 0 when unavailable. */
 int shim_load_url(int handle, const unsigned short* url, int len);
+/* The same with the referrer of the page the link was on; ticket 0: none. */
+int shim_load_link(int handle, const unsigned short* url, int len, int ticket);
 int shim_go_back(int handle);
 int shim_go_forward(int handle);
 void shim_reload(int handle);
@@ -274,7 +276,7 @@ enum {
    * reads are refused typed until it does (crash.go). */
   SHIM_EV_RENDERGONE = 12,
   SHIM_EV_SHELL_FOCUS_REQUESTED = 13, /* visible shell on window activation */
-  SHIM_EV_OPEN_LINK_TAB = 14, /* str = link URL to open in a tab; aux 1: behind this one */
+  SHIM_EV_OPEN_LINK_TAB = 14, /* str = link URL to open in a tab; aux bit 0: behind this one, above it the number shim_load_link takes */
   SHIM_EV_DOWNLOAD = 15, /* download progress/state, no URL or path */
   SHIM_EV_FAVICON = 24, /* str = page icon URL; aux=1 unreadable */
   SHIM_EV_FULLSCREEN = 64 /* aux: entered=1, left=0 */
