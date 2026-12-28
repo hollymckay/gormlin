@@ -18,7 +18,7 @@ import './adminSections.css';
 import './adminControls.css';
 import { sectionMatches } from './adminSearchIndex';
 import { useAdminSearchFocus } from './useAdminSearchFocus';
-import type { ProviderTopologyObservation } from './providerTopologyObservation';
+import { useKeptTopology, type ProviderTopologyObservation } from './providerTopologyObservation';
 import { GeneralPanel } from './GeneralPanel';
 import { StoragePanel } from './StoragePanel';
 import { StorageArchives } from './StorageArchives';
@@ -98,7 +98,8 @@ export interface AdminViewProps {
   readonly onSectionChange?: (section: AdminSection) => void;
 }
 
-export function AdminView({ displayControls, client, memoryBank, memorySemantic, memoryIndex, memoryGraph, alerts, alertActivation, onOpenAlertEvent, conversationId, ready, bindings = [], onNewAgentConversation, onResumeConversation, conversationArchive, commandJobs, runListObservation, teamsChannels, selectedRunId, onSelectRun, holdsOpen, onHoldsOpenChange, jobRunsOpen, onJobRunsOpenChange, onOpenUsage, onOpenSetup, onOpenBrowser, topology, agentFocus, onAgentFocused, section, onSectionChange }: AdminViewProps) {
+export function AdminView({ displayControls, client, memoryBank, memorySemantic, memoryIndex, memoryGraph, alerts, alertActivation, onOpenAlertEvent, conversationId, ready, bindings = [], onNewAgentConversation, onResumeConversation, conversationArchive, commandJobs, runListObservation, teamsChannels, selectedRunId, onSelectRun, holdsOpen, onHoldsOpenChange, jobRunsOpen, onJobRunsOpenChange, onOpenUsage, onOpenSetup, onOpenBrowser, topology: observed, agentFocus, onAgentFocused, section, onSectionChange }: AdminViewProps) {
+  const topology = useKeptTopology(observed);
   const [localSection, setLocalSection] = useState<AdminSection>('general');
   const [query, setQuery] = useState('');
   const requestedSection = section ?? localSection;

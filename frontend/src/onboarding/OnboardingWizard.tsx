@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { HostClient, HostReady } from '../bridge/client';
-import type { ProviderTopologyObservation } from '../admin/providerTopologyObservation';
+import { useKeptTopology, type ProviderTopologyObservation } from '../admin/providerTopologyObservation';
 import type { PageAccessibilityController } from './usePageAccessibilityPreference';
 import type { ModelDefaultController } from './useModelDefaultPreference';
 import { useOnboardingFlow } from './useOnboardingFlow';
@@ -80,7 +80,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
   }, [flow, accessibilityCurrent, accessibility.preference]);
   const designStep = designStepOf(flow.step);
   // Another service picked in the list does not disconnect the account that is there.
-  const anyConnected = flow.connected !== null || (topology.view?.accounts.length ?? 0) > 0;
+  const anyConnected = (useKeptTopology(topology).view?.accounts.length ?? 0) > 0 || flow.connected !== null;
   const pendingReview = (memoryFailure(ollama, memoryChoice) ? 1 : 0) + (starting.presence === 'absent' ? 1 : 0);
   // The page's own two buttons are the answer; Continue is for the pages without a question.
   const asking = flow.step === 'ollama' && memory === 'ask';
