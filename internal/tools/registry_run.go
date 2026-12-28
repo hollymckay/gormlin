@@ -21,12 +21,14 @@ func (r *Registry) run(ctx context.Context, call ToolCall) (result ToolResult, e
 	}
 	execution := ExecutionContextFrom(ctx)
 	execution.ToolCallID = call.ID
+	var folderError error
 	if execution.CurrentAccess != nil {
 		access, err := execution.CurrentAccess()
 		if err != nil {
 			return errorToolResultFromError(call.ID, err), nil
 		}
 		execution.PermissionTier, execution.WorkspaceRoot, execution.OperatorGrant = access.Tier, access.WorkspaceRoot, access.Grant
+		folderError = access.FolderError
 		if access.WorkspaceRoot != "" {
 			ctx = workspace.Override(ctx, access.WorkspaceRoot)
 		}
@@ -45,6 +47,9 @@ func (r *Registry) run(ctx context.Context, call ToolCall) (result ToolResult, e
 		return errorToolResultFromError(call.ID, err), nil
 	}
 	resource := admissionResource(family, action, args, workspaceRoots)
+	if folderError != nil && needsFolder(execution, family, action, resource) {
+		return refusedResult(call.ID, "ERR-TOOL-PATH", "folder_unavailable", "ERR-TOOL-PATH: "+folderUnavailable(execution.WorkspaceRoot, folderError)), nil
+	}
 	origin := OriginFromContext(ctx)
 	origin.PermissionTier = execution.PermissionTier
 	origin.OperationID, origin.ToolCallID = string(execution.OperationID), call.ID

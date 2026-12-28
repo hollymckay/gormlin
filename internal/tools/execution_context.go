@@ -7,10 +7,12 @@ import (
 )
 
 // Access is what a running turn may do now, and in which folder. Grant is what
-// a helper started from this call is given.
+// a helper started from this call is given. FolderError says why the folder
+// cannot be used now.
 type Access struct {
 	Tier          seam.ResolvedPermissionTier
 	WorkspaceRoot string
+	FolderError   error
 	Grant         *seam.OperatorGrantSnapshot
 }
 

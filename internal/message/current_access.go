@@ -6,59 +6,82 @@ import (
 	"github.com/jeffpierce/gormlin/internal/diag"
 	"github.com/jeffpierce/gormlin/internal/seam"
 	"github.com/jeffpierce/gormlin/internal/tools"
+	"github.com/jeffpierce/gormlin/internal/workspace"
 )
 
 // currentAccess is the access and folder a running turn has now. Each tool call
 // and each model request reads it, so a person who changes either while the turn
 // runs changes the turn. The chat's own turn has what the chat has. A helper or
-// a Jobs worker has the narrower of what it was given and what the chat that
-// started it has now, and keeps the folder it was given.
+// a Jobs worker has the narrowest of what it was given, what the chats above it
+// have now and what its own chat has now, and keeps the folder it was given.
 func (a *Authority) currentAccess(op *opState) (tools.Access, error) {
 	ctx := diag.ContextWithUnit(context.Background(), op.turn)
-	access := tools.Access{Tier: op.permissionTier, WorkspaceRoot: op.workspaceRoot, Grant: op.operatorGrant.Clone()}
+	access := tools.Access{WorkspaceRoot: op.workspaceRoot}
 	revision, settings, err := a.admissionConfiguration(ctx)
 	if err != nil {
 		return access, err
 	}
-	if grant := access.Grant; grant != nil && grant.ConversationID != op.conversationID {
+	if access.Tier, err = seam.ResolveConfiguredPermissionTier(settings, op.conversationID, op.standingAgentID, revision); err != nil {
+		return access, err
+	}
+	helper := op.operatorGrant != nil && op.operatorGrant.ConversationID != op.conversationID
+	if helper {
+		if access.Grant, err = a.givenGrant(ctx, op); err != nil {
+			return access, err
+		}
 		chats := append([]seam.OperatorWorkerConstraint{
-			{ConversationID: grant.ConversationID, StandingAgentID: grant.StandingAgentID},
-			{ConversationID: op.conversationID, StandingAgentID: op.standingAgentID},
-		}, grant.WorkerConstraints...)
+			{ConversationID: access.Grant.ConversationID, StandingAgentID: access.Grant.StandingAgentID},
+		}, access.Grant.WorkerConstraints...)
 		for _, chat := range chats {
 			live, err := seam.ResolveConfiguredPermissionTier(settings, chat.ConversationID, chat.StandingAgentID, revision)
 			if err != nil {
 				return access, err
 			}
-			if access.Tier.Tier, err = seam.NarrowPermissionTier(access.Tier.Tier, live.Tier); err != nil {
+			if access.Grant.PermissionCeiling, err = seam.NarrowPermissionTier(access.Grant.PermissionCeiling, live.Tier); err != nil {
 				return access, err
 			}
 		}
-		grant.PermissionCeiling = access.Tier.Tier
-		return access, nil
-	}
-	if access.Tier, err = seam.ResolveConfiguredPermissionTier(settings, op.conversationID, op.standingAgentID, revision); err != nil {
-		return access, err
+		if err = inheritGrant(access.Grant, op.conversationID, op.standingAgentID, &access.Tier); err != nil {
+			return access, err
+		}
 	}
 	if set, capped := agentGoalTier(op.goalExecution); capped {
 		if access.Tier.Tier, err = seam.NarrowPermissionTier(access.Tier.Tier, set); err != nil {
 			return access, err
 		}
 	}
-	if op.workspaceSource != "operation" {
+	if !helper && op.workspaceSource != "operation" {
 		selected, err := admittedWorkspace(ctx, settings, a.workspaceRoot, a.workspaceReader, op.conversationID)
-		if err != nil {
-			// The folder is gone. The turn keeps the one it had; a tool that needs it says that it does not exist.
-			a.logWith(op.operationID, op.traceID).Warn("message: the chat's folder is unavailable", "receipt", true,
-				"conversation_id", op.conversationID, "cause", err.Error(), "effect", "the running turn keeps the folder it had")
+		if selected.Path == "" && err != nil {
+			access.FolderError = err // which folder the person chose is not known: no tool works in the old one
 		} else {
 			access.WorkspaceRoot = selected.Path
 		}
 	}
-	if access.Grant != nil {
-		access.Grant, err = a.captureOwnGrant(ctx, access.Grant.PrincipalID, op.conversationID, op.standingAgentID, access.Tier, access.WorkspaceRoot)
+	if access.FolderError == nil && access.WorkspaceRoot != "" {
+		access.FolderError = workspace.ValidatePath(access.WorkspaceRoot)
+	}
+	if helper {
+		access.Grant.PermissionCeiling = access.Tier.Tier
+	} else if op.operatorGrant != nil {
+		access.Grant, err = a.captureOwnGrant(ctx, op.operatorGrant.PrincipalID, op.conversationID, op.standingAgentID, access.Tier, access.WorkspaceRoot)
 	}
 	return access, err
+}
+
+// givenGrant is what a helper was given when it was started. The operation's
+// own copy is already narrowed to what the helper's chat had when its turn began.
+func (a *Authority) givenGrant(ctx context.Context, op *opState) (*seam.OperatorGrantSnapshot, error) {
+	if a.readDelegatedGrant != nil {
+		given, _, err := a.readDelegatedGrant(ctx, seam.SendCommand{ConversationID: op.conversationID})
+		if err != nil {
+			return nil, err
+		}
+		if given != nil {
+			return given.Clone(), nil
+		}
+	}
+	return op.operatorGrant.Clone(), nil
 }
 
 // useCurrentAccess gives the next model request the access and folder the turn

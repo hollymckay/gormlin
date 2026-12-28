@@ -46,37 +46,27 @@ func (a *Authority) admitOperatorGrant(ctx context.Context, cmd seam.SendCommand
 			return nil, errors.New("retained helper grant is invalid for this command")
 		}
 		grant := saved.Clone()
-		cap, err := seam.NarrowPermissionTier(grant.PermissionCeiling, tier.Tier)
-		if err != nil {
+		if err := inheritGrant(grant, cmd.ConversationID, cmd.StandingAgentID, tier); err != nil {
 			return nil, err
 		}
-		grant.PermissionCeiling = cap
-		worker := seam.OperatorWorkerConstraint{ConversationID: cmd.ConversationID, StandingAgentID: cmd.StandingAgentID, Ceiling: cap}
-		lineage := grant.WorkerConstraints
-		if n := len(lineage); n > 0 && lineage[n-1].ConversationID == worker.ConversationID && lineage[n-1].StandingAgentID == worker.StandingAgentID {
-			lineage[n-1] = worker
-		} else {
-			grant.WorkerConstraints = append(lineage, worker)
+		root := grant.ExecutionWorkspaceRoot
+		if root == "" {
+			root = grant.WorkspaceRoot
 		}
-		if tier.Tier != cap {
-			*tier = grant.PermissionTier
-			tier.Tier = cap
-		}
-		if cap != seam.PermissionTierFull {
-			// Changing the helper's destination workspace cannot grant a new
-			// write root. Missing roots remain empty (no project writes or exec).
-			root := grant.ExecutionWorkspaceRoot
-			if root == "" {
-				root = grant.WorkspaceRoot
-			}
+		// A helper works in the folder it was given. With Full access it may have
+		// one of its own (a Jobs worker's checkout, or one chosen in its chat);
+		// below Full that cannot grant a new write root, and a missing root
+		// remains empty (no project writes or exec).
+		own := selected.Source == "conversation" || selected.Source == "operation"
+		if tier.Tier != seam.PermissionTierFull || (root != "" && !own) {
 			*selected = seam.AcceptedWorkspace{ConversationID: cmd.ConversationID, Source: "operation", Path: root}
 			if selected.Path != "" {
 				if err := workspace.ValidatePath(selected.Path); err != nil {
-					return nil, err
+					return nil, workspaceFailure(err)
 				}
 				canonical, err := filepath.EvalSymlinks(selected.Path)
 				if err != nil {
-					return nil, err
+					return nil, workspaceFailure(err)
 				}
 				if canonical != selected.Path {
 					return nil, errors.New("saved helper workspace now resolves to a different path")
@@ -97,14 +87,32 @@ func (a *Authority) admitOperatorGrant(ctx context.Context, cmd seam.SendCommand
 	return a.captureOwnGrant(ctx, principal, cmd.ConversationID, cmd.StandingAgentID, *tier, selected.Path)
 }
 
+// inheritGrant narrows what a helper was given to what its own chat has, and
+// tier to the result.
+func inheritGrant(grant *seam.OperatorGrantSnapshot, conversation, agent seam.OpaqueID, tier *seam.ResolvedPermissionTier) error {
+	cap, err := seam.NarrowPermissionTier(grant.PermissionCeiling, tier.Tier)
+	if err != nil {
+		return err
+	}
+	grant.PermissionCeiling = cap
+	worker := seam.OperatorWorkerConstraint{ConversationID: conversation, StandingAgentID: agent, Ceiling: cap}
+	lineage := grant.WorkerConstraints
+	if n := len(lineage); n > 0 && lineage[n-1].ConversationID == worker.ConversationID && lineage[n-1].StandingAgentID == worker.StandingAgentID {
+		lineage[n-1] = worker
+	} else {
+		grant.WorkerConstraints = append(lineage, worker)
+	}
+	if tier.Tier != cap {
+		*tier = grant.PermissionTier
+		tier.Tier = cap
+	}
+	return nil
+}
+
 // captureOwnGrant is the grant of a chat's own turn: what its helpers are given.
 func (a *Authority) captureOwnGrant(ctx context.Context, principal, conversation, agent seam.OpaqueID, tier seam.ResolvedPermissionTier, root string) (*seam.OperatorGrantSnapshot, error) {
-	if root != "" {
-		canonical, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			return nil, err
-		}
-		root = canonical
+	if canonical, err := filepath.EvalSymlinks(root); root != "" && err == nil {
+		root = canonical // a folder that is gone keeps its name; what is started in it says that it is gone
 	}
 	return a.captureOperatorGrant(ctx, seam.OperatorGrantSnapshot{
 		PrincipalID: principal, ConversationID: conversation, StandingAgentID: agent,

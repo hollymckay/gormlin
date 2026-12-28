@@ -8,13 +8,15 @@ import (
 	"github.com/jeffpierce/gormlin/internal/workspace"
 )
 
+// admittedWorkspace is the folder the conversation has. When that folder cannot
+// be used, the selection still names it beside the error.
 func admittedWorkspace(ctx context.Context, settings seam.GeneralSettings, fallback string, reader seam.ConversationWorkspaceReader, conversationID seam.OpaqueID) (seam.AcceptedWorkspace, error) {
 	selection := seam.AcceptedWorkspace{ConversationID: conversationID, Source: "boot"}
 	if pinned, ok := workspace.PinnedRoot(ctx); ok && pinned.Source == workspace.SourceOverride {
+		selection.Path, selection.Source = pinned.Path, "operation"
 		if err := workspace.ValidatePath(pinned.Path); err != nil {
 			return selection, fmt.Errorf("explicit workspace root: %w", err)
 		}
-		selection.Path, selection.Source = pinned.Path, "operation"
 		return selection, nil
 	}
 	if reader != nil {
@@ -25,10 +27,10 @@ func admittedWorkspace(ctx context.Context, settings seam.GeneralSettings, fallb
 		selection.Revision, selection.Path = selected.Revision, selected.Path
 	}
 	if selection.Path != "" {
+		selection.Source = "conversation"
 		if err := workspace.ValidatePath(selection.Path); err != nil {
 			return selection, fmt.Errorf("conversation workspace root: %w", err)
 		}
-		selection.Source = "conversation"
 		return selection, nil
 	}
 	path, source := settings.WorkspaceRoot, "general"
@@ -38,10 +40,10 @@ func admittedWorkspace(ctx context.Context, settings seam.GeneralSettings, fallb
 	if path == "" {
 		return selection, nil
 	}
+	selection.Path, selection.Source = path, source
 	if err := workspace.ValidatePath(path); err != nil {
 		return selection, fmt.Errorf("configured workspace root: %w", err)
 	}
-	selection.Path, selection.Source = path, source
 	return selection, nil
 }
 
