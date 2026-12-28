@@ -132,6 +132,7 @@ static int register_frame_class(HINSTANCE instance) {
   wc.cbWndExtra = sizeof(void*);
   wc.lpfnWndProc = frame_proc;
   wc.hInstance = instance;
+  wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)); /* tools/icons/gormlin.rc */
   wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
   wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
   wc.lpszClassName = k_frame_class;

@@ -1,6 +1,7 @@
 //go:build linux
 
 #include "shim_internal.h"
+#include <X11/Xatom.h>
 #include <X11/Xutil.h>
 
 /* The small window a page asks for (window.open with a size, a sign-in): the
@@ -68,6 +69,18 @@ static int frames_open(void) {
   return 1;
 }
 
+/* Gormlin's icon, as the main window has it (shim_views_icon.c). */
+static void frame_icon(Window frame, Window shell) {
+  Atom icon = XInternAtom(frames_display, "_NET_WM_ICON", False), type = None;
+  int format = 0;
+  unsigned long count = 0, more = 0;
+  unsigned char* data = NULL;
+  if (XGetWindowProperty(frames_display, shell, icon, 0, 1 << 20, False, XA_CARDINAL, &type, &format, &count, &more, &data) == Success &&
+      type == XA_CARDINAL && format == 32 && count > 0)
+    XChangeProperty(frames_display, frame, icon, XA_CARDINAL, 32, PropModeReplace, data, (int)count);
+  if (data) XFree(data);
+}
+
 int shim_popup_frame_prepare(int opener_handle, int opener_id, int popup_id,
     const cef_popup_features_t* asked, cef_window_info_t* wi, unsigned int* error) {
   Window shell = (Window)(uintptr_t)shim_views_window_handle(), root, at;
@@ -99,6 +112,7 @@ int shim_popup_frame_prepare(int opener_handle, int opener_id, int popup_id,
   XSetWMNormalHints(frames_display, f->window, &size);
   XWMHints hints = {.flags = InputHint, .input = True};
   XSetWMHints(frames_display, f->window, &hints);
+  frame_icon(f->window, shell);
   loud(); /* CEF uses another connection: the window has to be there for it */
   shim_lifecycle_window_bind(f->token, (uintptr_t)f->window);
   f->opener_id = opener_id;
