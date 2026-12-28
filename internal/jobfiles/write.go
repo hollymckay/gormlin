@@ -96,20 +96,13 @@ func (s *Store) write(job Job, onlyAbsent bool, notify *func()) (bool, error) {
 }
 
 // prepareEnvelope writes and syncs job's envelope to a temp file in its kind's active folder (the home of every
-// write but an archived job's) and returns it with that folder. It prepares nothing for an injected test writer,
-// or for a plain replace the index already holds unchanged: that write is skipped under the mutex, and preparing
-// it would only be disk I/O thrown away.
-func (s *Store) prepareEnvelope(job Job, onlyAbsent bool, reservation *ControlWriteReservation) (*filestore.PreparedJSON, string, error) {
-	if s.writeJSON != nil || checkKind(job.Kind) != nil { // a bad kind is refused, with its cause, under the mutex
+// write but an archived job's) and returns it with that folder. It prepares nothing for an injected test writer
+// or a bad kind (both refused under the mutex), or when matched says the index already holds this envelope
+// unchanged: that write is skipped under the mutex, and preparing it would only be disk I/O thrown away.
+// matched is computed before the jobs-home lock (see matchingSnapshot), so no body comparison is prepared here.
+func (s *Store) prepareEnvelope(job Job, matched bool) (*filestore.PreparedJSON, string, error) {
+	if matched || s.writeJSON != nil || checkKind(job.Kind) != nil { // a bad kind is refused, with its cause, under the mutex
 		return nil, "", nil
-	}
-	if reservation == nil && !onlyAbsent {
-		unlock := s.lockFor("envelope write precheck " + job.Kind)
-		unchanged := s.unchangedLocked(job)
-		unlock()
-		if unchanged {
-			return nil, "", nil
-		}
 	}
 	home := KindFolder(job.Kind)
 	prepared, err := s.files.PrepareJSON(home+"/"+job.ID+".json", job)
@@ -165,7 +158,14 @@ func (s *Store) writeEnvelope(job Job, onlyAbsent bool, notify *func(), reservat
 	// The slow part of the write (temp file, write, sync) happens here, before the jobs-home mutex: nobody can see
 	// the temp file, so only the rename that puts it in place needs the mutex. It is a failure before any effect:
 	// the job's file is untouched and the writer is not called (nil notify).
-	prepared, preparedHome, err := s.prepareEnvelope(job, onlyAbsent, reservation)
+	// A plain replace asks the index first, off the jobs-home mutex: comparing a packed child's body
+	// decodes it, and that work belongs nowhere near the root lock. A snapshot replaced between this
+	// read and the skip check below is caught by the identity check there, which then writes normally.
+	var match *JobSnapshot
+	if reservation == nil && !onlyAbsent {
+		match = s.matchingSnapshot(job)
+	}
+	prepared, preparedHome, err := s.prepareEnvelope(job, match != nil)
 	if err != nil {
 		return false, fmt.Errorf("job %s: %w", job.ID, err)
 	}
@@ -220,10 +220,12 @@ func (s *Store) writeEnvelope(job Job, onlyAbsent bool, notify *func(), reservat
 		}
 	}
 	// Rewriting the envelope the index already holds changes nothing: no file write, no
-	// stamp move, no active-set or retained-scan churn, no change notice. Not while a
-	// failed write of this job is being re-read: the file may differ from the index.
+	// stamp move, no active-set or retained-scan churn, no change notice. The match read
+	// before the lock must still be the published snapshot (a replacement makes it write
+	// normally). Not while a failed write of this job is being re-read: the file may differ
+	// from the index.
 	_, rereading := s.rereads[job.ID]
-	if reservation == nil && !onlyAbsent && home == KindFolder(job.Kind) && !rereading && s.unchangedLocked(job) {
+	if reservation == nil && !onlyAbsent && home == KindFolder(job.Kind) && !rereading && match != nil && s.active[job.ID] == match {
 		unchanged = true
 		return false, nil
 	}
