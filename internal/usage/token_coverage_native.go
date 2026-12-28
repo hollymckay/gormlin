@@ -1,7 +1,6 @@
 package usage
 
 import (
-	"encoding/json"
 	"sort"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -15,10 +14,16 @@ type nativeAxis struct {
 type tokenScope struct{ kind, group, bucket string }
 type nativeTokenCoverage struct {
 	scopes map[tokenScope]map[nativeAxis]*[2]counterRanges
+	// keys memoizes one identity per distinct raw bucket, so a scope token costs
+	// no per-attempt marshal and equal identities still share one scope.
+	keys bucketKeys
 }
 
 func newNativeTokenCoverage() *nativeTokenCoverage {
-	return &nativeTokenCoverage{scopes: make(map[tokenScope]map[nativeAxis]*[2]counterRanges)}
+	return &nativeTokenCoverage{
+		scopes: make(map[tokenScope]map[nativeAxis]*[2]counterRanges),
+		keys:   make(bucketKeys),
+	}
 }
 
 // Accounting remains frozen. Compare the late cumulative tail against ranges
@@ -50,7 +55,7 @@ func (p *nativeTokenCoverage) add(v seam.UsageAttemptView, before, end *seam.Usa
 			record[i].late = []tokenRange{{*stop, *latest[i]}}
 		}
 	}
-	bucket := usageBucketKey(bucketFor(v))
+	bucket := p.keys.key(bucketFor(v))
 	scopes := []tokenScope{{}, {kind: "bucket", bucket: bucket}}
 	for _, group := range []struct{ kind, id string }{
 		{"provider", a.Metadata.VendorID}, {"agent", string(a.StandingAgentID)},
@@ -77,17 +82,14 @@ func (p *nativeTokenCoverage) add(v seam.UsageAttemptView, before, end *seam.Usa
 	return nil
 }
 
-func usageBucketKey(bucket seam.UsageBucket) string {
-	bucket.Totals = seam.UsageTotals{}
-	raw, _ := json.Marshal(bucket)
-	return string(raw)
-}
-
 func (p *nativeTokenCoverage) apply(reply *seam.UsageSummaryReply) {
+	if len(p.scopes) == 0 {
+		return // No attempt qualified for coverage, so no scope has counters to apply.
+	}
 	p.applyScope(tokenScope{}, &reply.Totals)
 	for i := range reply.Buckets {
 		b := &reply.Buckets[i]
-		p.applyScope(tokenScope{kind: "bucket", bucket: usageBucketKey(*b)}, &b.Totals)
+		p.applyScope(tokenScope{kind: "bucket", bucket: p.keys.key(*b)}, &b.Totals)
 	}
 	for _, groups := range []struct {
 		kind string
@@ -98,7 +100,7 @@ func (p *nativeTokenCoverage) apply(reply *seam.UsageSummaryReply) {
 			p.applyScope(tokenScope{kind: groups.kind, group: group.ID}, &group.Totals)
 			for j := range group.Buckets {
 				bucket := &group.Buckets[j]
-				p.applyScope(tokenScope{kind: groups.kind, group: group.ID, bucket: usageBucketKey(*bucket)}, &bucket.Totals)
+				p.applyScope(tokenScope{kind: groups.kind, group: group.ID, bucket: p.keys.key(*bucket)}, &bucket.Totals)
 			}
 		}
 	}

@@ -74,15 +74,8 @@ func (s *Store) CaptureSummary(ctx context.Context, q seam.UsageSummaryRequest) 
 		if err := accumulate(&r.Totals, v); err != nil {
 			return captured, err
 		}
-		// The attempt's bucket is encoded once here and its identity key is
-		// carried into the totals bucket and all four group paths, so one read
-		// pays for one JSON key instead of five. The error surface is unchanged:
-		// the first failure still aborts the read at the same point in the loop.
 		b := bucketFor(v)
-		key, err := bucketKey(b)
-		if err != nil {
-			return captured, err
-		}
+		key := nativeCoverage.keys.key(b)
 		if err := addBucket(&r.Buckets, groups, v, b, key); err != nil {
 			return captured, err
 		}
