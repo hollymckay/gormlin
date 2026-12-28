@@ -220,8 +220,9 @@ export function useConversationControllers(options: UseConversationControllersOp
     preferenceTail.current = run.catch(() => undefined);
     await run;
   }, [captureTabGuard, client, current, mutate, write]);
-  const boxEmptied = useRef(inbox.boxEmptied); boxEmptied.current = inbox.boxEmptied;
-  const typeInto = useCallback((id: string, draft: string) => { setDraftFor(id, draft); if (draft.trim() === '') boxEmptied.current(id); }, [setDraftFor]);
+  const boxChanged = useRef(inbox.boxChanged); boxChanged.current = inbox.boxChanged;
+  const typeInto = useCallback((id: string, draft: string) => { setDraftFor(id, draft); boxChanged.current(id); }, [setDraftFor]);
+  const removeImage = useCallback((image: Parameters<typeof images.remove>[0]) => { images.remove(image); boxChanged.current(image.capture.controllerId); }, [images.remove]);
   const setDraft = useCallback((draft: string) => { const id = activeID.current; if (id !== null) typeInto(id, draft); }, [activeID, typeInto]);
   const appendDraft = useCallback((text: string): boolean => {
     const id = activeID.current;
@@ -290,7 +291,7 @@ export function useConversationControllers(options: UseConversationControllersOp
     conversationCount: catalog.length || Object.keys(controllers).length,
     modelLabel: active?.selectedRouteModel?.vendor_model_id ?? (client.hostState() === 'no-host' ? 'No host' : 'Choose model'),
     messages: active?.messages ?? [], images: active?.images ?? [], imageImportAvailable: ready?.image_import_available === true,
-    captureImageChooser: images.captureChooser, addImageFiles: images.addFiles, removeImage: images.remove, retryImage: images.retry,
+    captureImageChooser: images.captureChooser, addImageFiles: images.addFiles, removeImage, retryImage: images.retry,
     selectedRouteModel: active?.selectedRouteModel ?? null, permissionTier, defaultPermissionTier,
     modelChoiceSource: active?.modelChoiceSource ?? 'none', modelChoiceEffort: active?.modelChoiceEffort ?? '',
     modelChoiceEffortOverride: active?.modelChoiceEffortOverride ?? '',

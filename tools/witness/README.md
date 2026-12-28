@@ -109,6 +109,7 @@ exactly the page sits in its pane, the Dock, and typing.
 | `send-during-save` | the same slow save, of a setting another window changes, and Send in this one | the message is delivered |
 | `send-without-access` | an access choice whose save fails, with Send at once, then Retry; then Ctrl+Enter during a slow save and Edit | the message does not go and says why, and goes on Retry; while it is edited nothing goes, then only the edited text |
 | `image-notice` | a picture sent to a model that takes pictures, then two messages to one that does not | the notice stands open after its own turn, and is folded after the later one |
+| `returned-messages` | two messages refused together; one in the box while another turn ends; one sent again during a slow save, then a reload; a returned picture taken out | each has its reason, which stays until the message is sent or cleared; the text outlives the reload; the picture stays out |
 
 `node tools/witness/permissions.mjs <absolute package dir>` is a separate run for permission rules: it adds Ask
 and Deny rules in Admin, answers the Ask card (Always allow, Allow once, Deny, and Always allow after a second

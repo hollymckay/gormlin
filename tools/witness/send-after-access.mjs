@@ -8,6 +8,9 @@
 //   send-without-access: the choice cannot be saved, and a message edited during a save.
 //   image-notice: a picture sent to a model that takes pictures, then two messages to one that does not: the notice that the
 //     picture is not sent stands open after the turn it belongs to, and is folded once the later turn has ended.
+//   returned-messages: two messages come back together, each with its reason, also after a reload; the reason stays while another
+//     turn ends; sent again during a slow save and reloaded, the text is still there; a picture that came back and is taken out
+//     stays out.
 //   send-during-save: another window saves a setting of its own while the message is sent; the message is delivered.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -188,6 +191,94 @@ export async function imageNotice(ctx) {
   requireAll('notice-after-a-later-turn', { 'the notice is folded': foldedLater });
 }
 
+export async function returnedMessages(ctx) {
+  const { page } = ctx;
+  const project = await slowSaves(ctx);
+  const gone = () => fs.rmSync(project, { recursive: true, force: true });
+  const back = () => execFileSync('git', ['init', '-q', project]);
+  const box = async () => (await composer(page).innerText()).trim();
+  const reasons = () => page.getByText(/is back in the message box/).filter({ visible: true }).count();
+  const reasonsAre = (n) => untilTrue(async () => await reasons() === n, 20000, `${n} reasons`).then(() => true, (e) => { console.log(e.message); return false; });
+  const committed = (r) => r.msg === 'conversation commit' && r.outcome === 'completed';
+  const dropped = (mark) => untilLine(ctx, mark, (r) => r.msg === 'conversation.inbox.changed' && r.state === 'removed', 10000);
+  const reloaded = async () => { await page.reload(); await opened(page); };
+
+  // Two messages wait for a running turn, and the folder is gone when it ends.
+  const [one, two] = ['the first waiting message', 'the second waiting message'];
+  await sendPrompt(ctx, 'witness slow WITNESS_SLOW 12');
+  for (const text of [one, two]) {
+    const mark = ctx.log.mark();
+    await composer(page).fill(text);
+    await page.getByRole('button', { name: 'Send message to the running agent' }).click();
+    await untilLine(ctx, mark, (r) => r.msg === 'conversation.inbox.submitted', 10000);
+  }
+  gone();
+  await untilTrue(async () => { const text = await box(); return text.includes(one) && text.includes(two); }, 60000, 'both messages are back in the box');
+  const together = await reasonsAre(2);
+  await ctx.shot('two-back');
+  await reloaded();
+  const again = await reasonsAre(2);
+  await ctx.shot('two-back-after-reload');
+  let mark = ctx.log.mark();
+  await composer(page).fill('');
+  await dropped(mark);
+  const cleared = await reasonsAre(0);
+  await ctx.shot('two-cleared');
+  requireAll('two-back', { 'each has its reason': together, 'also after a reload': again, 'both fold once the box is cleared': cleared });
+
+  // A message is back in the box while the turn of a finished background command begins and ends.
+  back();
+  const gate = path.join(path.dirname(ctx.mockLog), 'go-job');
+  await sendPrompt(ctx, calls({ name: 'exec', args: { command: `until [ -f ${gate} ]; do sleep 1; done`, background: true } }));
+  await page.getByText('calls-done').last().waitFor({ timeout: 60000 });
+  await page.getByRole('button', { name: 'Stop current chat' }).waitFor({ state: 'hidden', timeout: 30000 });
+  gone();
+  const text = 'a message that stays in the box';
+  await sendPrompt(ctx, text);
+  await untilTrue(async () => (await box()).includes(text), 60000, 'the message is back in the box');
+  back();
+  mark = ctx.log.mark();
+  fs.writeFileSync(gate, '');
+  const turn = await untilLine(ctx, mark, committed, 60000);
+  await page.getByText('mock reply', { exact: true }).last().waitFor({ timeout: 30000 });
+  const stays = await reasonsAre(1);
+  await ctx.shot('another-turn-ended');
+  requireAll('another-turn-ended', { 'the turn of the command ended': Boolean(turn), 'the text is in the box': await box() === text, 'its reason is still open': stays });
+
+  // Sent again right after an access choice; the page is loaded anew while that choice is still being saved.
+  mark = ctx.log.mark();
+  await choose(page, /^Plan/);
+  await page.getByRole('button', { name: 'Send message' }).click();
+  const early = ctx.log.after(mark).some(published);
+  await reloaded();
+  await untilTrue(async () => (await box()).includes(text), 20000, 'the text after a reload').catch((e) => console.log(e.message));
+  await ctx.shot('sent-again-and-reloaded');
+  requireAll('sent-again-and-reloaded', { 'the save was still under way': !early, 'the text is in the box once': (await box()).split(text).length === 2 });
+  mark = ctx.log.mark();
+  await composer(page).fill('');
+  await dropped(mark);
+
+  // A message of only a picture comes back; the person takes the picture out.
+  mark = ctx.log.mark();
+  const chooser = page.waitForEvent('filechooser', { timeout: 10000 });
+  await page.getByRole('button', { name: /^Attach file/ }).first().click();
+  await (await chooser).setFiles(path.join(path.dirname(ctx.mockLog), '01-setup-1-start.png'));
+  await untilLine(ctx, mark, (r) => r.msg === 'image import reply' && r.state === 'ready', 60000);
+  gone();
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await untilLine(ctx, mark, refusal, 30000);
+  const takeOut = page.getByRole('button', { name: 'Remove 01-setup-1-start.png' });
+  await takeOut.waitFor({ timeout: 30000 });
+  await ctx.shot('picture-back');
+  mark = ctx.log.mark();
+  await takeOut.click();
+  await dropped(mark);
+  await reloaded();
+  const returned = await takeOut.waitFor({ timeout: 5000 }).then(() => true, () => false);
+  await ctx.shot('picture-taken-out');
+  requireAll('picture-taken-out', { 'it does not come back': !returned });
+}
+
 // The access choice cannot be saved: the message sent after it does not go, and says why. Then a message is edited while its
 // choice is being saved: only the edited text goes.
 export async function sendWithoutAccess(ctx) {
@@ -205,6 +296,11 @@ export async function sendWithoutAccess(ctx) {
   await ctx.shot('access-not-saved');
   fs.chmodSync(ctx.dataRoot, 0o755);
   requireAll('access-not-saved', { 'the screen says why': said, 'the message did not go': !fs.existsSync(file('sent-in-plan.txt')) });
+  const row = page.locator('.pendingInbox__actions summary');
+  await row.click();
+  await ctx.shot('failed-row-closed');
+  requireAll('failed-row-closed', { 'the person can close it': !(await reason.isVisible()) });
+  await row.click();
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await untilTrue(() => fs.existsSync(file('sent-in-plan.txt')), 60000, 'after Retry the message is answered');
 
