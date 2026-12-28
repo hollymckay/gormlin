@@ -9,13 +9,14 @@ import { alive, reap, requireAll, sendPrompt, untilLine, untilTrue } from './sce
 
 const calls = (...list) => `WITNESS_CALLS ${JSON.stringify(list.map(([name, args]) => ({ name, args })))}`;
 const outDirOf = (ctx) => path.dirname(ctx.mockLog);
-const toolResults = (ctx) => fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean)
-  .map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((r) => r.kind === 'tool-result' && !/^call_wit_tool_search_/.test(r.for || ''));
+// The results of one tool: a worker's own command can end between two calls the chat makes.
+const toolResults = (ctx, tool) => fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean)
+  .map((l) => { try { return JSON.parse(l); } catch { return {}; } }).filter((r) => r.kind === 'tool-result' && (r.for || '').startsWith(`call_wit_${tool}_`));
 
 // The text a tool result gave the model, for the call made after `seen` earlier results.
-async function nextToolResult(ctx, seen, what) {
-  await untilTrue(() => toolResults(ctx).length > seen, 60000, `the model got the result of ${what}`);
-  return toolResults(ctx)[seen].content || '';
+async function nextToolResult(ctx, tool, seen, what) {
+  await untilTrue(() => toolResults(ctx, tool).length > seen, 60000, `the model got the result of ${what}`);
+  return toolResults(ctx, tool)[seen].content || '';
 }
 
 // A PNG of one colour, width x height, so a picture wider than any screen can be made without a library.
@@ -185,9 +186,9 @@ export async function fileNameDownload(ctx) {
 export async function execMissingFolder(ctx) {
   const dir = path.join(ctx.dataRoot, 'no-such-folder');
   const t0 = ctx.log.mark();
-  const seen = toolResults(ctx).length;
+  const seen = toolResults(ctx, 'exec').length;
   await sendPrompt(ctx, calls(['exec', { command: 'echo hi', workdir: dir }]));
-  const answer = await nextToolResult(ctx, seen, 'exec in a missing folder');
+  const answer = await nextToolResult(ctx, 'exec', seen, 'exec in a missing folder');
   await sleep(2000);
   const errors = ctx.log.after(t0).filter((r) => r.level === 'ERROR');
   console.log(`exec-missing-folder: the model got ${JSON.stringify(answer.slice(0, 200))}; ERROR records: ${errors.map((r) => r.msg).join(' | ') || 'none'}`);
@@ -200,18 +201,21 @@ export async function execMissingFolder(ctx) {
 export async function dagShortId(ctx) {
   const secs = 4;
   const t0 = ctx.log.mark();
+  const submitted = toolResults(ctx, 'dag').length;
   await sendPrompt(ctx, `witness shortid WITNESS_DAG ${secs}`);
   const made = await untilLine(ctx, t0, (r) => r.module === 'dag' && /^[0-9a-f]{32}$/.test(r.run_id || ''), 60000);
   if (!made) throw new Error('dag-short-id: no run was made');
   const id = made.run_id;
   await untilTrue(() => alive(secs) > 0, 30000, `sleep ${secs} started`);
-  const seen = toolResults(ctx).length;
+  // The worker can start before the model has the submit's own result, which also names the run.
+  await nextToolResult(ctx, 'dag', submitted, 'the dag submit');
+  const seen = toolResults(ctx, 'dag').length;
   await sendPrompt(ctx, calls(['dag', { action: 'status', run_id: id.slice(0, 8) }]));
-  const answer = await nextToolResult(ctx, seen, `dag status ${id.slice(0, 8)}`);
+  const answer = await nextToolResult(ctx, 'dag', seen, `dag status ${id.slice(0, 8)}`);
   const missing = await (async () => {
-    const before = toolResults(ctx).length;
+    const before = toolResults(ctx, 'dag').length;
     await sendPrompt(ctx, calls(['dag', { action: 'status', run_id: '00000000' }]));
-    return nextToolResult(ctx, before, 'dag status of a run that is not there');
+    return nextToolResult(ctx, 'dag', before, 'dag status of a run that is not there');
   })();
   console.log(`dag-short-id: status of ${id.slice(0, 8)}: ${JSON.stringify(answer.slice(0, 200))}; of a run that is not there: ${JSON.stringify(missing.slice(0, 120))}`);
   requireAll('dag-short-id', { 'the 8 characters name the run': answer.includes(id) || /witness run/.test(answer) && !/does not exist/.test(answer),

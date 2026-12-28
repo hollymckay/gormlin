@@ -11,12 +11,19 @@ export const mac = process.platform === 'darwin';
 
 // An OS-chosen free loopback port. WSL here runs mirrored networking, so 127.0.0.1 is shared
 // with Windows: a fixed port could collide with (or be seen by) the operator's own programs.
-export function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.once('error', reject);
-    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)); });
-  });
+// Below the range the system hands out by itself (from 32768 on Linux, 49152 on macOS): a port from that range can go to
+// some other connection before the app that is to listen on it has started.
+export async function freePort() {
+  for (let tries = 0; tries < 100; tries++) {
+    const port = 20000 + Math.floor(Math.random() * 12000);
+    const free = await new Promise((resolve) => {
+      const srv = net.createServer();
+      srv.once('error', () => resolve(false));
+      srv.listen(port, '127.0.0.1', () => srv.close(() => resolve(true)));
+    });
+    if (free) return port;
+  }
+  throw new Error('no free port in 100 tries between 20000 and 32000');
 }
 
 // Xvfb on the first free display from :90. WSLg mounts /tmp/.X11-unix read-only,
