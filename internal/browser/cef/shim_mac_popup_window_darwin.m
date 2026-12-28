@@ -10,7 +10,7 @@
 typedef struct {
   cef_window_delegate_t api;
   uint64_t token;
-  int browser_id, closing, destroyed;
+  int browser_id, opener_handle, closing, destroyed;
   cef_runtime_style_t style;
   cef_window_t* window;
   cef_browser_view_t* view;
@@ -110,6 +110,17 @@ static int CEF_CALLBACK popup_can_close(cef_window_delegate_t* self,
   return allowed;
 }
 
+/* macOS gives the keyboard to no window when a popup's closes, and the next click
+ * into the page only woke the app up (seen Dec 28 2026). The page that opened it
+ * takes the keyboard, or Gormlin's window when that page is not on the screen. */
+static void popup_hand_key_back(int opener_handle) {
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (![NSApp isActive] || [NSApp keyWindow]) return;
+    shim_mac_page_window_make_key(opener_handle);
+    if (![NSApp keyWindow]) shim_mac_shell_take_key("popup_closed");
+  });
+}
+
 static void CEF_CALLBACK popup_window_destroyed(cef_window_delegate_t* self,
                                                  cef_window_t* window) {
   popup_window_t* popup = (popup_window_t*)self;
@@ -119,6 +130,7 @@ static void CEF_CALLBACK popup_window_destroyed(cef_window_delegate_t* self,
   popup->token = 0;
   shim_mac_page_receipt("popup_window_destroyed", 0, popup->browser_id,
       0, 0, 0, 0, 0, "cef_on_window_destroyed");
+  popup_hand_key_back(popup->opener_handle);
   popup_registry_remove(popup);
   cef_window_t* owned_window = popup->window;
   cef_browser_view_t* owned_view = popup->view;
@@ -177,6 +189,7 @@ static int popup_native_window_create(shim_lifecycle_browser_t* entry,
     return popup_window_failed(entry, NULL, "popup_window_delegate_allocation_failed");
   popup->token = entry->window_token;
   popup->browser_id = entry->browser_id;
+  popup->opener_handle = entry->popup.opener_handle;
   popup->style = view->get_runtime_style
       ? view->get_runtime_style(view) : CEF_RUNTIME_STYLE_DEFAULT;
   popup->view = view;
