@@ -133,7 +133,7 @@ export function BindingChipSelect({ bindings, options = [], selectedRouteModel, 
       && option.modelId === selectedRouteModel.vendor_model_id && option.mode === selectedRouteModel.execution_mode);
   const model = selectedRouteModel?.vendor_model_id || (selectedRouteModel?.pool_id ? selectedOption?.label ?? 'Route pool' : 'Choose model');
   const modelLabel = selectedOption?.label || model;
-  const account = selectedRouteModel ? selectedOption?.shortname ?? selectedRouteModel.account_id : undefined;
+  const account = selectedRouteModel ? selectedOption?.shortname : undefined;
   // Inventory is advisory (contract v2): Send still sends this exact model.
   // The chip says when the current route listing does not confirm it.
   const inventory = selectedRouteModel && !selectedRouteModel.explicit_unverified

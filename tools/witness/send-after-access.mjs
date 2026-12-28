@@ -202,6 +202,26 @@ export async function returnedMessages(ctx) {
   const committed = (r) => r.msg === 'conversation commit' && r.outcome === 'completed';
   const dropped = (mark) => untilLine(ctx, mark, (r) => r.msg === 'conversation.inbox.changed' && r.state === 'removed', 10000);
   const reloaded = async () => { await page.reload(); await opened(page); };
+  // What the page draws in every frame: the space between two rows that follow each other, and the model button.
+  await page.addInitScript(() => {
+    const seen = { frames: 0, gap: 0, wide: 0, model: [] };
+    window.witnessDrawn = seen;
+    const channel = new MessageChannel(); // its message comes after the frame is drawn
+    channel.port1.onmessage = () => {
+      const rows = [...document.querySelectorAll('[data-transcript-window-row-id]')].map((row) => row.getBoundingClientRect());
+      const gap = Math.max(0, ...rows.slice(1).map((row, index) => row.top - rows[index].bottom));
+      if (rows.length > 1) { seen.frames += 1; seen.gap = Math.max(seen.gap, gap); if (gap > 20) seen.wide += 1; }
+      const model = document.querySelector('.gormlinComposer__bindingChipText')?.textContent ?? '';
+      if (seen.model.at(-1) !== model) seen.model.push(model);
+    };
+    const frame = () => { channel.port2.postMessage(0); requestAnimationFrame(frame); };
+    requestAnimationFrame(frame);
+  });
+  const drawn = async (name) => {
+    const seen = await page.evaluate(() => window.witnessDrawn);
+    console.log(`${name}: since the reload ${JSON.stringify(seen)}`);
+    return { 'the model button never shows an ID': !seen.model.some((text) => /[0-9a-f]{8}-[0-9a-f]{4}-/.test(text)), 'no frame has a gap between two rows': seen.wide === 0 };
+  };
 
   // Two messages wait for a running turn, and the folder is gone when it ends.
   const [one, two] = ['the first waiting message', 'the second waiting message'];
@@ -220,6 +240,7 @@ export async function returnedMessages(ctx) {
   await reloaded();
   const again = await reasonsAre(2);
   await ctx.shot('two-back-after-reload');
+  requireAll('two-back-after-reload', await drawn('two-back-after-reload'));
   let mark = ctx.log.mark();
   await composer(page).fill('');
   await dropped(mark);
@@ -244,7 +265,9 @@ export async function returnedMessages(ctx) {
   await page.getByText('mock reply', { exact: true }).last().waitFor({ timeout: 30000 });
   const stays = await reasonsAre(1);
   await ctx.shot('another-turn-ended');
-  requireAll('another-turn-ended', { 'the turn of the command ended': Boolean(turn), 'the text is in the box': await box() === text, 'its reason is still open': stays });
+  const top = async (what) => (await what.boundingBox()).y;
+  const before = await top(page.getByText(/is back in the message box/).filter({ visible: true }).first()) < await top(page.getByText('Background command', { exact: true }).last());
+  requireAll('another-turn-ended', { 'the turn of the command ended': Boolean(turn), 'the text is in the box': await box() === text, 'its reason is still open': stays, 'the reason stands before the later turn': before });
 
   // Sent again right after an access choice; the page is loaded anew while that choice is still being saved.
   mark = ctx.log.mark();
@@ -254,6 +277,7 @@ export async function returnedMessages(ctx) {
   await reloaded();
   await untilTrue(async () => (await box()).includes(text), 20000, 'the text after a reload').catch((e) => console.log(e.message));
   await ctx.shot('sent-again-and-reloaded');
+  requireAll('sent-again-and-reloaded', await drawn('sent-again-and-reloaded'));
   requireAll('sent-again-and-reloaded', { 'the save was still under way': !early, 'the text is in the box once': (await box()).split(text).length === 2 });
   mark = ctx.log.mark();
   await composer(page).fill('');

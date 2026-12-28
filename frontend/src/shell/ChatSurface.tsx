@@ -140,7 +140,7 @@ export function ChatSurface({
   const imageNotice = imageOutputNotice(host.providerTopology.view, effectiveRouteChoice?.account_id, selectedOption?.capabilities);
   const routeName = useCallback((accountId: string, routeId: string) => {
     const option = modelPicker.options.find((item) => item.accountId === accountId && item.routeId === routeId);
-    return option ? `${option.shortname} / ${option.routeLabel}` : undefined;
+    return option?.shortname && option.routeLabel ? `${option.shortname} / ${option.routeLabel}` : undefined;
   }, [modelPicker.options]);
   const reportFocusObservation = useCallback((observation: ComposerFocusObservation): void => focusReporter.report({
     level: 'debug', event: 'shell.focus.observe', surface: 'shell', fields: { ...observation },

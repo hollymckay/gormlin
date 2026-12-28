@@ -48,7 +48,7 @@ function ImageView({ image, alt, className, open, setOpen, verified, presentatio
     else if (verified.status === 'ready') cancelImageFailures(context, image.uri);
   }, [image.size, image.uri, presentationConversationId, presentationSource, verified.error, verified.status]);
   useEffect(() => { if (verified.status === 'failed') setOpen(false); }, [verified.status]);
-  if (verified.status === 'loading') return <div className="verifiedImageView__status"><StatusIndicator state={stateFor('loading')} /><span>Verifying image…</span></div>;
+  if (verified.status === 'loading') return <div className={`verifiedImageView__status${className === 'verifiedImageView__image' ? ' verifiedImageView__status--loading' : ''}`}><StatusIndicator state={stateFor('loading')} /><span>Verifying image…</span></div>;
   if (verified.status === 'failed') return <div className="verifiedImageView__status" role="alert" data-failure-code="image-not-presented"><StatusIndicator state={stateFor('failed')} /><span>{presentation ? 'Image was not shown to the operator: ' : ''}{verified.error ?? 'Image preview unavailable.'}</span><button type="button" className="target-size" onClick={verified.retry}>Retry</button></div>;
   return <>
     <button {...focusRing} ref={triggerRef} type="button" aria-label={`View full size: ${alt}`} onClick={() => setOpen(true)}>

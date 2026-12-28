@@ -190,7 +190,7 @@ function LayoutContent() {
     && option.routeModel.route_instance_id === effectiveRouteChoice.route_instance_id
     && option.routeModel.vendor_model_id === effectiveRouteChoice.vendor_model_id
     && option.routeModel.execution_mode === effectiveRouteChoice.execution_mode);
-  const modelChip = effectiveRouteChoice?.pool_id === AUTO_POOL_ID ? AUTO_LABEL : effectiveRouteChoice?.pool_id ? `Pool · ${selectedModel?.label ?? effectiveRouteChoice.pool_id}`
+  const modelChip = effectiveRouteChoice?.pool_id === AUTO_POOL_ID ? AUTO_LABEL : effectiveRouteChoice?.pool_id ? selectedModel ? `Pool · ${selectedModel.label}` : 'Pool'
     : effectiveRouteChoice?.vendor_model_id ?? 'Choose model';
   const { effortLevel, effortOverride, effortSource, effortOptions, thinking, effort, accessTier } = composerChipState(
     host.active?.modelChoiceEffort ?? null, host.active?.modelChoiceEffortOverride ?? '',
