@@ -170,8 +170,9 @@ export function TranscriptWindow<T extends TranscriptItem>({ items, renderItem }
     let changed = false;
     rootRef.current?.querySelectorAll<HTMLElement>('[data-transcript-window-row-id]').forEach((row) => {
       const id = row.dataset.transcriptWindowRowId;
+      if (!id || heights.has(id)) return; // known: asking for its height would force a layout with every piece of a reply
       const height = row.getBoundingClientRect().height;
-      if (!id || height === 0 || heights.has(id)) return;
+      if (height === 0) return;
       heights.set(id, height);
       changed = true;
     });
