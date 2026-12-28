@@ -1,18 +1,19 @@
 // compact-auto: a chat fills its window and Gormlin compacts it by itself, on the profile first-run setup leaves: no
-// .palace.toon, no Palace profile, no earlier handoff. The scripted model (mock-window.mjs) states a window of 100,000 tokens and
-// counts each request. Four parts in one chat, each going on after the compaction: long messages, the same again, a long
-// tool loop, and messages with a picture.
+// .palace.toon, no Palace profile, no earlier handoff. The scripted model (mock-window.mjs) states a window of 64,000 tokens,
+// half of it usable, and counts each request. Four parts in one chat, each going on after the compaction: a short question
+// after long messages, the same again, a long tool loop, and messages with a picture. In the first three the agent's handoff
+// must be taken at the first try; a turn with a picture has no handoff and is summarized.
 import fs from 'node:fs';
 import path from 'node:path';
 import { mono, sleep } from './lib.mjs';
-import { sendPrompt, untilTrue } from './scenarios.mjs';
+import { requireAll, sendPrompt, untilTrue } from './scenarios.mjs';
 
-export const COMPACT_AUTO_WINDOW = 100000;
+export const COMPACT_AUTO_WINDOW = 64000;
+const FULL = COMPACT_AUTO_WINDOW / 2;
 const filler = (tag, kb) => Array.from({ length: Math.round(kb * 1024 / 64) }, (_, i) => `${tag} ${String(i).padStart(4, '0')} plain words of a long message that a person pasted.`).join('\n');
 const rows = (ctx) => fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
 const EVENTS = /automatic handoff generation|controlled compaction (awaiting|handoff recorded|ended|finished|continuation)|summary recovery|context compaction (started|ended)|context compacted|committed_in_place|closeout incomplete|tool.*(failed|refused|error)/i;
 const compacted = (records) => records.filter((r) => r.msg === 'conversation.context_rollover.committed_in_place' || (r.msg === 'message: context compaction ended' && r.outcome === 'done'));
-const failedRow = /failed, the conversation is unchanged|nothing was compacted|could not/i;
 
 // One message, until the chat is quiet again: no Stop button and no model request for 4 s (a continuation turn may follow).
 async function turn(ctx, label, prompt, picture) {
@@ -50,34 +51,44 @@ async function turn(ctx, label, prompt, picture) {
 }
 
 const cards = (page) => page.evaluate(() => document.body.innerText.split('\n').filter((l) => /compact|handoff/i.test(l)));
+const answered = async (page, words) => { const last = (await page.getByText(/^(mock reply|loop-done \w+)$/).allInnerTexts()).at(-1); return last === words; };
 
-async function fill(ctx, name, make, most) {
+// Messages from make(i, tokens of the request before) until one of them compacts the chat, then two short questions.
+async function fill(ctx, name, make) {
   const turns = [];
-  for (let i = 1; i <= most; i++) {
-    const [prompt, picture] = make(i);
-    const t = await turn(ctx, `${name}-${i}`, prompt, picture);
-    turns.push(t);
-    if (t.done) break;
+  for (let i = 1; i <= 10 && !turns.at(-1)?.done; i++) {
+    const [prompt, picture] = make(i, turns.at(-1)?.sizes.at(-1).tokens ?? 0);
+    turns.push(await turn(ctx, `${name}-${i}`, prompt, picture));
   }
-  turns.push(await turn(ctx, `${name}-next`, `short question after ${name}`));
-  turns.push(await turn(ctx, `${name}-next2`, `another short question after ${name}`));
+  const compacting = turns.at(-1);
+  const reached = await answered(ctx.page, name === 'loop' ? 'loop-done build' : 'mock reply');
+  const after = [await turn(ctx, `${name}-next`, `short question after ${name}`), await turn(ctx, `${name}-next2`, `another short question after ${name}`)];
   await ctx.shot(`${name}-went-on`);
   console.log(`\n${name}: rows about compaction on the page:\n  ${(await cards(ctx.page)).join('\n  ')}`);
-  return turns;
+  console.log(`compact-auto ${name}: ${[...turns, ...after].map((t) => `${t.label} ${t.sizes.at(-1).tokens}${t.done ? ` COMPACTED x${t.done}` : ''}`).join(' | ')}`);
+  const refused = compacting.records.some((r) => r.msg === 'message: automatic compaction using summary recovery');
+  const handoff = compacting.records.some((r) => r.msg === 'conversation.context_rollover.committed_in_place');
+  return {
+    [`${name}: the chat was compacted`]: compacting.done > 0,
+    ...(name === 'pictures' ? {} : { [`${name}: with the agent's handoff, at the first try`]: handoff && !refused }),
+    [`${name}: the message that met the full chat was answered`]: reached,
+    [`${name}: the next two were answered too`]: after.every((t) => t.sizes.length > 0) && await answered(ctx.page, 'mock reply'),
+    [`${name}: they were small and did not compact again`]: after.every((t) => t.done === 0 && t.sizes.at(-1).tokens < FULL),
+  };
 }
 
 export async function compactAuto(ctx) {
   const picture = path.join(path.dirname(ctx.mockLog), 'compact-picture.png');
   await ctx.page.screenshot({ path: picture });
-  const parts = {
-    first: await fill(ctx, 'first', (i) => [`long message ${i}\n${filler(`first${i}`, 28)}`], 12),
-    second: await fill(ctx, 'second', (i) => [`long message ${i}\n${filler(`second${i}`, 28)}`], 12),
-    loop: await fill(ctx, 'loop', () => ['please work through it: WITNESS_LOOP build 14'], 2),
-    pictures: await fill(ctx, 'pictures', (i) => [`what is on picture ${i}?\n${filler(`picture${i}`, 24)}`, picture], 12),
+  const long = (name) => (i, tokens) => [tokens > FULL ? `a short question to a full chat, ${name}` : `long message ${i}\n${filler(`${name}${i}`, 28)}`];
+  const seen = {
+    ...await fill(ctx, 'first', long('first')),
+    ...await fill(ctx, 'second', long('second')),
+    ...await fill(ctx, 'loop', () => ['please work through it: WITNESS_LOOP build 9']),
+    ...await fill(ctx, 'pictures', (i) => [`what is on picture ${i}?\n${filler(`picture${i}`, 24)}`, picture]),
   };
-  for (const [name, turns] of Object.entries(parts)) {
-    console.log(`compact-auto ${name}: ${turns.map((t) => `${t.label} ${t.sizes.at(-1)?.tokens ?? '?'}${t.done ? ` COMPACTED x${t.done}` : ''}`).join(' | ')}`);
-  }
-  console.log(`compact-auto: rows that speak of a failure: ${JSON.stringify((await cards(ctx.page)).filter((l) => failedRow.test(l)))}`);
-  ctx.results.push({ name: 'compact-auto', parts: Object.fromEntries(Object.entries(parts).map(([k, v]) => [k, v.map(({ records, ...t }) => t)])) });
+  seen['no row on the page speaks of a failure'] = !(await cards(ctx.page)).some((l) => /failed|nothing was compacted/.test(l));
+  for (const [what, ok] of Object.entries(seen)) console.log(`compact-auto: ${ok ? 'yes' : 'NO '} ${what}`);
+  ctx.results.push({ name: 'compact-auto', ...seen });
+  requireAll('compact-auto', seen);
 }

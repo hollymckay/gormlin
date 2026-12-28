@@ -32,6 +32,7 @@ goal-stop-worker
 child-labels
 archive-months
 compact-brief
+compact-auto
 phase1-queue
 phase1-stop
 phase1-fetch
