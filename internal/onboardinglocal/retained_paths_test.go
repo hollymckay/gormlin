@@ -13,7 +13,12 @@ import (
 // GitHub's Mac, run 52228913798).
 func TestInstallerStepStartsNoRetryOfItsOwnReservedCleanup(t *testing.T) {
 	manager, _, _, _ := setupSyntheticManager(t)
-	op := &operation{kind: "embedding_setup"}
+	scope, err := manager.ensureStateDelivery().TryReserve("installer-step")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer scope.Release()
+	op := &operation{kind: "embedding_setup", stateScope: scope}
 	detached := 0
 	token, err := manager.reserveRetainedPathCleanup(op, "/staging", func() error { detached++; return errors.New("still mounted") })
 	if err != nil {
