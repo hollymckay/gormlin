@@ -121,6 +121,7 @@ void shim_lifecycle_poll_windows(void) {
 #elif defined(__linux__)
  extern void shim_linux_lifecycle_windows_poll(void);
  shim_linux_lifecycle_windows_poll();
+ shim_popup_frames_poll();
 #endif
 }
 int shim_lifecycle_drain(uint64_t attempt) {

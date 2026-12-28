@@ -30,15 +30,14 @@ static int frames_popups(int opener_browser_id) {
   return shim_popup_has_frame(opener_browser_id);
 }
 
-/* What a page opens is a tab, a window it asked for too: Gormlin has one window
- * (DESIGN.md 5.1). window.opener and window.close() work in a tab as well. */
+/* A tab disposition from a page tab, or from a popup a page tab owns. A window
+ * the page gives a size (a sign-in) is a small window, as in every browser. */
 static int popup_as_tab(int handle, cef_window_open_disposition_t disposition) {
   shim_slot_t* slot = handle != 0 ? shim_slot_get(handle) : NULL;
   if (!slot || !shim_kind_is_page(slot->context_kind) ||
       shim_ext_is_control(handle)) return 0;
   return slot->context_kind == SHIM_CONTEXT_PRIVATE ||
-      disposition == CEF_WOD_NEW_FOREGROUND_TAB || disposition == CEF_WOD_NEW_BACKGROUND_TAB ||
-      disposition == CEF_WOD_NEW_POPUP || disposition == CEF_WOD_NEW_WINDOW;
+      disposition == CEF_WOD_NEW_FOREGROUND_TAB || disposition == CEF_WOD_NEW_BACKGROUND_TAB;
 }
 
 static int CEF_CALLBACK on_before_popup(

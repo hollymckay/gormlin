@@ -8,11 +8,12 @@
 #endif
 
 /*
- * Web-page popups (window.open, target=_blank). What a content tab opens is a
- * Gormlin tab (shim_popup_tab_windows.c and its Mac and Linux neighbours) and
- * keeps window.opener, which SSO flows need. A picture-in-picture window and a
- * popup without a page tab above it open in a plain Gormlin frame
- * (shim_popup_frame_windows.c) or CEF's own window.
+ * Web-page popups (window.open, target=_blank), routed by CEF's declared
+ * disposition. NEW_FOREGROUND_TAB and NEW_BACKGROUND_TAB from a content tab are
+ * created as Gormlin tabs (shim_popup_tab_windows.c and its Mac and Linux
+ * neighbours); the rest, NEW_POPUP among them, open in a plain Gormlin window
+ * (shim_popup_frame_windows.c, shim_popup_frame_linux.c,
+ * shim_mac_popup_window_darwin.m). Both keep window.opener, which SSO flows need.
  *
  * Each popup is tracked against its opener so Go can show it and so closing
  * the opener tab closes it. Popups are not in the slot table: their events

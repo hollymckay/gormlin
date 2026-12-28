@@ -3,8 +3,8 @@
 #include "shim_linux_private.h"
 #include "shim_lifecycle_internal.h"
 
-/* What a page opens (window.open, target=_blank) keeps window.opener and is a
- * Gormlin tab, as on Windows and the Mac (shim_popup_tab_windows.c). CEF makes
+/* What a page opens as a tab (target=_blank, window.open without a size) keeps
+ * window.opener and is a Gormlin tab, as on Windows and the Mac (shim_popup_tab_windows.c). CEF makes
  * the popup a child window of the shell at the opener's place. Its X window is
  * there only after on_after_created, so shim_linux_popup_attach takes it at the
  * first use of the tab. */

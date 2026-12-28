@@ -10,7 +10,7 @@ import (
 )
 
 // openContextLinkTab opens the page menu's "Open link in new tab" target, and
-// that of a click with Ctrl, Cmd, Shift or the middle button.
+// that of a click with Ctrl, Cmd or the middle button.
 // Only an http or https link with a host is opened.
 func (b *browserWiring) openContextLinkTab(ev cef.Event) {
 	parsed, err := url.Parse(ev.LinkURL)

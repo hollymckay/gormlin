@@ -208,7 +208,7 @@ save("Save an archive", "archive.zip")
 save("Save a program", "program.dmg")
 save("Save what the page made", "madefile.txt")
 
-// The app has one window, whatever a page opens (DESIGN.md 5.1). Small ones are hints and lists.
+// The app has as many windows with one tab as with the next; one more is a window over it. Small ones are hints and lists.
 func windows() -> Int { appWindows().filter { $0.frame.height > 200 }.count }
 func need(_ count: Int, _ when: String) {
   _ = until(10, "\(count) windows \(when), there are \(windows())") { windows() == count ? true : nil }
@@ -224,24 +224,48 @@ click(next)
 see("3-tab-from-that-tab", ["This is the third page", "\(address)third"], gone: ["This is the second page"])
 need(usual, "with the tab from that tab")
 
-// A window a page asks for is a tab too. The page can close it, and sees when the person does.
+// Presses the close button of the small window, which is as wide as the page asked for.
+func closeSmallWindow(_ width: CGFloat) {
+  guard let small = appWindows().first(where: { $0.frame.width == width })?.frame else { fail("no window \(width) wide, as the page asked for: \(appWindows())") }
+  print("small window: \(small)")
+  press(CGPoint(x: small.minX + 14, y: small.minY + 14))
+}
+
 openFirstPage()
 click(see("4-first-page", ["Open a small window", first])[0])
-let small = see("5-new-window", ["Close it again", "This is the small window", "\(address)small"], gone: ["Open a small window"])[0]
-need(usual, "with the window a page asked for")
+let small = see("5-new-window", ["Close it again", "This is the small window", "Title of it"])[0]
+need(usual + 1, "with the window a page asked for")
 click(small)
 let again = see("6-closed-by-the-page", ["Open a small window", "Windows closed: 1"], gone: ["This is the small window"])[0]
 need(usual, "after the page closed the small one")
 click(again)
-see("7-new-window-again", ["This is the small window", "\(address)small"])
-command(13) // W
-see("8-closed-by-the-person", ["Windows closed: 2"], gone: ["This is the small window"])
-need(usual, "after the person closed the small one")
+see("7-new-window-again", ["This is the small window", "Title of it"])
+closeSmallWindow(520)
+see("8-closed-by-its-button", ["Windows closed: 2"], gone: ["This is the small window"])
+need(usual, "after its button closed the small one")
+
+// A sign-in as with Google, on a stand-in for it: a small window goes to another site, the person agrees there, and the
+// page is signed in with the window gone.
+click(see("8-before-sign-in", ["Sign in", address], gone: ["Signed in as"])[0])
+let agree = see("8-sign-in-window", ["Continue as Test Person", "Another site asks who you are"])[0]
+need(usual + 1, "with the sign-in")
+if !appWindows().contains(where: { $0.frame.width == 500 }) { fail("no sign-in window 500 wide: \(appWindows())") }
+click(agree)
+see("8-signed-in", ["Signed in as Test Person", address], gone: ["Continue as Test Person", "Another site asks who you are"])
+need(usual, "after the sign-in")
+
+// Shift+click opens a window, as in every browser.
+press(see("8-before-shift-click", ["Shift page", address])[0], holding: .maskShift)
+see("8-window-of-its-own", ["This page stands apart"])
+need(usual + 1, "after Shift+click")
+closeSmallWindow(1000)
+see("8-after-shift-click", ["Shift page", address], gone: ["This page stands apart"])
+need(usual, "after the window of its own was closed")
 
 // The tab and the window are gone by themselves, and the page the link was on is there again (gormlin_bugs:834).
 save("Save from a new tab", "newtab.txt")
 let left = ["+1", "+2"] // what the strip shows when it has more tabs than the six before
-see("9-back-from-the-tab", ["Windows closed: 2", "Save from an own window", address], gone: left)
+see("9-back-from-the-tab", ["Signed in as Test Person", "Save from an own window", address], gone: left)
 need(usual, "after the file from a new tab")
 save("Save from an own window", "windowfile.txt")
 need(usual, "after the file from an own window")

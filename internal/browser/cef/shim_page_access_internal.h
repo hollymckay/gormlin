@@ -38,13 +38,14 @@ void shim_popup_request_drop(int opener_id, int popup_id, int opener_handle);
 
 enum { SHIM_POPUP_FRAME_REFUSED = 0, SHIM_POPUP_FRAME_SHOWN = 1, SHIM_POPUP_FRAME_FENCED = 2 };
 
-/* Popup frames (shim_popup_frame_windows.c); other platforms keep CEF's default.
+/* Popup frames (shim_popup_frame_windows.c, shim_popup_frame_linux.c); the Mac has
+ * windows of its own (shim_mac_popup_window_darwin.m).
  * prepare returns 0, cause in *win32_error, when the popup must be refused.
  * adopt sets *popup_id to the matched frame's request (-1 when none) and
  * returns the frame still hidden. show then shows it, or returns 0 when a
  * Secure popup's frame failed the capture gate before or during the show:
  * the frame stays hidden and the caller retires the popup. */
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__linux__)
 int shim_popup_frame_prepare(int opener_handle, int opener_id, int popup_id,
     const cef_popup_features_t* features, cef_window_info_t* window_info,
     unsigned int* win32_error);
@@ -58,6 +59,7 @@ void shim_popup_frame_title(void* frame, const cef_string_t* title);
 void shim_popup_frame_release(void* frame);
 void shim_popup_frame_abort(int opener_id, int popup_id, int opener_handle);
 int shim_popup_frame_close_requested(void* frame, int may_request);
+void shim_popup_frames_poll(void); /* Linux */
 #else
 static inline int shim_popup_frame_prepare(int opener_handle, int opener_id, int popup_id,
     const cef_popup_features_t* features, cef_window_info_t* window_info,

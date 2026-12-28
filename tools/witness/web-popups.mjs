@@ -1,9 +1,10 @@
-// The agent's clicks: a web page offers files the ways sites do (an ordinary link, a file the page made, a link that opens
-// a new tab, a window opened on the file), and opens a tab and a window that closes itself. On a Mac each new tab or window
+// The agent's clicks. web-downloads: a web page offers files the ways sites do (an ordinary link, a file the page made, a link
+// that opens a new tab, a window opened on the file). web-popups: it opens a tab, a small window that closes itself and a
+// sign-in in a small window, and a link is clicked with Shift. On a Mac each new tab or window
 // stopped the whole app (Dec 27 2026: chrome_browser_host_impl.cc Attach, a popup whose view was gone). A tab or window
 // that was only there for a file must be gone as soon as the file is on its way, and a file must arrive whole although its
 // tab is gone (gormlin_bugs:834). Every page says itself that it is open; what a person sees of it on a Mac's screen is
-// mac-window.swift's part.
+// mac-window.swift's part. The sign-in stands in for one like Google's; no real one is asked.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -22,18 +23,29 @@ const PAGES = {
     <a id="slow-here" href="/file/slowhere.txt">a slow file</a>
     <a id="beside" href="/file/slowbeside.txt">a slow file, for a tab beside</a> <button id="slow-beside">${mac ? 'Cmd' : 'Ctrl'}+click on it</button>
     <button id="slow-closes">a window that closes itself while its file comes</button>
+    <button id="sign-in">Sign in</button> <p id="who">Not signed in</p>
+    <a id="apart" href="/apart">a page for a window of its own</a> <button id="shift">Shift+click on it</button>
     <a id="file-made" download="made.txt">a file the page made</a><script>
     document.getElementById('window').onclick = () => {
       const w = window.open('/window', 'w', 'popup,width=480,height=360');
       const seen = setInterval(() => { if (w && w.closed) { clearInterval(seen); tell('start saw the window closed'); } }, 100);
     };
     document.getElementById('file-window').onclick = () => window.open('/file/window.txt', 'f', 'popup,width=480,height=360');
+    document.getElementById('shift').onclick = () => document.getElementById('apart').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, shiftKey: true }));
+    document.getElementById('sign-in').onclick = () => {
+      const w = window.open('/signin', 'signin', 'width=500,height=600');
+      onmessage = (e) => { document.getElementById('who').textContent = 'Signed in as ' + e.data; const gone = setInterval(() => { if (w.closed) { clearInterval(gone); tell('signed in as ' + e.data + ' by ' + e.origin); } }, 100); };
+    };
     document.getElementById('slow-beside').onclick = () => document.getElementById('beside').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window, ${mac ? 'metaKey' : 'ctrlKey'}: true }));
     document.getElementById('slow-closes').onclick = () => window.open('/closes', 'c', 'popup,width=480,height=360');
     document.getElementById('slow-window').onclick = () => window.open('/file/slowwindow.txt', 's', 'popup,width=480,height=360');
     document.getElementById('file-made').href = URL.createObjectURL(new Blob(['bytes of made.txt']));</script>`),
   '/second': page('second', ''),
   '/window': page('window', '<script>setTimeout(() => window.close(), 5000);</script>'),
+  '/apart': page('apart', '<script>setTimeout(() => window.close(), 5000);</script>'),
+  '/signin': page('signin', '<script>location.href = "http://localhost:" + location.port + "/provider?back=" + encodeURIComponent(location.origin + "/signed");</script>'),
+  '/provider': page('provider', '<p>Continue as Test Person</p><script>setTimeout(() => { location.href = new URLSearchParams(location.search).get("back") + "?as=Test+Person"; }, 5000);</script>'),
+  '/signed': page('signed', '<script>opener.postMessage(new URLSearchParams(location.search).get("as"), location.origin); window.close();</script>'),
   '/closes': page('closes', '<a id="own" download href="/file/slowcloses.txt">a slow file</a><script>document.getElementById("own").click(); setTimeout(() => window.close(), 2000);</script>'),
   '/asks': page('asks', '<a id="slow-asks" download href="/file/slowasks.txt">a slow file</a><script>onbeforeunload = (e) => e.preventDefault();</script>'),
 };
@@ -50,7 +62,7 @@ const xWindows = (display) => {
     .filter(([, id]) => /IsViewable/.test(xwininfo('-id', id))).map(([line]) => line.trim());
 };
 
-export async function webPopups(ctx) {
+async function openSite(ctx) {
   const told = [], files = {}, needed = {};
   const server = http.createServer(async (req, res) => {
     let body = '';
@@ -63,9 +75,10 @@ export async function webPopups(ctx) {
       for (let at = 0; at < all.length; at += piece) { if (at) await sleep(500); res.write(all.slice(at, at + piece)); }
       return res.end();
     }
-    res.writeHead(PAGES[req.url] ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[req.url] || '');
+    const asked = req.url.split('?')[0];
+    res.writeHead(PAGES[asked] ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[asked] || '');
   });
-  await new Promise((up) => server.listen(0, '127.0.0.1', up));
+  await new Promise((up) => server.listen(0, '127.0.0.1', up)); // localhost is this address too, and another site for the browser
   const home = `http://127.0.0.1:${server.address().port}/`;
   const t0 = ctx.log.mark();
   const answers = () => fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter((l) => l.includes('"tool-result"') && l.includes('call_wit_browser_')).map((l) => JSON.parse(l).content);
@@ -111,6 +124,13 @@ export async function webPopups(ctx) {
     if (files[file].endsWith(`: ${bytesOf(file)}`)) fs.rmSync(saved); // only what this page served
   };
 
+  const end = (name) => report(ctx, name, t0, {}, { ...needed, ...Object.fromEntries(Object.entries(files).map(([file, got]) =>
+    [`${file} is saved with its bytes`, got.startsWith('complete ') && got.endsWith(`: ${bytesOf(file)}`)])) });
+  return { server, home, told, needed, ask, step, start, look, back, running, arrived, end };
+}
+
+export async function webDownloads(ctx) {
+  const { server, home, needed, ask, step, start, look, back, running, arrived, end } = await openSite(ctx);
   try {
     for (const [id, file] of [['file-plain', 'plain.txt'], ['file-zip', 'archive.zip'], ['file-dmg', 'program.dmg'], ['file-made', 'made.txt'], ['file-tab', 'tab.txt'],
       ['file-window', 'window.txt'], ['slow-tab', 'slowtab.txt'], ['slow-window', 'slowwindow.txt'], ['slow-beside', 'slowbeside.txt'], ['slow-closes', 'slowcloses.txt']]) {
@@ -147,20 +167,45 @@ export async function webPopups(ctx) {
     await ask({ action: 'handle_dialog', dialog_action: 'accept' });
     needed['Leave closes it while its file still comes'] = await back('slow-asks leave', first, t) && running(t);
     await arrived('slow-asks', 'slowasks.txt', t);
-
-    await start();
-    await step({ action: 'click_selector', selector: '#link' }, 'second open');
-
-    await start();
-    t = ctx.log.mark();
-    const alone = await look(t);
-    await step({ action: 'click_selector', selector: '#window' }, 'window open with opener');
-    const opened = await look(t);
-    console.log(`window: before ${JSON.stringify(alone)}, now ${JSON.stringify(opened)}`);
-    needed['a window a page asks for is a tab in the one window'] = opened.tabs === alone.tabs + 1 && opened.shows !== alone.shows && opened.windows === 0 && opened.screen.length === alone.screen.length;
-    await untilTrue(() => told.includes('start saw the window closed'), 15000, 'the page saw its window close');
-    needed['the page that opened it shows again'] = await back('window', alone, t);
   } finally { server.close(); }
-  report(ctx, 'web-popups', t0, {}, { ...needed, ...Object.fromEntries(Object.entries(files).map(([file, got]) =>
-    [`${file} is saved with its bytes`, got.startsWith('complete ') && got.endsWith(`: ${bytesOf(file)}`)])) });
+  end('web-downloads');
+}
+
+export async function webPopups(ctx) {
+  const { server, home, told, needed, ask, step, start, look, back, end } = await openSite(ctx);
+  // A page opens a window: the tabs stay as they are, and one window more is there, in the size the page asked for.
+  const opens = async (id, args, answer, size) => {
+    await start();
+    const t = ctx.log.mark(), alone = await look(t);
+    await step(args, answer);
+    const opened = await look(t);
+    console.log(`${id}: before ${JSON.stringify(alone)}, now ${JSON.stringify(opened)}`);
+    needed[`${id} opens one small window, ${size}`] = opened.tabs === alone.tabs && opened.shows === alone.shows && opened.windows === 1 &&
+      (mac || (opened.screen.length === alone.screen.length + 1 && opened.screen.some((w) => w.includes(` ${size}+`))));
+    return { t, alone };
+  };
+  try {
+    await start();
+    let t = ctx.log.mark();
+    const one = await look(t);
+    await step({ action: 'click_selector', selector: '#link' }, 'second open');
+    const two = await look(t);
+    console.log(`tab: before ${JSON.stringify(one)}, now ${JSON.stringify(two)}`);
+    needed['a link with target=_blank opens a tab and no window'] = two.tabs === one.tabs + 1 && two.shows !== one.shows && two.windows === 0 && two.screen.length === one.screen.length;
+    await ask({ action: 'close_tab', tab_id: two.shows });
+    needed['the page the tab was opened from shows again'] = await back('tab', one, t);
+
+    const small = await opens('window.open', { action: 'click_selector', selector: '#window' }, 'window open with opener', '480x360');
+    await untilTrue(() => told.includes('start saw the window closed'), 15000, 'the page saw its window close');
+    needed['nothing is left of the window that closed itself'] = await back('window', small.alone, small.t);
+
+    const apart = await opens('Shift+click', { action: 'click_selector', selector: '#shift' }, 'apart open', '1000x720');
+    needed['nothing is left of the window Shift+click opened'] = await back('shift', apart.alone, apart.t);
+
+    const sign = await opens('the sign-in', { action: 'click_selector', selector: '#sign-in' }, 'provider open with opener', '500x600');
+    await untilTrue(() => told.some((s) => s.startsWith('signed in as')), 15000, 'the first page to be signed in');
+    needed['the first page is signed in through another site'] = told.includes(`signed in as Test Person by ${home.slice(0, -1)}`);
+    needed['nothing is left of the sign-in window'] = await back('sign-in', sign.alone, sign.t);
+  } finally { server.close(); }
+  end('web-popups');
 }
