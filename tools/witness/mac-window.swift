@@ -242,7 +242,8 @@ closeSmallWindow() // it stays, empty
 see("9-first-page", ["Windows closed: 1", address])
 need(usual, "after the empty window was closed")
 command(38) // J
-see("10-downloads", files.map(\.lastPathComponent), gone: ["Failed after", "Not saved"])
+// The newest stand on top; the list has room for four and a half.
+see("10-downloads", files.suffix(4).flatMap { [$0.lastPathComponent, "Done, \("bytes of \($0.lastPathComponent)".count) B"] }, gone: ["Cancelled", "Failed after", "Not saved"])
 for file in files { try! FileManager.default.moveItem(at: file, to: out.appendingPathComponent(file.lastPathComponent)) }
 site.terminate()
 
