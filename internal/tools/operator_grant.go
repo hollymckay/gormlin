@@ -23,16 +23,6 @@ func operatorGrantRefused() error {
 		Presentation:    seam.PresentationUserAction}
 }
 
-func checkOperatorGrant(ctx context.Context, e ExecutionContext) error {
-	if e.OperatorGrant == nil {
-		return nil
-	}
-	if !e.OperatorGrant.Valid() || e.CheckOperatorGrant == nil {
-		return operatorGrantRefused()
-	}
-	return e.CheckOperatorGrant(WithExecutionContext(ctx, e), e.OperatorGrant)
-}
-
 func inheritedVerdict(ctx context.Context, e ExecutionContext, a PermissionAuthority, req toolperm.Request, v toolperm.Verdict) toolperm.Verdict {
 	if e.OperatorGrant == nil || v.Outcome == toolperm.Deny {
 		return v
@@ -47,11 +37,10 @@ func inheritedVerdict(ctx context.Context, e ExecutionContext, a PermissionAutho
 // CheckExecutionOperatorGrant rechecks the actual host-admitted tool request
 // just before a deferred launch or a covered external effect.
 func CheckExecutionOperatorGrant(ctx context.Context) error {
-	e := ExecutionContextFrom(ctx)
-	if e.RecheckActionPermission != nil {
-		return e.RecheckActionPermission(ctx)
+	if recheck := ExecutionContextFrom(ctx).RecheckActionPermission; recheck != nil {
+		return recheck(ctx)
 	}
-	return checkOperatorGrant(ctx, e)
+	return nil
 }
 
 func (r *Registry) actionPermissionRecheck(ctx context.Context, e ExecutionContext, req toolperm.Request, boundID string) func(context.Context) error {
@@ -63,9 +52,6 @@ func (r *Registry) actionPermissionRecheck(ctx context.Context, e ExecutionConte
 		baseline = inheritedVerdict(ctx, e, a, req, a.Evaluate(req))
 	}
 	return func(c context.Context) error {
-		if err := checkOperatorGrant(c, e); err != nil {
-			return err
-		}
 		if a != nil {
 			live := inheritedVerdict(c, e, a, req, a.Evaluate(req))
 			if (boundID != "" && live.ConversationApprovalID() != boundID) ||
@@ -88,9 +74,6 @@ func (r *Registry) withEffectApproval(ctx context.Context, e ExecutionContext, o
 	return WithExactApproval(ctx, func(actionCtx context.Context, effect toolperm.ExactEffect, recheck func(context.Context) error) error {
 		if e.ParkForOperator == nil || origin.ConversationID == "" || e.OperationID == "" {
 			return operatorGrantRefused()
-		}
-		if err := checkOperatorGrant(actionCtx, e); err != nil {
-			return err
 		}
 		resume, err := e.ParkForOperator(actionCtx, e.ToolCallID)
 		if err != nil {

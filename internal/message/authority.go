@@ -75,7 +75,6 @@ type Authority struct {
 	readAdmissionConfig      func(context.Context) (seam.ConfigRevision, seam.GeneralSettings, error)
 	readDelegatedGrant       func(context.Context, seam.SendCommand) (*seam.OperatorGrantSnapshot, bool, error)
 	captureOperatorGrant     func(context.Context, seam.OperatorGrantSnapshot) (*seam.OperatorGrantSnapshot, error)
-	checkOperatorGrant       func(context.Context, *seam.OperatorGrantSnapshot) error
 	routePools               RoutePoolSource
 	readRouteModelChoice     func(context.Context, seam.ConfigRevision, seam.RouteModelIntent) (seam.RouteModelCoordinate, seam.UsageBindingMetadata, *seam.TypedError)
 	recordModelUnavailable   func(context.Context, seam.OpaqueID, seam.RouteModelCoordinate, int, string) error
@@ -192,7 +191,6 @@ func New(cfg Config) *Authority {
 		readConfigRevision:       cfg.ReadConfigRevision,
 		readAdmissionConfig:      cfg.ReadAdmissionConfig,
 		captureOperatorGrant:     cfg.CaptureOperatorGrant,
-		checkOperatorGrant:       cfg.CheckOperatorGrant,
 		readRouteModelChoice:     cfg.ReadRouteModelChoice,
 		routePools:               cfg.RoutePools,
 		recordModelUnavailable:   cfg.RecordModelUnavailable,

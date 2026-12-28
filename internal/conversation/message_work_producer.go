@@ -32,6 +32,14 @@ func (s *Store) OpenMessageWorkProducer(ctx, lifetime context.Context, operation
 	return producer, identity, accepted, err
 }
 
+// DelegateGrant replaces what a helper started now is given: the access the
+// running turn has at this call, not the one it began with.
+func (p *WorkProducer) DelegateGrant(grant *seam.OperatorGrantSnapshot) {
+	if grant != nil {
+		p.operatorGrant = grant.Clone()
+	}
+}
+
 func readMessageWorkResource(ctx context.Context, operationID seam.OpaqueID) (identity seam.WorkProducerIdentity, accepted seam.Accepted, err error) {
 	in, ok := dispatchIntentFor(string(operationID))
 	if !ok {

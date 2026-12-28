@@ -20,7 +20,8 @@ func submit(ctx context.Context, cfg Config, call tools.ToolCall, p params, acto
 	cmd := seam.DAGCreateCommand{AttachmentCoordinate: seam.AttachmentCoordinate{Endpoint: cfg.Endpoint, ConversationID: accepted.ConversationID},
 		CommandID: commandID(actor), ExpectedHeadID: accepted.ConversationHeadID, ExpectedGeneration: accepted.ExpectedConversationGeneration,
 		ExpectedConfigRevision: snapshot.Revision, ParentRouteModel: seam.CloneRouteModelCoordinate(accepted.SelectedRouteModel),
-		Agent: &source, Definition: seam.DAGDefinition{Title: p.Title}}
+		OperatorGrant: tools.ExecutionContextFrom(ctx).OperatorGrant,
+		Agent:         &source, Definition: seam.DAGDefinition{Title: p.Title}}
 	if cmd.ParentRouteModel == nil {
 		cmd.ParentBindingID = accepted.SelectedBinding.ModelBindingID
 	}

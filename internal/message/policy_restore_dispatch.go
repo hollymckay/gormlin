@@ -39,11 +39,6 @@ func (a *Authority) runPolicyRestore(job *dispatchJob) {
 		if err != nil {
 			break
 		}
-		if failure := a.checkWorkOperatorGrant(ctx, job); failure != nil {
-			err = *failure
-			outcome.Failure = failure
-			break
-		}
 		job.policyPendingRequest = nil
 		req, err = a.reconstructPolicyRequest(ctx, job, state)
 		if err == nil {

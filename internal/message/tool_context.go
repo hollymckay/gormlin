@@ -55,7 +55,8 @@ func dispatchToolContextOn(parent context.Context, a *Authority, job *dispatchJo
 	authority, _ := a.standingAgents.(seam.StandingAgentAuthorityReader)
 	ctx = tools.WithExecutionContext(ctx, tools.ExecutionContext{StandingAgentAuthority: authority,
 		IsDelegatedConversation: a.delegatedConversationReader(cmd.ConversationID), OperationID: job.op.operationID,
-		ConfigRevision: job.op.configRevision, PermissionTier: job.op.permissionTier, OperatorGrant: job.op.operatorGrant.Clone(), CheckOperatorGrant: a.checkOperatorGrant,
+		ConfigRevision: job.op.configRevision, PermissionTier: job.op.permissionTier, OperatorGrant: job.op.operatorGrant.Clone(),
+		CurrentAccess:  a.accessNow(job.op),
 		AcceptedOrigin: accepted, StandingAgentID: cmd.StandingAgentID, AcceptedAt: job.acceptedAt, OperationDone: ctx.Done(), EnterTool: a.enterTool(job.op), ParkForOperator: a.parkRunningTool(job.op), Sample: a.sampleDuringTurn(ctx, job),
 		LatestHumanInput: latestHumanInput, Writer: writer, PersonalPalaceDatabase: personalDatabase,
 		ExplicitPersonalPalaceDatabase: explicitPersonalDatabase, WorkspaceRoot: job.op.workspaceRoot,
