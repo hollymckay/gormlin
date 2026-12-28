@@ -63,7 +63,7 @@ const xWindows = (display) => {
 };
 
 async function openSite(ctx) {
-  const told = [], files = {}, needed = {};
+  const told = [], files = {}, needed = {}, sent = new Set();
   const server = http.createServer(async (req, res) => {
     let body = '';
     for await (const chunk of req.setEncoding('utf8')) body += chunk;
@@ -73,6 +73,7 @@ async function openSite(ctx) {
       const all = bytesOf(file), piece = `bytes of ${file}`.length;
       res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${file}"`, 'content-length': all.length });
       for (let at = 0; at < all.length; at += piece) { if (at) await sleep(500); res.write(all.slice(at, at + piece)); }
+      sent.add(file);
       return res.end();
     }
     const asked = req.url.split('?')[0];
@@ -115,10 +116,18 @@ async function openSite(ctx) {
   };
   const running = (t) => !ctx.log.after(t).some(ended);
 
-  // Waits until the file has ended, and reads what was saved.
+  // One part of the walk. When it breaks it is reported, and the walk goes on.
+  const part = async (name, body) => {
+    try { await body(); } catch (e) { console.log(`${name} BROKEN: ${e.message}`); needed[`${name} goes to its end`] = false; }
+  };
+
+  // Waits until the server has sent the whole file and its row has ended, and reads what was saved.
   const arrived = async (id, file, t) => {
+    files[file] = 'not asked for';
+    await untilTrue(() => sent.has(file), 40000, `${file} sent whole`);
     const done = await untilLine(ctx, t, ended, 40000);
-    const saved = done?.path || '';
+    const target = ctx.log.after(t).find((r) => r.msg === 'browser download target');
+    const saved = target ? path.join(target.folder, target.file) : '';
     files[file] = `${done?.to} ${path.basename(saved)}: ${saved && fs.existsSync(saved) ? fs.readFileSync(saved, 'utf8') : 'no file'}`;
     console.log(`${id}: ${files[file]}`);
     if (files[file].endsWith(`: ${bytesOf(file)}`)) fs.rmSync(saved); // only what this page served
@@ -126,53 +135,59 @@ async function openSite(ctx) {
 
   const end = (name) => report(ctx, name, t0, {}, { ...needed, ...Object.fromEntries(Object.entries(files).map(([file, got]) =>
     [`${file} is saved with its bytes`, got.startsWith('complete ') && got.endsWith(`: ${bytesOf(file)}`)])) });
-  return { server, home, told, needed, ask, step, start, look, back, running, arrived, end };
+  return { server, home, told, needed, ask, step, start, look, back, running, part, arrived, end };
 }
 
 export async function webDownloads(ctx) {
-  const { server, home, needed, ask, step, start, look, back, running, arrived, end } = await openSite(ctx);
+  const { server, home, needed, ask, step, start, look, back, running, part, arrived, end } = await openSite(ctx);
   try {
     for (const [id, file] of [['file-plain', 'plain.txt'], ['file-zip', 'archive.zip'], ['file-dmg', 'program.dmg'], ['file-made', 'made.txt'], ['file-tab', 'tab.txt'],
-      ['file-window', 'window.txt'], ['slow-tab', 'slowtab.txt'], ['slow-window', 'slowwindow.txt'], ['slow-beside', 'slowbeside.txt'], ['slow-closes', 'slowcloses.txt']]) {
+      ['file-window', 'window.txt'], ['slow-tab', 'slowtab.txt'], ['slow-window', 'slowwindow.txt'], ['slow-beside', 'slowbeside.txt'], ['slow-closes', 'slowcloses.txt']]) await part(id, async () => {
       await start();
       const t = ctx.log.mark(), elsewhere = /-(tab|window|beside|closes)$/.test(id), before = elsewhere && await look(t);
       await ask({ action: 'click_selector', selector: `#${id}` });
       await untilLine(ctx, t, listed, 30000);
       if (elsewhere) needed[`${id} leaves nothing open${file.startsWith('slow') ? ', while the file still comes' : ''}`] = await back(id, before, t) && (!file.startsWith('slow') || running(t));
       await arrived(id, file, t);
-    }
+    });
 
     // The tab a file still comes from is closed.
-    let t = ctx.log.mark();
-    const first = await look(t);
-    await step({ action: 'new_tab', url: home }, 'start open');
-    t = ctx.log.mark();
-    await ask({ action: 'click_selector', selector: '#slow-here' });
-    await untilLine(ctx, t, listed, 30000);
-    await ask({ action: 'close_tab', tab_id: (await look(t)).shows });
-    needed['a tab closes while its file still comes'] = await back('slow-here', first, t) && running(t);
-    await arrived('slow-here', 'slowhere.txt', t);
+    await part('closing the tab a file comes from', async () => {
+      let t = ctx.log.mark();
+      const first = await look(t);
+      await step({ action: 'new_tab', url: home }, 'start open');
+      t = ctx.log.mark();
+      await ask({ action: 'click_selector', selector: '#slow-here' });
+      await untilLine(ctx, t, listed, 30000);
+      await ask({ action: 'close_tab', tab_id: (await look(t)).shows });
+      needed['a tab closes while its file still comes'] = await back('slow-here', first, t) && running(t);
+      await arrived('slow-here', 'slowhere.txt', t);
+    });
 
     // The same with a page that asks first: Stay keeps the tab, Leave closes it. Its link has the download attribute, for
     // Chromium asks the question already at the click on a link that leaves the page.
-    await step({ action: 'new_tab', url: `${home}asks` }, 'asks open');
-    t = ctx.log.mark();
-    const asks = await look(t);
-    await ask({ action: 'click_selector', selector: '#slow-asks' });
-    await untilLine(ctx, t, listed, 30000);
-    const question = await ask({ action: 'close_tab', tab_id: asks.shows });
-    await ask({ action: 'handle_dialog', dialog_action: 'dismiss' });
-    needed['a page that asks is asked, and Stay keeps its tab'] = /close_waits_on_dialog/.test(question) && await back('slow-asks stay', asks, t);
-    await ask({ action: 'close_tab', tab_id: asks.shows });
-    await ask({ action: 'handle_dialog', dialog_action: 'accept' });
-    needed['Leave closes it while its file still comes'] = await back('slow-asks leave', first, t) && running(t);
-    await arrived('slow-asks', 'slowasks.txt', t);
+    await part('closing a page that asks', async () => {
+      let t = ctx.log.mark();
+      const first = await look(t);
+      await step({ action: 'new_tab', url: `${home}asks` }, 'asks open');
+      t = ctx.log.mark();
+      const asks = await look(t);
+      await ask({ action: 'click_selector', selector: '#slow-asks' });
+      await untilLine(ctx, t, listed, 30000);
+      const question = await ask({ action: 'close_tab', tab_id: asks.shows });
+      await ask({ action: 'handle_dialog', dialog_action: 'dismiss' });
+      needed['a page that asks is asked, and Stay keeps its tab'] = /close_waits_on_dialog/.test(question) && await back('slow-asks stay', asks, t);
+      await ask({ action: 'close_tab', tab_id: asks.shows });
+      await ask({ action: 'handle_dialog', dialog_action: 'accept' });
+      needed['Leave closes it while its file still comes'] = await back('slow-asks leave', first, t) && running(t);
+      await arrived('slow-asks', 'slowasks.txt', t);
+    });
   } finally { server.close(); }
   end('web-downloads');
 }
 
 export async function webPopups(ctx) {
-  const { server, home, told, needed, ask, step, start, look, back, end } = await openSite(ctx);
+  const { server, home, told, needed, ask, step, start, look, back, part, end } = await openSite(ctx);
   // A page opens a window: the tabs stay as they are, and one window more is there, in the size the page asked for.
   const opens = async (id, args, answer, size) => {
     await start();
@@ -185,27 +200,35 @@ export async function webPopups(ctx) {
     return { t, alone };
   };
   try {
-    await start();
-    let t = ctx.log.mark();
-    const one = await look(t);
-    await step({ action: 'click_selector', selector: '#link' }, 'second open');
-    const two = await look(t);
-    console.log(`tab: before ${JSON.stringify(one)}, now ${JSON.stringify(two)}`);
-    needed['a link with target=_blank opens a tab and no window'] = two.tabs === one.tabs + 1 && two.shows !== one.shows && two.windows === 0 && two.screen.length === one.screen.length;
-    await ask({ action: 'close_tab', tab_id: two.shows });
-    needed['the page the tab was opened from shows again'] = await back('tab', one, t);
+    await part('a link that opens a tab', async () => {
+      await start();
+      const t = ctx.log.mark();
+      const one = await look(t);
+      await step({ action: 'click_selector', selector: '#link' }, 'second open');
+      const two = await look(t);
+      console.log(`tab: before ${JSON.stringify(one)}, now ${JSON.stringify(two)}`);
+      needed['a link with target=_blank opens a tab and no window'] = two.tabs === one.tabs + 1 && two.shows !== one.shows && two.windows === 0 && two.screen.length === one.screen.length;
+      await ask({ action: 'close_tab', tab_id: two.shows });
+      needed['the page the tab was opened from shows again'] = await back('tab', one, t);
+    });
 
-    const small = await opens('window.open', { action: 'click_selector', selector: '#window' }, 'window open with opener', '480x360');
-    await untilTrue(() => told.includes('start saw the window closed'), 15000, 'the page saw its window close');
-    needed['nothing is left of the window that closed itself'] = await back('window', small.alone, small.t);
+    await part('a small window', async () => {
+      const small = await opens('window.open', { action: 'click_selector', selector: '#window' }, 'window open with opener', '480x360');
+      await untilTrue(() => told.includes('start saw the window closed'), 15000, 'the page saw its window close');
+      needed['nothing is left of the window that closed itself'] = await back('window', small.alone, small.t);
+    });
 
-    const apart = await opens('Shift+click', { action: 'click_selector', selector: '#shift' }, 'apart open', '1000x720');
-    needed['nothing is left of the window Shift+click opened'] = await back('shift', apart.alone, apart.t);
+    await part('a window by Shift+click', async () => {
+      const apart = await opens('Shift+click', { action: 'click_selector', selector: '#shift' }, 'apart open', '1000x720');
+      needed['nothing is left of the window Shift+click opened'] = await back('shift', apart.alone, apart.t);
+    });
 
-    const sign = await opens('the sign-in', { action: 'click_selector', selector: '#sign-in' }, 'provider open with opener', '500x600');
-    await untilTrue(() => told.some((s) => s.startsWith('signed in as')), 15000, 'the first page to be signed in');
-    needed['the first page is signed in through another site'] = told.includes(`signed in as Test Person by ${home.slice(0, -1)}`);
-    needed['nothing is left of the sign-in window'] = await back('sign-in', sign.alone, sign.t);
+    await part('a sign-in', async () => {
+      const sign = await opens('the sign-in', { action: 'click_selector', selector: '#sign-in' }, 'provider open with opener', '500x600');
+      await untilTrue(() => told.some((s) => s.startsWith('signed in as')), 15000, 'the first page to be signed in');
+      needed['the first page is signed in through another site'] = told.includes(`signed in as Test Person by ${home.slice(0, -1)}`);
+      needed['nothing is left of the sign-in window'] = await back('sign-in', sign.alone, sign.t);
+    });
   } finally { server.close(); }
   end('web-popups');
 }
