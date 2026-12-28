@@ -121,16 +121,18 @@ func (b *book) lastDestination(a seam.UsageAttribution) seam.ObservedDestination
 	model, account, route := requestModel(a), a.SelectedBinding.AccountID, a.SelectedBinding.RouteInstanceID
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	// The stored states are frozen and shared, so the fold reads the indexed
+	// pointers directly: nothing here copies or retains one past the read.
 	var latest *attemptState
-	for id := range b.attempts {
-		st := b.attempts[id]
+	for _, st := range b.attempts {
 		at := st.view.Attribution
 		if st.view.ObservedDestination == "" || requestModel(at) != model ||
 			at.SelectedBinding.AccountID != account || at.SelectedBinding.RouteInstanceID != route {
 			continue
 		}
+		// Strictly later wins, so equal admission times keep the first found.
 		if latest == nil || at.AdmittedAt.After(latest.view.Attribution.AdmittedAt) {
-			latest = &st
+			latest = st
 		}
 	}
 	if latest == nil {
