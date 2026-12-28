@@ -124,7 +124,7 @@ async function openSite(ctx) {
   // Waits until the server has sent the whole file and its row has ended, and reads what was saved.
   const arrived = async (id, file, t) => {
     files[file] = 'not asked for';
-    await untilTrue(() => sent.has(file), 40000, `${file} sent whole`);
+    if (id !== 'file-made') await untilTrue(() => sent.has(file), 40000, `${file} sent whole`); // the page makes that one itself
     const done = await untilLine(ctx, t, ended, 40000);
     const target = ctx.log.after(t).find((r) => r.msg === 'browser download target');
     const saved = target ? path.join(target.folder, target.file) : '';
