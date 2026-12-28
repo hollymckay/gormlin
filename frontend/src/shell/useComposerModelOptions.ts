@@ -58,7 +58,7 @@ export function useComposerModelOptions(client: HostClient, topology: ProviderTo
         const result: ComposerModelOption[] = [];
         for (const route of view.routes) {
             const account = view.accounts.find((item) => item.account_id === route.account_id);
-            const shortname = shortnames.get(route.account_id) ?? account?.label ?? route.account_id;
+            const shortname = shortnames.get(route.account_id) ?? account?.label ?? '';
             const candidate = inventories.get(route.route_instance_id);
             const inventory = candidate?.reply && !inventoryMatches(candidate.reply, route, view) ? undefined : candidate;
             const base = {
@@ -142,8 +142,8 @@ export function useComposerModelOptions(client: HostClient, topology: ProviderTo
                 : 'Reading the selected route’s current models.');
             result.push({
                 key: `saved:${optionKey(selectedChoice)}`, accountId: selectedChoice.account_id,
-                shortname: shortnames.get(selectedChoice.account_id) ?? account?.label ?? selectedChoice.account_id,
-                routeId: selectedChoice.route_instance_id, routeLabel: route?.label ?? selectedChoice.route_instance_id,
+                shortname: shortnames.get(selectedChoice.account_id) ?? account?.label ?? '',
+                routeId: selectedChoice.route_instance_id, routeLabel: route?.label ?? '',
                 modelId: selectedChoice.vendor_model_id, label: selectedChoice.vendor_model_id,
                 mode: selectedChoice.execution_mode, routeModel: selectedChoice,
                 inventoryStatus: !selectedInventory || selectedInventory.unavailableReason === 'Reading current route models…' ? 'reading'

@@ -127,7 +127,7 @@ export function TranscriptWindow<T extends TranscriptItem>({ items, renderItem }
   }, [items, offsets]);
 
   useLayoutEffect(() => {
-    const pending = pendingCorrection.current;
+    const pending = restoreRef.current ? { anchor: restoreRef.current, follow: false } : pendingCorrection.current;
     const scroller = scrollerRef.current;
     if (pending && scroller) {
       if (pending.follow) writeTranscriptScrollTop(scroller, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
@@ -154,6 +154,31 @@ export function TranscriptWindow<T extends TranscriptItem>({ items, renderItem }
     if (target) { target.focus(); setFocusMessageId(null); }
   }, [focusMessageId, first, last, measureRevision]);
 
+  /** The rows are placed anew with their measured heights, and the reader keeps their place. */
+  const placeAnew = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (anchorRef.current && scroller) {
+      pendingCorrection.current = { anchor: anchorRef.current, follow: scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 24 };
+    }
+    setMeasureRevision((revision) => revision + 1);
+  }, []);
+  // A row just drawn stands at an estimated height. It is measured before the screen shows it: the observer below comes a
+  // frame later, and until then the estimate was seen as a gap. On the first drawing the viewport has not chosen a place yet.
+  useLayoutEffect(() => {
+    const heights = heightsRef.current;
+    const drawn = heights.size > 0;
+    let changed = false;
+    rootRef.current?.querySelectorAll<HTMLElement>('[data-transcript-window-row-id]').forEach((row) => {
+      const id = row.dataset.transcriptWindowRowId;
+      const height = row.getBoundingClientRect().height;
+      if (!id || height === 0 || heights.has(id)) return;
+      heights.set(id, height);
+      changed = true;
+    });
+    if (!changed) return;
+    if (drawn) placeAnew(); else setMeasureRevision((revision) => revision + 1);
+  }, [first, last, items, measureRevision, placeAnew]);
+
   useEffect(() => {
     const root = rootRef.current;
     if (!root || typeof ResizeObserver === 'undefined') return;
@@ -166,18 +191,11 @@ export function TranscriptWindow<T extends TranscriptItem>({ items, renderItem }
         heightsRef.current.set(id, height);
         changed = true;
       }
-      if (changed) {
-        const scroller = scrollerRef.current;
-        if (anchorRef.current && scroller) {
-          const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight <= 24;
-          pendingCorrection.current = restoreRef.current ? { anchor: restoreRef.current, follow: false } : { anchor: anchorRef.current, follow: atBottom };
-        }
-        setMeasureRevision((revision) => revision + 1);
-      }
+      if (changed) placeAnew();
     });
     root.querySelectorAll<HTMLElement>('[data-transcript-window-row-id]').forEach((row) => observer.observe(row));
     return () => observer.disconnect();
-  }, [first, last, items, measureRevision]);
+  }, [first, last, items, measureRevision, placeAnew]);
 
   const mounted = new Set<number>();
   if (typeof document === 'undefined') {
