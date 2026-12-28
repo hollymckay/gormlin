@@ -424,7 +424,7 @@ step("Command+click on a page") {
 step("middle click on a page") {
   press(middle: try onFirstPage("18-before-middle-click", "Shift page"))
   try see("18-tab-by-middle-click", ["Apart", heading, "Shift page", address], gone: ["This page stands apart"])
-  _ = try look("18-one-tab-more", "one tab more than the \(tabs) hidden before") { hidden($0) > tabs ? () : nil }
+  try look("18-one-tab-more", "a second Apart in the trail, after Command+click's") { $0.filter { $0.topCandidates(1).first?.string == "Apart" }.count > 1 ? () : nil }
 }
 
 // Quitting does not wait for a file that is still on its way.
