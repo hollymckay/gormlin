@@ -1,12 +1,15 @@
-// The web site mac-window.swift walks through: links and buttons that open a tab or a window, and a file offered the three
-// ways sites do. Its texts are large and each stands on a line of its own, so that they can be read off the screen.
+// The web site mac-window.swift walks through: ordinary links to files, links that open a tab or a window, and files offered
+// in those ways. Its texts are large and each stands on a line of its own, so that they can be read off the screen.
 // Prints its address and runs until it is stopped.
 import http from 'node:http';
 
 const page = (heading, body) => `<!doctype html><meta charset="utf-8"><title>witness site</title>
-  <style>body { font: 26px/2 sans-serif; margin: 24px; background: #fff; color: #000 } p { margin: 0 }</style><p>${heading}</p>${body}`;
+  <style>body { font: 24px/1.5 sans-serif; margin: 16px; background: #fff; color: #000 } p { margin: 0 }</style><p>${heading}</p>${body}`;
 const PAGES = {
-  '/': page('This is the first page', `<p><a href="/second" target="_blank">Open the second page</a></p>
+  '/': page('This is the first page', `<p><a href="/file/plainfile.txt">Save an ordinary file</a></p>
+    <p><a href="/file/archive.zip">Save an archive</a></p>
+    <p><a href="/file/program.dmg">Save a program</a></p>
+    <p><a href="/second" target="_blank">Open the second page</a></p>
     <p><a href="#" id="small">Open a small window</a></p>
     <p><a id="made" download="madefile.txt">Save what the page made</a></p>
     <p><a href="/file/tabfile.txt" target="_blank">Save from a new tab</a></p>
@@ -24,7 +27,7 @@ const PAGES = {
 };
 
 const server = http.createServer((req, res) => {
-  const file = /^\/file\/(\w+\.txt)$/.exec(req.url)?.[1];
+  const file = /^\/file\/(\w+\.\w+)$/.exec(req.url)?.[1];
   if (file) return res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${file}"` }).end(`bytes of ${file}`);
   res.writeHead(PAGES[req.url] ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[req.url] || '');
 });

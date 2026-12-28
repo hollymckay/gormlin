@@ -1,6 +1,6 @@
 // The packaged Mac app in its own window, used as a person uses it: `open` starts it, a local page is opened in its
-// Browser pane and the screen must show both; then the mouse clicks the links it can read on the screen, which open tabs
-// and a window and save files (popup-site.mjs), each must be on the screen or on the disk, and Cmd+Q must end the app.
+// Browser pane and the screen must show both; then the mouse clicks the links it can read on the screen, which save files
+// and open tabs and a window (popup-site.mjs), each must be on the disk or on the screen, and Cmd+Q must end the app.
 // Until Dec 27 2026 the first link that opened a tab stopped it. Needs the desktop to itself.
 //   swift tools/witness/mac-window.swift <Gormlin.app> <new data root> <out dir>
 import AppKit
@@ -157,6 +157,21 @@ func firstPage(_ name: String, _ link: String) -> CGPoint {
   return see(name, [link, first])[0]
 }
 
+// Clicks the link and waits for the file, whole, in the Downloads folder.
+func save(_ link: String, _ file: String) {
+  let saved = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/\(file)")
+  try? FileManager.default.removeItem(at: saved)
+  click(firstPage("before-\(file)", link))
+  _ = until(30, "\(saved.path) with its bytes") { (try? String(contentsOf: saved, encoding: .utf8)) == "bytes of \(file)" ? true : nil }
+  run("/usr/sbin/screencapture", "-x", out.appendingPathComponent("after-\(file).png").path)
+  print("saved: \(saved.path)")
+}
+
+save("Save an ordinary file", "plainfile.txt")
+save("Save an archive", "archive.zip")
+save("Save a program", "program.dmg")
+save("Save what the page made", "madefile.txt")
+
 click(firstPage("1-first-page", "Open the second page"))
 click(see("2-new-tab", ["Open the third page", "This is the second page"], gone: [first])[0])
 see("3-tab-from-that-tab", ["This is the third page"], gone: ["This is the second page"])
@@ -165,19 +180,12 @@ click(firstPage("4-first-page", "Open a small window"))
 click(see("5-new-window", ["Close it again", "This is the small window"])[0])
 see("6-window-closed", ["That window was closed"], gone: ["This is the small window"])
 
-let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
-for (link, file) in [("Save what the page made", "madefile.txt"), ("Save from a new tab", "tabfile.txt"), ("Save from an own window", "windowfile.txt")] {
-  let saved = downloads.appendingPathComponent(file)
-  try? FileManager.default.removeItem(at: saved)
-  click(firstPage("7-before-\(file)", link))
-  _ = until(30, "\(file) in \(downloads.path) with its bytes") { (try? String(contentsOf: saved, encoding: .utf8)) == "bytes of \(file)" ? true : nil }
-  run("/usr/sbin/screencapture", "-x", out.appendingPathComponent("8-after-\(file).png").path)
-  print("saved: \(saved.path)")
-}
+save("Save from a new tab", "tabfile.txt")
+save("Save from an own window", "windowfile.txt")
 run("/usr/bin/open", "-a", app, address)
-see("9-first-page", [first])
+see("7-first-page", [first])
 command(38) // J
-see("10-downloads", ["madefile.txt", "tabfile.txt", "windowfile.txt"])
+see("8-downloads", ["plainfile.txt", "archive.zip", "program.dmg", "madefile.txt", "tabfile.txt", "windowfile.txt"])
 site.terminate()
 
 command(12) // Q

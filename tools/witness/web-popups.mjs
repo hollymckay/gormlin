@@ -1,5 +1,5 @@
-// The agent's clicks: a web page opens a tab from a link and a window that closes itself, and offers files the ways sites
-// do: a link that opens a new tab, a window opened on the file, a file the page made. On a Mac each new tab or window
+// The agent's clicks: a web page offers files the ways sites do (an ordinary link, a file the page made, a link that opens
+// a new tab, a window opened on the file), and opens a tab and a window that closes itself. On a Mac each new tab or window
 // stopped the whole app (Dec 27 2026: chrome_browser_host_impl.cc Attach, a popup whose view was gone). Every page says
 // itself that it is open; what a person sees of it on a Mac's screen is mac-window.swift's part.
 import fs from 'node:fs';
@@ -12,6 +12,7 @@ const page = (name, body) => `<!doctype html><meta charset="utf-8"><title>${name
   tell('${name} open' + (window.opener ? ' with opener' : ''));</script>`;
 const PAGES = {
   '/': page('start', `<a id="link" href="/second" target="_blank">a tab</a> <button id="window">a window</button>
+    <a id="file-plain" href="/file/plain.txt">a file</a> <a id="file-zip" href="/file/archive.zip">an archive</a> <a id="file-dmg" href="/file/program.dmg">a program</a>
     <a id="file-tab" href="/file/tab.txt" target="_blank">a file in a new tab</a> <button id="file-window">a file in a window</button>
     <a id="file-made" download="made.txt">a file the page made</a><script>
     document.getElementById('window').onclick = () => {
@@ -30,7 +31,7 @@ export async function webPopups(ctx) {
     let body = '';
     for await (const chunk of req.setEncoding('utf8')) body += chunk;
     if (req.url === '/state') { console.log(`page: ${body}`); told.push(body); return res.end(); }
-    const file = /^\/file\/(\w+\.txt)$/.exec(req.url)?.[1];
+    const file = /^\/file\/(\w+\.\w+)$/.exec(req.url)?.[1];
     if (file) return res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${file}"` }).end(`bytes of ${file}`);
     res.writeHead(PAGES[req.url] ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[req.url] || '');
   });
@@ -45,7 +46,8 @@ export async function webPopups(ctx) {
   };
   const start = () => step({ action: 'navigate', url: home }, 'start open');
   try {
-    for (const [id, file] of [['file-made', 'made.txt'], ['file-tab', 'tab.txt'], ['file-window', 'window.txt']]) {
+    for (const [id, file] of [['file-plain', 'plain.txt'], ['file-zip', 'archive.zip'], ['file-dmg', 'program.dmg'], ['file-made', 'made.txt'], ['file-tab', 'tab.txt'],
+      ['file-window', 'window.txt']]) {
       await start();
       const t = ctx.log.mark();
       await act({ action: 'click_selector', selector: `#${id}` });
