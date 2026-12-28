@@ -205,7 +205,8 @@ export async function returnedMessages(ctx) {
 
   // Two messages wait for a running turn, and the folder is gone when it ends.
   const [one, two] = ['the first waiting message', 'the second waiting message'];
-  await sendPrompt(ctx, 'witness slow WITNESS_SLOW 12');
+  await sendPrompt(ctx, 'witness slow WITNESS_SLOW 15');
+  await untilTrue(() => fs.readFileSync(ctx.mockLog, 'utf8').includes('"mode":"WITNESS_SLOW 15"'), 60000, 'the slow reply has begun');
   for (const text of [one, two]) {
     const mark = ctx.log.mark();
     await composer(page).fill(text);
