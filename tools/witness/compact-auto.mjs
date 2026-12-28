@@ -84,7 +84,7 @@ export async function compactAuto(ctx) {
   const seen = {
     ...await fill(ctx, 'first', long('first')),
     ...await fill(ctx, 'second', long('second')),
-    ...await fill(ctx, 'loop', () => ['please work through it: WITNESS_LOOP build 9']),
+    ...await fill(ctx, 'loop', () => ['please work through it: WITNESS_LOOP build 7']),
     ...await fill(ctx, 'pictures', (i) => [`what is on picture ${i}?\n${filler(`picture${i}`, 24)}`, picture]),
   };
   seen['no row on the page speaks of a failure'] = !(await cards(ctx.page)).some((l) => /failed|nothing was compacted/.test(l));
