@@ -113,7 +113,7 @@ func (b *bootstrapBuild) addHandoff(ctx context.Context, resp *seam.PalaceBootst
 	defer view.Release()
 	status.Available = true
 
-	rows, err := collectMemories(ctx, view, false, 2)
+	rows, err := collectMemories(ctx, view, false, -1)
 	if err != nil {
 		return err
 	}
@@ -123,9 +123,14 @@ func (b *bootstrapBuild) addHandoff(ctx context.Context, resp *seam.PalaceBootst
 		return nil
 	}
 	resp.Handoff = buildHandoff(b.source, rows[0])
-	if len(rows) > 1 {
-		previous := stubOf(b.source, rows[1], false, false)
-		resp.PreviousHandoff = &previous
+	// An agent without a configured route keeps its handoffs in its personal
+	// database, among its other memories: the previous one is of the same type.
+	for _, row := range rows[1:] {
+		if row.MemoryType == rows[0].MemoryType {
+			previous := stubOf(b.source, row, false, false)
+			resp.PreviousHandoff = &previous
+			break
+		}
 	}
 	resp.Roles = append(resp.Roles, status)
 	return nil
@@ -181,8 +186,8 @@ func assignStubs(resp *seam.PalaceBootstrapResponse, role string, stubs []seam.P
 // collectMemories walks the View's memories in ascending-ID order (View's own
 // deterministic order), excludes archived rows, then sorts by CreatedAt or
 // UpdatedAt descending with ID descending as the tiebreak, and truncates to
-// limit. A negative limit is unbounded (used for the handoff arm's 2-row
-// pull).
+// limit. A negative limit is unbounded (the handoff arm looks for the previous
+// one of its type).
 func collectMemories(ctx context.Context, view View, useUpdatedAt bool, limit int) ([]Memory, error) {
 	rows := make([]Memory, 0, view.MemoryCount())
 	if err := view.EachMemory(ctx, func(m Memory) bool {

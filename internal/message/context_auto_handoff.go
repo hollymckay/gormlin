@@ -50,11 +50,19 @@ func (a *Authority) requestAutoHandoff(ctx context.Context, job *dispatchJob, re
 		return false
 	}
 	a.mu.Lock()
-	job.op.handoffInput = pending
+	job.op.handoffInput, job.op.hostRequestedHandoff = pending, true
 	a.mu.Unlock()
 	job.handoff = handoffRequested
 	a.openControlledCompactionCard(ctx, job, job.policyStream)
 	return true
+}
+
+// HostRequestedHandoff reports that this operation's handoff was ordered by the host.
+func (a *Authority) HostRequestedHandoff(operation seam.OpaqueID) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	op := a.inFlight[operation]
+	return op != nil && op.hostRequestedHandoff
 }
 
 // Append only to this adapter view, after freezing the ordinary prefix. A
@@ -73,7 +81,7 @@ func appendAutoHandoff(req *seam.DispatchRequest) {
 	if w := req.WorkingTurns; w != nil && len(w.Turns) > 0 {
 		after = w.Turns[len(w.Turns)-1].Sequence
 	}
-	req.HostPromptAppends = append(cloneHostPromptAppends(req.HostPromptAppends), seam.HostPromptAppend{AfterSequence: after, Text: "\n\n[GORMLIN HOST: automatic compaction] Before any further work call only introspect action compact_controlled once. No prose or other calls. Write session_summary and the handoff (" + contextbrief.HeadingNames() + "). The host carries the active input separately. Identify what remains unanswered; preserve current constraints, exact next action and full IDs of work in flight. Do not claim work or replies not yet delivered. Use the configured Palace route or your known session and handoff scope. The host continues from the handoff."})
+	req.HostPromptAppends = append(cloneHostPromptAppends(req.HostPromptAppends), seam.HostPromptAppend{AfterSequence: after, Text: "\n\n[GORMLIN HOST: automatic compaction] Before any further work call only introspect action compact_controlled once. No prose or other calls. Write session_summary and the handoff (" + contextbrief.HeadingNames() + "). The host carries the active input separately. Identify what remains unanswered; preserve current constraints, exact next action and full IDs of work in flight. Do not claim work or replies not yet delivered. Pass only action, session_summary and handoff, no profile or scope: the host knows where to save them. The host continues from the handoff."})
 }
 
 // Acknowledging an inbox batch during handoff does not answer it. Only

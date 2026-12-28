@@ -44,7 +44,7 @@ func composeContextControl(cfg *message.Config, store *conversation.Store, palac
 func (h contextControlHost) register(registry *tools.Registry, authority *message.Authority) {
 	registry.MustMountFamily(tools.IntrospectFamily, tools.Member{Rename: map[string]string{"controlled": "compact_controlled", "summarize": "compact_summarize"}, Def: toolscontext.Definition(),
 		Handler: toolscontext.Handler(toolscontext.Config{Store: h.store, Bootstrap: h.bootstrap,
-			RequestControlled: authority.RequestControlledCompaction, RequestSummarize: authority.RequestSummarizeCompaction})})
+			RequestControlled: authority.RequestControlledCompaction, RequestSummarize: authority.RequestSummarizeCompaction, HostRequested: authority.HostRequestedHandoff})})
 }
 
 // recover finishes the closeouts a previous process left pending, once at

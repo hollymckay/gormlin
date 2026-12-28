@@ -147,10 +147,10 @@ func (a *Authority) prepareHostContext(ctx context.Context, job *dispatchJob, ad
 	var boundary uint64
 	if job.handoff != handoffIdle {
 		boundary, job.handoffBoundary = job.handoffBoundary, 0
-		a.closeControlledCompactionCard(job.op, false)
+		a.replaceControlledCompactionCard(job.op)
 		job.handoff = handoffIdle
 		a.mu.Lock()
-		job.op.handoffInput = ""
+		job.op.handoffInput, job.op.hostRequestedHandoff = "", false
 		a.mu.Unlock()
 	}
 	if automaticRequired {

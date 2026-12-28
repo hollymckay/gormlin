@@ -10,7 +10,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/jeffpierce/gormlin/internal/palacescope"
 	"github.com/jeffpierce/gormlin/internal/seam"
 	"github.com/jeffpierce/gormlin/internal/tools"
 )
@@ -27,6 +26,9 @@ type Config struct {
 	// RequestSummarize returns the operation's saved summary checkpoint when it
 	// answers the request instead of a new summary; nil means one was requested.
 	RequestSummarize func(context.Context, seam.OpaqueID, string) (*seam.ContextCheckpointFact, error)
+	// HostRequested reports that the host ordered this operation's handoff (automatic
+	// compaction). The host then also decides where it is saved.
+	HostRequested func(seam.OpaqueID) bool
 }
 
 type params struct {
@@ -64,7 +66,7 @@ type compactCause struct {
 
 func Handler(cfg Config) tools.RichHandler {
 	return func(ctx context.Context, call tools.ToolCall) (tools.ToolResult, error) {
-		if ctx == nil || ctx.Err() != nil || cfg.Store == nil || cfg.RequestControlled == nil || cfg.RequestSummarize == nil {
+		if ctx == nil || ctx.Err() != nil || cfg.Store == nil || cfg.RequestControlled == nil || cfg.RequestSummarize == nil || cfg.HostRequested == nil {
 			return failure("context_compact authority is unavailable; retry after the host restores it", nil)
 		}
 		if call.Name != ToolName || call.ID == "" {
@@ -96,39 +98,17 @@ func Handler(cfg Config) tools.RichHandler {
 			if err := validateControlled(p); err != nil {
 				return invalid(err.Error())
 			}
-			route, err := palacescope.ResolveWorkspaceBootstrap(ctx, execution.WorkspaceRoot, cfg.Bootstrap,
-				seam.PalaceBootstrapRequest{Profile: p.Profile, Scope: cloneScope(p.Scope)}, execution.ExplicitPersonalPalaceDatabase)
+			if cfg.HostRequested(execution.OperationID) {
+				p.Profile, p.Scope = "", nil
+			}
+			scope, refusal, err := handoffScope(ctx, cfg, execution, origin.ConversationID, p)
 			if err != nil {
-				return failure("workspace Palace routing could not be resolved; no rollover was submitted", err)
+				return failure(refusal, err)
 			}
-			// An unqualified call can repeat the last controlled closeout in
-			// this chat. Never fill in a partial workspace or caller route.
-			if route.Status == "no_workspace_route" && p.Scope == nil && p.Profile == "" {
-				if reader, ok := cfg.Store.(interface {
-					ReadHandoffRoute(context.Context, seam.OpaqueID) (string, string, error)
-				}); ok {
-					sessions, handoff, readErr := reader.ReadHandoffRoute(ctx, origin.ConversationID)
-					if readErr != nil {
-						return failure("could not read this conversation's last handoff route", readErr)
-					}
-					if sessions != "" && handoff != "" {
-						route.ResolvedScope.Sessions, route.ResolvedScope.Handoff = sessions, handoff
-						route.Request.Scope, route.ScopeResolved = &route.ResolvedScope, true
-					}
-				}
+			if scope.Sessions == "" || scope.Handoff == "" {
+				return invalid("controlled found no database for the session summary and the handoff: this agent has no personal Palace database; provide scope.sessions and scope.handoff")
 			}
-			if !palacescope.BootstrapRequestHasRoute(route.Request) {
-				return invalid("controlled requires a known profile, configured workspace route, or explicit Palace scope")
-			}
-			if route.Request.Profile == "" && (route.ResolvedScope.Sessions == "" || route.ResolvedScope.Handoff == "") {
-				return invalid("controlled explicit scope must include both sessions and handoff roles; name a configured profile or provide both roles")
-			}
-			p.Profile = route.Request.Profile
-			if route.ScopeResolved {
-				p.Scope = &route.ResolvedScope
-			} else {
-				p.Scope = cloneScope(route.Request.Scope)
-			}
+			p.Profile, p.Scope = "", &scope
 			current, err := seam.ReadConversationIdentity(ctx, cfg.Store, origin.ConversationID)
 			if err != nil {
 				return failure("could not read the current conversation head; retry after the store is available", err)
