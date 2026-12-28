@@ -55,15 +55,32 @@ func (s *Store) qualifyCapturedCloseout(ctx context.Context, st *childState, obs
 	if marker == "" {
 		return obs, nil
 	}
+	// Stamping a marker changes no bytes of the run, so an earlier process's
+	// result keeps its backing snapshot: the marker goes onto the projection
+	// and the whole run is still read from the retained job when a reader asks
+	// for it. The answer below is the full observation, never the projection.
 	st.mu.Lock()
 	current, found := st.results[obs.ResultID]
-	if found {
-		current.CloseoutRolloverCommandID = marker
-		st.results[obs.ResultID] = current
-		obs = current
+	if !found {
+		// The store no longer holds the result; the replay's whole
+		// observation is all this process has, stamped with the saved marker.
+		st.mu.Unlock()
+		obs.CloseoutRolloverCommandID = marker
+		s.log.Info("conversation.child.closeout_projection_absent", "module", "conversation", "result_id", obs.ResultID,
+			"child_origin_id", obs.ChildWorkOriginID, "command_id", marker)
+		return obs, nil
 	}
+	current.CloseoutRolloverCommandID = marker
+	st.results[obs.ResultID] = current
+	v := st.snapshotLocked(current)
 	st.mu.Unlock()
-	return obs, nil
+	filled, fullErr := v.full()
+	if fullErr != nil {
+		return seam.ChildResultObservation{}, fmt.Errorf("read child result %s closeout: %w", obs.ResultID, fullErr)
+	}
+	s.log.Info("conversation.child.closeout_projection_kept", "module", "conversation", "result_id", obs.ResultID,
+		"child_origin_id", obs.ChildWorkOriginID, "command_id", marker, "backing_kept", v.backing != nil)
+	return filled, nil
 }
 
 // markCloseoutRollover stamps the already captured completed results of the
@@ -101,18 +118,25 @@ func (s *Store) markCloseoutRollover(ctx context.Context, operation, command sea
 	for _, r := range marked {
 		saved[r.ResultID] = true
 	}
-	var unsaved []seam.ChildResultObservation
+	// Each unsaved result is captured with its backing under the lock and read
+	// whole off it before the write: an earlier process's row is saved with
+	// the run the retained snapshot still holds, not with an empty Response.
+	var unsaved []childResultSnapshot
 	st.mu.Lock()
 	for _, r := range st.results {
 		if r.Source.OperationID == operation && r.Outcome == seam.OutcomeCompleted && !saved[r.ResultID] {
-			unsaved = append(unsaved, r)
+			unsaved = append(unsaved, st.snapshotLocked(r))
 		}
 	}
 	st.mu.Unlock()
-	sort.Slice(unsaved, func(i, j int) bool { return unsaved[i].ResultID < unsaved[j].ResultID })
-	for _, r := range unsaved {
+	sort.Slice(unsaved, func(i, j int) bool { return unsaved[i].obs.ResultID < unsaved[j].obs.ResultID })
+	for _, v := range unsaved {
 		if err = ctx.Err(); err != nil {
 			return err
+		}
+		r, fullErr := v.full()
+		if fullErr != nil {
+			return fmt.Errorf("read child result %s closeout: %w", v.obs.ResultID, fullErr)
 		}
 		marker, saveErr := s.saveUnsavedCloseout(ctx, r, command)
 		if saveErr != nil {
