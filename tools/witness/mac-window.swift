@@ -105,6 +105,12 @@ func textLines(_ image: CGImage) -> [VNRecognizedText] {
       }
       return nil
     }
+    // macOS may ask at any time whether the app may look for devices on the network. A person answers it.
+    if place("find devices") != nil, let no = place("t Allow") {
+      print("\(name): macOS asks about devices on the local network; answered Don't Allow")
+      click(no)
+      return nil
+    }
     let found = wanted.compactMap(place)
     return found.count == wanted.count && gone.allSatisfy { place($0) == nil } ? found : nil
   }
