@@ -43,7 +43,7 @@ export function useRouteDiscovery(client: HostClient, active: boolean): RouteDis
     const current = () => epoch.current === version;
     setReading(true);
     try {
-      const reply = await acrossDrops(client, () => client.readCredentialDiscovery());
+      const reply = await acrossDrops(() => client.readCredentialDiscovery());
       if (!current()) return;
       setSources(reply.sources); setObservedAt(reply.observed_at); setFailure(null);
     } catch (reason) {

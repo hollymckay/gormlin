@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
-import { acrossDrops } from '../bridge/acrossDrops';
+import { acrossDrops, commandAcrossDrops } from '../bridge/acrossDrops';
 import type { ProviderAccountAction } from '../bridge/generated/providers.gen';
 import { providerKeyGuidance } from '../providers/providerKeyGuidance';
 import { StatusIndicator } from '../primitives/status-indicator/StatusIndicator';
@@ -49,21 +49,23 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
   };
 
   // A ChatGPT sign-in waits as long as the person needs, so its button stays usable: pressing it again opens a new
-  // page, the host ends the earlier attempt, and only the newest attempt reports here.
-  const attempt = useRef('');
+  // page, the host ends the earlier attempt, and only the newest attempt reports here, or is sent again after a drop.
+  const attempt = useRef<{ readonly id: string; readonly stop: AbortController }>();
+  useEffect(() => () => attempt.current?.stop.abort(), []);
   const [waiting, setWaiting] = useState(false);
   // The host answers the sign-in itself with how it ended: cancelled, or saved a moment before the cancel arrived.
-  const cancelled = useRef('');
   const cancelSignIn = () => {
-    cancelled.current = attempt.current; setSignIn('Cancelling the sign-in.');
     const running = attempt.current;
-    void acrossDrops(client, () => client.cancelProviderRouteEnrollment(running)).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
+    if (!running) return;
+    running.stop.abort(); setSignIn('Cancelling the sign-in.');
+    void acrossDrops(() => client.cancelProviderRouteEnrollment(running.id)).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
   };
   const launchSignIn = async () => {
-    const mine = crypto.randomUUID(); attempt.current = mine; setWaiting(source.siwc);
+    const mine = { id: crypto.randomUUID(), stop: new AbortController() }; attempt.current?.stop.abort(); attempt.current = mine; setWaiting(source.siwc);
     setBusy(!source.siwc); setError(null); setSignIn(source.siwc ? 'Finish in your browser, take the time you need. Press the button again for a new page.' : null);
     try {
-      const reply = await acrossDrops(client, () => client.launchProviderAccountSignIn(row.account.account_id, mine));
+      const reply = await commandAcrossDrops(source.siwc ? 'Continue with ChatGPT' : 'Sign in',
+        () => client.launchProviderAccountSignIn(row.account.account_id, mine.id), mine.stop.signal);
       if (mine !== attempt.current) return;
       setWaiting(false);
       if (source.siwc) {
@@ -76,7 +78,7 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
     } catch (cause) {
       if (mine !== attempt.current) return;
       // After Cancel the host's own words are shown: they say whether it was cancelled or had failed before.
-      if (mine === cancelled.current) { setSignIn(adminErrorText(cause, 'ChatGPT sign-in cancelled.')); return; }
+      if (mine.stop.signal.aborted) { setSignIn(adminErrorText(cause, 'ChatGPT sign-in cancelled.')); return; }
       setSignIn(null); setError(adminErrorText(cause, 'The sign-in could not be opened.'));
     } finally { if (mine === attempt.current) setWaiting(false); if (!source.siwc) setBusy(false); }
   };

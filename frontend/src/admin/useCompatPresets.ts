@@ -12,7 +12,7 @@ export function useCompatPresets(client: HostClient) {
   useEffect(() => {
     let live = true;
     setFailure(null);
-    acrossDrops(client, () => client.readCompatPresets()).then((reply) => { if (live) setPresets(reply.presets); },
+    acrossDrops(() => client.readCompatPresets()).then((reply) => { if (live) setPresets(reply.presets); },
       (cause) => { if (live) setFailure(adminErrorText(cause, 'Not confirmed')); });
     return () => { live = false; };
   }, [client, attempt]);

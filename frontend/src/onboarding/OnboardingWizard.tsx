@@ -82,10 +82,19 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
   const pendingReview = (memoryFailure(ollama, memoryChoice) ? 1 : 0) + (starting.presence === 'absent' ? 1 : 0);
   // The page's own two buttons are the answer; Continue is for the pages without a question.
   const asking = flow.step === 'ollama' && memory === 'ask';
-  const goto = (step: DesignStep) => { if (step === 'AI service') flow.back(); else flow.toModel(); };
+  // Going to another step, or leaving setup, ends a Continue that still waits for its saves.
+  const visit = useRef(0);
+  useEffect(() => () => { visit.current += 1; }, []);
+  const goto = (step: DesignStep) => { visit.current += 1; if (step === 'AI service') flow.back(); else flow.toModel(); };
   // The names and level are written first; the starting model is saved only once they are confirmed. An invalid
   // person name holds Continue (below), so no write starts that the name would then leave half done.
-  const continueModel = async () => { if (await primary.save() && await person.save()) flow.continueModel(); };
+  // It goes on with the model that is chosen then, not with the one from the moment it was pressed.
+  const chosen = useRef(flow.continueModel); chosen.current = flow.continueModel;
+  const continueModel = async () => {
+    const mine = visit.current;
+    if (!await primary.save() || mine !== visit.current) return;
+    if (await person.save() && mine === visit.current) chosen.current();
+  };
   const continueAction = flow.step === 'provider' ? () => void flow.continueProvider()
     : flow.step === 'model' ? () => void continueModel() : flow.step === 'ollama' ? () => flow.finishOllama(`continued_${memory}`)
       : () => { void onOpenGormlin?.(); };

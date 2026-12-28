@@ -22,7 +22,7 @@ export { compatBlock };
  * The price choices follow where the typed URL is (compatFormValues); Connect waits for a price the host accepts.
  */
 export function useCompatConnect(client: HostClient, refreshTopology: () => Promise<unknown>, step?: string) {
-  const apiKeys = useOnboardingAPIKeys(client);
+  const apiKeys = useOnboardingAPIKeys(client, step !== undefined);
   const { presets, failure: presetFailure, retry: retryPresets } = useCompatPresets(client);
   const [form, setForm] = useState<CompatFormState>(() => compatFormFromPreset('openrouter', null));
   const values = form.values;

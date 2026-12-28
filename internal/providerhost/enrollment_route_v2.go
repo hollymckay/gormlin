@@ -16,13 +16,11 @@ func (a *EnrollmentAdmin) EnrollProviderRoute(ctx context.Context, request seam.
 	if ctx == nil || a == nil {
 		return seam.ProviderRouteEnrollmentReply{}, enrollmentError(seam.CodeRouteUnavailable, "enrollment_admin_unavailable")
 	}
-	return a.enrollments.do(request.CommandID, func() (seam.ProviderRouteEnrollmentReply, error) {
-		operation, finish := a.TrackConnection(request.CommandID, endpoint)
-		defer finish()
-		ctx, stop := connectionContext(ctx, operation)
-		defer stop()
-		return a.enrollProviderRoute(ctx, request, endpoint, nil)
-	})
+	operation, finish := a.TrackConnection(request.CommandID, endpoint)
+	defer finish()
+	ctx, stop := connectionContext(ctx, operation)
+	defer stop()
+	return a.enrollProviderRoute(ctx, request, endpoint, nil)
 }
 
 // before runs only after exact intent replay/commit resolution, before publication.

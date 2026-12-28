@@ -47,7 +47,7 @@ export function useStartingModelPresence(client: HostClient, active: boolean, ch
     const report = createUIEventReporter((event) => client.uiEvent(event));
     try {
       if (!choice || !local) { setPresence('not_local'); return; }
-      const list = () => acrossDrops(client, () => client.listSourceModels({ command_id: crypto.randomUUID(), account_id: choice.account_id,
+      const list = () => acrossDrops(() => client.listSourceModels({ command_id: crypto.randomUUID(), account_id: choice.account_id,
         route_instance_id: choice.route_instance_id, force: true }));
       let reply = await list();
       if (mine !== epoch.current) return;

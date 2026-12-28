@@ -1,5 +1,9 @@
+import { transportDropCause } from '../bridge/transportDropCause';
+
 /** Render typed bridge rejections without discarding their host cause. */
 export function adminErrorText(cause: unknown, fallback: string): string {
+  const drop = transportDropCause(cause); // the page's own word for it, not a code of the host
+  if (drop !== null) return drop;
   let code = '';
   let message = '';
   if (cause instanceof Error) message = cause.message;

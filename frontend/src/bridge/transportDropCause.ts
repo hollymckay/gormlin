@@ -17,3 +17,9 @@ export function transportDropCause(reason: unknown): string | null {
   if (row.code !== 'disconnected') return null;
   return typeof row.message === 'string' && row.message !== '' ? row.message : 'The host connection dropped.';
 }
+
+/** The host answered, and its answer is no: every code of its own begins with ERR-. */
+export function hostRefused(reason: unknown): boolean {
+  const code = typeof reason === 'object' && reason !== null ? (reason as { readonly code?: unknown }).code : undefined;
+  return typeof code === 'string' && code.startsWith('ERR-');
+}

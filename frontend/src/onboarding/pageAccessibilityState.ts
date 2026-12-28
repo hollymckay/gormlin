@@ -1,6 +1,6 @@
 import type { ConfigApplyReceipt, PageAccessibilityPolicy, RequestPolicyClient } from '../bridge/configClient';
 import type { UIEventInput } from '../bridge/uiEventClient';
-import { transportDropCause } from '../bridge/transportDropCause';
+import { hostRefused, transportDropCause } from '../bridge/transportDropCause';
 import { setupCause } from './setupDiagnostics';
 
 type Choice = Exclude<PageAccessibilityPolicy, ''>;
@@ -90,7 +90,10 @@ export class PageAccessibilityOwner {
       const receipt = await this.client.applyConfig({ command_id: pending.command, patch: { general: { page_accessibility_policy: pending.choice } } });
       if (this.valid(epoch)) this.received(pending, receipt);
     } catch (cause) {
-      if (this.valid(epoch)) this.failed(stage, cause);
+      if (!this.valid(epoch)) return;
+      // The host runs a command once, so what it refused needs a new one; what it did not answer keeps its command.
+      if (stage === 'persist' && this.pending && hostRefused(cause)) this.pending.attempt = 'rejected';
+      this.failed(stage, cause);
     } finally {
       if (epoch !== this.epoch) return;
       this.working = false;

@@ -28,7 +28,6 @@ type AccountAdmin struct {
 	probeReports  map[seam.OpaqueID]seam.CompatProbeReport
 	probeTerminal []seam.OpaqueID
 	probeSink     seam.StateChangeSink
-	signIns       commandCalls[seam.ProviderAccountSignInReply]
 	verifyKey     keyVerifier
 	// applyOverride replaces the activation call for the witness harness only
 	// (accounts_witness_export_test.go); production leaves it nil.

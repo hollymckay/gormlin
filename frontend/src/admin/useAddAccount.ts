@@ -1,7 +1,7 @@
 /** One route setup session shared by Admin and onboarding. Connect enrolls through the canonical host authority. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
-import { acrossDrops } from '../bridge/acrossDrops';
+import { acrossDrops, commandAcrossDrops, NoLongerWanted } from '../bridge/acrossDrops';
 import { transportDropCause } from '../bridge/transportDropCause';
 import type { ProviderTopology } from '../bridge/generated/providers.gen';
 import { type ProviderRouteEnrollment } from '../bridge/generated/providers.gen';
@@ -41,17 +41,19 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
     const revisionRef = useRef(revision);
     revisionRef.current = revision;
     const sourceIntent = useRef<ProviderRouteEnrollment>();
-    const cancelWanted = useRef(false), connectionRunning = useRef(false);
+    const connectionRunning = useRef(false);
+    const attempt = useRef<AbortController>(); // the last Connect; aborted once the person cancelled it, or left
     const [cancelPending, setCancelPending] = useState(false);
     const lifetime = useRef(0);
     useEffect(() => {
         lifetime.current++;
         return () => {
             lifetime.current++;
+            attempt.current?.abort();
             // ChatGPT opens a browser tab that can unmount Admin. Explicit Cancel still owns cancellation.
             const running = connectionRunning.current ? sourceIntent.current : undefined;
             if (running && running.route_type_id !== 'openai.subscription.responses')
-                void acrossDrops(client, () => client.cancelProviderRouteEnrollment(running.command_id)).catch(() => undefined);
+                void acrossDrops(() => client.cancelProviderRouteEnrollment(running.command_id)).catch(() => undefined);
         };
     }, [active, client]);
     const route = providerRoute(routeId);
@@ -101,6 +103,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         setKeyChoice('found');
         setPicked(null);
         sourceIntent.current = undefined;
+        attempt.current = undefined; // what a cancel of it is still to say is not about this service
         setConnectError(null);
         setConnectErrorState(undefined);
         setFilePickError(null);
@@ -154,7 +157,8 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         if (!canConnect || connecting)
             return null;
         const session = lifetime.current;
-        cancelWanted.current = false;
+        const stop = new AbortController(), button = freshSetup ? 'Continue' : 'Connect';
+        attempt.current = stop;
         connectionRunning.current = true;
         setConnecting(true);
         setConnectError(null);
@@ -196,23 +200,21 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
                 });
                 sourceIntent.current = request;
                 const epoch = lifetime.current;
-                if (cancelWanted.current)
-                    throw Object.assign(new Error('Cancellation requested. Connect again to retry the same request.'), {
-                        code: 'ERR-CANCELLED'
-                    });
                 try {
-                    await acrossDrops(client, () => client.enrollProviderRoute(request));
+                    await commandAcrossDrops(button, () => client.enrollProviderRoute(request), stop.signal);
                 }
                 catch (cause) {
                     if (lifetime.current !== epoch)
                         return null;
+                    if (cause instanceof NoLongerWanted)
+                        throw cause; // the connection is down: there is nothing to look at
                     const observed = await refreshTopology().catch(() => null);
                     if (!(observed && observedRouteEnrollment(observed, request)))
                         throw cause;
                 }
                 if (lifetime.current !== epoch)
                     return null;
-                if (cancelWanted.current) {
+                if (stop.signal.aborted) {
                     fail('This connection committed before cancellation completed and is preserved.');
                     return null;
                 }
@@ -221,12 +223,12 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
                     const companion = cloudRequest({ account_id: request.account_id, label: request.account_label });
                     sourceIntent.current = companion;
                     try {
-                        await acrossDrops(client, () => client.enrollProviderRoute(companion));
+                        await commandAcrossDrops(button, () => client.enrollProviderRoute(companion), stop.signal);
                     }
                     catch (cause) {
                         if (lifetime.current !== epoch)
                             return null;
-                        const observed = await refreshTopology().catch(() => null);
+                        const observed = cause instanceof NoLongerWanted ? null : await refreshTopology().catch(() => null);
                         if (!(observed && observedRouteEnrollment(observed, companion))) {
                             fail(`Ollama is connected with its local models. Its cloud models were not added: ${errorText(cause)}. Press Connect to try again.`);
                             return null;
@@ -246,7 +248,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
                 if (lifetime.current !== session)
                     return null;
                 void refreshTopology().catch(() => undefined);
-                if (cancelWanted.current) {
+                if (stop.signal.aborted) {
                     fail('This connection committed before cancellation completed and is preserved.');
                     return null;
                 }
@@ -271,25 +273,26 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
                 setConnecting(false);
         }
         return null;
-    }, [apiKeys, canConnect, client, cloud, connecting, fail, joins, keyProvider, refreshTopology, route, routeId, screen.source, taken, endpoint.labelSuffix]);
+    }, [apiKeys, canConnect, client, cloud, connecting, fail, freshSetup, joins, keyProvider, refreshTopology, route, routeId, screen.source, taken, endpoint.labelSuffix]);
     const cancelConnect = useCallback(async () => {
         if (cancelPending)
             return;
-        cancelWanted.current = true;
+        const cancelled = attempt.current;
+        cancelled?.abort();
         setCancelPending(true);
         const epoch = lifetime.current;
         const running = sourceIntent.current?.command_id;
         try {
             const reply = running !== undefined
-                ? await acrossDrops(client, () => client.cancelProviderRouteEnrollment(running))
+                ? await acrossDrops(() => client.cancelProviderRouteEnrollment(running))
                 : keyProvider !== undefined ? await apiKeys.cancel(keyProvider) : null;
-            if (reply && lifetime.current === epoch) {
+            if (reply && lifetime.current === epoch && attempt.current === cancelled) {
                 setConnectError(connectionCancelLine(reply));
                 setConnectErrorState(stateFor('cancelled'));
             }
         }
         catch (cause) {
-            if (lifetime.current === epoch)
+            if (lifetime.current === epoch && attempt.current === cancelled)
                 fail(`Cancellation was not confirmed: ${errorText(cause)}`);
         }
         finally {

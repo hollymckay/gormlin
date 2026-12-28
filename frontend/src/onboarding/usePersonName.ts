@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
-import { acrossDrops } from '../bridge/acrossDrops';
 import { createPushedReadController } from '../bridge/stateTopic';
 import { createUIEventReporter } from '../diagnostic/uiEvent';
 import { setupCause } from './setupDiagnostics';
@@ -43,7 +42,7 @@ export function usePersonName(client: HostClient, active: boolean): PersonNameFi
   }, [client]);
   const read = useCallback(async () => {
     try {
-      const config = await acrossDrops(client, () => client.readConfig()); if (!alive.current) return;
+      const config = await client.readConfig(); if (!alive.current) return;
       const name = config.general.person_name ?? '';
       setSaved(name); setValue(name); setAboutDatabase(config.general.about_database ?? ''); setError('');
       reporter.current?.report({ level: 'debug', event: 'onboarding.person_name_read', surface: 'onboarding', fields: { config_revision: config.revision, ...facts(name) } });
@@ -73,7 +72,7 @@ export function usePersonName(client: HostClient, active: boolean): PersonNameFi
     if (personNameProblem(name) !== '') return false;
     setSaving(true); setError('');
     try {
-      const receipt = await acrossDrops(client, () => client.applyConfig({ patch: { general: { person_name: name } } }));
+      const receipt = await client.applyConfig({ patch: { general: { person_name: name } } });
       if (receipt.outcome !== 'applied') throw { code: receipt.error_code ?? receipt.outcome };
       reporter.current?.report({ level: 'info', event: 'onboarding.person_name_saved', surface: 'onboarding', fields: facts(name) });
       if (alive.current) { setSaved(name); setValue(name); }

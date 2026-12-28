@@ -1,5 +1,5 @@
 // First-run setup while the page's connection to the app drops and comes back, as it does when a laptop lid is closed for
-// some minutes (gormlin_bugs:832). While it is down the page says so; once it is back nothing says that anything failed,
+// some minutes (gormlin_bugs:832), and Admin's saves over the same. While it is down the page says so; once it is back nothing says that anything failed,
 // what was typed is still there, and what was waiting for an answer still waits or has it. An error that is not about
 // the connection stays. On Linux a ChatGPT sign-in waits too: there the browser the app opens is a script that notes the
 // address. On a Mac it would be the real one, on OpenAI's real page, so only the other steps run there.
@@ -11,16 +11,43 @@ import { requireAll, untilTrue } from './scenarios.mjs';
 
 // The page's connection, which can be cut and stays cut until up(). It covers sockets made after it is set up.
 async function cuttable(page) {
-  let cut = false;
+  let refusal = 0, deaf = false;
   const sockets = [];
   await page.routeWebSocket(/\/lan\/ws/, (ws) => {
-    if (cut) { ws.close({ code: 1013, reason: 'witness: no connection' }); return; }
-    sockets.push({ ws, app: ws.connectToServer() });
+    if (refusal) { ws.close({ code: refusal, reason: 'witness: no connection' }); return; }
+    const app = ws.connectToServer();
+    app.onMessage((message) => { if (!deaf) ws.send(message); });
+    sockets.push({ ws, app });
   });
   return {
-    down() { cut = true; const { ws, app } = sockets.at(-1); ws.close({ code: 1001, reason: 'witness: the lid was closed' }); app.close(); },
-    up() { cut = false; },
+    // The app still hears the page, and the page hears nothing more: an answer is lost.
+    deafen() { deaf = true; },
+    down() { refusal = 1013; const { ws, app } = sockets.at(-1); ws.close({ code: 1001, reason: 'witness: the lid was closed' }); app.close(); },
+    // From the next try on the page is told that there is no use in trying (1002, a protocol error).
+    forGood() { refusal = 1002; },
+    up() { refusal = 0; deaf = false; },
   };
+}
+
+// Asks the app over a connection of its own, which is never cut.
+async function direct(page) {
+  const side = await page.context().browser().newPage();
+  await side.route('**/*.js', (route) => route.abort());
+  await side.goto(page.url());
+  await side.evaluate(() => new Promise((resolve, reject) => {
+    const socket = new WebSocket(`ws://${location.host}/lan/ws`), waiting = new Map();
+    window.ask = (kind, schema_version, payload) => new Promise((answer) => {
+      const correlation_id = crypto.randomUUID(); waiting.set(correlation_id, answer);
+      socket.send(JSON.stringify({ kind, payload: { schema_version, correlation_id, payload } }));
+    });
+    socket.onclose = () => reject(new Error('the direct connection was closed'));
+    socket.onmessage = ({ data }) => {
+      const { kind, payload } = JSON.parse(data);
+      if (payload.schema_version === 'gormlin.host.ready.v1' && !payload.payload.chat_only) resolve();
+      if (kind === 'reply') waiting.get(payload.correlation_id)?.({ schema: payload.schema_version, ...payload.payload });
+    };
+  }));
+  return { ask: (...request) => side.evaluate((asked) => window.ask(...asked), request), close: () => side.close() };
 }
 
 // A model host whose first answer waits until it is let go.
@@ -99,6 +126,26 @@ export async function setupReconnect(ctx) {
     await drop('another drop', undefined, false);
     seen['the refusal stays after another drop'] = await refused.isVisible();
     seen['no second sign-in page was opened'] = opened().length === 1;
+
+    // Continue and then Cancel, both while the connection is down: no page opens after the cancel.
+    await drop('cancelled while down', async () => {
+      await next.click();
+      await waiting.click();
+      seen['a cancelled sign-in does not wait for the connection'] = await waiting.waitFor({ state: 'detached', timeout: 3000 }).then(() => true, () => false);
+    }, false);
+    seen['a sign-in cancelled while down opens no page'] = opened().length === 1;
+
+    // The app is restarted while a sign-in waits: that one is over, and only the person starts another.
+    await untilTrue(() => next.isEnabled(), 15000, 'Continue after the cancel');
+    await next.click();
+    await untilTrue(() => opened().length === 2, 30000, 'the app opens the next sign-in page');
+    link.down();
+    await restartApp(undefined, {}, true);
+    link.up();
+    seen['a restart ends the sign-in and says what to press'] = await shown(page.getByText('Gormlin was restarted before it answered. Press Continue again.'), 60000);
+    await sleep(3000);
+    await shot('app-restarted');
+    seen['a restart opens no sign-in page'] = opened().length === 2;
   } else console.log('setup-reconnect: the ChatGPT sign-in is checked on the Linux build only');
 
   const host = await slowHost();
@@ -119,14 +166,79 @@ export async function setupReconnect(ctx) {
   seen['the account is connected and setup goes on'] = await shown(page.locator('#setup-model'));
   seen['it was connected once'] = log.after(connecting).filter((r) => r.msg === 'api key connect preparing exact selected source').length === 1;
 
-  // Continue is pressed while the connection is down: it takes effect when it is back.
-  await page.locator('#setup-person-name').fill('Witness Person');
+  // The page is told that it need not try again: it says why, and what waited for the connection waits no longer.
+  const app = await direct(page);
+  const settings = async () => await app.ask('query', 'gormlin.config.read.v1', {});
+  const person = page.locator('#setup-person-name');
+  await person.fill('Witness Person');
   await untilTrue(() => next.isEnabled(), 15000, 'Continue on page 2');
+  link.down();
+  await shown(notice);
+  await next.click();
+  link.forGood();
+  seen['a connection that does not come back is shown with its cause'] = await shown(notice.filter({ hasText: 'does not come back by itself: socket closed by peer (code 1002)' }), 40000);
+  seen['what waited for it ends and says so'] = await shown(page.getByText('What to call you was not saved: the connection to Gormlin ended.'), 5000);
+  await shot('connection-ended');
+  link.up();
+  await notice.getByRole('button', { name: 'Retry', exact: true }).click();
+  await untilTrue(async () => await notice.count() === 0, 30000, 'Retry connects again');
+
+  // Continue is pressed while the connection is down: it takes effect when it is back.
+  await untilTrue(() => next.isEnabled(), 15000, 'Continue on page 2, again');
   await drop('continue while down', () => next.click());
   await noError('continue while down, connection back');
   const decline = page.getByRole('button', { name: 'Decline', exact: true });
   seen['the page pressed on goes on'] = await shown(page.getByRole('button', { name: 'Not now', exact: true }).or(decline).first());
+  seen['the name was saved'] = (await settings()).general.person_name === 'Witness Person';
   await shot('next-page');
+
+  // Back to the first page while Continue waits, and another service: the Continue is over.
+  const step = (name) => page.locator('.onboarding__step--done').filter({ hasText: name });
+  await step('Primary agent').click();
+  await untilTrue(async () => await person.inputValue() === 'Witness Person', 15000, 'page 2 has the saved name');
+  await person.fill('Another Name');
+  await untilTrue(() => next.isEnabled(), 15000, 'Continue on page 2, a third time');
+  await drop('gone back while Continue waits', async () => {
+    await next.click();
+    await step('AI service').click();
+    await service.selectOption('claude-api');
+  }, false);
+  seen['a Continue left behind does not move setup'] = await service.isVisible() && await service.inputValue() === 'claude-api';
+
+  // Admin: the app saves, and its answer is lost with the connection. The page asks for it again; nothing failed.
+  await page.getByRole('button', { name: 'Skip setup', exact: true }).click();
+  await page.getByRole('tab', { name: 'Admin', exact: true }).first().click();
+  const general = page.locator('.generalPanel'), wrong = general.getByRole('alert');
+  const save = general.getByRole('button', { name: 'Save changes', exact: true });
+  const width = general.getByLabel(/^Sidebar width/);
+  await untilTrue(async () => await width.inputValue() !== '', 30000, 'Admin shows the settings');
+  await width.fill('300');
+  link.deafen();
+  await save.click();
+  await untilTrue(async () => (await settings()).general.browser_sidebar_width === 300, 15000, 'the app saves the width');
+  const { revision } = await settings();
+  await drop('saved but not heard', undefined, false);
+  seen['a save whose answer was lost is no error'] = await wrong.count() === 0;
+  seen['Admin shows it as saved'] = await shown(general.getByText('All changes saved', { exact: true })) && await width.inputValue() === '300';
+  seen['it was saved once'] = (await settings()).revision === revision;
+  // A refusal whose answer was lost is still a refusal.
+  await general.getByLabel(/^Download folder/).fill('/witness/no/such/folder');
+  link.deafen();
+  await save.click();
+  await sleep(2000);
+  await drop('refused but not heard', undefined, false);
+  seen['a refused save says so after the drop'] = await wrong.count() === 1 && !/Gormlin ended|1001/.test(await wrong.innerText());
+  if (await wrong.count()) console.log(`setup-reconnect: the refusal reads: ${await wrong.innerText()}`);
+
+  // A command sent again gets its answer again; once that is no longer kept, it is refused and not run a second time.
+  const setWidth = (command_id, browser_sidebar_width) => app.ask('command', 'gormlin.config.apply.v1', { command_id, patch: { general: { browser_sidebar_width } } });
+  const first = await setWidth('witness-first', 201), repeated = await setWidth('witness-first', 201);
+  seen['a repeated command gets the first answer'] = first.outcome === 'applied' && repeated.resulting_revision === first.resulting_revision;
+  for (let i = 0; i < 64; i++) await setWidth(`witness-later-${i}`, 210 + i);
+  const late = await setWidth('witness-first', 201);
+  seen['a command whose answer is gone is refused'] = late.code === 'ERR-UNSAFE-RETRY';
+  seen['and does not run again'] = (await settings()).general.browser_sidebar_width === 273;
+  await app.close();
   host.close();
   for (const [what, ok] of Object.entries(seen)) console.log(`setup-reconnect: ${ok ? 'yes' : 'NO '} ${what}`);
   ctx.results.push({ name: 'setup-reconnect', ...seen });

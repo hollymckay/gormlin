@@ -1,18 +1,71 @@
-import type { HostClient } from './client';
+import type { ClientRequest } from './clientRequests';
+import type { ReconnectController } from './reconnectController';
 import { transportDropCause } from './transportDropCause';
 
 /**
- * Sends a request, and sends it again on the next connection when the connection dropped before its answer came. So the
- * person waits instead of being told about a connection that is back; RemoteConnectionStatus says it while it is down.
- *
- * Only for what the host may be asked twice: a read, a setting saved as a value, or a command the host runs once by its
- * command id (internal/providerhost/command_calls.go). There is one send per connection, and what the host itself
- * answers, a refusal too, ends it.
+ * What a person asked for goes on over a dropped connection: it is sent again on the next one, so they wait instead of
+ * being told about a connection that is back (RemoteConnectionStatus says it while it is down). There is one send per
+ * connection, and what the host itself answers, a refusal too, ends it. When the page cannot connect again by itself,
+ * the wait ends with the cause.
  */
-export async function acrossDrops<T>(client: Pick<HostClient, 'subscribeHostReady'>, send: () => Promise<T>): Promise<T> {
+type PageConnection = Pick<ReconnectController, 'snapshot' | 'subscribe'>;
+let connection: PageConnection | undefined;
+export function installPageConnection(next: PageConnection): void { connection = next; }
+
+/** The app was restarted, and with it ended what it was asked to do: only the person can ask for it again. */
+export class HostRestarted extends Error {
+  readonly cause_type = 'host_restarted';
+  constructor(button: string) { super(`Gormlin was restarted before it answered. Press ${button} again.`); this.name = 'HostRestarted'; }
+}
+/** The person cancelled, asked anew or left while the connection was down. */
+export class NoLongerWanted extends Error {
+  readonly code = 'ERR-CANCELLED';
+  constructor() { super('Cancelled while the connection to Gormlin was down.'); this.name = 'NoLongerWanted'; }
+}
+
+/** Resolves on the next connection after the drop that cause tells of; throws cause when it is not a drop. */
+function nextConnection(cause: unknown, signal?: AbortSignal): Promise<void> {
+  const page = connection;
+  if (transportDropCause(cause) === null || !page) return Promise.reject(cause);
+  return new Promise((resolve, reject) => {
+    const settle = (end: () => void) => { stop(); signal?.removeEventListener('abort', look); end(); };
+    const look = () => {
+      const now = page.snapshot();
+      if (signal?.aborted) settle(() => reject(new NoLongerWanted()));
+      else if (now.phase === 'ready') settle(resolve);
+      else if (now.action !== 'none') settle(() => reject({ ...cause as object, message: `The connection to Gormlin ended and does not come back by itself (${now.cause}).` }));
+    };
+    const stop = page.subscribe(look);
+    signal?.addEventListener('abort', look);
+    look();
+  });
+}
+
+/** For a read, or a cancel: asked again of whichever app answers next. */
+export async function acrossDrops<T>(send: () => Promise<T>): Promise<T> {
   for (;;) {
     try { return await send(); }
-    catch (cause) { if (transportDropCause(cause) === null) throw cause; }
-    await new Promise<void>((resolve) => { const stop = client.subscribeHostReady(() => { stop(); resolve(); }); });
+    catch (cause) { await nextConnection(cause); }
   }
+}
+
+/**
+ * For a command, which the host runs once by its command id (internal/bridge/command_once.go): send must carry the same
+ * id each time. It is sent again only to the app that ran when the person pressed button, and only until signal aborts.
+ */
+export async function commandAcrossDrops<T>(button: string, send: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  let host = connection?.snapshot().hostIncarnation;
+  for (;;) {
+    if (signal?.aborted) throw new NoLongerWanted();
+    try { return await send(); }
+    catch (cause) { await nextConnection(cause, signal); }
+    const next = connection?.snapshot().hostIncarnation;
+    host ??= next;
+    if (next !== host) throw new HostRestarted(button);
+  }
+}
+
+/** The page's request path for reads and saves that go on over a drop; a command among them needs a command_id. */
+export function requestAcrossDrops(request: ClientRequest): ClientRequest {
+  return (kind, ...rest) => kind === 'command' ? commandAcrossDrops('Save', () => request(kind, ...rest)) : acrossDrops(() => request(kind, ...rest));
 }

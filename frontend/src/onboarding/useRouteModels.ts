@@ -53,7 +53,7 @@ export function useRouteModels(client: HostClient, target: { readonly accountId:
       if (!target || !valid()) return;
       setState((old) => ({ ...old, listing: true }));
       try {
-        const reply = await acrossDrops(client, () => client.listSourceModels({ command_id: crypto.randomUUID(), account_id: target.accountId,
+        const reply = await acrossDrops(() => client.listSourceModels({ command_id: crypto.randomUUID(), account_id: target.accountId,
           route_instance_id: target.routeInstanceId, start_windows: true, ...(force ? { force: true } : {}) }));
         if (!valid()) return;
         const choices = modelChoices(reply.models, reply.start_windows);

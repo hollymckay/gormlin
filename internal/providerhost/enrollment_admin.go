@@ -20,7 +20,6 @@ type EnrollmentAdmin struct {
 	gate         chan struct{}
 	operationsMu sync.Mutex
 	operations   map[seam.OpaqueID]map[*connectionOperation]struct{}
-	enrollments  commandCalls[seam.ProviderRouteEnrollmentReply]
 }
 
 func NewEnrollmentAdmin(db *homes.Homes, authority *config.Authority, resources *Resources, log *slog.Logger) *EnrollmentAdmin {

@@ -61,7 +61,7 @@ export function ExecRuntimesSettings({ client, visible = true }: {
         if (guard.isCurrent()) setError(previous => guard.isCurrent()
           ? adminErrorText(cause, 'Runtime configuration readback failed.') : previous);
         throw cause;
-      } finally { if (reset.current === requestedReset) reset.current = null; }
+      } finally { if (guard.isCurrent() && reset.current === requestedReset) reset.current = null; } // a read that was superseded leaves it to the next one
     }, { isCurrent: () => shown.current, initialRead: false });
     owner.current = controller;
     if (shown.current) void controller.refresh().catch(() => undefined);

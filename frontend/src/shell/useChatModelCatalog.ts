@@ -5,6 +5,7 @@ import type { ProviderTopology } from '../bridge/generated/providers.gen';
 import type { RecoverableProviderTopologyObservation } from '../admin/providerTopologyObservation';
 import { adminErrorText } from '../admin/adminErrorText';
 import type { RecoveryContext } from '../bridge/reconnectController';
+import { acrossDrops } from '../bridge/acrossDrops';
 import { createPushedReadController, ReadInvalidated, type PushedReadController, type ReadGuard } from '../bridge/stateTopic';
 import { subscribeProviderModelInvalidation } from '../bridge/providerModelInvalidationEvents';
 
@@ -152,7 +153,7 @@ export function useChatModelCatalog(client: HostClient, ready: HostReady | null,
   const refresh = useCallback(async () => {
     for (;;) {
       const admission = lifetime.current, asked = identity(inputs.current.ready);
-      try { return await drain(); }
+      try { return await acrossDrops(() => drain()); }
       catch (cause) {
         if (!(cause instanceof ReadInvalidated) || lifetime.current === admission && identity(inputs.current.ready) === asked) throw cause;
       }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
-import { acrossDrops } from '../bridge/acrossDrops';
+import { acrossDrops, commandAcrossDrops, HostRestarted } from '../bridge/acrossDrops';
 import type { APIKeyConnectReply, APIKeyConnectCommand, APIKeyProvider } from '../bridge/generated/providers.gen';
 import { connectionCancelLine } from '../bridge/providerConnectionCancel';
 export type APIKeyMetadata = Omit<APIKeyConnectCommand, 'secret'>;
@@ -27,11 +27,11 @@ const unknownOutcome = (value: unknown) => {
  * and pressing Connect again is a new command for the same account. A dropped connection is not a failure: the same command
  * goes out again on the next one, and the host runs it once.
  */
-export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboardingAPIKey' | 'cancelOnboardingAPIKey' | 'subscribeHostReady' | 'uiEvent'>, freshSetup = false) {
+export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboardingAPIKey' | 'cancelOnboardingAPIKey' | 'uiEvent'>, freshSetup = false) {
     const [values, setValues] = useState<Partial<Record<APIKeyProvider, string>>>({});
     const [records, setRecords] = useState<Records>({});
     const valuesRef = useRef(values), recordsRef = useRef(records), generation = useRef(0);
-    const inFlight = useRef(new Set<APIKeyProvider>()), cancelled = useRef(new Set<APIKeyProvider>());
+    const inFlight = useRef(new Set<APIKeyProvider>()), attempts = useRef(new Map<APIKeyProvider, AbortController>()); // aborted: the person cancelled, or left
     const publish = useCallback((next: Records) => {
         recordsRef.current = next;
         setRecords(next);
@@ -42,13 +42,14 @@ export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboarding
         setValues({});
         publish({});
         inFlight.current.clear();
-        cancelled.current.clear();
+        attempts.current.clear();
         return () => {
             generation.current++;
             for (const provider of inFlight.current) {
+                attempts.current.get(provider)?.abort();
                 const id = recordsRef.current[provider]?.request.command_id;
                 if (id)
-                    void acrossDrops(client, () => client.cancelOnboardingAPIKey(id)).catch(() => undefined);
+                    void acrossDrops(() => client.cancelOnboardingAPIKey(id)).catch(() => undefined);
             }
             valuesRef.current = {};
             recordsRef.current = {};
@@ -75,19 +76,20 @@ export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboarding
             throw new Error('Enter a key before connecting this account.');
         const epoch = generation.current, request = recordsRef.current[provider]?.request ?? metadata;
         const again = { ...request, command_id: crypto.randomUUID() }; // what another press sends once the host has answered this one
-        cancelled.current.delete(provider);
+        const attempt = new AbortController();
+        attempts.current.set(provider, attempt);
         inFlight.current.add(provider);
         try {
-            if (generation.current === epoch && !cancelled.current.has(provider)) {
+            if (generation.current === epoch) {
                 publish({
                     ...recordsRef.current, [provider]: {
                         request, status: 'connecting'
                     }
                 });
                 try {
-                    const reply = await acrossDrops(client, () => client.connectOnboardingAPIKey({
+                    const reply = await commandAcrossDrops(freshSetup ? 'Continue' : 'Connect', () => client.connectOnboardingAPIKey({
                         ...request, secret
-                    }));
+                    }), attempt.signal);
                     if (generation.current !== epoch)
                         throw new Error('Connection observation ended.');
                     if (reply.status === 'failed') {
@@ -114,11 +116,11 @@ export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboarding
                 catch (cause) {
                     if (generation.current !== epoch)
                         throw cause;
-                    if (cancelled.current.has(provider) || !unknownOutcome(cause)) {
+                    if (attempt.signal.aborted || !unknownOutcome(cause)) {
                         publish({
                             ...recordsRef.current, [provider]: {
                                 request: again,
-                                status: cancelled.current.has(provider) ? 'interrupted' : 'failed', error: messageOf(cause)
+                                status: attempt.signal.aborted ? 'interrupted' : 'failed', error: messageOf(cause)
                             }
                         });
                         throw cause;
@@ -126,7 +128,7 @@ export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboarding
                     publish({
                         ...recordsRef.current, [provider]: {
                             request: again, status: 'failed',
-                            error: `${messageOf(cause)} Press Connect to try again.`
+                            error: cause instanceof HostRestarted ? cause.message : `${messageOf(cause)} Press Connect to try again.`
                         }
                     });
                     void client.uiEvent({ level: 'warn', event: 'provider.key_connect_unconfirmed', surface: 'admin', cause: messageOf(cause).slice(0, 200),
@@ -141,13 +143,13 @@ export function useOnboardingAPIKeys(client: Pick<HostClient, 'connectOnboarding
         finally {
             inFlight.current.delete(provider);
         }
-    }, [client, publish]);
+    }, [client, freshSetup, publish]);
     const cancelKey = useCallback(async (provider: APIKeyProvider) => {
         const record = recordsRef.current[provider], epoch = generation.current;
         if (!record)
             throw new Error('There is no connection command to cancel.');
-        cancelled.current.add(provider);
-        const reply = await acrossDrops(client, () => client.cancelOnboardingAPIKey(record.request.command_id));
+        attempts.current.get(provider)?.abort();
+        const reply = await acrossDrops(() => client.cancelOnboardingAPIKey(record.request.command_id));
         if (generation.current === epoch) {
             const current = recordsRef.current[provider] ?? record;
             publish({

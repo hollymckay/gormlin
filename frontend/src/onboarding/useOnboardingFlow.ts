@@ -1,7 +1,6 @@
 import { subscribePushedRead } from '../bridge/stateTopic';
 import { useEffect, useRef, useState } from 'react';
 import type { HostClient, HostReady } from '../bridge/client';
-import { acrossDrops } from '../bridge/acrossDrops';
 import type { ProviderTopology } from '../bridge/generated/providers.gen';
 import type { ProviderTopologyObservation } from '../admin/providerTopologyObservation';
 import type { RouteModelChoice } from '../bridge/routeModelChoiceClient';
@@ -103,7 +102,7 @@ export function useOnboardingFlow(client: HostClient, topology: ProviderTopology
     try {
       const result = connected ?? await connectChosen(); if (!result || !alive.current) return;
       setConnected(result);
-      const observed = await acrossDrops(client, topology.refresh); if (!alive.current) return;
+      const observed = await topology.refresh(); if (!alive.current) return;
       const exact = observed.routes.find((row) => row.account_id === result.accountId && row.route_instance_id === result.routeInstanceId);
       if (!exact || !exact.enabled) throw { code: 'enrolled_route_not_observed' };
       setOwnTopology((old) => old && old.config_revision > observed.config_revision ? old : observed); setConnected(result); setMode(exact.execution_modes[0] ?? 'ordinary'); setModelId(''); setReuse(true); setStep('model');
@@ -123,7 +122,7 @@ export function useOnboardingFlow(client: HostClient, topology: ProviderTopology
     let active = true;
     const observe = async () => {
       try {
-        const observed = await acrossDrops(client, topology.refresh); if (!active) return;
+        const observed = await topology.refresh(); if (!active) return;
         const exact = observed.routes.find((row) => row.account_id === connected.accountId && row.route_instance_id === connected.routeInstanceId);
         if (!exact) throw { code: 'enrolled_route_not_observed' };
         setOwnTopology((old) => old && old.config_revision > observed.config_revision ? old : observed);
