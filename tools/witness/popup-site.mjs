@@ -12,7 +12,7 @@ const PAGES = {
     <p><a href="/second" target="_blank">Open the second page</a></p>
     <p><a href="#" id="small">Open a small window</a></p>
     <p><a id="made" download="madefile.txt">Save what the page made</a></p>
-    <p><a href="/file/tabfile.txt" target="_blank">Save from a new tab</a></p>
+    <p><a href="/file/newtab.txt" target="_blank">Save from a new tab</a></p>
     <p><a href="#" id="own">Save from an own window</a></p><script>
     let closed = 0;
     const open = (id, url) => document.getElementById(id).onclick = (e) => {

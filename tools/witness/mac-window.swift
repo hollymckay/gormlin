@@ -83,18 +83,20 @@ func magenta(_ image: CGImage) -> (box: CGRect, middle: Double)? {
 }
 
 // The lines of text in the picture.
-func textLines(_ image: CGImage) -> [VNRecognizedText] {
+func textLines(_ image: CGImage) -> [VNRecognizedTextObservation] {
   let request = VNRecognizeTextRequest()
   try? VNImageRequestHandler(cgImage: image).perform([request])
-  return (request.results ?? []).compactMap { $0.topCandidates(1).first }
+  return request.results ?? []
 }
+
+func words(_ lines: [VNRecognizedTextObservation]) -> String { lines.compactMap { $0.topCandidates(1).first?.string }.joined(separator: " | ") }
 
 let screen = CGDisplayBounds(CGMainDisplayID())
 var clicked: CGPoint? // the click whose effect is awaited
 
-// Where on the screen the text is.
-func place(_ part: String, _ lines: [VNRecognizedText]) -> CGPoint? {
-  for line in lines {
+// Where on the screen the text is. Small letters are read wrong at times ("cabfile" for "tabfile"), so every reading counts.
+func place(_ part: String, _ lines: [VNRecognizedTextObservation]) -> CGPoint? {
+  for line in lines.flatMap({ $0.topCandidates(5) }) {
     guard let range = line.string.range(of: part, options: .caseInsensitive), let box = try? line.boundingBox(for: range)?.boundingBox else { continue }
     return CGPoint(x: screen.minX + box.midX * screen.width, y: screen.minY + (1 - box.midY) * screen.height)
   }
@@ -103,12 +105,12 @@ func place(_ part: String, _ lines: [VNRecognizedText]) -> CGPoint? {
 
 // Looks at the whole screen until the answer is there. What it saw stays in <name>.png. macOS may ask at any time whether
 // the app may look for devices on the network: a person answers that, and clicks once more if the question took the click.
-func look<T>(_ name: String, _ what: String, _ answer: ([VNRecognizedText]) -> T?) -> T {
+func look<T>(_ name: String, _ what: String, _ answer: ([VNRecognizedTextObservation]) -> T?) -> T {
   var last = "nothing", asked = false
   let found = until(40, "\(name): \(what); last seen: \(last)") { () -> T? in
     guard let image = picture(screen, "\(name).png") else { return nil }
     let lines = textLines(image)
-    last = lines.map(\.string).joined(separator: " | ")
+    last = words(lines)
     if place("find devices", lines) != nil, let no = place("t Allow", lines) {
       print("\(name): macOS asks about devices on the local network; answered Don't Allow")
       press(no)
@@ -166,7 +168,7 @@ run("/usr/bin/open", "-a", app, page.path)
 var seen = "nothing"
 _ = until(90, "the interface and the local page in the app's window; last seen: \(seen)") { () -> Bool? in
   guard let window = appWindow(), let image = picture(window.frame, "window.png") else { seen = "no window or no picture of it"; return nil }
-  let text = textLines(image).map(\.string).joined(separator: " | ")
+  let text = words(textLines(image))
   if text.contains("macOS permissions") { fail("the app asks about macOS permissions before computer use is needed") }
   guard let (box, middle) = magenta(image) else { seen = "no pixel of the page; words: \(text)"; return nil }
   seen = "page at \(box), its middle \(Int(middle * 100))% painted; words: \(text)"
@@ -235,7 +237,7 @@ closeSmallWindow()
 see("8-closed-by-its-button", ["Windows closed: 2"], gone: ["This is the small window"])
 need(usual, "after its button closed the small one")
 
-save("Save from a new tab", "tabfile.txt")
+save("Save from a new tab", "newtab.txt")
 openFirstPage()
 save("Save from an own window", "windowfile.txt")
 closeSmallWindow() // it stays, empty
