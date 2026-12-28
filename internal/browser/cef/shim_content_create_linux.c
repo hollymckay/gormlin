@@ -6,7 +6,9 @@
 
 shim_linux_native_t* shim_linux_native(int handle) {
   shim_slot_t* slot = shim_slot_get(handle);
-  return slot && !slot->retiring ? (shim_linux_native_t*)slot->owner_state : NULL;
+  shim_linux_native_t* state = slot && !slot->retiring ? (shim_linux_native_t*)slot->owner_state : NULL;
+  if (state && !state->browser && slot->popup_opener) shim_linux_popup_attach(slot, state);
+  return state;
 }
 
 static int parent_is_shell(Display* display, Window parent) {

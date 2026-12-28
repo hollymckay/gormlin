@@ -208,7 +208,7 @@ save("Save an archive", "archive.zip")
 save("Save a program", "program.dmg")
 save("Save what the page made", "madefile.txt")
 
-// The app has as many windows with one tab as with the next; one more is a window over it. Small ones are hints and lists.
+// The app has one window, whatever a page opens (DESIGN.md 5.1). Small ones are hints and lists.
 func windows() -> Int { appWindows().filter { $0.frame.height > 200 }.count }
 func need(_ count: Int, _ when: String) {
   _ = until(10, "\(count) windows \(when), there are \(windows())") { windows() == count ? true : nil }
@@ -224,23 +224,19 @@ click(next)
 see("3-tab-from-that-tab", ["This is the third page", "\(address)third"], gone: ["This is the second page"])
 need(usual, "with the tab from that tab")
 
-// Presses the close button of the small window, which is as wide as the page asked for.
-func closeSmallWindow() {
-  guard let small = appWindows().first(where: { $0.frame.width == 520 })?.frame else { fail("no window 520 wide, as the page asked for: \(appWindows())") }
-  print("small window: \(small)")
-  press(CGPoint(x: small.minX + 14, y: small.minY + 14))
-}
-
+// A window a page asks for is a tab too. The page can close it, and sees when the person does.
 openFirstPage()
 click(see("4-first-page", ["Open a small window", first])[0])
-click(see("5-new-window", ["Close it again", "This is the small window", "Title of it"])[0])
+let small = see("5-new-window", ["Close it again", "This is the small window", "\(address)small"], gone: ["Open a small window"])[0]
+need(usual, "with the window a page asked for")
+click(small)
 let again = see("6-closed-by-the-page", ["Open a small window", "Windows closed: 1"], gone: ["This is the small window"])[0]
 need(usual, "after the page closed the small one")
 click(again)
-see("7-new-window-again", ["This is the small window", "Title of it"])
-closeSmallWindow()
-see("8-closed-by-its-button", ["Windows closed: 2"], gone: ["This is the small window"])
-need(usual, "after its button closed the small one")
+see("7-new-window-again", ["This is the small window", "\(address)small"])
+command(13) // W
+see("8-closed-by-the-person", ["Windows closed: 2"], gone: ["This is the small window"])
+need(usual, "after the person closed the small one")
 
 // The tab and the window are gone by themselves, and the page the link was on is there again (gormlin_bugs:834).
 save("Save from a new tab", "newtab.txt")

@@ -18,6 +18,7 @@ extern int goCefDownloadTarget(int handle, unsigned int download_id,
                                unsigned short* out, int out_cap);
 /* Returns a refusal kind (zero means allowed) and an attribution handle.
  * Both the authority and the actual request context are checked on the UI thread. */
+extern void goCefDownloadUnfollowed(int handle, unsigned int download_id);
 int shim_download_boundary(cef_browser_t* browser, int* handle);
 void shim_download_report_refusal(int refusal, int handle, int stage,
                                   cef_download_item_t* item, const cef_string_t* url);
@@ -40,6 +41,8 @@ int shim_download_keeps(const struct shim_lifecycle_browser* e);
 int shim_download_keep(struct shim_lifecycle_browser* e, uint64_t attempt);
 /* The main frame shows url now. 1 when that is a step of the above, which Go does not hear of. */
 int shim_download_page_left(cef_browser_t* browser, const cef_string_t* url);
+/* The browser closed without being kept (its page called window.close()): Go follows its downloads. */
+void shim_download_browser_gone(int browser_id);
 /* A download of the browser had its last update. */
 void shim_download_ended(cef_browser_t* browser);
 /* A download of the browser has its file, or was refused one: a popup that never showed a page is reported to Go, once. */

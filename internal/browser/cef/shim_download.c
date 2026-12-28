@@ -223,6 +223,17 @@ int shim_download_running(int browser_id) {
   return 0;
 }
 
+void shim_download_browser_gone(int browser_id) {
+  authorized_download_t** at = &g_authorized;
+  while (*at != NULL) {
+    authorized_download_t* e = *at;
+    if (e->browser_id != browser_id) { at = &e->next; continue; }
+    *at = e->next;
+    goCefDownloadUnfollowed(e->handle, e->id);
+    free(e);
+  }
+}
+
 static int authorized_remember(unsigned int id, int handle, int browser_id) {
   if (id == 0 || authorized_find(id) != NULL) return 1;
   authorized_download_t* e = calloc(1, sizeof(*e));

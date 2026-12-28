@@ -33,7 +33,7 @@ const PAGES = {
     document.getElementById('slow-window').onclick = () => window.open('/file/slowwindow.txt', 's', 'popup,width=480,height=360');
     document.getElementById('file-made').href = URL.createObjectURL(new Blob(['bytes of made.txt']));</script>`),
   '/second': page('second', ''),
-  '/window': page('window', '<script>setTimeout(() => window.close(), 1500);</script>'),
+  '/window': page('window', '<script>setTimeout(() => window.close(), 5000);</script>'),
   '/closes': page('closes', '<a id="own" download href="/file/slowcloses.txt">a slow file</a><script>document.getElementById("own").click(); setTimeout(() => window.close(), 2000);</script>'),
   '/asks': page('asks', '<a id="slow-asks" download href="/file/slowasks.txt">a slow file</a><script>onbeforeunload = (e) => e.preventDefault();</script>'),
 };
@@ -152,8 +152,14 @@ export async function webPopups(ctx) {
     await step({ action: 'click_selector', selector: '#link' }, 'second open');
 
     await start();
+    t = ctx.log.mark();
+    const alone = await look(t);
     await step({ action: 'click_selector', selector: '#window' }, 'window open with opener');
+    const opened = await look(t);
+    console.log(`window: before ${JSON.stringify(alone)}, now ${JSON.stringify(opened)}`);
+    needed['a window a page asks for is a tab in the one window'] = opened.tabs === alone.tabs + 1 && opened.shows !== alone.shows && opened.windows === 0 && opened.screen.length === alone.screen.length;
     await untilTrue(() => told.includes('start saw the window closed'), 15000, 'the page saw its window close');
+    needed['the page that opened it shows again'] = await back('window', alone, t);
   } finally { server.close(); }
   report(ctx, 'web-popups', t0, {}, { ...needed, ...Object.fromEntries(Object.entries(files).map(([file, got]) =>
     [`${file} is saved with its bytes`, got.startsWith('complete ') && got.endsWith(`: ${bytesOf(file)}`)])) });

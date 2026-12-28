@@ -15,6 +15,8 @@ func (b *browserWiring) routeChromeEvent(ev cef.Event) bool {
 		b.observeFavicon(ev)
 	case cef.EventDownload:
 		b.observeDownload(ev)
+	case cef.EventDownloadUnfollowed:
+		b.followDownloadFile(ev)
 	case cef.EventDownloadPopup:
 		b.settleBlankPopup(ev.Handle, ev.DownloadPopup, causeDownloadPopup) // its row in the Downloads list says the rest
 	case cef.EventDownloadRefused:

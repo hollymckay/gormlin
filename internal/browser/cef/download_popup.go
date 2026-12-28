@@ -27,6 +27,17 @@ func goCefDownloadPopup(owner, browserID C.int, epoch, browser, profile C.ulongl
 			Browser: permissionProfile(uint64(epoch), uint64(browser), uint64(profile), int(kind), Handle(owner)).Browser}})
 }
 
+// EventDownloadUnfollowed: the page a running download came from closed itself.
+// The download goes on, and CEF says nothing more of it. Go-only.
+const EventDownloadUnfollowed EventKind = 75
+
+//export goCefDownloadUnfollowed
+func goCefDownloadUnfollowed(handle C.int, id C.uint) {
+	if h := getActiveHost(); h != nil {
+		h.dispatchEvent(Event{Handle: Handle(handle), Kind: EventDownloadUnfollowed, Download: DownloadInfo{ID: uint32(id)}})
+	}
+}
+
 // goCefBrowserKept is the receipt of a browser that stays, unseen, after its
 // tab or window closed, because CEF reports a download only while the browser
 // it came from lives (shim_download_keep.c).

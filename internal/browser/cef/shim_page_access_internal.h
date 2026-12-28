@@ -79,10 +79,8 @@ static inline void shim_popup_frame_release(void* f) { (void)f; }
 static inline void shim_popup_frame_abort(int o, int p, int h) { (void)o; (void)p; (void)h; }
 #endif
 
-/* Tab-disposition popups adopted as Gormlin tabs (shim_popup_tab_windows.c on
- * Windows and shim_popup_tab_darwin.m on the Mac). */
-#if defined(_WIN32) || defined(__APPLE__)
-#define SHIM_POPUP_TABS 1
+/* Page popups adopted as Gormlin tabs (shim_popup_tab_windows.c,
+ * shim_popup_tab_darwin.m, shim_popup_tab_linux.c). */
 int shim_popup_tab_prepare(int opener_handle, int opener_id, int popup_id, int disposition,
     cef_window_info_t* window_info, cef_dictionary_value_t** extra_info);
 int shim_popup_tab_reserved(int opener_id,int popup_id);
@@ -90,17 +88,6 @@ int shim_popup_tab_adopt(cef_browser_t* browser, int opener_id);
 void shim_popup_tab_abort(int opener_id, int popup_id);
 unsigned long long shim_popup_frame_oldest(int opener_id); /* seq, 0 when none */
 unsigned long long shim_popup_seq_next(void);
-#else
-#define SHIM_POPUP_TABS 0
-static inline int shim_popup_tab_prepare(int h, int o, int p, int d, cef_window_info_t* w,
-    cef_dictionary_value_t** e) {
-  (void)h; (void)o; (void)p; (void)d; (void)w; (void)e;
-  return 0;
-}
-static inline int shim_popup_tab_reserved(int o, int p) { (void)o; (void)p; return 0; }
-static inline int shim_popup_tab_adopt(cef_browser_t* b, int o) { (void)b; (void)o; return 0; }
-static inline void shim_popup_tab_abort(int o, int p) { (void)o; (void)p; }
-#endif
 #include "shim_page_canvas.h"
 
 /* shim_page_permission.c: deferred web-page permission requests. */

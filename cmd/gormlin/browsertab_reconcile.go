@@ -71,10 +71,16 @@ func (b *browserWiring) reconcileClosedTabExactLocked(handle cef.Handle, expecte
 	}
 	var next *browserTabState
 	if wasActive {
-		// Prefer the preceding sibling, or the new first tab when closing
-		// the leftmost one. This is the same order shown in the tab strip.
+		// Prefer the tab this one was opened from, else the preceding sibling,
+		// or the new first tab when closing the leftmost one. This is the same
+		// order shown in the tab strip.
 		if len(b.tabOrder) > 0 {
 			nextIndex := removedIndex - 1
+			for i, candidate := range b.tabOrder {
+				if candidate == tab.openerHandle {
+					nextIndex = i
+				}
+			}
 			if nextIndex < 0 {
 				nextIndex = 0
 			}

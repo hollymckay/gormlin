@@ -9,7 +9,8 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// openContextLinkTab opens the page menu's "Open link in new tab" target.
+// openContextLinkTab opens the page menu's "Open link in new tab" target, and
+// that of a click with Ctrl, Cmd, Shift or the middle button.
 // Only an http or https link with a host is opened.
 func (b *browserWiring) openContextLinkTab(ev cef.Event) {
 	parsed, err := url.Parse(ev.LinkURL)
@@ -19,7 +20,7 @@ func (b *browserWiring) openContextLinkTab(ev cef.Event) {
 			"reason", "unsupported_link_url", "url", tabLogURL(b.tabPrivate(ev.Handle), b.tabSecure(ev.Handle), ev.LinkURL))
 		return
 	}
-	b.openPageMenuTab(ev.Handle, ev.LinkURL, causeContextMenuLink, ev.LinkURL)
+	b.openPageMenuTab(ev.Handle, ev.LinkURL, causeContextMenuLink, ev.LinkURL, ev.LinkBackground)
 }
 
 // openPageMenuTab opens target in a new tab for a page menu item chosen in the
@@ -29,13 +30,13 @@ func (b *browserWiring) openContextLinkTab(ev cef.Event) {
 // operation is marked so its next browser call re-reads. A CEF menu callback
 // only reports the choice: creating a tab may wait on the host queue, so it
 // must not hold the engine callback or event fanout. A tab opened from a secure tab is a secure tab.
-func (b *browserWiring) openPageMenuTab(handle cef.Handle, target, item, logTarget string) {
+func (b *browserWiring) openPageMenuTab(handle cef.Handle, target, item, logTarget string, background bool) {
 	b.mu.Lock()
 	opener := b.tabs[handle]
 	active := b.activeHandle == handle && opener != nil && !b.shuttingDown
 	sourceTabID := b.activeTabID
 	opts := tabOptionsFromOpener(opener, item)
-	opts.openerHandle = handle
+	opts.openerHandle, opts.background = handle, background
 	b.mu.Unlock()
 	if !active {
 		b.log.Info("browser context menu tab refused", "module", string(seam.ModuleBrowser),

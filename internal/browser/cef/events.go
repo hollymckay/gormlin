@@ -132,6 +132,8 @@ func (k EventKind) String() string {
 		return "secure_refusal"
 	case EventDownloadRefused:
 		return "download_refused"
+	case EventDownloadUnfollowed:
+		return "download_unfollowed"
 	case EventDownloadPopup:
 		return "download_popup"
 	default:
@@ -164,6 +166,7 @@ type Event struct {
 	Keyboard            KeyboardShortcutInfo
 	RenderGone          RenderGoneInfo
 	LinkURL             string
+	LinkBackground      bool // a click with Ctrl, Cmd or the middle button: the page the link is on stays
 	ContextKind         int
 	ContextTarget       string
 	ContextFrameID      int64
@@ -240,7 +243,7 @@ func decodeEvent(handle Handle, kind int, str string, aux int64) Event {
 	case EventRenderGone:
 		ev.RenderGone = decodeRenderGone(str, aux)
 	case EventOpenLinkTab:
-		ev.LinkURL = str
+		ev.LinkURL, ev.LinkBackground = str, aux == 1
 	case EventPageActivated:
 		ev.PageActivation = pageActivationCause(aux)
 	case EventKeyboardReturn:

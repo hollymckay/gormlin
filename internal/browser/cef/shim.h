@@ -274,7 +274,7 @@ enum {
    * reads are refused typed until it does (crash.go). */
   SHIM_EV_RENDERGONE = 12,
   SHIM_EV_SHELL_FOCUS_REQUESTED = 13, /* visible shell on window activation */
-  SHIM_EV_OPEN_LINK_TAB = 14, /* str = clicked link URL from context menu */
+  SHIM_EV_OPEN_LINK_TAB = 14, /* str = link URL to open in a tab; aux 1: behind this one */
   SHIM_EV_DOWNLOAD = 15, /* download progress/state, no URL or path */
   SHIM_EV_FAVICON = 24, /* str = page icon URL; aux=1 unreadable */
   SHIM_EV_FULLSCREEN = 64 /* aux: entered=1, left=0 */
