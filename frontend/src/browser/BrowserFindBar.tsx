@@ -20,7 +20,8 @@ export interface BrowserFindBarProps {
 export function BrowserFindBar({ find, lastQuery, focusRequest, disabled, onAction, onQuery, onClose }: BrowserFindBarProps): ReactElement {
   const [query, setQuery] = useState(find?.query ?? lastQuery);
   const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { window.focus(); inputRef.current?.focus(); inputRef.current?.select(); }, [focusRequest]);
+  // While a tab is being switched to, its controls are off for a moment, and a field that is off takes no focus.
+  useEffect(() => { if (disabled) return; window.focus(); inputRef.current?.focus(); inputRef.current?.select(); }, [focusRequest, disabled]);
   // Opened with the last text, the bar counts and marks it but leaves the page where it is.
   useEffect(() => { if (find === null && query !== '') onAction('find', undefined, { query, forward: true, find_next: false }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const search = (text: string): void => { onQuery(text); onAction('find', undefined, { query: text, forward: true, find_next: true }); };
