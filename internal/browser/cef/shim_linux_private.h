@@ -35,6 +35,8 @@ static inline int shim_linux_browser_x(const shim_linux_native_t* state) {
 }
 
 shim_linux_native_t* shim_linux_native(int handle);
+/* shim_popup_tab_linux.c */
+void shim_linux_popup_attach(shim_slot_t* slot, shim_linux_native_t* state);
 int shim_linux_create_content(int x, int y, int w, int h,
                               const unsigned short* url, int len, int kind);
 int shim_linux_set_bounds(int handle, int x, int y, int w, int h);

@@ -7,20 +7,26 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// A blank popup (window.open() or window.open('about:blank')) that its opener
-// then points at another application's link never showed anything: its
-// about:blank document carries the opener's origin. The link is the opener's,
-// so it is offered on the opener's tab with the opener's origin, and the popup
-// (a tab adopted from the page, or a popup window) is closed. A popup that
-// committed a document of its own is kept, and its link is that page's.
+// A blank popup (window.open(), window.open('about:blank'), or one opened on a
+// file) that its opener then points at another application's link, or whose
+// only content was a download, never showed anything: its about:blank document
+// carries the opener's origin. The popup (a tab adopted from the page, or a
+// popup window) is closed and its opener shows. The link is the opener's, so
+// it is offered on the opener's tab with the opener's origin; the download
+// runs on (shim_download_keep.c). A popup that committed a document of its own
+// is kept, and its link is that page's.
 
-// causeAppLinkPopup: a blank popup tab closed for its app link shows its opener.
-const causeAppLinkPopup = "app_link_blank_popup"
+// What a blank popup was opened for; its opener shows for that cause.
+const (
+	causeAppLinkPopup  = "app_link_blank_popup"
+	causeDownloadPopup = "download_blank_popup"
+)
 
-// blankPopup is a popup an app link found, and what is done with it.
+// blankPopup is a popup an app link or a download found, and what is done with it.
 type blankPopup struct {
 	decision, cause string
-	anchor          cef.Handle // the tab the link is offered on
+	openedFor       string
+	anchor          cef.Handle // the tab an app link is offered on
 	tabHandle       cef.Handle // the popup's own tab (adopted); 0 for a popup window
 	tabID           string
 	key             cef.BrowserKey
@@ -29,19 +35,23 @@ type blankPopup struct {
 	openerTabID     string
 }
 
-// appLinkAnchor returns the tab the link is offered on. For a popup's main
-// frame it decides, and logs, whether the popup is closed; the close runs off
-// the event route.
+// appLinkAnchor returns the tab the link is offered on.
 func (b *browserWiring) appLinkAnchor(ev cef.Event) cef.Handle {
-	link := ev.AppLink
-	if link.PopupHistory == cef.PopupHistoryNone {
+	if ev.AppLink.PopupHistory == cef.PopupHistoryNone {
 		return ev.Handle
 	}
+	return b.settleBlankPopup(ev.Handle, ev.AppLink.Popup(), causeAppLinkPopup)
+}
+
+// settleBlankPopup decides, and logs, whether the popup is closed, and returns
+// the tab its app link is offered on. The close runs off the event route.
+func (b *browserWiring) settleBlankPopup(handle cef.Handle, popup cef.PagePopup, openedFor string) cef.Handle {
 	b.mu.Lock()
-	p := b.blankPopupLocked(ev.Handle, link)
+	p := b.blankPopupLocked(handle, popup, openedFor)
 	b.mu.Unlock()
-	b.log.Info("browser app link popup decided", "module", string(seam.ModuleBrowser), "receipt", true,
-		"decision", p.decision, "cause", p.cause, "popup_history", link.PopupHistory,
+	p.openedFor = openedFor
+	b.log.Info("browser blank popup decided", "module", string(seam.ModuleBrowser), "receipt", true,
+		"opened_for", openedFor, "decision", p.decision, "cause", p.cause, "popup_history", popup.History,
 		"popup_browser_id", p.browserID, "popup_handle", p.tabHandle, "popup_tab_id", p.tabID,
 		"opener_handle", p.opener, "opener_tab_id", p.openerTabID, "anchor_handle", p.anchor)
 	if p.decision != "keep_popup" {
@@ -53,13 +63,17 @@ func (b *browserWiring) appLinkAnchor(ev cef.Event) cef.Handle {
 	return p.anchor
 }
 
-// blankPopupLocked reads which popup asked and whether it is closed. handle is
+// blankPopupLocked reads which popup it is and whether it is closed. handle is
 // the popup's own tab when it was adopted as a tab, else its opener's tab.
+// An app link needs a tab to be offered on; a download needs none, and its empty
+// tab or window goes whether its opener's tab is still there or not.
 // Caller holds b.mu.
-func (b *browserWiring) blankPopupLocked(handle cef.Handle, link cef.AppLinkRequest) blankPopup {
-	p := blankPopup{decision: "keep_popup", anchor: handle, browserID: link.BrowserID, opener: handle}
+func (b *browserWiring) blankPopupLocked(handle cef.Handle, popup cef.PagePopup, openedFor string) blankPopup {
+	needsTab := openedFor == causeAppLinkPopup
+	p := blankPopup{decision: "keep_popup", anchor: handle, browserID: popup.BrowserID, opener: handle}
 	tab := b.tabs[handle]
-	adopted := tab != nil && tab.NativeBrowserID == link.BrowserID
+	// By key: a tab we made ourselves (Ctrl+click) learns its browser ID only from a page, and a download never shows one.
+	adopted := tab != nil && tab.Key.Valid() && tab.Key == popup.Browser
 	if adopted {
 		p.tabHandle, p.tabID, p.opener, p.key = handle, tab.ID, tab.openerHandle, tab.Key
 	}
@@ -68,20 +82,20 @@ func (b *browserWiring) blankPopupLocked(handle cef.Handle, link cef.AppLinkRequ
 		p.openerTabID = opener.ID
 	}
 	switch {
-	case link.PopupHistory != cef.PopupHistoryBlank:
-		p.cause = link.PopupHistory // own_document, or unreadable: kept as its own
-	case tab == nil:
+	case popup.History != cef.PopupHistoryBlank:
+		p.cause = popup.History // own_document, or unreadable: kept as its own
+	case needsTab && tab == nil:
 		p.cause = "event_tab_not_registered"
-	case p.openerTabID == "":
+	case needsTab && p.openerTabID == "":
 		p.cause = "opener_tab_gone"
 	case adopted:
 		p.decision, p.cause, p.anchor = "close_popup_tab", "never_committed_own_document", p.opener
-	case b.popupLocked(int64(link.BrowserID)) != nil && link.Profile.Browser.Valid():
+	case b.popupLocked(int64(popup.BrowserID)) != nil && popup.Browser.Valid():
 		p.decision, p.cause = "close_popup_window", "never_committed_own_document"
 		// Native ingress epoch/token, not a current popup recaptured by ID.
 		// Its Handle is the callback route/opener, not the standalone target.
-		p.key = link.Profile.Browser
-	case b.popupLocked(int64(link.BrowserID)) != nil:
+		p.key = popup.Browser
+	case b.popupLocked(int64(popup.BrowserID)) != nil:
 		p.cause = "popup_native_identity_unavailable"
 	default:
 		p.cause = "popup_window_not_tracked"
@@ -121,12 +135,12 @@ func (b *browserWiring) withdrawPopupAppLinks(ev cef.Event) {
 }
 
 // closeBlankPopup closes the popup. A popup tab that is showing first gives
-// way to its opener, where the link's prompt is; it leaves nothing for
+// way to its opener, the page the person clicked on; it leaves nothing for
 // Reopen closed tab, because it never showed a page.
 func (b *browserWiring) closeBlankPopup(work context.Context, p blankPopup) {
-	ctx, cancel := context.WithTimeout(withVisibilityCause(work, causeAppLinkPopup), popupTabTimeout)
+	ctx, cancel := context.WithTimeout(withVisibilityCause(work, p.openedFor), popupTabTimeout)
 	defer cancel()
-	args := []any{"module", string(seam.ModuleBrowser), "receipt", true, "decision", p.decision,
+	args := []any{"module", string(seam.ModuleBrowser), "receipt", true, "opened_for", p.openedFor, "decision", p.decision,
 		"popup_browser_id", p.browserID, "popup_handle", p.tabHandle, "popup_tab_id", p.tabID,
 		"opener_handle", p.opener, "opener_tab_id", p.openerTabID, "browser_key", p.key.String()}
 	b.mu.Lock()
@@ -137,7 +151,7 @@ func (b *browserWiring) closeBlankPopup(work context.Context, p blankPopup) {
 	showing := p.tabHandle != 0 && b.activeHandle == p.tabHandle
 	b.mu.Unlock()
 	if host == nil {
-		b.log.Info("browser app link popup not closed", append(args, "reason", "browser_shutting_down",
+		b.log.Info("browser blank popup not closed", append(args, "reason", "browser_shutting_down",
 			"effect", "host_shutdown_closes_it")...)
 		return
 	}
@@ -145,7 +159,7 @@ func (b *browserWiring) closeBlankPopup(work context.Context, p blankPopup) {
 		ticket := host.ClosePagePopupContext(ctx, p.key, p.browserID)
 		observed, err := ticket.Wait(ctx)
 		if !observed.Settled && ctx.Err() != nil {
-			b.log.Info("browser app link popup dispatch still pending", append(args, "route", "popup_window",
+			b.log.Info("browser blank popup dispatch still pending", append(args, "route", "popup_window",
 				"outcome", "not_confirmed", "effect", "same_native_ticket_retained")...)
 			observed, err = ticket.Wait(context.Background()) // settlement only; never a second close
 		}
@@ -154,23 +168,25 @@ func (b *browserWiring) closeBlankPopup(work context.Context, p blankPopup) {
 			if observed.Settled && !observed.EffectStarted {
 				outcome = "not_started"
 			}
-			b.log.Warn("browser app link popup close failed", append(args, "effect", "empty_popup_window_may_stay_open",
+			b.log.Warn("browser blank popup close failed", append(args, "effect", "empty_popup_window_may_stay_open",
 				"outcome", outcome, "effect_started", observed.EffectStarted, "error", err)...)
 			return
 		}
-		b.log.Info("browser app link popup close requested", append(args, "route", "popup_window",
+		b.log.Info("browser blank popup close requested", append(args, "route", "popup_window",
 			"outcome", "pending", "completion", "native_dispatch_only")...)
 		return
 	}
-	if showing {
+	if showing && p.openerTabID != "" {
 		if err := b.switchTab(ctx, p.openerTabID); err != nil {
-			b.log.Warn("browser app link opener not shown", append(args, "effect", "prompt_waits_on_a_hidden_tab", "error", err)...)
+			b.log.Warn("browser blank popup opener not shown", append(args, "effect", "the_tab_beside_the_popup_shows_instead", "error", err)...)
 		}
 	}
-	if _, err := b.requestBlankPopupClose(ctx, p.key, p.tabID); err != nil {
-		b.log.Warn("browser app link popup close failed", append(args, "effect", "empty_popup_tab_stays_open", "error", err)...)
+	// The close only stands in the queue when this returns, and ctx ends then: it would be taken back before it began.
+	closing := withVisibilityCause(context.Background(), p.openedFor)
+	if _, err := b.requestBlankPopupClose(closing, p.key, p.tabID); err != nil {
+		b.log.Warn("browser blank popup close failed", append(args, "effect", "empty_popup_tab_stays_open", "error", err)...)
 		return
 	}
-	b.log.Info("browser app link popup close requested", append(args, "route", "tab", "opener_shown", showing,
+	b.log.Info("browser blank popup close requested", append(args, "route", "tab", "opener_shown", showing,
 		"outcome", "pending", "reopen_policy", "suppress_only_at_matching_native_close")...)
 }

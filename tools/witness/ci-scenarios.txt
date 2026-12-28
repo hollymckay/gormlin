@@ -13,6 +13,7 @@ browser-download
 hidden-screenshot
 agent-typing
 web-popups
+web-downloads
 quit-after-fetch
 image-read
 goal-move

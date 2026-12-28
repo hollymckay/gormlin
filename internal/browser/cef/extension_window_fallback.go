@@ -25,16 +25,6 @@ type ExtensionWindowReplacement struct {
 	Rollback func(context.Context, error) error
 }
 
-// ExtensionWindowOpenError retains the replacement failure and the number of
-// activation attempts started by the time the open settled.
-type ExtensionWindowOpenError struct {
-	Cause                error
-	PresentationAttempts int
-}
-
-func (e *ExtensionWindowOpenError) Error() string { return e.Cause.Error() }
-func (e *ExtensionWindowOpenError) Unwrap() error { return e.Cause }
-
 func (h *Host) SetPrivateExtensionWindowOutcome(notify func(failed bool)) {
 	h.life.extensionOutcome.Store(&notify)
 }
@@ -136,11 +126,6 @@ func (h *Host) finishExtensionWindowFallback(key BrowserKey, private bool) (stri
 }
 
 func (h *Host) extensionWindowFallback(id int, host, cause, tabID, effect, profile, settleOutcome string, settleMS int64, err, cleanupErr error) {
-	attempts := 0
-	var openErr *ExtensionWindowOpenError
-	if errors.As(err, &openErr) {
-		attempts = openErr.PresentationAttempts
-	}
 	var nativeCause error
 	var dispatchErr *DispatchError
 	if errors.As(err, &dispatchErr) {
@@ -149,5 +134,5 @@ func (h *Host) extensionWindowFallback(id int, host, cause, tabID, effect, profi
 	h.log.Warn("browser extension window fallback", "module", moduleBrowser, "receipt", true,
 		"source_browser_id", id, "url_host", host, "new_tab_id", tabID, "cause", cause, "effect", effect,
 		"profile", profile, "settle_ms", settleMS, "settle_outcome", settleOutcome,
-		"error", err, "native_cause", nativeCause, "presentation_attempts", attempts, "cleanup_error", cleanupErr)
+		"error", err, "native_cause", nativeCause, "cleanup_error", cleanupErr)
 }
