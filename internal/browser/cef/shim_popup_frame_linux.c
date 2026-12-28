@@ -107,7 +107,8 @@ int shim_popup_frame_prepare(int opener_handle, int opener_id, int popup_id,
                                   WhitePixel(frames_display, DefaultScreen(frames_display)));
   XSelectInput(frames_display, f->window, StructureNotifyMask | FocusChangeMask);
   XSetWMProtocols(frames_display, f->window, &wm_delete, 1);
-  XSetTransientForHint(frames_display, f->window, shell);
+  /* A transient window never goes behind the one it belongs to; a link's own window can. */
+  if (popup_id <= 0 || !(popup_id & SHIM_LINK_WINDOW_ID)) XSetTransientForHint(frames_display, f->window, shell);
   XSizeHints size = {.flags = PPosition | PSize, .x = x, .y = y, .width = w, .height = h};
   XSetWMNormalHints(frames_display, f->window, &size);
   XWMHints hints = {.flags = InputHint, .input = True};
