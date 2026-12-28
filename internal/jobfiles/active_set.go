@@ -102,17 +102,31 @@ func (s *Store) listFromSet(kind string, finished bool) ([]Job, error) {
 // set could not be turned on.
 func (s *Store) setLocked(kind string, finished bool) []Job {
 	a := &s.aset
-	source := a.jobs
-	if !a.on {
-		source = s.active
-	}
-	jobs := make([]Job, 0, len(source))
-	for _, job := range source {
-		if (!finished && isTerminalState(job.State)) || !((kind == "" && job.Kind != DAGReplayKind) || job.Kind == kind) {
-			continue
+	wanted := func(job Job) bool {
+		if !finished && isTerminalState(job.State) {
+			return false
 		}
-		job.Body = nil
-		jobs = append(jobs, job)
+		return (kind == "" && job.Kind != DAGReplayKind) || job.Kind == kind
+	}
+	if a.on {
+		jobs := make([]Job, 0, len(a.jobs))
+		for _, job := range a.jobs {
+			if wanted(job) {
+				job.Body = nil
+				jobs = append(jobs, job)
+			}
+		}
+		return jobs
+	}
+	// The full index holds immutable snapshots: take the envelope only, never
+	// the packed body, and hand out a copy the caller owns.
+	jobs := make([]Job, 0, len(s.active))
+	for _, snap := range s.active {
+		job := snap.job
+		if wanted(job) {
+			job.Body = nil
+			jobs = append(jobs, job)
+		}
 	}
 	return jobs
 }
@@ -165,13 +179,14 @@ func (s *Store) ensureActiveSetLocked() (func(), error) {
 // goes down first). With the set on, it checks the maintained set against the
 // index and replaces it, loudly, on any difference. The returned func logs and
 // runs after mu is released.
-func (s *Store) asetAdoptLocked(index map[string]Job, bytes int64, started time.Time) func() {
+func (s *Store) asetAdoptLocked(index map[string]*JobSnapshot, bytes int64, started time.Time) func() {
 	a := &s.aset
 	if !a.enabled {
 		return nil
 	}
 	derived := make(map[string]Job)
-	for id, job := range index {
+	for id, snap := range index {
+		job := snap.job
 		if keptInSet(job) {
 			job.Body = nil
 			derived[id] = job
