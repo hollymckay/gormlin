@@ -6,7 +6,8 @@
  * does: a reload sends it again and document.referrer has it. Chromium applies
  * the policy. The click notes the page's address and referrer policy under a
  * number, and the new browser loads the link with that number. The policy is
- * the one the page's own response asked for: CEF tells neither a
+ * the one the page's own response asked for; it stays with the document when
+ * the page gives itself another address (history.pushState). CEF tells neither a
  * <meta name="referrer"> nor a link's own rel="noreferrer" or referrerpolicy. */
 #include "shim_navigation_private.h"
 #include "shim_link_referrer.h"
@@ -76,6 +77,23 @@ static const char* policy_of(const cef_string_t* header) {
   return found;
 }
 
+/* Under held. */
+static void policy_add(int browser_id, const cef_string_t* url, const char* policy) {
+  int i = next_policy++ % POLICIES;
+  policies[i].browser_id = browser_id;
+  policies[i].policy = policy;
+  put(&policies[i].url, url, bare(url));
+}
+
+/* Under held: the newest for this address, Chromium's own when none is known. */
+static const char* policy_at(int browser_id, const cef_string_t* url) {
+  for (int back = 1; back <= POLICIES && back <= next_policy; back++) {
+    int i = (next_policy - back) % POLICIES;
+    if (policies[i].browser_id == browser_id && same(&policies[i].url, url, bare(url))) return policies[i].policy;
+  }
+  return policy_of(NULL);
+}
+
 void shim_link_policy_note(int browser_id, cef_request_t* request, cef_response_t* response) {
   if (request == NULL || response == NULL) return;
   static const unsigned short name[] = {'R','e','f','e','r','r','e','r','-','P','o','l','i','c','y'};
@@ -84,30 +102,40 @@ void shim_link_policy_note(int browser_id, cef_request_t* request, cef_response_
   cef_string_userfree_t url = request->get_url(request), header = response->get_header_by_name(response, &header_name);
   if (web(url)) {
     take();
-    int i = next_policy++ % POLICIES;
-    policies[i].browser_id = browser_id;
-    policies[i].policy = policy_of(header);
-    put(&policies[i].url, url, bare(url));
+    policy_add(browser_id, url, policy_of(header));
     leave();
   }
   if (url != NULL) p_cef_string_userfree_utf16_free(url);
   if (header != NULL) p_cef_string_userfree_utf16_free(header);
 }
 
+void shim_link_policy_page(cef_browser_t* browser, cef_frame_t* frame) {
+  shim_lifecycle_browser_t* e = shim_lifecycle_find_browser(browser);
+  cef_string_userfree_t url = frame->get_url(frame);
+  if (e != NULL) {
+    take();
+    e->link_policy = policy_at(e->browser_id, url);
+    leave();
+  }
+  if (url != NULL) p_cef_string_userfree_utf16_free(url);
+}
+
+/* Back shows a page out of Chromium's memory, at the address it had last and with no response. */
+void shim_link_policy_moved(cef_browser_t* browser, const cef_string_t* url) {
+  shim_lifecycle_browser_t* e = shim_lifecycle_find_browser(browser);
+  if (e == NULL || e->link_policy == NULL || !web(url)) return;
+  take();
+  if (strcmp(policy_at(e->browser_id, url), e->link_policy) != 0) policy_add(e->browser_id, url, e->link_policy);
+  leave();
+}
+
 int shim_link_referrer_note(cef_browser_t* browser, cef_frame_t* frame, const cef_string_t* url) {
   cef_string_userfree_t page = frame != NULL ? frame->get_url(frame) : NULL;
   int ticket = 0;
   if (web(page) && web(url)) {
-    int id = browser_id(browser), n = bare(page);
-    const char* policy = policy_of(NULL);
-    take();
-    for (int back = 1; back <= POLICIES && back <= next_policy; back++) {
-      int i = (next_policy - back) % POLICIES;
-      if (policies[i].browser_id != id || !same(&policies[i].url, page, n)) continue;
-      policy = policies[i].policy;
-      break;
-    }
-    leave();
+    int n = bare(page);
+    shim_lifecycle_browser_t* e = frame->is_main(frame) ? shim_lifecycle_find_browser(browser) : NULL;
+    const char* policy = e != NULL && e->link_policy != NULL ? e->link_policy : policy_of(NULL);
     ticket = ++next_ticket;
     int i = ticket % LINKS;
     links[i].ticket = ticket;

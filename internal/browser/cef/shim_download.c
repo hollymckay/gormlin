@@ -20,6 +20,7 @@
 #include "shim_secure.h"
 #include "include/capi/cef_command_handler_capi.h"
 #include "include/cef_command_ids.h"
+#include <stdio.h>
 
 extern void goCefDownloadRefused(int handle, int stage, int refusal);
 
@@ -219,9 +220,9 @@ typedef struct authorized_download {
   int handle, browser_id;
   int once;         /* a form, a blob:, a Save As dialog: cannot be asked for again */
   int again, paused, hold, cancelled; /* hold: to be paused at its first update */
-  int waiting;      /* to be asked for again after another one of the same address */
+  int waiting;      /* to be asked for again */
   long long received, total;
-  text_t url, mime;
+  text_t url, mime, asked; /* asked: the address with this request's own mark */
   struct authorized_download* next;
 } authorized_download_t;
 static authorized_download_t* g_authorized;
@@ -257,6 +258,7 @@ static int text_same(const text_t* a, const text_t* b) {
 static void authorized_free(authorized_download_t* e) {
   free(e->url.s);
   free(e->mime.s);
+  free(e->asked.s);
   free(e);
 }
 
@@ -275,7 +277,7 @@ static void authorized_note(authorized_download_t* e, cef_download_item_t* item)
   e->total = item->get_total_bytes(item);
   e->paused = item->is_paused(item);
   text_take(&e->mime, item->get_mime_type(item));
-  text_take(&e->url, item->get_url(item));
+  if (!e->again) text_take(&e->url, item->get_url(item)); /* else it has our mark in it */
   if (!shim_utf16_has_prefix(e->url.s, e->url.n, "http://") && !shim_utf16_has_prefix(e->url.s, e->url.n, "https://"))
     e->once = 1;
 }
@@ -288,23 +290,36 @@ static void report_row(const authorized_download_t* e, int state, int reason) {
     goCefDownloadEvent(e->handle, e->row, e->received, e->total, state, reason, runs, runs && e->hold, empty, 0, empty, 0);
 }
 
-/* CEF does not say which request an answer belongs to. So of one address only one is out at a time. */
-static void ask_next(void) {
-  for (authorized_download_t* e = g_authorized; e != NULL; e = e->next) {
-    if (!e->waiting) continue;
-    int out = 0;
-    for (authorized_download_t* o = g_authorized; o != NULL; o = o->next) out |= o->id == 0 && !o->waiting && text_same(&o->url, &e->url);
-    if (out) continue;
+/* CEF does not say which request an answer belongs to, and the person can click the same address meanwhile. So each
+ * request has a mark of its own after a #: that part goes to no server, and stands in the download's original address. */
+static void ask_waiting(void) {
+  static unsigned int asked;
+  for (authorized_download_t* e = g_authorized; e != NULL;) {
+    if (!e->waiting) { e = e->next; continue; }
     e->waiting = 0;
-    if (e->cancelled) { authorized_drop(e); ask_next(); return; }
+    char mark[40];
+    int n = 0, marked = snprintf(mark, sizeof(mark), "#gormlin-again-%u", ++asked);
+    while (n < e->url.n && e->url.s[n] != '#') n++;
     shim_lifecycle_browser_t* from = shim_lifecycle_browsers;
     while (from != NULL && (from->browser == NULL || from->browser_id != e->browser_id)) from = from->next;
     cef_browser_host_t* host = from != NULL ? from->browser->get_host(from->browser) : NULL;
-    if (host == NULL) continue; /* on its way out: shim_download_browser_gone takes it up */
-    cef_string_t url;
-    shim_set_str(&url, e->url.s, e->url.n);
-    host->start_download(host, &url);
-    host->base.release(&host->base);
+    unsigned short* address = malloc((size_t)(n + marked) * sizeof(*address));
+    if (host != NULL && address != NULL) {
+      memcpy(address, e->url.s, (size_t)n * sizeof(*address));
+      for (int i = 0; i < marked; i++) address[n + i] = (unsigned char)mark[i];
+      free(e->asked.s);
+      e->asked.s = address;
+      e->asked.n = n + marked;
+      cef_string_t url;
+      shim_set_str(&url, address, n + marked);
+      host->start_download(host, &url);
+    } else {
+      free(address);
+      report_row(e, SHIM_DOWNLOAD_INTERRUPTED, SHIM_DOWNLOAD_PAGE_CLOSED);
+      authorized_drop(e);
+    }
+    if (host != NULL) host->base.release(&host->base);
+    e = g_authorized; /* the list can be another one now */
   }
 }
 
@@ -343,7 +358,7 @@ void shim_download_browser_gone(cef_browser_t* browser) {
     report_row(e, asked ? SHIM_DOWNLOAD_IN_PROGRESS : SHIM_DOWNLOAD_INTERRUPTED, asked ? 0 : SHIM_DOWNLOAD_PAGE_CLOSED);
     if (!asked) authorized_drop(e);
   }
-  ask_next();
+  ask_waiting();
 }
 
 /* The answer to a download asked for again joins its row. Another type than the first one's, such as a page that says
@@ -354,7 +369,7 @@ static void adopt_again(cef_browser_t* browser, cef_download_item_t* item, unsig
   text_take(&url, item->get_original_url(item));
   authorized_download_t* e = g_authorized;
   int browser_id = browser->get_identifier(browser);
-  while (e != NULL && !(e->id == 0 && !e->waiting && e->browser_id == browser_id && text_same(&e->url, &url))) e = e->next;
+  while (e != NULL && !(e->id == 0 && e->asked.n > 0 && e->browser_id == browser_id && text_same(&e->asked, &url))) e = e->next;
   if (e != NULL) {
     text_take(&mime, item->get_mime_type(item));
     int other = e->mime.n > 0 && mime.n > 0 && !text_same(&e->mime, &mime);
@@ -365,7 +380,6 @@ static void adopt_again(cef_browser_t* browser, cef_download_item_t* item, unsig
     } else {
       e->id = id;
     }
-    ask_next();
   }
   free(url.s);
   free(mime.s);

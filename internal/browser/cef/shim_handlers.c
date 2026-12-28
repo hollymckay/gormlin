@@ -15,6 +15,7 @@
 #include "shim_presentation_trace.h"
 #include "shim_download.h"
 #include "shim_find.h"
+#include "shim_link_referrer.h"
 #include "shim_views_private.h"
 #include "shim_focus_owner_private.h"
 #if defined(__linux__)
@@ -109,6 +110,7 @@ static void CEF_CALLBACK on_address_change(cef_display_handler_t* self,
   int h;
   (void)self;
   if (frame == NULL || !frame->is_main(frame) || shim_download_page_left(browser, url)) goto done;
+  shim_link_policy_moved(browser, url);
   h = shim_table_find_by_browser_id(browser->get_identifier(browser));
   if (h == 0) shim_popup_address(browser, url);
   if (h != 0) shim_emit_event(h, SHIM_EV_ADDRESS, url, shim_address_entry_has_post_data(browser));

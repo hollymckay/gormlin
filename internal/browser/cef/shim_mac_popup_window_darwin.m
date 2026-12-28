@@ -57,32 +57,37 @@ static int CEF_CALLBACK popup_window_allows(cef_window_delegate_t* self, cef_win
 }
 
 /* As large as the page asked for its content to be (800 by 600 when it did not
- * ask), and no larger than the screen. Where the page asked, wholly on the
- * screen that place is on; in the middle when it did not ask, or no screen is
- * there. A page counts from the top left of the first screen, Cocoa from its
- * bottom left. */
+ * ask), and no larger than its screen. Where the page asked, wholly on the
+ * screen that place is on; in the middle of the active one when it did not ask,
+ * or no screen is there. A page counts from the top left of the first screen,
+ * Cocoa from its bottom left. */
 static void popup_window_place(cef_window_t* window, const shim_lifecycle_browser_t* entry) {
-  int width = entry->popup_width, height = entry->popup_height;
+  int width = entry->popup_width, height = entry->popup_height, asked = 0;
   NSView* view = (NSView*)window->get_window_handle(window);
   NSWindow* native = [view window];
   NSSize outer = [native frameRectForContentRect:NSMakeRect(0, 0, width > 0 ? width : 800,
                                                             height > 0 ? height : 600)].size;
-  NSSize screen = [[NSScreen mainScreen] visibleFrame].size;
-  cef_size_t size = {(int)MIN(outer.width, screen.width), (int)MIN(outer.height, screen.height)};
-  window->center_window(window, &size);
-  if (!entry->popup_x_set && !entry->popup_y_set) return;
-  CGFloat top = NSMaxY([[[NSScreen screens] firstObject] frame]);
-  NSRect frame = [native frame];
-  CGFloat x = entry->popup_x_set ? entry->popup_x : NSMinX(frame);
-  CGFloat y = entry->popup_y_set ? top - entry->popup_y : NSMaxY(frame); /* the window's upper edge */
-  for (NSScreen* at in [NSScreen screens]) {
-    NSRect all = [at frame], free = [at visibleFrame];
-    if (x < NSMinX(all) || x >= NSMaxX(all) || y <= NSMinY(all) || y > NSMaxY(all)) continue;
-    x = MAX(NSMinX(free), MIN(x, NSMaxX(free) - NSWidth(frame)));
-    y = MIN(NSMaxY(free), MAX(y, NSMinY(free) + NSHeight(frame)));
-    [native setFrameTopLeftPoint:NSMakePoint(x, y)];
-    return;
+  NSRect free = [[NSScreen mainScreen] visibleFrame];
+  CGFloat x = entry->popup_x_set ? entry->popup_x : NSMidX(free);
+  CGFloat y = entry->popup_y_set ? NSMaxY([[[NSScreen screens] firstObject] frame]) - entry->popup_y : NSMidY(free);
+  if (entry->popup_x_set || entry->popup_y_set) {
+    for (NSScreen* at in [NSScreen screens]) {
+      NSRect all = [at frame];
+      if (x < NSMinX(all) || x >= NSMaxX(all) || y <= NSMinY(all) || y > NSMaxY(all)) continue;
+      free = [at visibleFrame];
+      asked = 1;
+      break;
+    }
   }
+  CGFloat w = MIN(outer.width, NSWidth(free)), h = MIN(outer.height, NSHeight(free));
+  cef_size_t size = {(int)w, (int)h};
+  window->center_window(window, &size);
+  if (!asked) return;
+  if (!entry->popup_x_set) x = NSMidX(free) - w / 2;
+  if (!entry->popup_y_set) y = NSMidY(free) + h / 2; /* the window's upper edge */
+  x = MAX(NSMinX(free), MIN(x, NSMaxX(free) - w));
+  y = MIN(NSMaxY(free), MAX(y, NSMinY(free) + h));
+  [native setFrame:NSMakeRect(x, y - h, w, h) display:NO];
 }
 
 static void CEF_CALLBACK popup_window_created(cef_window_delegate_t* self,

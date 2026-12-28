@@ -9,6 +9,7 @@
 #include "shim_internal.h"
 #include "shim_webrtc.h"
 #include "shim_presentation_trace.h"
+#include "shim_link_referrer.h"
 
 extern void goCefMainLoadingEnded(int handle);
 
@@ -59,6 +60,7 @@ static void CEF_CALLBACK on_load_start(cef_load_handler_t* self,
   shim_file_frame_committed(browser, frame, 0, NULL);
   if (frame == NULL || !frame->is_main(frame)) goto done;
   shim_page_canvas_apply(browser, frame);
+  shim_link_policy_page(browser, frame);
   h = shim_table_find_by_browser_id(browser->get_identifier(browser));
   if (h != 0) shim_emit_event(h, SHIM_EV_LOADSTART, NULL, 0);
   if (h != 0) {

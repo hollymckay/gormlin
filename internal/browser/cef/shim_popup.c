@@ -49,16 +49,23 @@ static popup_t* own_window(popup_t* p) {
   return p;
 }
 
-/* The tab this window's questions and downloads are shown with. A link's own window whose tab has closed goes to any other
- * tab of its profile, and the popups it opened with it. */
+static int tab_lives(const shim_lifecycle_browser_t* e) {
+  return e->handle > 0 && e->browser != NULL && e->kind == SHIM_CONTEXT_CONTENT && !e->retired && !e->closing && !e->kept &&
+         !shim_ext_is_control(e->handle);
+}
+
+/* The tab this window's questions and downloads are shown with. For a link's own window and the popups it opened that is
+ * the tab it came from while that lives, then any other tab of its profile, looked for each time: that one can close too. */
 static int owner_of(popup_t* p) {
   popup_t* own = own_window(p);
-  if (own != NULL && own != p) return p->opener_handle = owner_of(own);
-  if (own == NULL || p->opener_handle != 0) return p->opener_handle;
-  for (shim_lifecycle_browser_t* e = shim_lifecycle_browsers; e != NULL; e = e->next)
-    if (e->handle > 0 && e->browser != NULL && e->kind == SHIM_CONTEXT_CONTENT && !e->retired && !e->closing && !e->kept &&
-        !shim_ext_is_control(e->handle)) return p->opener_handle = e->handle;
-  return 0;
+  if (own == NULL) return p->opener_handle;
+  int any = 0;
+  for (shim_lifecycle_browser_t* e = shim_lifecycle_browsers; e != NULL; e = e->next) {
+    if (!tab_lives(e)) continue;
+    if (e->handle == own->opener_handle) return e->handle;
+    any = e->handle;
+  }
+  return any;
 }
 
 /* Tab handle that owns this browser as a popup (through any chain), else 0. */
@@ -246,10 +253,10 @@ void shim_page_access_browser_closing(cef_browser_t* browser) {
   close_dependents(id);
   popup_t* p = popup_find(id);
   if (p == NULL) return;
-  owner_of(p);
+  int owner=owner_of(p);
   popup_t closed=*p;
   memset(p,0,sizeof(*p)); /* Clear before any native/event reentry. */
-  if(!closed.withheld)emit_closed(closed.opener_handle, id);
+  if(!closed.withheld)emit_closed(owner, id);
   shim_popup_frame_release(closed.frame);
   closed.browser->base.release(&closed.browser->base);
 }
@@ -269,7 +276,7 @@ void shim_popup_title(cef_browser_t* browser, const cef_string_t* title) {
 #endif
   popup_t* p = popup_find(browser->get_identifier(browser));
   if (p == NULL) return;
-  int handle=p->opener_handle, id=p->browser_id;
+  int handle=owner_of(p), id=p->browser_id;
   shim_popup_frame_title(p->frame, title);
   shim_emit_event(handle, SHIM_EV_POPUP_TITLE, title, id);
 }
@@ -337,7 +344,7 @@ int shim_popup_frame_close_requested(void* frame, int may_request) {
     cursor=p->key;
     if(p->frame!=frame)continue;
     int outcome = p->closing || !may_request ? 2 : 1;
-    goCefPopupWindowClose(p->opener_handle, p->browser_id, outcome);
+    goCefPopupWindowClose(owner_of(p), p->browser_id, outcome);
     if (outcome == 1) {
       /* Marked before the ask, which can raise the page's beforeunload at
        * once; dropped again if no close is in progress afterwards. */

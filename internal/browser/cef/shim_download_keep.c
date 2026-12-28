@@ -129,30 +129,13 @@ static void showed_nothing(shim_lifecycle_browser_t* e) {
                      e->epoch, e->token, e->profile, e->kind);
 }
 
-static int at(const cef_string_t* s, int i, const char* word) {
-  return shim_utf16_has_prefix((const unsigned short*)s->str + i, (int)s->length - i, word);
-}
-
-static int after(const cef_string_t* s, int i, const char* word) {
-  while (i < (int)s->length && !at(s, i, word)) i++;
-  return i < (int)s->length ? i + (int)strlen(word) : (int)s->length;
-}
-
-/* Whether a document, as Chromium writes it out, has anything in its body but scripts and styles. */
-static int shows(const cef_string_t* source) {
-  if (source == NULL || source->str == NULL) return 0;
-  int end = (int)source->length, i = after(source, 0, "<body");
-  if (i >= end) return after(source, 0, "<frameset") < end;
-  i = after(source, i, ">");
-  while (i < end) {
-    unsigned int c = source->str[i];
-    if (c == ' ' || c == '\n' || c == '\r' || c == '\t') i++;
-    else if (at(source, i, "<script")) i = after(source, i, "</script>");
-    else if (at(source, i, "<style")) i = after(source, i, "</style>");
-    else if (at(source, i, "<!--")) i = after(source, i, "-->");
-    else return !at(source, i, "</body>");
-  }
-  return 0;
+/* A document nobody wrote into, as Chromium writes it out. Any element or attribute in it can show something, a <style>
+ * too, and the page that opened the window put it there. */
+static int untouched(const cef_string_t* source) {
+  static const char blank[] = "<html><head></head><body></body></html>";
+  const int n = (int)sizeof(blank) - 1;
+  if (source == NULL || source->str == NULL || source->length == 0) return 1;
+  return (int)source->length == n && shim_utf16_has_prefix((const unsigned short*)source->str, n, blank);
 }
 
 typedef struct {
@@ -162,7 +145,7 @@ typedef struct {
 
 static void CEF_CALLBACK read_source(cef_string_visitor_t* self, const cef_string_t* source) {
   shim_lifecycle_browser_t* e = shim_lifecycle_find(((source_visitor_t*)self)->key);
-  if (e != NULL && !e->retired && e->browser != NULL && !shows(source)) showed_nothing(e);
+  if (e != NULL && !e->retired && e->browser != NULL && untouched(source)) showed_nothing(e);
 }
 
 void shim_download_frame_attached(cef_browser_t* browser, cef_frame_t* frame) {
