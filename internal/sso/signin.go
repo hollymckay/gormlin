@@ -77,7 +77,15 @@ func (a *Authority) SignIn(ctx context.Context) error {
 	a.log.Info("sso.sign_in.started", "receipt", true, "op_id", p.op, "issuer", p.issuer,
 		"authorization_origin", originText(entry.authorization), "redirect_port", loop.port())
 	openCtx, cancel := context.WithCancel(ctx)
-	stop := context.AfterFunc(p.ctx, cancel)
+	stop := context.AfterFunc(p.ctx, func() {
+		// Success ends p.ctx too, but the tab still needs to show the result.
+		a.mu.Lock()
+		stopOpening := a.pending == p || p.failure != nil
+		a.mu.Unlock()
+		if stopOpening {
+			cancel()
+		}
+	})
 	go a.awaitCallback(p)
 	if p.ctx.Err() == nil {
 		err = a.cfg.Open(openCtx, authorizeURL(entry.authorization, p, loop.redirectURI))

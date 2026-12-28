@@ -131,14 +131,18 @@ func (a *Authority) watchExpiry(gen uint64, expiry time.Time, every time.Duratio
 func (a *Authority) policyRefreshed() {
 	a.mu.Lock()
 	policy, err := a.Policy()
-	s, gen, p := a.session, a.gen, a.pending
+	// A sign-in that starts after this policy check must not end with the old session.
+	if s := a.session; err == nil && s != nil && (policy.issuer != s.issuer || policy.clientID != s.clientID) {
+		finish := a.endSessionLocked(EndConfigChanged, EndConfigChanged, true)
+		a.mu.Unlock()
+		finish()
+		return
+	}
+	p := a.pending
 	ended := p != nil && (err != nil || policy.issuer != p.issuer || policy.clientID != p.clientID) &&
 		a.claimFailureLocked(p, EndConfigChanged, signInCancelled)
 	a.mu.Unlock()
 	if ended {
 		a.signInFailed(p, EndConfigChanged, signInCancelled)
-	}
-	if err == nil && s != nil && (policy.issuer != s.issuer || policy.clientID != s.clientID) {
-		a.endSession(gen, EndConfigChanged, "config_changed", true)
 	}
 }
