@@ -440,7 +440,9 @@ static void report_download(int handle, unsigned int row,
   int reason = 0;
   if (state == SHIM_DOWNLOAD_INTERRUPTED && item->get_interrupt_reason != NULL)
     reason = (int)item->get_interrupt_reason(item);
-  if (again && reason >= 30 && reason < 40) reason = SHIM_DOWNLOAD_PAGE_CLOSED; /* the link works only once */
+  if (again && (reason == CEF_DOWNLOAD_INTERRUPT_REASON_SERVER_BAD_CONTENT || reason == CEF_DOWNLOAD_INTERRUPT_REASON_SERVER_UNAUTHORIZED ||
+                reason == CEF_DOWNLOAD_INTERRUPT_REASON_SERVER_FORBIDDEN))
+    reason = SHIM_DOWNLOAD_PAGE_CLOSED; /* the server says no: the link works only once */
   static const unsigned short empty[] = {0};
   cef_string_userfree_t name =
       item->get_suggested_file_name != NULL ? item->get_suggested_file_name(item) : NULL;
