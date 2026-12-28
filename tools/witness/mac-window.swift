@@ -13,7 +13,7 @@ let started = Date()
 var pid: pid_t = 0
 let site = Process()
 setlinebuf(stdout)
-DispatchQueue.global().asyncAfter(deadline: .now() + 360) { fail("still running after 360 s") }
+DispatchQueue.global().asyncAfter(deadline: .now() + 360) { print("FAILED: still running after 360 s"); stop() }
 
 @discardableResult func run(_ tool: String, _ args: String...) -> String {
   let process = Process(), pipe = Pipe()
@@ -30,6 +30,10 @@ DispatchQueue.global().asyncAfter(deadline: .now() + 360) { fail("still running 
 func fail(_ why: String) -> Never {
   print("FAILED: \(why)")
   run("/usr/sbin/screencapture", "-x", out.appendingPathComponent("failed.png").path)
+  stop()
+}
+
+func stop() -> Never {
   if pid > 0 { kill(pid, SIGKILL) }
   if site.isRunning { site.terminate() }
   exit(1)
@@ -44,12 +48,16 @@ func until<T>(_ seconds: Double, _ what: @autoclosure () -> String, _ look: () -
   fail("not within \(Int(seconds)) s: \(what())")
 }
 
-// The app's largest window on the screen, and the process that owns it.
-func appWindow() -> (pid: pid_t, frame: CGRect)? {
+// The app's windows on the screen, and the process that owns them.
+func appWindows() -> [(pid: pid_t, frame: CGRect)] {
   let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
   let own = all.filter { ($0[kCGWindowOwnerName as String] as? String)?.lowercased() == "gormlin" && $0[kCGWindowLayer as String] as? Int == 0 }
-  let framed = own.map { ($0[kCGWindowOwnerPID as String] as! pid_t, CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary)!) }
-  return framed.filter { $0.1.width > 600 && $0.1.height > 400 }.max { $0.1.width * $0.1.height < $1.1.width * $1.1.height }
+  return own.map { ($0[kCGWindowOwnerPID as String] as! pid_t, CGRect(dictionaryRepresentation: $0[kCGWindowBounds as String] as! CFDictionary)!) }
+}
+
+// The largest of them.
+func appWindow() -> (pid: pid_t, frame: CGRect)? {
+  appWindows().filter { $0.frame.width > 600 && $0.frame.height > 400 }.max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
 }
 
 func picture(_ frame: CGRect, _ name: String) -> CGImage? {
@@ -151,41 +159,48 @@ site.standardOutput = said
 try! site.run()
 let address = String(decoding: said.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
 let first = "This is the first page"
-// The first page, opened from outside as a link in a mail is; answers where the link with that text is.
-func firstPage(_ name: String, _ link: String) -> CGPoint {
-  run("/usr/bin/open", "-a", app, address)
-  return see(name, [link, first])[0]
-}
+// The first page in a tab of its own, opened from outside as a link in a mail is.
+func openFirstPage() { run("/usr/bin/open", "-a", app, address) }
 
-// Clicks the link and waits for the file, whole, in the Downloads folder.
+// Clicks the link on the first page and waits for the file, whole, in the Downloads folder. It ends up with the pictures.
 func save(_ link: String, _ file: String) {
   let saved = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/\(file)")
-  try? FileManager.default.removeItem(at: saved)
-  click(firstPage("before-\(file)", link))
+  if FileManager.default.fileExists(atPath: saved.path) { fail("\(saved.path) is there already; move it away first") }
+  click(see("before-\(file)", [link, address])[0])
   _ = until(30, "\(saved.path) with its bytes") { (try? String(contentsOf: saved, encoding: .utf8)) == "bytes of \(file)" ? true : nil }
   run("/usr/sbin/screencapture", "-x", out.appendingPathComponent("after-\(file).png").path)
   print("saved: \(saved.path)")
+  try! FileManager.default.moveItem(at: saved, to: out.appendingPathComponent(file))
 }
 
+openFirstPage()
 save("Save an ordinary file", "plainfile.txt")
 save("Save an archive", "archive.zip")
 save("Save a program", "program.dmg")
 save("Save what the page made", "madefile.txt")
 
-click(firstPage("1-first-page", "Open the second page"))
-click(see("2-new-tab", ["Open the third page", "This is the second page"], gone: [first])[0])
-see("3-tab-from-that-tab", ["This is the third page"], gone: ["This is the second page"])
+// The page's address stands in the app's own address bar: it is a tab of the app, not a window over it.
+click(see("1-first-page", ["Open the second page", first])[0])
+click(see("2-new-tab", ["Open the third page", "This is the second page", "\(address)second"], gone: [first])[0])
+see("3-tab-from-that-tab", ["This is the third page", "\(address)third"], gone: ["This is the second page"])
 
-click(firstPage("4-first-page", "Open a small window"))
-click(see("5-new-window", ["Close it again", "This is the small window"])[0])
-see("6-window-closed", ["That window was closed"], gone: ["This is the small window"])
+openFirstPage()
+click(see("4-first-page", ["Open a small window", first])[0])
+click(see("5-new-window", ["Close it again", "This is the small window", "Title of it"])[0])
+click(see("6-closed-by-the-page", ["Open a small window", "That window was closed"], gone: ["This is the small window"])[0])
+see("7-new-window-again", ["This is the small window", "Title of it"])
+guard let small = appWindows().first(where: { $0.frame.width == 520 })?.frame else { fail("no window as wide as the page asked for (520): \(appWindows())") }
+print("small window: \(small)")
+click(CGPoint(x: small.minX + 14, y: small.minY + 14)) // its close button
+see("8-closed-by-its-button", ["That window was closed"], gone: ["This is the small window"])
 
 save("Save from a new tab", "tabfile.txt")
+openFirstPage()
 save("Save from an own window", "windowfile.txt")
-run("/usr/bin/open", "-a", app, address)
-see("7-first-page", [first])
+openFirstPage()
+see("9-first-page", [first])
 command(38) // J
-see("8-downloads", ["plainfile.txt", "archive.zip", "program.dmg", "madefile.txt", "tabfile.txt", "windowfile.txt"])
+see("10-downloads", ["plainfile.txt", "archive.zip", "program.dmg", "madefile.txt", "tabfile.txt", "windowfile.txt"])
 site.terminate()
 
 command(12) // Q

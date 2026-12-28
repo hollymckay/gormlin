@@ -3,27 +3,27 @@
 // Prints its address and runs until it is stopped.
 import http from 'node:http';
 
-const page = (heading, body) => `<!doctype html><meta charset="utf-8"><title>witness site</title>
-  <style>body { font: 24px/1.5 sans-serif; margin: 16px; background: #fff; color: #000 } p { margin: 0 }</style><p>${heading}</p>${body}`;
+const page = (title, heading, body) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
+  <style>body { font: 24px/1.5 sans-serif; margin: 16px; background: #fff; color: #000 } p { margin: 0 }</style><p id="heading">${heading}</p>${body}`;
 const PAGES = {
-  '/': page('This is the first page', `<p><a href="/file/plainfile.txt">Save an ordinary file</a></p>
+  '/': page('First', 'This is the first page', `<p><a href="/file/plainfile.txt">Save an ordinary file</a></p>
     <p><a href="/file/archive.zip">Save an archive</a></p>
     <p><a href="/file/program.dmg">Save a program</a></p>
     <p><a href="/second" target="_blank">Open the second page</a></p>
     <p><a href="#" id="small">Open a small window</a></p>
     <p><a id="made" download="madefile.txt">Save what the page made</a></p>
     <p><a href="/file/tabfile.txt" target="_blank">Save from a new tab</a></p>
-    <p><a href="#" id="own">Save from an own window</a></p><p id="note"></p><script>
+    <p><a href="#" id="own">Save from an own window</a></p><script>
     const open = (id, url) => document.getElementById(id).onclick = (e) => {
       e.preventDefault();
       const w = window.open(url, id, 'popup,width=520,height=360');
-      const seen = setInterval(() => { if (w && w.closed) { clearInterval(seen); document.getElementById('note').textContent = 'That window was closed'; } }, 100);
+      const seen = setInterval(() => { if (w && w.closed) { clearInterval(seen); document.getElementById('heading').textContent = 'That window was closed'; } }, 100);
     };
     open('small', '/small'); open('own', '/file/windowfile.txt');
     document.getElementById('made').href = URL.createObjectURL(new Blob(['bytes of madefile.txt']));</script>`),
-  '/second': page('This is the second page', '<p><a href="/third" target="_blank">Open the third page</a></p>'),
-  '/third': page('This is the third page', ''),
-  '/small': page('This is the small window', '<p><a href="#" onclick="window.close()">Close it again</a></p>'),
+  '/second': page('Second', 'This is the second page', '<p><a href="/third" target="_blank">Open the third page</a></p>'),
+  '/third': page('Third', 'This is the third page', ''),
+  '/small': page('Title of it', 'This is the small window', '<p><a href="#" onclick="window.close()">Close it again</a></p>'),
 };
 
 const server = http.createServer((req, res) => {

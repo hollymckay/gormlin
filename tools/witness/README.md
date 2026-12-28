@@ -60,8 +60,8 @@ a green Mac run keeps the window check's picture and logs as `app-macos-window`.
 On a Mac `ci.sh` then runs `mac-window.swift`, alone: it starts the packaged app with `open`, opens a magenta local page in
 it, and looks at the screen until the app's own window shows the interface (its tabs, read from the picture) and the page
 (the middle of the magenta area). Then it uses the mouse on what it can read on the whole screen: a link that opens a tab, a
-link in that tab that opens another, a button that opens a small window and one in it that closes it; each must appear on the
-screen and the page before it must be gone from it. Six files (three ordinary links, one the page made, one behind a new tab, one behind a window
+link in that tab that opens another (the app's address bar must show each), and a link that opens a small window with its
+title and in the size the page asked for, closed once by the page and once with its close button. Six files (three ordinary links, one the page made, one behind a new tab, one behind a window
 of its own) must be in `~/Downloads` with their bytes and be listed by Cmd+J. It keeps a picture of every step. It presses
 Cmd+Q and requires that the app is gone within 60 s, that macOS recorded an end without a signal, that the app's log says
 Cmd+Q ended it, and that no crash report appeared. It fails when there is no logged-in desktop. Not checked there: where

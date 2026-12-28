@@ -54,6 +54,7 @@ typedef struct shim_lifecycle_browser {
   * on_after_created, which CEF calls next (shim_mac_popup_window_darwin.m). */
  struct _cef_browser_view_t* popup_view;
  int popup_is_devtools;
+ int popup_width, popup_height; /* what the page asked for, 0: nothing */
 #endif
  cef_browser_t* browser; /* census owner until BeforeClose epilogue */
 } shim_lifecycle_browser_t;
