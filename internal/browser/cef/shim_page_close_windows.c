@@ -52,7 +52,7 @@ static int live_page_tab(int handle) {
 
 static int page_tab_count(void) {
   int count = 0;
-  for (int handle = shim_table_next(0); handle; handle = shim_table_next(handle))
+  for (int handle = shim_native_next(0); handle; handle = shim_native_next(handle))
     if (live_page_tab(handle)) ++count;
   return count;
 }
@@ -181,7 +181,7 @@ int shim_page_close_ready(void) {
 }
 
 static void ask_page_tabs(void) {
-  for (int handle = shim_table_next(0); handle; handle = shim_table_next(handle))
+  for (int handle = shim_native_next(0); handle; handle = shim_native_next(handle))
     if (live_page_tab(handle)) (void)shim_close_ask(handle);
 }
 
