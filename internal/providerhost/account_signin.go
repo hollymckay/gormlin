@@ -66,6 +66,11 @@ func (a *AccountAdmin) LaunchAccountSignIn(ctx context.Context, request seam.Pro
 		if err := a.resources.signInChatGPT(ctx, sourceID); err != nil {
 			return out, err
 		}
+		// A route parked after failed tries would wait up to recoveryParkedRetry for the new sign-in.
+		if err := a.resources.ReactivateRoutes(ctx, a.config, []string{route.ID}); err != nil {
+			a.log.Warn("chatgpt route not recovered after its sign-in", "module", "providerhost", "receipt", true, "command_id", request.CommandID,
+				"account_id", request.AccountID, "route_instance_id", route.ID, "effect", "the sign-in is saved; the route stays unavailable until its next retry", "cause", err.Error())
+		}
 		return seam.ProviderAccountSignInReply{SchemaVersion: seam.ProviderAccountSignInSchema, CommandID: request.CommandID,
 			AccountID: request.AccountID, State: "signed_in"}, nil
 	}

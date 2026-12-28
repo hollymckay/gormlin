@@ -38,7 +38,7 @@ func TestChatGPTSessionIsSavedAndReplaced(t *testing.T) {
 	t.Cleanup(func() { siwcSignIn = siwc.SignIn; _ = store.Remove(context.Background(), "source") })
 	for _, size := range []int{3800, 12000} {
 		want := bigSession(size)
-		siwcSignIn = func(context.Context, string, *siwc.Session, func(string) error) (siwc.Session, error) {
+		siwcSignIn = func(context.Context, string, func(string) error) (siwc.Session, error) {
 			return want, nil
 		}
 		if err := store.SignIn(t.Context(), "source", func(string) error { return nil }); err != nil {
@@ -56,7 +56,7 @@ func TestSignInWithoutPlanAccessKeepsTheSavedSession(t *testing.T) {
 	store := openStore(t, t.TempDir())
 	t.Cleanup(func() { siwcSignIn = siwc.SignIn; _ = store.Remove(context.Background(), "source") })
 	result := bigSession(3800)
-	siwcSignIn = func(context.Context, string, *siwc.Session, func(string) error) (siwc.Session, error) {
+	siwcSignIn = func(context.Context, string, func(string) error) (siwc.Session, error) {
 		return result, nil
 	}
 	open := func(string) error { return nil }
@@ -72,20 +72,20 @@ func TestSignInWithoutPlanAccessKeepsTheSavedSession(t *testing.T) {
 	}
 }
 
-// Two sign-ins for a source that had none: the second must not put another ChatGPT account under the first one's name.
-func TestSecondSignInCannotSwitchTheAccount(t *testing.T) {
+// Signing in again is the person's choice: another ChatGPT user ID replaces the saved session.
+func TestSignInAgainTakesAnotherUserID(t *testing.T) {
 	store := openStore(t, t.TempDir())
 	t.Cleanup(func() { siwcSignIn = siwc.SignIn; _ = store.Remove(context.Background(), "source") })
 	first, other := bigSession(3800), bigSession(3800)
 	other.Subject = "someone else"
-	if err := store.saveSignIn(t.Context(), "source", nil, first); err != nil {
+	if err := store.saveSignIn(t.Context(), "source", false, first); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.saveSignIn(t.Context(), "source", nil, other); err == nil {
-		t.Fatal("another account replaced the saved one")
+	if err := store.saveSignIn(t.Context(), "source", false, other); err != nil {
+		t.Fatalf("signing in with another ChatGPT account was refused: %v", err)
 	}
-	if got, err := store.Load(t.Context(), "source"); err != nil || got.Subject != first.Subject {
-		t.Fatalf("the first account's session is gone: %v", err)
+	if got, err := store.Load(t.Context(), "source"); err != nil || got.Subject != other.Subject {
+		t.Fatalf("the new sign-in was not saved: %v", err)
 	}
 }
 
@@ -95,9 +95,9 @@ func TestEndedSignInNeverReplacesANewerOne(t *testing.T) {
 	t.Cleanup(func() { siwcSignIn = siwc.SignIn; _ = store.Remove(context.Background(), "source") })
 	newer := bigSession(3800)
 	newer.RefreshToken = "newer"
-	siwcSignIn = func(context.Context, string, *siwc.Session, func(string) error) (siwc.Session, error) {
+	siwcSignIn = func(context.Context, string, func(string) error) (siwc.Session, error) {
 		// While the older attempt is between its exchange and its save, a newer one runs to its end.
-		siwcSignIn = func(context.Context, string, *siwc.Session, func(string) error) (siwc.Session, error) {
+		siwcSignIn = func(context.Context, string, func(string) error) (siwc.Session, error) {
 			return newer, nil
 		}
 		if err := store.SignIn(t.Context(), "source", func(string) error { return nil }); err != nil {
@@ -117,7 +117,7 @@ func TestEndedSignInNeverReplacesANewerOne(t *testing.T) {
 func TestWaitingSignInHoldsNothing(t *testing.T) {
 	store := openStore(t, t.TempDir())
 	t.Cleanup(func() { siwcSignIn = siwc.SignIn; _ = store.Remove(context.Background(), "in-use") })
-	siwcSignIn = func(context.Context, string, *siwc.Session, func(string) error) (siwc.Session, error) {
+	siwcSignIn = func(context.Context, string, func(string) error) (siwc.Session, error) {
 		return bigSession(3800), nil
 	}
 	if err := store.SignIn(t.Context(), "in-use", func(string) error { return nil }); err != nil {

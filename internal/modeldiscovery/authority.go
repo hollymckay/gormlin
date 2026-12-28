@@ -169,6 +169,10 @@ func classify(err error) string {
 	if cause, ok := listingCause(err); ok {
 		return cause
 	}
+	var typed seam.TypedError
+	if errors.As(err, &typed) && typed.UnderlyingCause.Type == seam.CauseChatGPTSignInAgain {
+		return seam.CauseChatGPTSignInAgain
+	}
 	var runtimeErr *providerruntime.Error
 	if errors.As(err, &runtimeErr) {
 		switch runtimeErr.Code {

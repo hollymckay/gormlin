@@ -24,6 +24,10 @@ func (r *Resources) annotateCredentialSources(ctx context.Context, snapshot conf
 	if err != nil {
 		return
 	}
+	emails, err := r.SIWC.Emails()
+	if err != nil {
+		r.log.Warn("chatgpt sign-in emails not readable", "module", "providerhost", "effect", "Admin shows the accounts without their email", "cause", err.Error())
+	}
 	codex := []codexSignInRow{}
 	for i := range rows {
 		summary, ok := summaries[rows[i].SourceID]
@@ -33,6 +37,7 @@ func (r *Resources) annotateCredentialSources(ctx context.Context, snapshot conf
 		rows[i].SourceClass = seam.ProviderCredentialSourceClass(summary.Class)
 		rows[i].SourceKind = summary.Kind
 		rows[i].EnvironmentName = summary.EnvName
+		rows[i].SignInEmail = emails[summary.SourceID]
 		if summary.Class == credentialauthority.SourceClassSignInFile && filepath.IsAbs(summary.Path) {
 			rows[i].SignInLocation = filepath.Dir(summary.Path)
 			if at, err := signInAccessExpiry(summary.Kind, summary.Path); err != nil {
