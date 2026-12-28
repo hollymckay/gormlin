@@ -37,7 +37,7 @@ int shim_popup_tab_prepare(int opener_handle, int opener_id, int popup_id, int d
   pending_tab_t* p = NULL;
   for (int i = 0; i < TAB_PENDING_MAX && p == NULL; i++)
     if (g_tabs[i].handle == 0) p = &g_tabs[i];
-  if (!shell || !opener) return refuse(opener_handle, popup_id, TAB_SHELL_GONE, "");
+  if (!shell) return refuse(opener_handle, popup_id, TAB_SHELL_GONE, "");
   if (p == NULL) return refuse(opener_handle, popup_id, TAB_TABLE_FULL, "");
   /* As every tab of its kind: a secure popup gets no WebMCP polyfill. */
   int kind = shim_popup_opener_kind(opener_handle);
@@ -57,8 +57,11 @@ int shim_popup_tab_prepare(int opener_handle, int opener_id, int popup_id, int d
   slot->popup_opener = opener_handle;
   slot->owner_state = state;
   state->handle = handle;
-  state->x = opener->x; state->y = opener->y;
-  state->width = opener->width; state->height = opener->height;
+  state->width = 800; state->height = 600; /* the stage places it when it is shown */
+  if (opener) {
+    state->x = opener->x; state->y = opener->y;
+    state->width = opener->width; state->height = opener->height;
+  }
   state->geometry_revision = 1;
   if (*extra_info != NULL) (*extra_info)->base.release(&(*extra_info)->base);
   *extra_info = extra; /* CEF takes this reference; NULL for a secure popup */

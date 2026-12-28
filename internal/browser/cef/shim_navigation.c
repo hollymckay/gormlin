@@ -96,15 +96,15 @@ static int CEF_CALLBACK on_open_urlfrom_tab(cef_request_handler_t* self,
   (void)self;
   int id = browser_id(browser), handle = shim_table_find_by_browser_id(id);
   if (handle == 0) handle = shim_popup_opener_handle(id); /* a link in a small window */
-  shim_slot_t* slot = handle ? shim_slot_get(handle) : NULL;
+  int kind = shim_page_kind(browser, handle);
   const unsigned short* text = url ? (const unsigned short*)url->str : NULL;
   int length = text ? (int)url->length : 0;
-  int ours = user_gesture && slot && shim_kind_is_page(slot->context_kind) &&
+  int ours = user_gesture && kind != 0 &&
       (disposition == CEF_WOD_NEW_FOREGROUND_TAB || disposition == CEF_WOD_NEW_BACKGROUND_TAB ||
        disposition == CEF_WOD_NEW_WINDOW) &&
       (shim_utf16_has_prefix(text, length, "http://") || shim_utf16_has_prefix(text, length, "https://"));
   int ticket = ours ? shim_link_referrer_note(browser, frame, url) : 0;
-  if (ours && disposition == CEF_WOD_NEW_WINDOW && slot->context_kind == SHIM_CONTEXT_CONTENT) ours = shim_link_window_open(browser, url, ticket);
+  if (ours && disposition == CEF_WOD_NEW_WINDOW && kind == SHIM_CONTEXT_CONTENT) ours = shim_link_window_open(browser, url, ticket);
   else if (ours) shim_emit_event(handle, SHIM_EV_OPEN_LINK_TAB, url, (disposition == CEF_WOD_NEW_BACKGROUND_TAB) | (ticket << 1));
   release_nav_args(browser, frame, NULL);
   return ours;

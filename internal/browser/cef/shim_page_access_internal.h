@@ -17,6 +17,7 @@ int shim_popup_tracked(int browser_id);
 int shim_popup_opener_handle(int browser_id);
 /* The page kind a tab popup of this opener tab runs in: its opener's profile. */
 int shim_popup_opener_kind(int opener_handle);
+int shim_page_kind(cef_browser_t* browser, int handle);
 void shim_popup_close_all(void);
 /* shim_app_link.c: 1 when a popup's target is another application's link; it
  * is offered on the opener's tab and the popup is not created. */

@@ -34,7 +34,9 @@ func (b *browserWiring) openContextLinkTab(ev cef.Event) {
 func (b *browserWiring) openPageMenuTab(handle cef.Handle, target, item, logTarget string, background bool, referrer int) {
 	b.mu.Lock()
 	opener := b.tabs[handle]
-	active := (b.activeHandle == handle || item == causeContextMenuLink) && opener != nil && !b.shuttingDown
+	link := item == causeContextMenuLink
+	// Handle 0: a link's own window (Shift+click) while no ordinary tab is open. The new tab is an ordinary one.
+	active := (b.activeHandle == handle || link) && (opener != nil || link && handle == 0) && !b.shuttingDown
 	sourceTabID := b.activeTabID
 	opts := tabOptionsFromOpener(opener, item)
 	// The page asked for it, not an operation: an agent's turn that ends meanwhile does not take the tab back.

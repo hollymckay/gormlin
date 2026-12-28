@@ -47,7 +47,7 @@ func (b *browserWiring) appLinkAnchor(ev cef.Event) cef.Handle {
 // the tab its app link is offered on. The close runs off the event route.
 func (b *browserWiring) settleBlankPopup(handle cef.Handle, popup cef.PagePopup, openedFor string) cef.Handle {
 	b.mu.Lock()
-	p := b.blankPopupLocked(handle, popup)
+	p := b.blankPopupLocked(handle, popup, openedFor)
 	b.mu.Unlock()
 	p.openedFor = openedFor
 	b.log.Info("browser blank popup decided", "module", string(seam.ModuleBrowser), "receipt", true,
@@ -65,8 +65,11 @@ func (b *browserWiring) settleBlankPopup(handle cef.Handle, popup cef.PagePopup,
 
 // blankPopupLocked reads which popup it is and whether it is closed. handle is
 // the popup's own tab when it was adopted as a tab, else its opener's tab.
+// An app link needs a tab to be offered on; a download needs none, and its empty
+// tab or window goes whether its opener's tab is still there or not.
 // Caller holds b.mu.
-func (b *browserWiring) blankPopupLocked(handle cef.Handle, popup cef.PagePopup) blankPopup {
+func (b *browserWiring) blankPopupLocked(handle cef.Handle, popup cef.PagePopup, openedFor string) blankPopup {
+	needsTab := openedFor == causeAppLinkPopup
 	p := blankPopup{decision: "keep_popup", anchor: handle, browserID: popup.BrowserID, opener: handle}
 	tab := b.tabs[handle]
 	// By key: a tab we made ourselves (Ctrl+click) learns its browser ID only from a page, and a download never shows one.
@@ -81,9 +84,9 @@ func (b *browserWiring) blankPopupLocked(handle cef.Handle, popup cef.PagePopup)
 	switch {
 	case popup.History != cef.PopupHistoryBlank:
 		p.cause = popup.History // own_document, or unreadable: kept as its own
-	case tab == nil:
+	case needsTab && tab == nil:
 		p.cause = "event_tab_not_registered"
-	case p.openerTabID == "":
+	case needsTab && p.openerTabID == "":
 		p.cause = "opener_tab_gone"
 	case adopted:
 		p.decision, p.cause, p.anchor = "close_popup_tab", "never_committed_own_document", p.opener
@@ -173,7 +176,7 @@ func (b *browserWiring) closeBlankPopup(work context.Context, p blankPopup) {
 			"outcome", "pending", "completion", "native_dispatch_only")...)
 		return
 	}
-	if showing {
+	if showing && p.openerTabID != "" {
 		if err := b.switchTab(ctx, p.openerTabID); err != nil {
 			b.log.Warn("browser blank popup opener not shown", append(args, "effect", "the_tab_beside_the_popup_shows_instead", "error", err)...)
 		}
