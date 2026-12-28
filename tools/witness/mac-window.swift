@@ -1,5 +1,7 @@
 // The packaged Mac app in its own window, used as a person uses it: `open` starts it, a local page is opened in its
-// Browser pane, the screen must show both, and Cmd+Q must end it. Needs the desktop to itself.
+// Browser pane and the screen must show both; then the mouse clicks the links it can read on the screen, which open tabs
+// and a window and save files (popup-site.mjs), each must be on the screen or on the disk, and Cmd+Q must end the app.
+// Until Dec 27 2026 the first link that opened a tab stopped it. Needs the desktop to itself.
 //   swift tools/witness/mac-window.swift <Gormlin.app> <new data root> <out dir>
 import AppKit
 import Vision
@@ -9,6 +11,7 @@ let data = URL(fileURLWithPath: CommandLine.arguments[2])
 let out = URL(fileURLWithPath: CommandLine.arguments[3])
 let started = Date()
 var pid: pid_t = 0
+let site = Process()
 setlinebuf(stdout)
 DispatchQueue.global().asyncAfter(deadline: .now() + 360) { fail("still running after 360 s") }
 
@@ -28,6 +31,7 @@ func fail(_ why: String) -> Never {
   print("FAILED: \(why)")
   run("/usr/sbin/screencapture", "-x", out.appendingPathComponent("failed.png").path)
   if pid > 0 { kill(pid, SIGKILL) }
+  if site.isRunning { site.terminate() }
   exit(1)
 }
 
@@ -70,11 +74,49 @@ func magenta(_ image: CGImage) -> (box: CGRect, middle: Double)? {
   return (CGRect(x: Double(left) / Double(w), y: Double(top) / Double(h), width: Double(bw) / Double(w), height: Double(bh) / Double(h)), Double(hits) / Double(all))
 }
 
-// The words in the picture.
-func words(_ image: CGImage) -> [String] {
+// The lines of text in the picture.
+func textLines(_ image: CGImage) -> [VNRecognizedText] {
   let request = VNRecognizeTextRequest()
   try? VNImageRequestHandler(cgImage: image).perform([request])
-  return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+  return (request.results ?? []).compactMap { $0.topCandidates(1).first }
+}
+
+// Looks at the whole screen until every wanted text is on it and none of the gone ones; answers where each wanted one is.
+// What it saw stays in <name>.png.
+@discardableResult func see(_ name: String, _ wanted: [String], gone: [String] = []) -> [CGPoint] {
+  let screen = CGDisplayBounds(CGMainDisplayID())
+  var last = "nothing"
+  let places = until(40, "\(name): \(wanted) on the screen, \(gone) gone; last seen: \(last)") { () -> [CGPoint]? in
+    guard let image = picture(screen, "\(name).png") else { return nil }
+    let lines = textLines(image)
+    last = lines.map(\.string).joined(separator: " | ")
+    func place(_ part: String) -> CGPoint? {
+      for line in lines {
+        guard let range = line.string.range(of: part, options: .caseInsensitive), let box = try? line.boundingBox(for: range)?.boundingBox else { continue }
+        return CGPoint(x: screen.minX + box.midX * screen.width, y: screen.minY + (1 - box.midY) * screen.height)
+      }
+      return nil
+    }
+    let found = wanted.compactMap(place)
+    return found.count == wanted.count && gone.allSatisfy { place($0) == nil } ? found : nil
+  }
+  print("\(name): \(last)")
+  return places
+}
+
+func click(_ at: CGPoint) {
+  for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+    CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: at, mouseButton: .left)!.post(tap: .cghidEventTap)
+    usleep(100_000)
+  }
+}
+
+func command(_ keyCode: CGKeyCode) {
+  for down in [true, false] {
+    let key = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: keyCode, keyDown: down)!
+    key.flags = .maskCommand
+    key.post(tap: .cghidEventTap)
+  }
 }
 
 guard let session = CGSessionCopyCurrentDictionary() as? [String: Any], session[kCGSessionOnConsoleKey as String] as? Bool == true,
@@ -94,7 +136,7 @@ run("/usr/bin/open", "-a", app, page.path)
 var seen = "nothing"
 _ = until(90, "the interface and the local page in the app's window; last seen: \(seen)") { () -> Bool? in
   guard let window = appWindow(), let image = picture(window.frame, "window.png") else { seen = "no window or no picture of it"; return nil }
-  let text = words(image).joined(separator: " | ")
+  let text = textLines(image).map(\.string).joined(separator: " | ")
   if text.contains("macOS permissions") { fail("the app asks about macOS permissions before computer use is needed") }
   guard let (box, middle) = magenta(image) else { seen = "no pixel of the page; words: \(text)"; return nil }
   seen = "page at \(box), its middle \(Int(middle * 100))% painted; words: \(text)"
@@ -102,11 +144,43 @@ _ = until(90, "the interface and the local page in the app's window; last seen: 
 }
 print("seen: \(seen)")
 
-for down in [true, false] {
-  let key = CGEvent(keyboardEventSource: CGEventSource(stateID: .hidSystemState), virtualKey: 12, keyDown: down)! // Q
-  key.flags = .maskCommand
-  key.post(tap: .cghidEventTap)
+let said = Pipe()
+site.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+site.arguments = ["node", "tools/witness/popup-site.mjs"]
+site.standardOutput = said
+try! site.run()
+let address = String(decoding: said.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+let first = "This is the first page"
+// The first page, opened from outside as a link in a mail is; answers where the link with that text is.
+func firstPage(_ name: String, _ link: String) -> CGPoint {
+  run("/usr/bin/open", "-a", app, address)
+  return see(name, [link, first])[0]
 }
+
+click(firstPage("1-first-page", "Open the second page"))
+click(see("2-new-tab", ["Open the third page", "This is the second page"], gone: [first])[0])
+see("3-tab-from-that-tab", ["This is the third page"], gone: ["This is the second page"])
+
+click(firstPage("4-first-page", "Open a small window"))
+click(see("5-new-window", ["Close it again", "This is the small window"])[0])
+see("6-window-closed", ["That window was closed"], gone: ["This is the small window"])
+
+let downloads = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads")
+for (link, file) in [("Save what the page made", "madefile.txt"), ("Save from a new tab", "tabfile.txt"), ("Save from an own window", "windowfile.txt")] {
+  let saved = downloads.appendingPathComponent(file)
+  try? FileManager.default.removeItem(at: saved)
+  click(firstPage("7-before-\(file)", link))
+  _ = until(30, "\(file) in \(downloads.path) with its bytes") { (try? String(contentsOf: saved, encoding: .utf8)) == "bytes of \(file)" ? true : nil }
+  run("/usr/sbin/screencapture", "-x", out.appendingPathComponent("8-after-\(file).png").path)
+  print("saved: \(saved.path)")
+}
+run("/usr/bin/open", "-a", app, address)
+see("9-first-page", [first])
+command(38) // J
+see("10-downloads", ["madefile.txt", "tabfile.txt", "windowfile.txt"])
+site.terminate()
+
+command(12) // Q
 let pressed = Date()
 _ = until(60, "the app gone after Cmd+Q") { kill(pid, 0) == 0 ? nil : true }
 print("gone \(Int(Date().timeIntervalSince(pressed) * 1000)) ms after Cmd+Q")

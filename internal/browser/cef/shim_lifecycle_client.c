@@ -49,17 +49,19 @@ static int CEF_CALLBACK client_release(cef_base_ref_counted_t* b) {
  p->life->api.base.release(&p->life->api.base);
  p->backing->base.release(&p->backing->base);free(p);return 1;
 }
+/* The entry of a browser that carries this handler. A DevTools proxy
+ * allocation can fail after CEF admits its void callback; the browser then
+ * carries its opener's handler, which keeps the reservation in fallback. */
+static shim_lifecycle_browser_t* handler_entry(life_handler_t* p,int browser_id) {
+ shim_lifecycle_browser_t* e=p->entry;
+ if(!e->created || e->browser_id==browser_id)return e;
+ for(e=p->fallback;e;e=e->fallback_next)if(!e->created && !e->retired)return e;
+ return NULL;
+}
 static void CEF_CALLBACK after_created(cef_life_span_handler_t* self,cef_browser_t* browser) {
  life_handler_t* p=(life_handler_t*)self;
  shim_lifecycle_callbacks++;
- shim_lifecycle_browser_t* e=p->entry;
- if(e->created && e->browser_id!=browser->get_identifier(browser)){
-  // A DevTools proxy allocation can fail after CEF admits its void callback.
-  // The original handler retains that reservation; never reuse the opener key.
-  e=NULL;
-  for(shim_lifecycle_browser_t* pending=p->fallback;pending;pending=pending->fallback_next)
-   if(!pending->created && !pending->retired){e=pending;break;}
- }
+ shim_lifecycle_browser_t* e=handler_entry(p,browser->get_identifier(browser));
  if(!e)goto done;
  shim_lifecycle_created(e,browser);
  int old=g_pending_handle;g_pending_handle=e->handle;
@@ -299,7 +301,8 @@ cef_client_t* shim_lifecycle_client(cef_client_t* backing,shim_lifecycle_browser
 shim_lifecycle_browser_t* shim_lifecycle_reservation(cef_browser_t* browser) {
  cef_browser_host_t* host=browser->get_host(browser);
  cef_client_t* client=host?host->get_client(host):NULL;
- shim_lifecycle_browser_t* e=client && client->base.release==client_release?((life_client_t*)client)->life->entry:NULL;
+ shim_lifecycle_browser_t* e=client && client->base.release==client_release
+  ?handler_entry(((life_client_t*)client)->life,browser->get_identifier(browser)):NULL;
  if(client)client->base.release(&client->base);
  if(host)host->base.release(&host->base);
  return e && !e->created?e:NULL;

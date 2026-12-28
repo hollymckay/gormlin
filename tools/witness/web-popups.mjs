@@ -1,7 +1,7 @@
-// A web page opens a tab from a link, that tab opens another, a page opens a window that closes itself, and a page offers
-// files the ways sites do: a link that opens a new tab, a window opened on the file, a file the page made. On a Mac each
-// new tab or window stopped the whole app (Dec 27 2026: chrome_browser_host_impl.cc Attach, a popup whose view was gone).
-// Every page says itself that it is open, and, for the log, that it has drawn a frame.
+// The agent's clicks: a web page opens a tab from a link and a window that closes itself, and offers files the ways sites
+// do: a link that opens a new tab, a window opened on the file, a file the page made. On a Mac each new tab or window
+// stopped the whole app (Dec 27 2026: chrome_browser_host_impl.cc Attach, a popup whose view was gone). Every page says
+// itself that it is open; what a person sees of it on a Mac's screen is mac-window.swift's part.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -9,8 +9,7 @@ import { sendPrompt, report, untilLine, untilTrue } from './scenarios.mjs';
 
 const page = (name, body) => `<!doctype html><meta charset="utf-8"><title>${name}</title><h1>${name}</h1><script>
   const tell = (what) => navigator.sendBeacon('/state', what);</script>${body}<script>
-  tell('${name} open' + (window.opener ? ' with opener' : ''));
-  requestAnimationFrame(() => tell('${name} drew a frame'));</script>`;
+  tell('${name} open' + (window.opener ? ' with opener' : ''));</script>`;
 const PAGES = {
   '/': page('start', `<a id="link" href="/second" target="_blank">a tab</a> <button id="window">a window</button>
     <a id="file-tab" href="/file/tab.txt" target="_blank">a file in a new tab</a> <button id="file-window">a file in a window</button>
@@ -21,8 +20,7 @@ const PAGES = {
     };
     document.getElementById('file-window').onclick = () => window.open('/file/window.txt', 'f', 'popup,width=480,height=360');
     document.getElementById('file-made').href = URL.createObjectURL(new Blob(['bytes of made.txt']));</script>`),
-  '/second': page('second', '<a id="link" href="/third" target="_blank">another tab</a>'),
-  '/third': page('third', ''),
+  '/second': page('second', ''),
   '/window': page('window', '<script>setTimeout(() => window.close(), 1500);</script>'),
 };
 
@@ -59,8 +57,7 @@ export async function webPopups(ctx) {
     }
     await start();
     await step({ action: 'click_selector', selector: '#link' }, 'second open');
-    await step({ action: 'click_selector', selector: '#link' }, 'third open');
-    await ctx.shot('web-popups-tabs');
+
     await start();
     await step({ action: 'click_selector', selector: '#window' }, 'window open with opener');
     await untilTrue(() => told.includes('start saw the window closed'), 15000, 'the page saw its window close');

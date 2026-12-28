@@ -123,20 +123,28 @@ shim_mac_page_window_t* shim_mac_page_window_build(int handle, int window_kind,
   }
   pw->api.base.base.base.add_ref(&pw->api.base.base.base); /* CEF call ref */
   cef_window_t* returned = p_cef_window_create_top_level(&pw->api);
-  if (!returned) {
-    if (!pw->destroyed) shim_lifecycle_window_destroy_failed(pw->window_token);
-    *cause = pw->destroyed ? "page_window_destroyed_during_create" : "page_window_create_failed";
-    pw->api.base.base.base.release(&pw->api.base.base.base); /* builder-local ref */
-    return NULL; /* Keep its registry/view owner on uncertain native effect. */
+  /* A window that was made has been through on_window_created, which keeps it.
+   * Without one nothing may stay behind: its token would block quitting. */
+  if (!returned && !pw->window && !pw->destroyed) {
+    shim_lifecycle_window_retire(pw->window_token);
+    pw->window_token = 0;
+    shim_mac_page_registry_remove(pw);
+    r->pw = NULL;
+    view->base.base.release(&view->base.base);
+    pw->view = NULL;
+    pw->api.base.base.base.release(&pw->api.base.base.base);
+    pw->api.base.base.base.release(&pw->api.base.base.base);
+    *cause = "page_window_create_failed";
+    return NULL;
   }
   if (pw->destroyed) {
-    returned->base.base.base.release(&returned->base.base.base);
+    if (returned) returned->base.base.base.release(&returned->base.base.base);
     *cause = "page_window_destroyed_during_create";
     pw->api.base.base.base.release(&pw->api.base.base.base);
     return NULL;
   }
-  if (pw->window) returned->base.base.base.release(&returned->base.base.base);
-  else pw->window = returned; /* Take the returned ref if creation callback was absent. */
+  if (!pw->window) pw->window = returned; /* Take the returned ref if creation callback was absent. */
+  else if (returned) returned->base.base.base.release(&returned->base.base.base);
   cef_window_t* window = pw->window;
   window->base.base.base.add_ref(&window->base.base.base); /* setup stack guard */
   cef_fill_layout_t* layout = window->base.set_to_fill_layout(&window->base);
