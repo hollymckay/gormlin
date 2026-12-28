@@ -2,17 +2,19 @@ package jobs
 
 import (
 	"context"
-	"sort"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 // List pages one principal's jobs, newest first: the jobs folder and the archived command jobs (a job the storage
-// sweep archived is still a job the person ran). A page that starts at the newest job is made from the newest hot
-// jobs without waiting for the full index (allForPage); a page that continues from a cursor decodes all command
-// bodies in the active-folder index before paging. The archived command jobs come from memory only (archivedCached): a click on the Jobs panel never
-// waits for the archive to be read. Until the background warm-up has read them all, the list lacks the unread ones.
+// sweep archived is still a job the person ran). Every page takes the same path (index_page.go): a row carries the
+// key a page scopes and orders by, and where its body comes from, and only the rows a page shows have their bodies
+// materialized. A full index answers without decoding a body for it (indexedKeys); a first page served before the
+// index exists reads the newest files (allForPage); a page that continues from a cursor waits for the index, as it
+// always has. The archived command jobs come from memory only (pageArchive): a click on the Jobs panel never waits
+// for the archive to be read. Until the background warm-up has read them all, the list lacks the unread ones.
 func (s *Store) List(ctx context.Context, query seam.JobListQuery) (page seam.JobList, err error) {
 	limit := query.Limit
 	if limit == 0 {
@@ -28,8 +30,9 @@ func (s *Store) List(ctx context.Context, query seam.JobListQuery) (page seam.Jo
 	started := time.Now()
 	var lockWait, scan time.Duration
 	var decoded, candidates int
+	var source string
 	defer func() {
-		fields := []any{"module", "jobs", "limit", limit, "state", query.State, "cursor", query.BeforeJobID, "decoded", decoded, "candidates", candidates,
+		fields := []any{"module", "jobs", "limit", limit, "state", query.State, "source", source, "cursor", query.BeforeJobID, "decoded", decoded, "candidates", candidates,
 			"rows", len(page.Jobs), "has_more", page.NextCursor != "", "lock_wait_ms", lockWait.Milliseconds(),
 			"scan_ms", scan.Milliseconds(), "elapsed_ms", time.Since(started).Milliseconds()}
 		if err != nil {
@@ -43,66 +46,58 @@ func (s *Store) List(ctx context.Context, query seam.JobListQuery) (page seam.Jo
 	lockWait = scanStarted.Sub(started)
 	// unfinished reads only the jobs that have not ended (the active set, each by id) and never the archive: a
 	// finished job is the only kind that is archived, so the answer is the same however many jobs are retained.
-	// Any other first page is read newest-first without waiting for the full index (allForPage).
+	// Every other page names its rows by key: from the full index when it exists, from the newest files for a
+	// first page served before it does, and from the index (waiting for it, as before) for a page that continues
+	// from a cursor. The bodies stay in the files until listPage materializes the rows it shows.
 	var all []body
-	if unfinished {
+	var hot []hotPageRow
+	switch {
+	case unfinished:
+		source = "unfinished"
 		all, err = s.activeBodies()
-	} else {
-		all, err = s.allForPage(query, limit)
+	case query.BeforeJobID != "":
+		source = "cursor"
+		var snaps []*jobfiles.JobSnapshot
+		if snaps, err = s.jobs.ListSnapshots(Kind); err == nil {
+			hot, decoded = s.indexedKeys(snaps)
+		}
+	default:
+		source = "fast"
+		var snaps []*jobfiles.JobSnapshot
+		var indexed bool
+		if snaps, indexed, err = s.jobs.IndexedSnapshots(Kind); err == nil {
+			if indexed {
+				source = "index"
+				hot, decoded = s.indexedKeys(snaps)
+			} else {
+				// No index yet: this first page is read newest-first exactly as before, and the
+				// keys filled from an earlier index version are dropped with it.
+				s.pageKeys = nil
+				all, err = s.allForPage(query, limit)
+			}
+		}
 	}
 	scan = time.Since(scanStarted)
 	s.mu.Unlock()
 	if err != nil {
-		return seam.JobList{}, err
+		return seam.JobList{}, storeErr("list job files", err)
 	}
-	decoded = len(all)
-	records := make([]seam.JobRecord, 0, len(all))
-	for _, b := range all {
-		if unfinished && b.Record.State == seam.JobTerminal {
+	rows := make([]hotPageRow, 0, len(hot)+len(all))
+	rows = append(rows, hot...)
+	for i := range all {
+		if unfinished && all[i].Record.State == seam.JobTerminal {
 			continue
 		}
-		records = append(records, b.Record)
+		// The body was decoded for this call, so the row points into this call's slice.
+		rows = append(rows, hotPageRow{key: recordKey(&all[i].Record), record: &all[i].Record})
 	}
-	if !unfinished {
-		if records, err = s.withArchivedCached(ctx, records); err != nil {
-			return seam.JobList{}, err
-		}
+	decoded += len(all)
+	page, candidates, materialized, err := s.listPage(ctx, query, limit, rows)
+	decoded += materialized
+	if err != nil {
+		return seam.JobList{}, err
 	}
-	scoped := make([]seam.JobRecord, 0, len(records))
-	for _, r := range records {
-		if (query.HostID != "" && r.Producer.HostID == query.HostID) || (query.OwnerMachineID != "" && r.Owner.MachineID == query.OwnerMachineID) {
-			scoped = append(scoped, r)
-		}
-	}
-	candidates = len(scoped)
-	sort.Slice(scoped, func(i, j int) bool {
-		if !scoped[i].CreatedAt.Equal(scoped[j].CreatedAt) {
-			return scoped[i].CreatedAt.After(scoped[j].CreatedAt)
-		}
-		return scoped[i].JobID > scoped[j].JobID
-	})
-	if query.BeforeJobID != "" {
-		at := -1
-		for i, r := range scoped {
-			if r.JobID == query.BeforeJobID {
-				at = i
-				break
-			}
-		}
-		if at < 0 {
-			return seam.JobList{}, jobErr(seam.CodeJobMissing, "job list cursor was not found")
-		}
-		scoped = scoped[at+1:]
-	}
-	result := seam.JobList{Jobs: scoped}
-	if len(scoped) > limit {
-		result.Jobs = scoped[:limit]
-		result.NextCursor = result.Jobs[limit-1].JobID
-	}
-	if result.Jobs == nil {
-		result.Jobs = []seam.JobRecord{}
-	}
-	return result, nil
+	return page, nil
 }
 
 // Active reads the jobs whose record is not terminal and makes them the active
