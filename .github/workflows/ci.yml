@@ -146,7 +146,7 @@ jobs:
       - name: Display, browser and system libraries
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq xvfb x11-utils libx11-dev libxext-dev libglib2.0-dev
+          sudo apt-get install -yq xvfb x11-utils xdotool libx11-dev libxext-dev libglib2.0-dev
           sh tools/witness/setup.sh
           cd ~/gormlin-witness-tools && sudo npx playwright-core install-deps chromium
           # Ubuntu 24.04 blocks the user namespaces Chromium's sandbox is made of.
