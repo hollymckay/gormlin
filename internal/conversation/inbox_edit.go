@@ -81,7 +81,13 @@ func (s *Store) EditInbox(ctx context.Context, cmd seam.InboxMutation, remove bo
 	original, durable := r.item, r.durable
 	started := time.Now()
 	if err := inboxMutationIO(f, r, func() error {
-		return s.persistInboxMutation(ctx, original, item, durable, r.replay, remove)
+		if err := s.persistInboxMutation(ctx, original, item, durable, r.replay, remove); err != nil {
+			return err
+		}
+		if remove && original.State == seam.InboxStateFailed {
+			s.foldRefusalNotice(ctx, item)
+		}
+		return nil
 	}); err != nil {
 		s.log.Warn("conversation.inbox.mutation_refused", "module", "conversation", "conversation_id", item.ConversationID,
 			"item_id", item.ItemID, "remove", remove, "cause", err.Error())

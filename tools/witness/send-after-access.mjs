@@ -3,7 +3,8 @@
 //   send-after-access: Plan is on, the person chooses Full access and presses Send at once: the message is answered with
 //     Full access. A message whose work folder is gone then comes back into the box with the reason on the screen.
 //     It is there once after a reload. Sent again from one window it goes out once and leaves a second window, which keeps
-//     what the person typed or changed there. Deleted, it does not come back.
+//     what the person typed or changed there. Deleted, it does not come
+//     back. Either way the reason is folded at once in both windows.
 //   send-without-access: the choice cannot be saved, and a message edited during a save.
 //   image-notice: a picture sent to a model that takes pictures, then two messages to one that does not: the notice that the
 //     picture is not sent stands open after the turn it belongs to, and is folded once the later turn has ended.
@@ -105,14 +106,15 @@ export async function sendAfterAccess(ctx) {
   await page.getByRole('button', { name: 'Send message' }).click();
   await page.getByText('mock reply', { exact: true }).waitFor({ timeout: 60000 });
   await untilTrue(async () => await box(other) === own, 15000, 'only their own words in the second window').catch((e) => console.log(e.message));
-  const reasons = [page, other].map((at) => at.getByText(/is back in the message box/));
-  await untilTrue(async () => (await Promise.all(reasons.map((r) => r.filter({ visible: true }).count()))).every((n) => n === 0), 15000, 'the reason is gone in both windows').catch((e) => console.log(e.message));
+  const reasons = async () => Promise.all([page, other].map((at) => at.getByText(/is back in the message box/).filter({ visible: true }).count()));
+  const noReason = () => untilTrue(async () => (await reasons()).every((n) => n === 0), 15000, 'the reason is folded in both windows').then(() => true, () => false);
+  const folded = await noReason();
   await ctx.shot('sent-again');
   await shotOther('2-sent-again');
   const asked = fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter((line) => line.includes('"kind":"chat"') && JSON.parse(line).prompt?.startsWith(text)).length;
   console.log(`sent again: the model was asked ${asked} times; boxes ${JSON.stringify([await box(page), await box(other)])}`);
   requireAll('sent-again', { 'it went out once': asked === 1, 'this box is empty': !(await box(page)).includes(text), 'the second window has only their own words': await box(other) === own,
-    'the reason is gone in this window': await reasons[0].filter({ visible: true }).count() === 0, 'the reason is gone in the second window': await reasons[1].filter({ visible: true }).count() === 0 });
+    'the reason is folded in both windows': folded });
 
   // Another message comes back. The person changes it in the second window and deletes it in this one.
   fs.rmSync(project, { recursive: true });
@@ -124,12 +126,15 @@ export async function sendAfterAccess(ctx) {
   const cleared = ctx.log.mark();
   await composer(page).fill('');
   await untilLine(ctx, cleared, (r) => r.msg === 'conversation.inbox.changed' && r.state === 'removed', 3000);
+  const foldedAgain = await noReason();
+  await ctx.shot('deleted');
+  await shotOther('3-deleted-in-the-first');
+  requireAll('deleted', { 'the reason is folded in both windows': foldedAgain, 'the changed text stays in the second window': await box(other) === changed });
   await page.reload();
   await opened(page);
   const again = await untilTrue(async () => (await box(page)).includes(next), 5000, 'the deleted text').then(() => true, () => false);
   await ctx.shot('deleted-after-reload');
-  await shotOther('3-changed-stays');
-  requireAll('deleted', { 'it does not come back': !again, 'the changed text stays in the second window': await box(other) === changed });
+  requireAll('deleted-after-reload', { 'it does not come back': !again });
   await other.close();
 }
 

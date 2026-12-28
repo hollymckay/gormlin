@@ -106,6 +106,33 @@ func (s *Store) RecordConversationNotice(ctx context.Context, coord seam.Attachm
 	return *target, nil
 }
 
+// foldRefusalNotice makes the notice of a refused message a past one once the
+// message is gone: it was sent again or deleted, so "it is back in the message
+// box" is no longer true in any window.
+func (s *Store) foldRefusalNotice(ctx context.Context, item seam.InboxItem) {
+	notices.mu.Lock()
+	defer notices.mu.Unlock()
+	err := s.loadNotices(ctx, item.ConversationID)
+	for _, n := range notices.byConv[item.ConversationID] {
+		if err != nil {
+			break
+		}
+		if n.AnchorOperationID != item.ItemID || n.Historical {
+			continue
+		}
+		folded := *n
+		folded.Historical = true
+		if err = s.keepNotice(ctx, folded); err == nil {
+			*n = folded
+			notifyState(seam.StateTopicConversationNotices, string(item.ConversationID), int64(len(n.Occurrences)))
+		}
+	}
+	if err != nil {
+		s.log.Warn("conversation.notice.fold_failed", "module", "conversation", "conversation_id", item.ConversationID,
+			"item_id", item.ItemID, "cause", err.Error(), "effect", "the chat still says that the message is back in the message box")
+	}
+}
+
 func (s *Store) ListConversationNotices(ctx context.Context, coord seam.AttachmentCoordinate) ([]seam.ConversationNotice, error) {
 	notices.mu.Lock()
 	defer notices.mu.Unlock()
