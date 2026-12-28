@@ -154,10 +154,13 @@ func (root *rootAuthority) keepScanLocked(folder, id string, info fs.FileInfo, e
 	existing, ok := root.scanned[key]
 	sameIdentity := ok && existing.size == info.Size() && existing.modTime.Equal(info.ModTime())
 	validated := ok && existing.entry.validatedOnly
-	if checking {
-		if entry.Problem != "" {
-			return true // not a cacheable validation: the next walk must read the file again
+	if checking && entry.Problem != "" {
+		if ok && !sameIdentity {
+			root.dropScannedLocked(key) // the file changed: what was kept for its earlier bytes is dead
 		}
+		return true // not a cacheable validation: the next walk must read the file again
+	}
+	if checking && hotChildBody(folder, kind, entry) { // another kind's file is kept as any other scan keeps it
 		if sameIdentity && validated && existing.entry.ReadSeq != 0 {
 			// This read's bytes were already published by another walk. Reuse its sequence for this walk's
 			// response and leave the entry as it is, so both walks report the same read of the same bytes.
@@ -168,8 +171,7 @@ func (root *rootAuthority) keepScanLocked(folder, id string, info fs.FileInfo, e
 		cached := *entry
 		cached.validatedOnly, cached.Job.Body = true, nil // the cache keeps the envelope only; the caller keeps the body
 		cost := scanEnvelopeCost(&cached.Job)
-		if cost > scanEntryBytes || root.scannedKindBytes[kind]+cost > scanKindBytes ||
-			root.scannedCheckedBytes+cost > scanCheckedReserve || root.scannedBytes+cost > scanCacheBytes {
+		if cost > scanEntryBytes || root.scannedCheckedBytes+cost > scanCheckedReserve || root.scannedBytes+cost > scanCacheBytes {
 			return false
 		}
 		root.initScanMapsLocked()
@@ -191,7 +193,11 @@ func (root *rootAuthority) keepScanLocked(folder, id string, info fs.FileInfo, e
 	root.dropScannedLocked(key)
 	cost := scanCost(entry)
 	root.initScanMapsLocked()
-	if cost > scanEntryBytes || root.scannedKindBytes[kind]+cost > scanKindBytes || root.scannedBytes-root.scannedCheckedBytes+cost > scanBodyBytes {
+	kindUsed, kindLimit := root.scannedKindBytes[kind], int64(scanKindBytes)
+	if kind == TrackedChildKind { // the child kind's reserve is inside its bound too, so archived child bodies cannot starve validation
+		kindUsed, kindLimit = kindUsed-root.scannedCheckedBytes, kindLimit-scanCheckedReserve
+	}
+	if cost > scanEntryBytes || kindUsed+cost > kindLimit || root.scannedBytes-root.scannedCheckedBytes+cost > scanBodyBytes {
 		return false
 	}
 	root.scanReads++
@@ -203,10 +209,10 @@ func (root *rootAuthority) keepScanLocked(folder, id string, info fs.FileInfo, e
 }
 
 // hotChildBody reports whether this scan read the body of an active child assignment: the file is in the
-// child kind's active folder and the scan asked for a child body (kind "" or the file's own kind). Child
-// bodies are what the roster used to keep whole; a validation entry replaces them.
+// child kind's active folder and holds a child job (kind is the folder's kind). Child bodies are what the
+// roster used to keep whole; a validation entry replaces them.
 func hotChildBody(folder, kind string, entry *RetainedEntry) bool {
-	return !homeArchived(folder) && homeKind(folder) == TrackedChildKind && (kind == "" || entry.Job.Kind == kind)
+	return !homeArchived(folder) && kind == TrackedChildKind && entry.Job.Kind == kind
 }
 
 // pruneScannedLocked drops entries for files of the folders a complete listing read (homes) that it no longer has.

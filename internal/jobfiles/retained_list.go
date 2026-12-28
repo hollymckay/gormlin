@@ -17,11 +17,7 @@ func (s *Store) ListRetainedStrict(kind string) ([]Job, error) {
 	var jobs []Job
 	_, _, err := s.ScanRetainedKind(context.Background(), kind, func(e RetainedEntry) error {
 		if e.Problem != "" {
-			name := e.ID
-			if name == "" {
-				name = "(invalid file name)"
-			}
-			return fmt.Errorf("jobfiles: retained envelope %s is %s: %w", name, e.Problem, e.Err)
+			return RetainedProblemError(e)
 		}
 		if kind == "" || e.Job.Kind == kind {
 			jobs = append(jobs, e.Job)
@@ -33,4 +29,14 @@ func (s *Store) ListRetainedStrict(kind string) ([]Job, error) {
 	}
 	sortJobs(jobs)
 	return jobs, nil
+}
+
+// RetainedProblemError is the refusal a strict reader returns for a scanned entry that has a Problem: damaged
+// retained evidence must never read as absence. Every strict reader of a scan uses it so their errors agree.
+func RetainedProblemError(e RetainedEntry) error {
+	name := e.ID
+	if name == "" {
+		name = "(invalid file name)"
+	}
+	return fmt.Errorf("jobfiles: retained envelope %s is %s: %w", name, e.Problem, e.Err)
 }

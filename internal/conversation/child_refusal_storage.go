@@ -51,13 +51,8 @@ func (s *Store) retainedRefusals(ctx context.Context) ([]seam.ChildResultCapture
 	var children []refusedChild
 	_, _, err := s.homes.Jobs.ScanRetainedKind(ctx, childJobKind, func(e jobfiles.RetainedEntry) error {
 		if e.Problem != "" {
-			// The strict refusal the listing this replaced returned (jobfiles
-			// retained_list.go): damaged evidence must never read as absence.
-			name := e.ID
-			if name == "" {
-				name = "(invalid file name)"
-			}
-			return fmt.Errorf("jobfiles: retained envelope %s is %s: %w", name, e.Problem, e.Err)
+			// The strict refusal the listing this replaced returned: damaged evidence must never read as absence.
+			return jobfiles.RetainedProblemError(e)
 		}
 		if e.Job.Kind != childJobKind {
 			return nil
