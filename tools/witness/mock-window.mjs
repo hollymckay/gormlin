@@ -1,12 +1,13 @@
 // The scripted model of a chat that fills its window (compact-auto.mjs). startMockModel({ window }) lists that window for
 // witness-model, counts what each request really holds, and answers the host's own compaction requests as a model that
-// knows nothing about the Palace does: the handoff without a scope.
+// knows nothing about the Palace does: the handoff without a scope, and every second time with a profile and a scope that it made up.
 //   WITNESS_LOOP <name> <n>  -> n exec calls, one per reply, each printing about 20 KB; then "loop-done <name>". The count is
 //                               the model's own, so a compaction in the middle is survived only if the request still names the loop.
 import { HANDOFF_BRIEF, SUMMARY_BRIEF } from './mock-briefs.mjs';
 
 const loops = new Map();
-let calls = 0;
+let calls = 0, handoffs = 0;
+const MADE_UP = { profile: ' my notes ', scope: { sessions: '../my sessions', handoff: 7, chat: 'this one' } };
 const partText = (m) => typeof m?.content === 'string' ? m.content : Array.isArray(m?.content) ? m.content.map((p) => p.text || '').join('') : '';
 export const HANDOFF_ORDER = '[GORMLIN HOST: automatic compaction]';
 
@@ -43,7 +44,7 @@ export function answerWindowed(body, res, log) {
   const call = (name, args, wait) => reply({ content: null, tool_calls: [{ index: 0, id: `call_win_${name}_${++calls}`, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls', wait);
   const slow = 6000; // long enough for a person, and a picture, to see the card
   if (summary) return reply({ content: SUMMARY_BRIEF }, 'stop', slow);
-  if (order) return call('introspect', { action: 'compact_controlled', session_summary: 'The chat so far, in one line.', handoff: HANDOFF_BRIEF }, slow);
+  if (order) return call('introspect', { action: 'compact_controlled', session_summary: 'The chat so far, in one line.', handoff: HANDOFF_BRIEF, ...(++handoffs % 2 ? {} : MADE_UP) }, slow);
   const named = [...msgs.map(partText).join('\n').matchAll(/WITNESS_LOOP (\w+) (\d+)/g)].pop();
   if (named) {
     const done = loops.get(named[1]) || 0;
