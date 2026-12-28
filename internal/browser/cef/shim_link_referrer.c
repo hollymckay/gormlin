@@ -32,13 +32,18 @@ typedef struct load_t { link_t link; struct load_t* next; } load_t;
 static load_t* loads;
 
 /* A committed frame keeps its policy across pushState and the back-forward cache.
- * The UI thread frees it when CEF destroys that frame. */
+ * CEF destroys its wrapper on leaving the page, even for a cached frame.
+ * Back restores the same frame identifier without a response (52351637505).
+ * Keep the last 256 detached policies separately from the live frames. */
 typedef struct document_t {
+  int browser_id;
   text_t frame;
   cef_referrer_policy_t policy;
   struct document_t* next;
 } document_t;
 static document_t* documents;
+static document_t detached[RESPONSES];
+static unsigned next_detached;
 
 static void take(void) { while (!shim_rtc_claim(&held, 1)) {} }
 static void leave(void) { shim_life_atomic_store(&held, 0); }
@@ -131,11 +136,16 @@ void shim_link_frame_gone(cef_frame_t* frame) {
   if (*p) {
     document_t* old = *p;
     *p = old->next;
-    free(old->frame.s);
+    document_t* saved = &detached[next_detached++ % RESPONSES];
+    free(saved->frame.s);
+    *saved = *old;
+    saved->next = NULL;
     free(old);
   }
   p_cef_string_userfree_utf16_free(key);
 }
+
+static void forget_load(int id);
 
 /* The response names the old render frame. Commit may replace it (even on
  * reload, run 52348330536). Match the exact frame when retained, otherwise
@@ -154,7 +164,7 @@ void shim_link_policy_page(cef_browser_t* browser, cef_frame_t* frame, cef_trans
       break;
     }
     leave();
-    if (forget) shim_link_forget(id);
+    if (forget) forget_load(id);
   }
   if (key && web(url)) {
     document_t** p = document(key);
@@ -171,12 +181,21 @@ void shim_link_policy_page(cef_browser_t* browser, cef_frame_t* frame, cef_trans
         *p = calloc(1, sizeof(**p));
         if (*p) put(&(*p)->frame, key, (int)key->length);
       }
-      if (*p) (*p)->policy = match->policy;
+      if (*p) { (*p)->browser_id = id; (*p)->policy = match->policy; }
       match->browser_id = 0;
       put(&match->url, NULL, 0);
       put(&match->frame, NULL, 0);
     }
     leave();
+    if (!*p) {
+      for (unsigned i = 0; i < RESPONSES; i++) {
+        document_t* saved = &detached[i];
+        if (saved->browser_id != id || !same(&saved->frame, key, (int)key->length)) continue;
+        *p = malloc(sizeof(**p));
+        if (*p) { **p = *saved; memset(saved, 0, sizeof(*saved)); }
+        break;
+      }
+    }
   }
   if (key) p_cef_string_userfree_utf16_free(key);
   if (url) p_cef_string_userfree_utf16_free(url);
@@ -227,6 +246,15 @@ int shim_link_referrer_load(cef_browser_t* browser, const cef_string_t* url, int
 }
 
 void shim_link_forget(int id) {
+  forget_load(id);
+  for (unsigned i = 0; i < RESPONSES; i++) {
+    if (detached[i].browser_id != id) continue;
+    free(detached[i].frame.s);
+    memset(&detached[i], 0, sizeof(detached[i]));
+  }
+}
+
+static void forget_load(int id) {
   take();
   load_t** p = &loads;
   while (*p && (*p)->link.browser_id != id) p = &(*p)->next;
