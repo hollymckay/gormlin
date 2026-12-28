@@ -3,6 +3,7 @@ package pricing
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -85,17 +86,53 @@ func (s *Store) EstimateByID(ctx context.Context, id seam.OpaqueID) (seam.Pricin
 	return rec.result, nil
 }
 
+// EstimatesByAttemptIDs returns every retained estimate for each nonempty ID,
+// in input-ID order and oldest first per ID, keeping duplicates and skipping
+// missing IDs. It reads the retained records directly instead of copying them
+// out of memory: pointers are gathered under the lock (at most maxEstimates at
+// a time) and resolved into the output outside it, so the only result slice is
+// grown once for the usual batch of IDs with one estimate each.
 func (s *Store) EstimatesByAttemptIDs(ctx context.Context, ids []seam.OpaqueID) ([]seam.PricingEstimate, error) {
-	result := make([]seam.PricingEstimate, 0)
+	hint := len(ids)
+	if hint > maxEstimates {
+		hint = maxEstimates
+	}
+	// scratch holds immutable retained records, never their values. It is
+	// bounded by maxEstimates and is flushed into the output outside the lock.
+	scratch := make([]*estimateRecord, 0, hint)
+	out := []seam.PricingEstimate{}
+	resolve := func() {
+		if len(scratch) == 0 {
+			return
+		}
+		out = slices.Grow(out, len(scratch))
+		s.mem.mu.Lock()
+		for _, rec := range scratch {
+			out = append(out, rec.result)
+		}
+		s.mem.mu.Unlock()
+		scratch = scratch[:0]
+	}
 	for _, id := range ids {
 		if id == "" {
 			continue
 		}
-		for _, rec := range s.mem.forAttempt(id) {
-			result = append(result, rec.result)
+		for {
+			s.mem.mu.Lock()
+			if len(scratch) > 0 && len(scratch)+len(s.mem.byAttempt[id]) > maxEstimates {
+				s.mem.mu.Unlock()
+				resolve()
+				continue
+			}
+			for _, key := range s.mem.byAttempt[id] {
+				scratch = append(scratch, s.mem.estimates[key])
+			}
+			s.mem.mu.Unlock()
+			break
 		}
 	}
-	return result, nil
+	resolve()
+	return out, nil
 }
 
 func validEstimateRequest(request seam.PricingEstimateRequest) error {
