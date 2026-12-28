@@ -10,6 +10,7 @@
  * rel="noreferrer" or referrerpolicy. */
 #include "shim_navigation_private.h"
 #include "shim_link_referrer.h"
+#include "shim_webrtc.h"
 
 enum { LINKS = 32, POLICIES = 64 }; /* the oldest is written over */
 typedef struct { unsigned short* s; int n; } text_t;
@@ -18,8 +19,8 @@ static struct { int browser_id; text_t url; cef_referrer_policy_t policy; } poli
 static int next_ticket, next_policy;
 static LONG held;
 
-static void take(void) { while (InterlockedCompareExchange(&held, 1, 0) != 0) {} }
-static void leave(void) { InterlockedCompareExchange(&held, 0, 1); }
+static void take(void) { while (!shim_rtc_claim(&held, 1)) {} }
+static void leave(void) { shim_life_atomic_store(&held, 0); }
 
 /* Without a fragment: a page's address changes by it, its document does not. */
 static int bare(const cef_string_t* s) {
