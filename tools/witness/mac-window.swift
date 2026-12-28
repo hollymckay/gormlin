@@ -239,22 +239,43 @@ closeSmallWindow()
 see("8-closed-by-its-button", ["Windows closed: 2"], gone: ["This is the small window"])
 need(usual, "after its button closed the small one")
 
+// The tab and the window are gone by themselves, and the page the link was on is there again (gormlin_bugs:834).
 save("Save from a new tab", "newtab.txt")
-openFirstPage()
+see("9-back-from-the-tab", ["Windows closed: 2", "Save from an own window", address])
+need(usual, "after the file from a new tab")
 save("Save from an own window", "windowfile.txt")
-closeSmallWindow() // it stays, empty
-see("9-first-page", ["Windows closed: 1", address])
-need(usual, "after the empty window was closed")
+need(usual, "after the file from an own window")
+see("9-back-from-the-window", ["Windows closed: 3", "Save from an own window", address])
 command(38) // J
 // The newest stand on top; the list has room for four and a half.
 see("10-downloads", files.suffix(4).flatMap { [$0.lastPathComponent, "Done, \("bytes of \($0.lastPathComponent)".count) B"] }, gone: ["Cancelled", "Failed after", "Not saved"])
-for file in files { try! FileManager.default.moveItem(at: file, to: out.appendingPathComponent(file.lastPathComponent)) }
-site.terminate()
+command(38)
 
+// Back on the page while the file still comes; its row moves, stops, goes on and ends.
+func percent(_ lines: [VNRecognizedTextObservation]) -> Int? {
+  words(lines).firstMatch(of: /(\d+) ?%/).flatMap { Int($0.1) }
+}
+files.append(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Downloads/slowfile.txt"))
+click(see("11-before-slow-file", ["Slow file", address], gone: ["DOWNLOADS"])[0])
+see("12-back-while-it-comes", ["Windows closed: 3", "Slow file", address])
+command(38)
+let part = look("13-it-comes", "how much of the file is there") { place("slowfile.txt", $0) == nil ? nil : percent($0) }
+look("14-it-moves", "more than \(part)% of the file") { (percent($0) ?? 0) > part ? () : nil }
+click(see("15-before-pause", ["Pause", "slowfile.txt"])[0])
+click(see("16-paused", ["Resume", "Paused, "])[0])
+see("17-done", ["slowfile.txt", "Done, \(30 * "bytes of slowfile.txt".count) B"], gone: ["Paused, "])
+command(38)
+for file in files { try! FileManager.default.moveItem(at: file, to: out.appendingPathComponent(file.lastPathComponent)) }
+
+// Quitting does not wait for a file that is still on its way.
+click(see("18-before-endless-file", ["Endless file", address], gone: ["DOWNLOADS"])[0])
+see("19-back-while-it-comes", ["Windows closed: 3", "Endless file", address])
 command(12) // Q
 let pressed = Date()
 _ = until(60, "the app gone after Cmd+Q") { kill(pid, 0) == 0 ? nil : true }
 print("gone \(Int(Date().timeIntervalSince(pressed) * 1000)) ms after Cmd+Q")
+
+site.terminate()
 
 // macOS notes how an app that `open` started has ended: (0, 0, 0) by itself, (2, 9, 9) killed by signal 9.
 let ending = until(20, "macOS's record of how the app ended") { () -> String? in

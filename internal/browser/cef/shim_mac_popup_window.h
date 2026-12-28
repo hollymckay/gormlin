@@ -9,5 +9,7 @@ int CEF_CALLBACK shim_mac_popup_view_created(
 void shim_mac_popup_place(shim_lifecycle_browser_t* entry);
 void shim_mac_popup_title(int browser_id, const cef_string_t* title);
 void shim_mac_popup_browser_before_close(cef_browser_t* browser);
+/* The popup's window was taken off the screen: the page that opened it takes the keyboard. */
+void shim_mac_popup_hidden(int browser_id);
 
 #endif

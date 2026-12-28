@@ -2,13 +2,14 @@
 // in those ways. Its texts are large and each stands on a line of its own, so that they can be read off the screen.
 // Prints its address and runs until it is stopped.
 import http from 'node:http';
+import { sleep } from './lib.mjs';
 
 const page = (title, heading, body) => `<!doctype html><meta charset="utf-8"><title>${title}</title>
-  <style>body { font: 24px/1.5 sans-serif; margin: 16px; background: #fff; color: #000 } p { margin: 0 }</style><p id="heading">${heading}</p>${body}`;
+  <style>body { font: 24px/1.5 sans-serif; margin: 16px; background: #fff; color: #000 } p { margin: 0 } .second { margin-left: 32px }</style><p id="heading">${heading}</p>${body}`;
 const PAGES = {
   '/': page('First', 'This is the first page', `<p><a href="/file/plainfile.txt">Save an ordinary file</a></p>
-    <p><a href="/file/archive.zip">Save an archive</a></p>
-    <p><a href="/file/program.dmg">Save a program</a></p>
+    <p><a href="/file/archive.zip">Save an archive</a> <a class="second" href="/file/slowfile.txt" target="_blank">Slow file</a></p>
+    <p><a href="/file/program.dmg">Save a program</a> <a class="second" href="/file/endless.txt" target="_blank">Endless file</a></p>
     <p><a href="/second" target="_blank">Open the second page</a></p>
     <p><a href="#" id="small">Open a small window</a></p>
     <p><a id="made" download="madefile.txt">Save what the page made</a></p>
@@ -27,9 +28,16 @@ const PAGES = {
   '/small': page('Title of it', 'This is the small window', '<p><a href="#" onclick="window.close()">Close it again</a></p>'),
 };
 
-const server = http.createServer((req, res) => {
+const pieces = { 'slowfile.txt': 30, 'endless.txt': 600 }; // one each second
+
+const server = http.createServer(async (req, res) => {
   const file = /^\/file\/(\w+\.\w+)$/.exec(req.url)?.[1];
-  if (file) return res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${file}"` }).end(`bytes of ${file}`);
+  if (file) {
+    const piece = `bytes of ${file}`, count = pieces[file] || 1;
+    res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${file}"`, 'content-length': piece.length * count });
+    for (let i = 0; i < count; i++) { if (i) await sleep(1000); res.write(piece); }
+    return res.end();
+  }
   res.writeHead(PAGES[req.url] ? 200 : 404, { 'content-type': 'text/html; charset=utf-8' }).end(PAGES[req.url] || '');
 });
 server.listen(0, '127.0.0.1', () => console.log(`http://127.0.0.1:${server.address().port}/`));

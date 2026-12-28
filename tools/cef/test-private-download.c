@@ -72,6 +72,8 @@ void shim_set_str(cef_string_t* str, const unsigned short* value, int length) {
 }
 int shim_table_find_by_browser_id(int id) { return id == browser_id && slot_id ? 1 : id == owner_id ? 2 : 0; }
 int shim_popup_opener_handle(int id) { (void)id; return 0; }
+void shim_download_placed(cef_browser_t* b) { (void)b; }
+void shim_download_ended(cef_browser_t* b) { (void)b; }
 shim_slot_t* shim_slot_get(int handle) { return handle == 1 || handle == 2 ? &slot : NULL; }
 cef_browser_t* shim_table_get(int handle) { return handle == 1 ? &browser : NULL; }
 shim_lifecycle_browser_t* shim_lifecycle_find_browser(cef_browser_t* b) {

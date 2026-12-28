@@ -155,7 +155,7 @@ try {
     old.child.kill('SIGKILL');
     return null;
   };
-  const ctx = { page, log: new HostLog(dataRoot), takeOver, shot, results, mock, mockLog: path.join(outDir, 'mock-model.jsonl'), dataRoot, restartApp };
+  const ctx = { page, display: xvfb.display, log: new HostLog(dataRoot), takeOver, shot, results, mock, mockLog: path.join(outDir, 'mock-model.jsonl'), dataRoot, restartApp };
   await page.goto(`http://127.0.0.1:${port}/`);
   await connectModel(ctx);
   for (const name of names) {

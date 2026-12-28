@@ -166,7 +166,7 @@ static void authorized_forget(unsigned int id);
 /* Releases the callbacks remembered for browser_id, or every remembered
  * callback when browser_id is 0 (shutdown, before cef_shutdown: the only
  * caller). A tab close does not sweep: its download keeps running and stays
- * controllable, and its terminal update releases it via cancel_forget; only a
+ * controllable (shim_download_keep.c), and its terminal update releases it via cancel_forget; only a
  * download with no terminal update before exit is left for this sweep.
  * Returns how many were released. UI thread only, like the table. */
 int shim_download_release_callbacks(int browser_id) {
@@ -206,7 +206,7 @@ static void refused_remember(unsigned int id) {
  * is never authorization. */
 typedef struct authorized_download {
   unsigned int id;
-  int handle;
+  int handle, browser_id;
   struct authorized_download* next;
 } authorized_download_t;
 static authorized_download_t* g_authorized;
@@ -217,12 +217,19 @@ static authorized_download_t* authorized_find(unsigned int id) {
   return NULL;
 }
 
-static int authorized_remember(unsigned int id, int handle) {
+int shim_download_running(int browser_id) {
+  for (authorized_download_t* e = g_authorized; e != NULL; e = e->next)
+    if (e->browser_id == browser_id) return 1;
+  return 0;
+}
+
+static int authorized_remember(unsigned int id, int handle, int browser_id) {
   if (id == 0 || authorized_find(id) != NULL) return 1;
   authorized_download_t* e = calloc(1, sizeof(*e));
   if (e == NULL) return 0;
   e->id = id;
   e->handle = handle;
+  e->browser_id = browser_id;
   e->next = g_authorized;
   g_authorized = e;
   return 1;
@@ -342,7 +349,7 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
     refused_remember(id);
     return 1; /* Never continue or fall through to Chromium's save UI. */
   }
-  if (!authorized_remember(id, handle)) {
+  if (!authorized_remember(id, handle, browser->get_identifier(browser))) {
     shim_download_report_refusal(SHIM_DOWNLOAD_CONTEXT_UNTRACKED, handle, SHIM_DOWNLOAD_BEFORE, NULL, NULL);
     refused_remember(id);
     return 1;
@@ -435,6 +442,7 @@ static void download_updated(cef_browser_t* browser,
     if (!terminal && callback != NULL && callback->cancel != NULL) callback->cancel(callback);
     if (id != 0) authorized_forget(id);
     cancel_forget(id);
+    if (!gate_only) shim_download_placed(browser);
     return;
   }
   if (terminal && id != 0) authorized_forget(id);
@@ -454,6 +462,11 @@ static void download_updated(cef_browser_t* browser,
   else
     cancel_forget(id);
   report_download(handle, item, state, cancellable, NULL);
+  /* While the Save As dialog asks, the item has no path. */
+  cef_string_userfree_t path = item->get_full_path != NULL ? item->get_full_path(item) : NULL;
+  if (terminal || (path != NULL && path->length > 0)) shim_download_placed(browser);
+  if (path != NULL) p_cef_string_userfree_utf16_free((void*)path);
+  if (terminal) shim_download_ended(browser);
 }
 
 static void CEF_CALLBACK on_download_updated(

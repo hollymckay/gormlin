@@ -4,6 +4,7 @@
 #include "shim_views_private.h"
 #include "shim_home.h"
 #include "shim_secure_capture.h"
+#include "shim_download.h"
 #if defined(_WIN32)
 #include "shim_content_close_windows.h"
 #endif
@@ -19,6 +20,8 @@ int shim_lifecycle_close(uint64_t key,uint64_t attempt,int cleanup) {
  if(!e->created || !e->browser)return -1;
  if(!attempt)attempt=(UINT64_C(1)<<63)|++native_attempt;
  int forced=cleanup==SHIM_LIFECYCLE_CLOSE_SIGN_OUT;
+ /* A quit does not wait for a page to be left (shim_download_keep.c), only for the person's answer. */
+ if(e->leaving && shim_lifecycle_phase!=SHIM_LIFE_RUNNING && !shim_jsdialog_leave_open(e->browser_id))e->leaving=e->closing=0;
  if(e->closing){
   /* A close already asked is not asked twice: a sign-out's forced retirement
    * answers its pending leave prompt Leave (shim_jsdialog_leave_profile) and
@@ -38,6 +41,7 @@ int shim_lifecycle_close(uint64_t key,uint64_t attempt,int cleanup) {
  }
  if(!forced && e->declined && e->close_attempt==attempt)return -2;
  if(e->is_shell && !shim_lifecycle_shell_permitted)return -3;
+ if(!cleanup && shim_download_keep(e,attempt))return 1;
  cef_browser_t* browser=e->browser;browser->base.add_ref(&browser->base);
  /* A windowless browser is asked to close only once. Chromium forgets that question when the page's next document
   * arrives before the page has answered, and CEF ignores every later close: the browser would stay for good. So a

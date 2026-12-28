@@ -9,6 +9,8 @@ void shim_popup_install(cef_life_span_handler_t* lifespan);
 int shim_popup_after_created(cef_browser_t* browser);
 /* Cancels the browser's open permission requests and closes its popups. */
 void shim_page_access_browser_closing(cef_browser_t* browser);
+/* The same for a browser that is kept for its download; a popup is reported closed (shim_download_keep.c). */
+void shim_page_access_browser_kept(cef_browser_t* browser);
 void shim_popup_address(cef_browser_t* browser, const cef_string_t* url);
 void shim_popup_title(cef_browser_t* browser, const cef_string_t* title);
 int shim_popup_tracked(int browser_id);
@@ -22,6 +24,8 @@ int shim_app_link_popup_kept(cef_browser_t* opener, int opener_handle,
                              const cef_string_t* target_url, int user_gesture);
 /* shim_popup_history.c: SHIM_POPUP_HISTORY_* (shim_page_access.h). */
 int shim_popup_history(cef_browser_t* browser);
+/* about:blank, with or without a query or fragment, or no address at all. */
+int shim_url_is_blank(const cef_string_t* url);
 
 /* shim_popup_request.c: an allowed popup's target origin and path until it opens. */
 #define SHIM_POPUP_URL_CAP 2048

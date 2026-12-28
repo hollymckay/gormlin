@@ -121,6 +121,7 @@ void shim_lifecycle_adopted(cef_browser_t* browser,int handle) {
 void shim_lifecycle_presented(cef_browser_t* browser) {
  shim_lifecycle_browser_t* e=shim_lifecycle_find_browser(browser);if(e)e->presented=1;
 }
+void shim_lifecycle_kept(shim_lifecycle_browser_t* e) { e->kept=1; publish(e,2); }
 void shim_lifecycle_before_close(cef_browser_t* browser) {
  shim_lifecycle_browser_t* e=shim_lifecycle_find_browser(browser);
  if(!e) return;
@@ -137,7 +138,8 @@ void shim_lifecycle_before_close(cef_browser_t* browser) {
  cef_browser_t* owned=e->browser; e->browser=NULL;
  if(owned) owned->base.release(&owned->base);
  shim_private_context_prune(e->kind);
- publish(e,2);
+ if(e->kept)shim_lifecycle_changed(); /* closed for Go already */
+ else publish(e,2);
 }
 void shim_lifecycle_envelope_released(shim_lifecycle_browser_t* e) {
  if(!e) return;
@@ -199,7 +201,7 @@ int shim_lifecycle_popup_id(cef_browser_t* browser) {
 }
 uint64_t shim_lifecycle_browser_key(int handle) {
  for(shim_lifecycle_browser_t* e=shim_lifecycle_browsers;e;e=e->next)
-  if(!e->retired && e->created && e->handle==handle) return e->token;
+  if(!e->retired && !e->kept && e->created && e->handle==handle) return e->token;
  return 0;
 }
 uint64_t shim_lifecycle_creation_key(int handle) {
@@ -219,7 +221,7 @@ void shim_lifecycle_declined(uint64_t key,uint64_t attempt) {
  /* A Stay that answers the ordinary close a forced close superseded changes
   * nothing: the forced close goes on. */
  if(e->forced) return;
- e->closing=0; e->declined=1; e->operator_close=0;
+ e->closing=0; e->leaving=0; e->declined=1; e->operator_close=0;
  if((attempt==shim_lifecycle_attempt || e->join_attempt==shim_lifecycle_attempt) && !shim_lifecycle_shell_permitted) {
   declined=1;
   extern void goCefLifecycleDeclined(unsigned long long,unsigned long long);

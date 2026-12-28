@@ -5,6 +5,7 @@
 #include "include/capi/views/cef_fill_layout_capi.h"
 #include "shim_mac_page_window.h"
 #include "shim_secure_capture.h"
+#include "shim_download.h"
 
 #define POPUP_WINDOWS_MAX 128
 typedef struct {
@@ -100,7 +101,10 @@ static int CEF_CALLBACK popup_can_close(cef_window_delegate_t* self,
   popup->closing = 1; /* Guard synchronous OnBeforeClose re-entry. */
   cef_browser_t* browser = popup->view ? popup->view->get_browser(popup->view) : NULL;
   cef_browser_host_t* host = browser ? browser->get_host(browser) : NULL;
-  int allowed = host ? host->try_close_browser(host) : 1;
+  shim_lifecycle_browser_t* entry = browser ? shim_lifecycle_find_browser(browser) : NULL;
+  int allowed = 0;
+  if (shim_download_keeps(entry)) shim_lifecycle_close(entry->token, 0, 0); /* hides this window, or asks its page */
+  else allowed = host ? host->try_close_browser(host) : 1;
   if (host) host->base.release(&host->base);
   if (browser) browser->base.release(&browser->base);
   if (!allowed) popup->closing = 0;
@@ -120,6 +124,8 @@ static void popup_hand_key_back(int opener_handle) {
     if (![NSApp keyWindow]) shim_mac_shell_take_key("popup_closed");
   });
 }
+
+void shim_mac_popup_hidden(int browser_id) { popup_hand_key_back(shim_popup_opener_handle(browser_id)); }
 
 static void CEF_CALLBACK popup_window_destroyed(cef_window_delegate_t* self,
                                                  cef_window_t* window) {

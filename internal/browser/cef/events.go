@@ -132,6 +132,8 @@ func (k EventKind) String() string {
 		return "secure_refusal"
 	case EventDownloadRefused:
 		return "download_refused"
+	case EventDownloadPopup:
+		return "download_popup"
 	default:
 		if name, ok := kindNamedElsewhere(k); ok {
 			return name
@@ -170,6 +172,7 @@ type Event struct {
 	ContextMenuCause    string
 	Download            DownloadInfo
 	DownloadRefusalCode string
+	DownloadPopup       PagePopup
 	FetchAux            int // HTTP status, net error code or termination status
 	Find                FindInfo
 	Popup               PopupInfo

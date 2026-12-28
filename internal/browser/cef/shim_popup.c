@@ -183,9 +183,8 @@ int shim_popup_after_created(cef_browser_t* browser) {
   return 1;
 }
 
-/* Closes popups opened by this browser, then forgets it if it is a popup. */
-void shim_page_access_browser_closing(cef_browser_t* browser) {
-  int id = browser->get_identifier(browser);
+/* Ends the questions of this browser's page and closes the popups it opened. */
+static void close_dependents(int id) {
   shim_page_permission_browser_closed(id);
   shim_jsdialog_browser_closed(id);
   /* Pending descendants keep their exact reservation/URL/frame until CEF's
@@ -197,14 +196,32 @@ void shim_page_access_browser_closing(cef_browser_t* browser) {
     cursor=child->key;
     if(child->opener_browser_id==id)close_popup(child,1);
   }
+}
+
+static void emit_closed(int opener_handle, int id) {
+  shim_emit_event(opener_handle, SHIM_EV_POPUP_CLOSED, NULL, id);
+  shim_presentation_event(SHIM_PRESENTATION_POPUP_CLOSED, opener_handle);
+}
+
+void shim_page_access_browser_kept(cef_browser_t* browser) {
+  int id = browser->get_identifier(browser);
+  close_dependents(id);
+  popup_t* p = popup_find(id);
+  if (p == NULL || p->withheld) return;
+  p->withheld = p->closing = 1; /* closed for the person, and not reported again */
+  emit_closed(p->opener_handle, id);
+}
+
+/* Closes popups opened by this browser, then forgets it if it is a popup. */
+void shim_page_access_browser_closing(cef_browser_t* browser) {
+  int id = browser->get_identifier(browser);
+  close_dependents(id);
   popup_t* p = popup_find(id);
   if (p == NULL) return;
   popup_t closed=*p;
   memset(p,0,sizeof(*p)); /* Clear before any native/event reentry. */
-  /* A withheld popup was reported refused and never opened: no close for it. */
-  if(!closed.withheld)shim_emit_event(closed.opener_handle, SHIM_EV_POPUP_CLOSED, NULL, id);
+  if(!closed.withheld)emit_closed(closed.opener_handle, id);
   shim_popup_frame_release(closed.frame);
-  shim_presentation_event(SHIM_PRESENTATION_POPUP_CLOSED, closed.opener_handle);
   closed.browser->base.release(&closed.browser->base);
 }
 
