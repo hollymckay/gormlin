@@ -49,6 +49,9 @@ var ErrSIWCSuperseded = errors.New("a newer SIWC sign-in started")
 // ErrSIWCSave means the person signed in and the session could not be stored.
 var ErrSIWCSave = errors.New("SIWC session could not be saved")
 
+// ErrSIWCStore means the saved sign-ins could not be read, before any page opened.
+var ErrSIWCStore = errors.New("SIWC store could not be read")
+
 // ErrSIWCPlanAccess means the person signed in without granting use of their plan.
 var ErrSIWCPlanAccess = errors.New("SIWC sign-in did not grant plan access")
 
@@ -186,7 +189,7 @@ func (s *SIWCStore) SignIn(ctx context.Context, sourceID string, open func(strin
 	}
 	hostID, prior, err := s.registration(ctx, sourceID)
 	if err != nil {
-		return err
+		return errors.Join(ErrSIWCStore, err)
 	}
 	waiting, done := siwcWait(ctx)
 	defer done()
@@ -197,9 +200,6 @@ func (s *SIWCStore) SignIn(ctx context.Context, sourceID string, open func(strin
 	// Checked before anything is saved, so a sign-in without plan access never replaces one that works.
 	if !session.CanUseDirect() {
 		return ErrSIWCPlanAccess
-	}
-	if prior != nil && prior.Subject != session.Subject {
-		return errors.New("SIWC subject changed; remove the selected source before switching accounts")
 	}
 	if err := s.saveSignIn(waiting, sourceID, prior, session); err != nil {
 		return errors.Join(ErrSIWCSave, err)
@@ -257,8 +257,13 @@ func (s *SIWCStore) saveSignIn(ctx context.Context, sourceID string, prior *siwc
 	if err != nil {
 		return err
 	}
-	if _, err := s.load(doc, sourceID); prior != nil && errors.Is(err, errSIWCMissing) {
+	// Compared with what is saved now, not with what was saved when the page opened.
+	current, err := s.load(doc, sourceID)
+	if prior != nil && errors.Is(err, errSIWCMissing) {
 		return errors.New("SIWC source was removed during sign-in")
+	}
+	if err == nil && current.Subject != session.Subject {
+		return fmt.Errorf("%w: another ChatGPT account is saved for this source", siwc.ErrIdentity)
 	}
 	return s.save(doc, sourceID, session)
 }

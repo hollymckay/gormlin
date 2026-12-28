@@ -24,6 +24,8 @@ func enrollmentText(value string, limit int, required bool) bool {
 func providerEnrollmentError(err error) (seam.Code, string) {
 	code := typedCode(err, seam.CodeRouteUnavailable)
 	switch providerEnrollmentCause(err) {
+	case "chatgpt_signin_cancelled":
+		return code, "ChatGPT sign-in cancelled."
 	case "chatgpt_signin_superseded":
 		return code, "A newer ChatGPT sign-in was started, so this one ended."
 	case "chatgpt_store_unavailable":

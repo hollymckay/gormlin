@@ -106,7 +106,7 @@ func (r *Resources) signInChatGPT(ctx context.Context, sourceID string) error {
 	}
 	if err := r.SIWC.SignIn(ctx, sourceID, applink.Open); err != nil {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return signInError("chatgpt_signin_cancelled", "")
 		}
 		cause := "chatgpt_signin_failed"
 		switch {
@@ -114,8 +114,13 @@ func (r *Resources) signInChatGPT(ctx context.Context, sourceID string) error {
 			cause = "chatgpt_browser_failed"
 		case errors.Is(err, credentialauthority.ErrSIWCSuperseded):
 			cause = "chatgpt_signin_superseded"
+		case errors.Is(err, credentialauthority.ErrSIWCStore):
+			cause = "chatgpt_store_unavailable"
+			slog.Default().Error("chatgpt sign-in store not readable", "module", "providerhost", "receipt", true, "source_id", sourceID, "cause", err.Error())
 		case errors.Is(err, credentialauthority.ErrSIWCPlanAccess):
 			cause = "chatgpt_plan_permission_missing"
+		case errors.Is(err, siwc.ErrIdentity):
+			cause = "chatgpt_identity_failed"
 		case errors.Is(err, credentialauthority.ErrSIWCSave):
 			cause = "chatgpt_save_failed"
 			slog.Default().Error("chatgpt session not saved", "module", "providerhost", "receipt", true, "source_id", sourceID, "cause", err.Error())
@@ -123,12 +128,12 @@ func (r *Resources) signInChatGPT(ctx context.Context, sourceID string) error {
 			cause = "chatgpt_signin_denied"
 		case errors.Is(err, siwc.ErrExchange):
 			cause = "chatgpt_exchange_failed"
-		case errors.Is(err, siwc.ErrIdentity):
-			cause = "chatgpt_identity_failed"
 		}
 		return signInError(cause, "")
 	}
-	if _, err := r.SIWC.Load(ctx, sourceID); err != nil {
+	// The session is saved: a cancel that arrives now does not undo that, so it does not stop this read.
+	if _, err := r.SIWC.Load(context.WithoutCancel(ctx), sourceID); err != nil {
+		slog.Default().Error("chatgpt session not readable after it was saved", "module", "providerhost", "receipt", true, "source_id", sourceID, "cause", err.Error())
 		return signInError("chatgpt_store_unavailable", "")
 	}
 	return nil
@@ -142,6 +147,9 @@ func signInError(cause, detail string) error {
 		"chatgpt_signin_denied", "chatgpt_exchange_failed", "chatgpt_identity_failed", "chatgpt_plan_permission_missing":
 		code = seam.CodeCredentialUnavailable
 		message = "ChatGPT sign-in did not complete. Sign in with the selected account and allow plan access."
+	case "chatgpt_signin_cancelled":
+		code = seam.CodeCancelled
+		message = "ChatGPT sign-in cancelled."
 	case "chatgpt_signin_superseded":
 		code = seam.CodeCredentialUnavailable
 		message = "A newer ChatGPT sign-in was started, so this one ended."

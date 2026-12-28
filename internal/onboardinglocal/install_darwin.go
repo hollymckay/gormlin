@@ -116,13 +116,9 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) (
 			_ = m.settleSetupResource(op, mountID, "not_created")
 			return
 		}
-		if m.hasOwnedProcessFor(op) {
-			m.log.Warn("Ollama installer mount detach remains unconfirmed", "module", "onboarding.local",
-				"operation_id", operationID(op), "cause_type", "mount_detach_waiting_for_owned_process", "resource_retained", true)
-			return
-		}
 		// Ollama is started only once the image is gone: while it is being detached, every
 		// other launch of this setup is refused. The detach took more than 4 s on GitHub's Mac.
+		// The cleanup of the last command may have begun it already; this then waits for that one.
 		for deadline := time.Now().Add(darwinDetachWait); !stagingRemoved && time.Now().Before(deadline); {
 			stagingRemoved = m.waitRetainedPath(context.Background(), staging)
 			if ctx.Err() != nil {

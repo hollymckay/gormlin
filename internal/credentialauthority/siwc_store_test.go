@@ -72,6 +72,23 @@ func TestSignInWithoutPlanAccessKeepsTheSavedSession(t *testing.T) {
 	}
 }
 
+// Two sign-ins for a source that had none: the second must not put another ChatGPT account under the first one's name.
+func TestSecondSignInCannotSwitchTheAccount(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	t.Cleanup(func() { siwcSignIn = siwc.SignIn; _ = store.Remove(context.Background(), "source") })
+	first, other := bigSession(3800), bigSession(3800)
+	other.Subject = "someone else"
+	if err := store.saveSignIn(t.Context(), "source", nil, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.saveSignIn(t.Context(), "source", nil, other); err == nil {
+		t.Fatal("another account replaced the saved one")
+	}
+	if got, err := store.Load(t.Context(), "source"); err != nil || got.Subject != first.Subject {
+		t.Fatalf("the first account's session is gone: %v", err)
+	}
+}
+
 // An attempt that ends its exchange after a newer one has saved must not replace the newer session.
 func TestEndedSignInNeverReplacesANewerOne(t *testing.T) {
 	store := openStore(t, t.TempDir())

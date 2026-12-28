@@ -133,20 +133,6 @@ func (m *Manager) retainOwnedPathUntil(op *operation, path string, cleanup func(
 	return m.persistSetup(op)
 }
 
-func (m *Manager) hasOwnedProcessFor(op *operation) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if op != nil && op.cleanupProducers != 0 {
-		return true
-	}
-	for process := range m.ownedProcesses {
-		if m.processOperations[process] == op {
-			return true
-		}
-	}
-	return m.hasLaunchForLocked(op)
-}
-
 // forgetPersistedReleasedPathsLocked retires only a live owner's already
 // observed and durably saved release. It never touches the current pathname.
 // m.mu must be held; callers still check process and launch obligations.

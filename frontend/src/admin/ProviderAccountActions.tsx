@@ -63,6 +63,7 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
     try {
       const reply = await client.launchProviderAccountSignIn(row.account.account_id, mine);
       if (mine !== attempt.current) return;
+      setWaiting(false);
       if (source.siwc) {
         if (reply.state !== 'signed_in') throw new Error('ChatGPT reauthorization was not confirmed.');
         setSignIn('ChatGPT account reauthorized.');
@@ -72,7 +73,8 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
       }
     } catch (cause) {
       if (mine !== attempt.current) return;
-      if (mine === cancelled.current) { setSignIn('ChatGPT sign-in cancelled.'); return; }
+      // After Cancel the host's own words are shown: they say whether it was cancelled or had failed before.
+      if (mine === cancelled.current) { setSignIn(adminErrorText(cause, 'ChatGPT sign-in cancelled.')); return; }
       setSignIn(null); setError(adminErrorText(cause, 'The sign-in could not be opened.'));
     } finally { if (mine === attempt.current) setWaiting(false); if (!source.siwc) setBusy(false); }
   };
