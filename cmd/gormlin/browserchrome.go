@@ -76,7 +76,9 @@ func (b *browserWiring) observeDownload(ev cef.Event) {
 			break
 		}
 	}
-	if b.tabs[ev.Handle] == nil && !knownDownload {
+	// Handle 0 is a link's own window (Shift+click) with no ordinary tab open. Private and Secure downloads never get here:
+	// shim_download.c refuses them by the profile they run in.
+	if ev.Handle != 0 && b.tabs[ev.Handle] == nil && !knownDownload {
 		b.mu.Unlock()
 		b.log.Debug("browser download from a non-tab handle ignored", "module", string(seam.ModuleBrowser),
 			"handle", ev.Handle, "download_id", d.ID, "state", d.State)

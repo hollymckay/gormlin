@@ -467,7 +467,7 @@ static void report_download(int handle, unsigned int row,
                             int cancellable, const cef_string_t* fallback_name, int again) {
   int paused = state == SHIM_DOWNLOAD_IN_PROGRESS && item != NULL &&
                item->is_paused != NULL && item->is_paused(item);
-  if (handle == 0 || item == NULL || item->is_valid == NULL || !item->is_valid(item))
+  if (item == NULL || item->is_valid == NULL || !item->is_valid(item))
     return;
   int reason = 0;
   if (state == SHIM_DOWNLOAD_INTERRUPTED && item->get_interrupt_reason != NULL)
@@ -523,7 +523,8 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
     int gate_only) {
   unsigned int id = item != NULL && item->get_id != NULL ? item->get_id(item) : 0;
   if (refused_contains(id)) return 1;
-  /* A window a page opened has no tab: its download belongs to the page's. */
+  /* A window a page opened has no tab: its download belongs to the page's. Handle 0: a link's own window, and no ordinary
+   * tab is open; the download is an ordinary one all the same. */
   int handle, refusal = shim_download_boundary(browser, &handle);
   if (refusal != SHIM_DOWNLOAD_ALLOWED) {
     shim_download_report_refusal(refusal, handle, SHIM_DOWNLOAD_BEFORE, item, NULL);
@@ -554,13 +555,13 @@ static int before_download(cef_browser_t* browser, cef_download_item_t* item,
   int n = -1;
   /* Only a download the Save image as... command started asks where to save. */
   int dialog = 0;
-  if (handle != 0 && item != NULL && item->get_original_url != NULL) {
+  if (item != NULL && item->get_original_url != NULL) {
     cef_string_userfree_t original = item->get_original_url(item);
     dialog = shim_download_save_as_take(browser->get_identifier(browser), original);
     if (original != NULL && p_cef_string_userfree_utf16_free != NULL)
       p_cef_string_userfree_utf16_free((void*)original);
   }
-  if (handle != 0 && id != 0) {
+  if (id != 0) {
     unsigned short target[SHIM_DOWNLOAD_PATH_CAP];
     if (e != NULL && dialog) e->once = 1;
     n = goCefDownloadTarget(handle, row,
