@@ -71,7 +71,7 @@ for (const { field, first, next, choose, retry, follow, owner: makeOwner } of pr
       readConfig: async () => ({ revision: ++reads, accounts: [{ account_id: 'acct-synthetic' }], general: { [field]: '' } }),
       applyConfig: async (command) => {
         calls.push(command);
-        if (calls.length === 1) throw refusal;
+        if (calls.length === 1) throw { code: 'reply-timeout' };
         return { outcome: 'applied', resulting_revision: reads + calls.length };
       },
     }, () => `command-${++ids}`);

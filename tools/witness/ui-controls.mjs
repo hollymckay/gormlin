@@ -37,6 +37,7 @@ import { COMPACT_AUTO_WINDOW, compactAuto } from './compact-auto.mjs';
 import { workFolder } from './work-folder.mjs';
 import { boardClose, dagShortId, execMissingFolder, fileNameDownload } from './small-2.mjs';
 import { heartbeatEditPause } from './heartbeat-edit-pause.mjs';
+import { setupReconnect } from './setup-reconnect.mjs';
 import { phase1Queue, phase1Stop, phase1Fetch, phase1Checkpoint, phase1Stall, phase1FetchId, phase1Escape, phase1QueueSibling, phase1Progress } from './phase1.mjs';
 
 scenarios['first-day'] = firstDay;
@@ -65,6 +66,7 @@ scenarios['file-name-download'] = fileNameDownload;
 scenarios['exec-missing-folder'] = execMissingFolder;
 scenarios['dag-short-id'] = dagShortId;
 scenarios['heartbeat-edit-pause'] = heartbeatEditPause;
+scenarios['setup-reconnect'] = setupReconnect;
 scenarios['phase1-queue'] = phase1Queue;
 scenarios['phase1-stop'] = phase1Stop;
 scenarios['phase1-fetch'] = phase1Fetch;
@@ -129,8 +131,9 @@ try {
   let n = 0;
   const shot = async (label) => { const f = path.join(outDir, `${String(++n).padStart(2, '0')}-${label}.png`); await page.screenshot({ path: f }); console.log(`screenshot ${f}`); };
   // restartApp stops the app, runs change(dataRoot) on its data root while it is down (a person's by-hand change; may be
-  // omitted), starts it again on the same root and port (start: startApp's cwd or open), waits for this boot's own ready lines, and reloads the page.
-  const restartApp = async (change, start = {}) => {
+  // omitted), starts it again on the same root and port (start: startApp's cwd or open), waits for this boot's own ready lines, and reloads the
+  // page; with stay the page is left as it is, to connect again by itself.
+  const restartApp = async (change, start = {}, stay = false) => {
     await app.stop();
     if (change) await change(dataRoot);
     const log = new HostLog(dataRoot);
@@ -143,6 +146,7 @@ try {
         await sleep(250);
       }
     }
+    if (stay) return;
     await page.goto(`http://127.0.0.1:${port}/`);
     await composer(page).or(setupShown(page)).first().waitFor({ timeout: 60000 });
     await sleep(2000);

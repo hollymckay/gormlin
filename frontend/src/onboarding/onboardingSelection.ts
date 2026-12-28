@@ -41,25 +41,32 @@ export function onboardingProviderRoute(type: string): ProviderRouteId | undefin
   }
 }
 
-/** The route an interrupted first run had connected: the saved default's when there is one, otherwise the first enabled one.
+/** The services of the list on the first page: the route of a provider, or the kind of an OpenAI-compatible host. */
+export type OnboardingService = ProviderRouteId | `compat:${string}`;
+export const onboardingService = (route: ProviderTopologyRoute): OnboardingService | undefined =>
+  onboardingProviderRoute(route.route_type_id) ?? (route.compat ? `compat:${route.compat.host_kind}` : undefined);
+/** The first of the preferred routes that is there, otherwise the first of all. */
+const preferredOf = (routes: readonly ProviderTopologyRoute[], preferred: readonly (string | undefined)[]): ProviderTopologyRoute | undefined =>
+  preferred.map((id) => routes.find((route) => route.route_instance_id === id)).find(Boolean) ?? routes[0];
+
+/** An account that is connected: an enabled route on an enabled account, a preferred one when it is there.
  * Its availability does not count: right after a start it is not known yet, and the model page says what is wrong with it. */
-export function connectedRoute(view: ProviderTopology, preferredRoute?: string): ProviderTopologyRoute | undefined {
-  const enabled = view.routes.filter((route) => route.enabled && view.accounts.some((account) => account.account_id === route.account_id && account.enabled));
-  return enabled.find((route) => route.route_instance_id === preferredRoute) ?? enabled[0];
+export function connectedRoute(view: ProviderTopology, ...preferred: readonly (string | undefined)[]): ProviderTopologyRoute | undefined {
+  return preferredOf(view.routes.filter((route) => route.enabled && view.accounts.some((account) => account.account_id === route.account_id && account.enabled)), preferred);
 }
 
 export interface ExistingAccount { readonly accountId: string; readonly routeInstanceId: string; readonly label: string;
   readonly mode: RouteModelChoice['execution_mode']; readonly count: number }
 
-/** A healthy account the provider graph already holds for this provider route: the route and its account and
- * credential are enabled and the route is not unavailable. The saved default's route is preferred; otherwise the
+/** A healthy account the provider graph already holds for this service: the route and its account and
+ * credential are enabled and the route is not unavailable. A preferred route is taken when it is there; otherwise the
  * first in the graph's order, named on screen so the person confirms it. count is how many such accounts exist. */
-export function existingAccountFor(view: ProviderTopology, routeId: ProviderRouteId, preferredRoute?: string): ExistingAccount | undefined {
-  const healthy = view.routes.filter((route) => onboardingProviderRoute(route.route_type_id) === routeId && route.enabled
+export function existingAccountFor(view: ProviderTopology, service: OnboardingService, ...preferred: readonly (string | undefined)[]): ExistingAccount | undefined {
+  const healthy = view.routes.filter((route) => onboardingService(route) === service && route.enabled
     && route.availability !== 'unavailable' && route.availability !== 'disabled' && route.execution_modes.length > 0
     && view.accounts.some((account) => account.account_id === route.account_id && account.enabled)
     && view.credentials.some((credential) => credential.credential_reference_id === route.credential_reference_id && credential.enabled));
-  const route = healthy.find((row) => row.route_instance_id === preferredRoute) ?? healthy[0];
+  const route = preferredOf(healthy, preferred);
   if (!route) return undefined;
   const label = view.accounts.find((account) => account.account_id === route.account_id)?.label ?? route.account_id;
   return { accountId: route.account_id, routeInstanceId: route.route_instance_id, label, mode: route.execution_modes[0], count: healthy.length };

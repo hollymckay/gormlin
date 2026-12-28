@@ -16,8 +16,8 @@ export const RAIL_COPY: Readonly<Record<DesignStep, { readonly title: string; re
 };
 
 /** The footnote left of the primary action. `pending` counts the review items that need a person's action. */
-export function footNote(step: DesignStep, providerConnected: boolean, pending: number): string {
-  if (step === 'AI service') return providerConnected ? 'Connected' : 'Nothing connected yet';
+export function footNote(step: DesignStep, providerConnected: boolean, goesOnWith: string | undefined, pending: number): string {
+  if (step === 'AI service') return goesOnWith ? `Connected. Continue uses ${goesOnWith}` : providerConnected ? 'Connected' : 'Nothing connected yet';
   if (step === 'Primary agent') return 'Everything below has a default';
   if (pending === 0) return 'Nothing needs doing first';
   return pending === 1 ? '1 thing worth doing first' : `${pending} things worth doing first`;

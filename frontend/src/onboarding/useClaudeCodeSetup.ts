@@ -3,6 +3,7 @@ import { useCallback, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
 import { ClaudeCodeInstallCommandLine, type ClaudeCodeInstallReply, type ClaudeCodeInstallState } from '../bridge/generated/providers.gen';
 import { causeTypeOf, refusalPresentation } from '../bridge/refusalCause';
+import { transportDropCause } from '../bridge/transportDropCause';
 import { stateFor, type PresentationState } from '../state-vocab';
 
 /** Only installation needs a consent panel. Sign-in is a direct operator action. */
@@ -29,6 +30,10 @@ function refusalWord(reason: unknown): string {
   const code = reason && typeof reason === 'object' && 'code' in reason && typeof reason.code === 'string' ? reason.code : '';
   return code === 'no-host' ? 'Host unavailable' : code || 'Not observed';
 }
+
+/** Neither command is sent twice, so after a dropped connection the outcome is what a new check of the machine finds. */
+const outcomeUnknown = (what: string): SetupProgress =>
+  ({ state: stateFor('pending'), line: `The connection to Gormlin was lost while ${what}. It may have gone on: check again.` });
 
 const installProgress = (record: ClaudeCodeInstallReply): SetupProgress => {
   if (!record.claude_found && (record.state === 'done' || (record.state === 'failed' && record.npm_path && record.exit_code === 0))) {
@@ -80,7 +85,8 @@ export function useClaudeCodeSetup(client: HostClient): ClaudeCodeSetup {
         : { state: stateFor('failed'), line: 'The sign-in did not launch',
           ...(!reply.cause_type ? {} : { cause: refusalPresentation(reply.cause_type)?.word ?? reply.cause_type }) });
     } catch (reason) {
-      setProgress({ state: stateFor('failed'), line: 'The sign-in did not launch', cause: refusalWord(reason) });
+      setProgress(transportDropCause(reason) !== null ? outcomeUnknown('the sign-in window opened')
+        : { state: stateFor('failed'), line: 'The sign-in did not launch', cause: refusalWord(reason) });
     } finally { running.current = false; setBusy(false); }
   }, [client]);
 
@@ -95,7 +101,8 @@ export function useClaudeCodeSetup(client: HostClient): ClaudeCodeSetup {
       setProgress(installProgress(reply));
       return reply.state === 'done' && reply.claude_found;
     } catch (reason) {
-      setProgress({ state: stateFor('failed'), line: 'The install did not start', cause: refusalWord(reason) });
+      setProgress(transportDropCause(reason) !== null ? outcomeUnknown('Claude Code was being installed')
+        : { state: stateFor('failed'), line: 'The install did not start', cause: refusalWord(reason) });
       return false;
     } finally { running.current = false; setBusy(false); }
   }, [client, commandLine, panel]);

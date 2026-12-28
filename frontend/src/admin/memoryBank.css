@@ -40,6 +40,7 @@
 .memoryBank__check { display: flex !important; grid-template-columns: auto 1fr; align-items: center; gap: 8px !important; min-height: var(--target-min); }
 .memoryBank__check input { width: 20px; min-height: 20px; }
 .memoryBank__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.memoryBank__actions .memoryBank__notice { flex: 1 1 200px; min-width: 0; } /* beside the button that was pressed */
 .memoryBank__actions .memoryBank__delete { color: var(--color-error-text); background: transparent; border-color: var(--color-error); }
 .memoryBank__meta { margin: 0; overflow-wrap: anywhere; }
 .memoryBank__semantic { display: grid; gap: 12px; margin-block-end: 16px; padding: 16px; border: 1px solid var(--color-border-subtle); border-radius: var(--radius-card); background: var(--color-surface-raised); }

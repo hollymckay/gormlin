@@ -82,6 +82,7 @@ export function SkillsDirectorySettings({ client, visible = true }: {
       }
       const savedRevision = receipt.resulting_revision;
       setStatus(`Directories saved at configuration revision ${savedRevision}.`);
+      setEditor(previous => previous.base ? { ...previous, base: { ...previous.base, skills_directories: directories } } : previous);
       try {
         const owner = controller.current;
         if (!owner) throw new ReadInvalidated();
@@ -93,6 +94,7 @@ export function SkillsDirectorySettings({ client, visible = true }: {
           ? { text: observation.next.skills_directories.join('\n'), base: observation.next } : previous);
       }
       catch (cause) {
+        if (cause instanceof ReadInvalidated) return; // a cut read: the next connection reads again
         setError(`Saved at configuration revision ${savedRevision}, but readback failed: ${adminErrorText(cause, 'the saved directories could not be read.')}`);
       }
     } catch (cause) {

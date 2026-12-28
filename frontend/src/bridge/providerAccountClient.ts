@@ -1,3 +1,4 @@
+import type { LastingRequests } from './acrossDrops';
 import { ProviderAccountSignInSchema, ProviderAccountUpdateSchema, ProviderProbeOutcomeSchema } from './generated/providers.gen';
 import type {
   CompatPriceSource, ProviderProbeOutcomeReply, ProviderAccountAction, ProviderAccountSignIn, ProviderAccountSignInReply, ProviderAccountUpdate, ProviderAccountUpdateReply,
@@ -22,7 +23,8 @@ const invalidationCause = (action: ProviderAccountAction) =>
 
 // Replies are typed by the generated wire layer, not re-validated. The new key
 // travels once in the replace_key command and is never kept or echoed here.
-export function providerAccountRequests(request: ClientRequest): ProviderAccountClient {
+// An account change goes on over a dropped connection; a sign-in does too, through its caller, who may end the wait.
+export function providerAccountRequests(request: ClientRequest, { setting, once }: LastingRequests): ProviderAccountClient {
   return {
     async readProviderProbeOutcome(commandID, accountID) {
       return (await request('query', ProviderProbeOutcomeSchema, { command_id: commandID, account_id: accountID }, [ProviderProbeOutcomeSchema], 10_000)) as ProviderProbeOutcomeReply;
@@ -35,7 +37,7 @@ export function providerAccountRequests(request: ClientRequest): ProviderAccount
         ...(input.action === 'set_price' && input.price ? { price_source: input.price.source,
           ...(input.price.source === 'operator' ? { operator_input_per_million: input.price.input ?? '', operator_output_per_million: input.price.output ?? '' } : {}) } : {}),
       };
-      const reply = (await request('command', ProviderAccountUpdateSchema, { ...payload }, [ProviderAccountUpdateSchema], 130_000)) as ProviderAccountUpdateReply;
+      const reply = (await (input.action === 'probe' || input.action === 'remove' ? once : setting)('command', ProviderAccountUpdateSchema, { ...payload }, [ProviderAccountUpdateSchema], 130_000)) as ProviderAccountUpdateReply;
       const cause = invalidationCause(input.action);
       if (cause && (input.action !== 'probe' || reply.probe?.save_state === 'saved')) publishProviderModelInvalidation({ cause, accountId: reply.account_id, configurationRevision: reply.resulting_revision });
       return reply;

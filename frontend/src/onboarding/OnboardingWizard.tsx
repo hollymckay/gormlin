@@ -82,18 +82,34 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
   const pendingReview = (memoryFailure(ollama, memoryChoice) ? 1 : 0) + (starting.presence === 'absent' ? 1 : 0);
   // The page's own two buttons are the answer; Continue is for the pages without a question.
   const asking = flow.step === 'ollama' && memory === 'ask';
-  const goto = (step: DesignStep) => { if (step === 'AI service') flow.back(); else flow.toModel(); };
+  // Going to another step, or leaving setup, ends a Continue that still waits for its saves.
+  const visit = useRef(0);
+  useEffect(() => () => { visit.current += 1; }, []);
+  const goto = (step: DesignStep) => { visit.current += 1; if (step === 'AI service') flow.back(); else flow.toModel(); };
   // The names and level are written first; the starting model is saved only once they are confirmed. An invalid
   // person name holds Continue (below), so no write starts that the name would then leave half done.
-  const continueModel = async () => { if (await primary.save() && await person.save()) flow.continueModel(); };
+  // It goes on with the model that is chosen then, not with the one from the moment it was pressed.
+  const chosen = useRef(flow.continueModel); chosen.current = flow.continueModel;
+  const continueModel = async () => {
+    const mine = visit.current;
+    if (!await primary.save() || mine !== visit.current) return;
+    if (await person.save() && mine === visit.current) chosen.current();
+  };
   const continueAction = flow.step === 'provider' ? () => void flow.continueProvider()
     : flow.step === 'model' ? () => void continueModel() : flow.step === 'ollama' ? () => flow.finishOllama(`continued_${memory}`)
       : () => { void onOpenGormlin?.(); };
   const label = flow.step === 'done' ? 'Open Gormlin'
-    : flow.step === 'provider' && flow.account.route.id === 'openai-chatgpt' && !flow.chosenAccount ? 'Continue with ChatGPT' : 'Continue';
+    : flow.step === 'provider' && !flow.compat.kind && flow.account.route.id === 'openai-chatgpt' && !flow.chosenAccount ? 'Continue with ChatGPT' : 'Continue';
   const disabled = flow.step === 'provider' ? flow.busy || !flow.canContinueProvider
     : flow.step === 'model' ? !flow.modelId || !flow.models.observed || primary.saving || person.saving || person.problem !== ''
       : flow.step !== 'ollama' && (onOpenGormlin === undefined || modelDefault.persisting);
+  // Continue and Cancel lose the focus when they are switched off or go. Once Continue can be pressed again, a person
+  // whose place was lost that way is on it.
+  const continueButton = useRef<HTMLButtonElement>(null), wasDisabled = useRef(disabled);
+  useEffect(() => {
+    if (wasDisabled.current && !disabled && document.activeElement === document.body) continueButton.current?.focus();
+    wasDisabled.current = disabled;
+  }, [disabled]);
   // Setup ends only with the chosen model saved; Skip does not wait for it.
   const modelWait = flow.step !== 'done' || !modelDefault.persisting ? '' : modelDefault.error ? 'The starting model is not saved yet' : 'Saving the starting model';
   return <div className="onboarding setup" aria-label="Gormlin first-run setup">
@@ -103,20 +119,20 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       <p>{RAIL_COPY[designStep].body}</p>
       <OnboardingStepper current={designStep} onGoto={goto} />
       <div className="onboarding__skipNote"><strong>SKIPPABLE</strong>
-        <p>{flow.connected !== null ? 'You can do all of this later in Admin. What you connected stays connected.' : 'You can do all of this later in Admin. Gormlin cannot answer you until an AI service is connected.'}</p></div>
+        <p>{flow.anyConnected ? 'You can do all of this later in Admin. What you connected stays connected.' : 'You can do all of this later in Admin. Gormlin cannot answer you until an AI service is connected.'}</p></div>
     </aside>
     <main className="onboarding__main">
       <div className="onboarding__content">
         {flow.error && <OnboardingStateRow state={stateFor('failed')} line={flow.error} live="alert" retry={{ run: flow.retry }} />}
-        {flow.account.connectError && <OnboardingStateRow state={flow.account.connectErrorState ?? stateFor('failed')} line={flow.account.connectError} live="alert" />}
+        {!flow.compat.kind && flow.account.connectError && <OnboardingStateRow state={flow.account.connectErrorState ?? stateFor('failed')} line={flow.account.connectError} live="alert" />}
         {modelDefault.error && <OnboardingStateRow state={stateFor('unavailable')} line={modelDefault.error} live="alert" retry={{ run: modelDefault.read, label: 'Try again' }} />}
         {modelDefault.persisting && !modelDefault.error && <OnboardingStateRow state={stateFor('loading')} line="Saving the starting model" />}
         {flow.step === 'provider' && <OnboardingProviderQuestion account={flow.account} compat={flow.compat} busy={flow.busy} heading={heading} selectedAccount={flow.chosenAccount}
-          otherAccounts={flow.existingAccounts} onSetUpAnother={flow.declineExisting} onVerify={() => void flow.continueProvider()} canVerify={flow.canContinueProvider}
+          otherAccounts={flow.existingAccounts} onSetUpAnother={flow.declineExisting} onVerify={() => void flow.continueProvider()} canVerify={flow.canConnectProvider}
           ollamaOffer={offerOllama ? <OnboardingMemoryQuestion setup={ollama} choice={memoryChoice} onInstall={installMemory}
             onLater={ollamaChosen ? undefined : () => { setMemoryChoice('later'); heading.current?.focus({ preventScroll: true }); }} /> : undefined} />}
         {flow.step === 'model' && <>
-          <OnboardingModelQuestion route={flow.compat.kind ? { label: flow.compat.controller.values.displayName || 'Host' } : flow.account.route} models={flow.models} modelId={flow.modelId} busy={false} onModel={flow.setModelId} primary={primary} person={person} heading={heading} />
+          <OnboardingModelQuestion route={flow.compat.kind ? { label: flow.route?.compat?.display_name || 'Host' } : flow.account.route} models={flow.models} modelId={flow.modelId} busy={false} onModel={flow.setModelId} primary={primary} person={person} heading={heading} />
           {flow.route && flow.route.execution_modes.length > 1 && <label>Execution mode<select value={flow.mode}
             onChange={(event) => flow.setMode(event.target.value as typeof flow.mode)}>{flow.route.execution_modes.map((mode) => <option key={mode} value={mode}>{mode === 'ordinary' ? 'Chat' : 'Native agent'}</option>)}</select></label>}
         </>}
@@ -133,8 +149,8 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       </div>
       <footer className="onboarding__footer">
         <button type="button" onClick={onSkip} disabled={onSkip === undefined}>Skip setup</button>
-        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : modelWait || (asking ? 'Your choice' : footNote(designStep, flow.connected !== null, pendingReview))}</span>
-        {!asking && (flow.step !== 'accessibility' || !accessibilityCurrent) ? <button type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
+        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : modelWait || (asking ? 'Your choice' : footNote(designStep, flow.anyConnected, flow.goesOnWith, pendingReview))}</span>
+        {!asking && (flow.step !== 'accessibility' || !accessibilityCurrent) ? <button ref={continueButton} type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
       </footer>
     </main>
   </div>;

@@ -1,5 +1,6 @@
 import type { ConfigApplyReceipt, PageAccessibilityPolicy, RequestPolicyClient } from '../bridge/configClient';
 import type { UIEventInput } from '../bridge/uiEventClient';
+import { hostRefused, transportDropCause } from '../bridge/transportDropCause';
 import { setupCause } from './setupDiagnostics';
 
 type Choice = Exclude<PageAccessibilityPolicy, ''>;
@@ -7,7 +8,7 @@ interface Pending { readonly choice: Choice; readonly command: string; attempt?:
 export interface PageAccessibilityState { readonly loaded: boolean; readonly version: number; readonly preference?: PageAccessibilityPolicy; readonly revision?: number; readonly persisting: boolean; readonly error: string }
 /**
  * Shares the actual config authority. It makes one attempt per action: a failure is shown with the host's cause and an
- * explicit Retry (read()), and nothing is retried automatically.
+ * explicit Retry (read()). Only one that died with the connection is retried by itself, on the next one.
  *
  * The host applies the individual preference to live settings. An unconfirmed save keeps its command for Retry.
  */
@@ -26,6 +27,7 @@ export class PageAccessibilityOwner {
   private rerun = false;
   private refresh = false;
   private error = '';
+  private dropped = false;
   private listener?: (state: PageAccessibilityState) => void;
   constructor(client: Pick<RequestPolicyClient, 'readConfig' | 'applyConfig'>, report: (event: UIEventInput) => void, mint: () => string = () => crypto.randomUUID()) {
     this.client = client; this.report = report; this.mint = mint;
@@ -46,6 +48,8 @@ export class PageAccessibilityOwner {
     }
     void this.run();
   }
+  /** A new connection: what failed only because the old one was gone is asked again. */
+  connected(): void { if (this.dropped) { this.dropped = false; this.read(); } }
   /** Observe a config push without replaying an outstanding choice. */
   follow(): void {
     if (this.pending) { this.report({ level: 'info', event: 'onboarding.accessibility_push_read_skipped', surface: 'onboarding', operation_id: this.pending.command, fields: { cause: 'choice_pending' } }); return; }
@@ -61,6 +65,7 @@ export class PageAccessibilityOwner {
   }
   private publish(): void { if (this.alive) this.listener?.(this.snapshot()); }
   private failed(stage: string, value: unknown): void {
+    this.dropped = transportDropCause(value) !== null;
     const cause = setupCause(value); this.error = `Accessibility preference could not be ${stage === 'read' ? 'read' : 'saved'} (${cause}).`;
     this.report({ level: 'warn', event: `onboarding.accessibility_${stage}_failed`, cause, surface: 'onboarding', operation_id: this.pending?.command,
       fields: { observed_revision: this.current?.revision ?? null } });
@@ -85,7 +90,10 @@ export class PageAccessibilityOwner {
       const receipt = await this.client.applyConfig({ command_id: pending.command, patch: { general: { page_accessibility_policy: pending.choice } } });
       if (this.valid(epoch)) this.received(pending, receipt);
     } catch (cause) {
-      if (this.valid(epoch)) this.failed(stage, cause);
+      if (!this.valid(epoch)) return;
+      // The host runs a command once, so what it refused needs a new one; what it did not answer keeps its command.
+      if (stage === 'persist' && this.pending && hostRefused(cause)) this.pending.attempt = 'rejected';
+      this.failed(stage, cause);
     } finally {
       if (epoch !== this.epoch) return;
       this.working = false;

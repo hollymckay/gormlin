@@ -1,14 +1,13 @@
+import type { LastingRequests } from './acrossDrops';
 import { SchemaStorage } from './generated/storage.gen';
 import type { StorageAction, StorageReply, StorageSettings } from './generated/storage.gen';
 
 export type { StorageReply, StorageSettings };
 
-type ClientRequest = (kind: string, schema: string, payload: Record<string, unknown>, replies: readonly string[], deadlineMs?: number) => Promise<unknown>;
-
 // Replies come from Gormlin's own host and are typed by the generated wire layer (go run ./tools/wiregen).
-export function storageRequests(request: ClientRequest) {
+export function storageRequests({ setting, once }: LastingRequests) {
   const call = async (kind: 'query' | 'command', action: StorageAction, extra: Record<string, unknown> = {}, deadlineMs?: number): Promise<StorageReply> =>
-    (await request(kind, SchemaStorage, { action, ...extra }, [SchemaStorage], deadlineMs)) as StorageReply;
+    (await (action === 'sweep' ? once : setting)(kind, SchemaStorage, { action, ...extra }, [SchemaStorage], deadlineMs)) as StorageReply;
   return {
     storageRead: (): Promise<StorageReply> => call('query', 'read'),
     /** Replaces the settings; the last save wins. Refused fields come back as problems, with nothing stored. */

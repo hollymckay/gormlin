@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
 import type { CompatHostKind } from '../bridge/compatConnect';
-import type { APIKeyConnectReply } from '../bridge/generated/providers.gen';
+import type { APIKeyConnectReply, ProviderTopology } from '../bridge/generated/providers.gen';
 import { apiKeyMetadata } from '../onboarding/apiKeyMetadata';
 import { useOnboardingAPIKeys } from '../onboarding/useOnboardingAPIKeys';
-import { connectionCancelLine } from '../bridge/providerConnectionCancel';
+import { NoLongerWanted } from '../bridge/acrossDrops';
 import { adminErrorText } from './adminErrorText';
-import { enrollmentFailureLine } from './providerAddAccount';
+import { cancelledLine, enrollmentFailureLine } from './providerAddAccount';
 import { hostCauseWords } from './compatHostWords';
 import { useCompatPresets } from './useCompatPresets';
 import { compatBlock, compatFormFromPreset, compatFormPlace, compatFormProblems, editCompatForm, type CompatFormState, type CompatFormValues } from './compatFormValues';
@@ -21,8 +21,8 @@ export { compatBlock };
  * hook and is cleared on success. `step` names the first-run step; when set, each attempt reports a receipt line.
  * The price choices follow where the typed URL is (compatFormValues); Connect waits for a price the host accepts.
  */
-export function useCompatConnect(client: HostClient, refreshTopology: () => Promise<unknown>, step?: string) {
-  const apiKeys = useOnboardingAPIKeys(client.connectOnboardingAPIKey, false, client.cancelOnboardingAPIKey, client.uiEvent);
+export function useCompatConnect(client: HostClient, refreshTopology: () => Promise<ProviderTopology | undefined>, step?: string) {
+  const apiKeys = useOnboardingAPIKeys(client, step !== undefined);
   const { presets, failure: presetFailure, retry: retryPresets } = useCompatPresets(client);
   const [form, setForm] = useState<CompatFormState>(() => compatFormFromPreset('openrouter', null));
   const values = form.values;
@@ -52,6 +52,8 @@ export function useCompatConnect(client: HostClient, refreshTopology: () => Prom
   const setKey = useCallback((value: string) => { if (!connecting) { apiKeys.setValue(PROVIDER, value); setFailure(null); setNote(null); } }, [apiKeys, connecting]);
 
   const canConnect = !connecting && presets !== null && key.length > 0 && problem === undefined;
+  /** The person has put something into the form. */
+  const typed = key.length > 0 || JSON.stringify(values) !== JSON.stringify(compatFormFromPreset(values.kind, presets).values);
   const receipt = useCallback((level: 'info' | 'warn', outcome: string, cause?: string) => {
     if (step === undefined) return;
     void client.uiEvent({ level, event: 'onboarding.compat_connect', surface: 'onboarding', ...(cause ? { cause } : {}),
@@ -71,18 +73,20 @@ export function useCompatConnect(client: HostClient, refreshTopology: () => Prom
       void refreshTopology().catch(() => undefined);
       return reply;
     } catch (cause) {
+      if (cause instanceof NoLongerWanted) { setNote(cause.message); receipt('info', 'cancelled'); return null; }
       const text = cause instanceof Error ? cause.message : '';
-      const words = hostCauseWords(text) !== text ? `${hostCauseWords(text)}.` : enrollmentFailureLine(cause) || adminErrorText(cause, 'Not confirmed');
+      const words = text !== '' && hostCauseWords(text) !== text ? `${hostCauseWords(text)}.` : enrollmentFailureLine(cause) || adminErrorText(cause, 'Not confirmed');
       setFailure(words);
-      receipt('warn', 'failed', words);
+      receipt('warn', 'failed', adminErrorText(cause, words)); // with the code, which the person does not need
       return null;
     }
   }, [apiKeys, canConnect, receipt, refreshTopology, values]);
   const cancel = useCallback(async () => {
-    try { setNote(connectionCancelLine(await apiKeys.cancel(PROVIDER))); receipt('info', 'cancel_requested'); }
+    const added = apiKeys.request(PROVIDER)?.route_instance_id;
+    try { setNote(await cancelledLine(await apiKeys.cancel(PROVIDER), added, refreshTopology)); receipt('info', 'cancel_requested'); }
     catch (cause) { setNote(`Cancellation was not confirmed: ${adminErrorText(cause, 'Not confirmed')}`); }
-  }, [apiKeys, receipt]);
+  }, [apiKeys, receipt, refreshTopology]);
   return { values, place, priceNote: form.priceNote, presets, presetFailure, retryPresets, choosePreset, change, key, setKey,
-    problem, formProblem, canConnect, connecting, connect, cancel, failure, success, note, status };
+    problem, formProblem, typed, canConnect, connecting, connect, cancel, failure, success, note, status };
 }
 export type CompatConnectController = ReturnType<typeof useCompatConnect>;

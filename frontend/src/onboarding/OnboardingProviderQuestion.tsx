@@ -14,6 +14,7 @@ import type { AddAccountController } from '../admin/useAddAccount';
 import { ClaudeCodeConsentPanel } from './ClaudeCodeConsentPanel';
 import { OnboardingAPIKeyField } from './OnboardingAPIKeyField';
 import { OnboardingStateRow } from './OnboardingStateRow';
+import { SignInWaitRow } from './SignInWaitRow';
 import { KeySourceChoice } from './KeySourceChoice';
 import { CodexInstallPanel } from './CodexInstallPanel';
 import { StatusIndicator } from '../primitives/status-indicator/StatusIndicator';
@@ -34,7 +35,7 @@ export interface OnboardingProviderQuestionProps {
   readonly heading: RefObject<HTMLHeadingElement>;
   /** The existing account Continue keeps (the saved default's, or a healthy one the graph already holds). */
   readonly selectedAccount?: string;
-  /** How many healthy accounts the graph holds for this provider route. */
+  /** How many healthy accounts the graph holds for this service. */
   readonly otherAccounts?: number;
   /** Turns the offered existing account down, so the route's own connect form shows. */
   readonly onSetUpAnother?: () => void;
@@ -81,8 +82,7 @@ export function OnboardingProviderQuestion({ account, compat, busy, heading, sel
       {!nothingChosen && <span className={`onboarding__chip onboarding__chip--${compat.kind ? 'metered' : route.cost.kind}`}>{compat.kind ? 'Billed by the host' : route.cost.text}</span>}
     </div>
     {compat.kind && !selectedAccount && <CompatHostForm compat={compat.controller} embedded />}
-    {compat.kind && selectedAccount && <p>Current account: <strong>{selectedAccount}</strong>. Continue keeps this exact account and provider route.</p>}
-    {!compat.kind && selectedAccount && <ExistingAccountChoice label={selectedAccount} count={otherAccounts} busy={busy} onSetUpAnother={onSetUpAnother} />}
+    {selectedAccount && <ExistingAccountChoice label={selectedAccount} count={otherAccounts} busy={busy} onSetUpAnother={onSetUpAnother} />}
     {!nothingChosen && !compat.kind && !selectedAccount && <OnboardingRouteBody account={account} busy={busy} onVerify={onVerify} canVerify={canVerify} ollamaOffered={Boolean(ollamaOffer)} />}
     {ollamaOffer}
     {!nothingChosen && compat.controller.presetFailure && !hosts && <p className="providerAccounts__meta" role="status">
@@ -116,16 +116,17 @@ function OnboardingRouteBody({ account, busy, onVerify, canVerify, ollamaOffered
   const guidance = account.keyGuidance ? providerKeyGuidance[account.keyGuidance] : undefined;
   const panelOpen = setup.panel !== 'none' || account.codexInstall.panelOpen;
   const detected = screen.source && screen.state.kind === 'healthy' ? detectedWords(route.id, screen.source.endpoint) : undefined;
+  const signingIn = route.id === 'openai-chatgpt' && account.connecting;
   // The offer to install Ollama says what is missing and does it here, so the row and the download link step aside.
   const offered = ollamaOffered && route.id === 'ollama-local' && !screen.source;
   return <>
-    {!offered && <OnboardingStateRow state={screen.state} line={screen.line} cause={screen.cause} />}
+    {signingIn ? <SignInWaitRow /> : !offered && <OnboardingStateRow state={screen.state} line={screen.line} cause={screen.cause} />}
     {detected && <span className="onboarding__detection onboarding__detection--healthy">
       <StatusIndicator state={stateFor('healthy')} showWord={false} inheritColor />{detected}
     </span>}
     {route.id === 'ollama-local' ? <p>{OLLAMA_BODY}</p> : account.ollamaLine && <p>{account.ollamaLine}</p>}
     {route.id === 'gemini-api' && <p>{GEMINI_BODY}</p>}
-    {route.id === 'openai-chatgpt' && <p>Continue opens your external browser to authorize your ChatGPT account for Gormlin. There is no time limit: take as long as you need.</p>}
+    {route.id === 'openai-chatgpt' && !signingIn && <p>Continue opens your external browser to authorize your ChatGPT account for Gormlin. There is no time limit: take as long as you need.</p>}
     {(route.id === 'claude-subscription' || route.id === 'claude-api') && <p>{ANTHROPIC_BODY}</p>}
     {account.keyChoiceOffered && <KeySourceChoice value={account.keyChoice} onChange={account.setKeyChoice}
       disabled={busy} className="setup__field" />}

@@ -1,3 +1,4 @@
+import type { LastingRequests } from './acrossDrops';
 import { SchemaSecureBrowsing } from './generated/secureBrowsing.gen';
 import type { Reply, Request, Settings } from './generated/secureBrowsing.gen';
 
@@ -5,13 +6,11 @@ export type { ReachRule, Registration, SessionState, SessionView } from './gener
 export type SecureBrowsingView = Reply;
 export type SecureBrowsingSettings = Settings;
 
-type ClientRequest = (kind: string, schema: string, payload: Record<string, unknown>, replies: readonly string[], deadlineMs?: number) => Promise<unknown>;
-
 // Replies come from Gormlin's own host and are typed by the generated wire
 // layer (go run ./tools/wiregen), so they are not re-validated here.
-export function secureBrowsingRequests(request: ClientRequest) {
+export function secureBrowsingRequests({ setting, once }: LastingRequests) {
   const call = async (kind: 'query' | 'command', payload: Request, deadlineMs?: number): Promise<SecureBrowsingView> =>
-    (await request(kind, SchemaSecureBrowsing, { ...payload }, [SchemaSecureBrowsing], deadlineMs)) as SecureBrowsingView;
+    (await (kind === 'query' || payload.action === 'save' ? setting : once)(kind, SchemaSecureBrowsing, { ...payload }, [SchemaSecureBrowsing], deadlineMs)) as SecureBrowsingView;
   const command = (action: Request['action'], settings?: Settings, deadlineMs?: number) =>
     call('command', { action, command_id: crypto.randomUUID(), ...(settings ? { settings } : {}) }, deadlineMs);
   return {

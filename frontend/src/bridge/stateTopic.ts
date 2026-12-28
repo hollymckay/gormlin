@@ -101,7 +101,7 @@ export function createPushedReadController(client: TopicClient,
   let authorityWatch: ReturnType<typeof setTimeout> | undefined;
   let abort = new AbortController(), context: RecoveryContext | undefined;
   let removeAbort = () => {};
-  const waiters = new Set<{ resolve(): void; reject(error: unknown): void; errors: unknown[] }>();
+  const waiters = new Set<{ resolve(): void; reject(error: unknown): void; errors: unknown[]; context?: RecoveryContext }>();
   const ownerCurrent = () => options.isCurrent?.() ?? true;
   const recoveryCurrent = () => !context || (!context.signal.aborted && context.isCurrent());
   const releaseContext = () => {
@@ -122,13 +122,22 @@ export function createPushedReadController(client: TopicClient,
     }
     waiters.clear();
   };
-  const invalidate = () => {
+  const fence = () => {
     generation++; abort.abort(); abort = new AbortController();
     dirty = false;
     if (wake !== undefined) clearTimeout(wake);
     wake = undefined;
     releaseContext();
-    settleWaiters(true);
+  };
+  const invalidate = () => { fence(); settleWaiters(true); };
+  // A newer read takes over at once: who asked without an authority of their own (a save reading back what it
+  // changed) gets that one's outcome. A recovery's demand ends with its connection.
+  const supersede = () => {
+    fence();
+    for (const waiter of waiters) {
+      if (waiter.context === undefined) { waiter.errors = []; continue; }
+      waiters.delete(waiter); waiter.reject(new ReadInvalidated());
+    }
   };
   const settle = () => {
     // Required authority lasts through the final settlement, not just admission.
@@ -182,14 +191,14 @@ export function createPushedReadController(client: TopicClient,
     if (next && context !== next) {
       // Exact caller authority defines a drain, not merely connection identity.
       // A new pane attempt/predicate supersedes even within the same epoch.
-      invalidate(); context = next;
+      supersede(); context = next;
       const admitted = generation;
       const cancel = () => { if (admitted === generation) invalidate(); };
       next.signal.addEventListener('abort', cancel, { once: true });
       removeAbort = () => next.signal.removeEventListener('abort', cancel);
       watchAuthority();
     }
-    const result = new Promise<void>((resolve, reject) => waiters.add({ resolve, reject, errors: [] }));
+    const result = new Promise<void>((resolve, reject) => waiters.add({ resolve, reject, errors: [], context: next }));
     // Ordinary demands joining recovery stay under its exact authority until
     // the trailing dirty drain settles. Later ordinary drains use owner authority.
     dirty = true; pump(); return result;
@@ -206,7 +215,7 @@ export function createPushedReadController(client: TopicClient,
   });
   // A new viewer endpoint invalidates every mounted topic reader, even when no
   // state mutation happened during the disconnect. Reuse the owner's read route.
-  const stopReady = client.subscribeHostReady?.(() => { invalidate(); ordinary(); });
+  const stopReady = client.subscribeHostReady?.(() => { supersede(); ordinary(); });
   if (options.initialRead !== false) ordinary();
   return { refresh, invalidate, dispose() {
     if (!alive) return;

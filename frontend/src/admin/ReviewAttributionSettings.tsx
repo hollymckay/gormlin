@@ -18,6 +18,7 @@ export function ReviewAttributionSettings({ client, visible = true }: {
   const [editor, setEditor] = useState<Editor>({ saved: null, base: null, text: '', resetVersion: 0 });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const controller = useRef<PushedReadController | null>(null);
   const displayed = useRef(visible);
@@ -43,10 +44,11 @@ export function ReviewAttributionSettings({ client, visible = true }: {
             ? { ...previous, saved: next }
             : { saved: next, base: next, text: next.review_co_author_lines.join('\n'), resetVersion: resetDraft ? reset : previous.resetVersion };
         });
-        setError(previous => guard.isCurrent() ? null : previous);
+        setReadError(previous => guard.isCurrent() ? null : previous);
       } catch (cause) {
-        if (guard.isCurrent()) {
-          setError(previous => guard.isCurrent()
+        if (!guard.isCurrent()) pendingReset.current = Math.max(pendingReset.current, reset); // for the read that superseded this one
+        else {
+          setReadError(previous => guard.isCurrent()
             ? adminErrorText(cause, 'Review attribution settings could not be read.') : previous);
           // Fixed cause labels only: original errors remain opaque and propagate below.
           void client.uiEvent({ level: 'error', event: 'pane.read.failed', surface: 'admin', fields: {
@@ -88,6 +90,7 @@ export function ReviewAttributionSettings({ client, visible = true }: {
         if (!owner) throw new ReadInvalidated();
         await owner.refresh();
       } catch (cause) {
+        if (cause instanceof ReadInvalidated) return; // a cut read: the next connection reads again
         pendingReset.current = 0;
         setError(`Saved at revision ${revision}, but readback failed: ${adminErrorText(cause, 'the settings could not be read.')}`);
       }
@@ -114,7 +117,7 @@ export function ReviewAttributionSettings({ client, visible = true }: {
     <p className="adminRuntime__help" title="Use the full form Co-Authored-By: Name &lt;email@example.com&gt;. The operator owns the identity shown in each landed commit.">Use the full form <code>Co-Authored-By: Name &lt;email@example.com&gt;</code>.</p>
     <button type="button" onClick={discard} disabled={busy || !dirty}>Discard</button>
     <button type="button" onClick={() => void save()} disabled={busy || !editor.base || !dirty}>{busy ? 'Saving…' : 'Save attribution'}</button>
-    {error && <p role="alert" className="adminRuntime__cause"><CodedMessage text={error} /></p>}
+    {(error ?? readError) && <p role="alert" className="adminRuntime__cause"><CodedMessage text={error ?? readError ?? ''} /></p>}
     {status && <p role="status" className="adminRuntime__status">{status}</p>}
   </div>;
 }

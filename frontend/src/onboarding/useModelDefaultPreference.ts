@@ -14,6 +14,7 @@ export function useModelDefaultPreference(client: HostClient, ready: boolean) {
     return () => { owner.stop(); reporter.current?.dispose(); reporter.current = undefined; };
   }, [client, owner]);
   useEffect(() => { owner.setReady(ready); }, [owner, ready]);
+  useEffect(() => client.subscribeHostReady(() => owner.connected()), [client, owner]);
   useEffect(() => subscribeProviderModelInvalidation(() => owner.read()), [owner]);
   return { ...(observed.owner === owner ? observed.state : owner.snapshot()), choose: (choice: RouteModelChoice) => owner.choose(choice), read: () => owner.read() };
 }

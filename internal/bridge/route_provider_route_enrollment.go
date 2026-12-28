@@ -42,6 +42,9 @@ func (r *Router) routeProviderRouteEnrollment(env Envelope, deps Deps, log *slog
 				r.replyTypedError(env, err, code, message, log)
 				return
 			}
+			if reply.Status == seam.ConnectionCancelNotRunning && deps.Lanes.alreadyDone(control.CommandID) {
+				reply.Status = seam.ConnectionCancelApplied
+			}
 			kind, payload := OutboundWire(KindReply, seam.ProviderRouteEnrollmentSchema, env.CorrelationID, reply)
 			r.post(kind, payload, env.CorrelationID)
 		})

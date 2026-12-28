@@ -70,6 +70,7 @@ type Lanes struct {
 	active          map[uint64]activeLaneJob
 	workWg          sync.WaitGroup // one per immediate job and per live key worker
 	marks           map[string]laneMark
+	commands        commandCalls // its own lock (command_once.go)
 }
 
 func NewLanes(log *slog.Logger) *Lanes {

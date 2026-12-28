@@ -210,7 +210,7 @@ function LayoutContent() {
     modelChip, effortLevel, effortOverride, effortSource, effortOptions, accessTier, defaultPermissionTier: host.defaultPermissionTier, openStage, openConversation,
     imageInput,
   }} />;
-  if (controlPanels.onboardingActive) return <div className="layout layout--onboarding" data-shell-mode="onboarding" data-density="aaa"><Announcer key="announcer" />{!isBrowserView() && <Titlebar key="titlebar" firstRun />}<ShellClipboardEffect client={host.client} />{controlPanels.onboarding}</div>;
+  if (controlPanels.onboardingActive) return <div className="layout layout--onboarding" data-shell-mode="onboarding" data-density="aaa"><Announcer key="announcer" />{!isBrowserView() && <Titlebar key="titlebar" firstRun />}<ShellClipboardEffect client={host.client} />{isBrowserView() && <RemoteConnectionStatus />}{controlPanels.onboarding}</div>;
   const stage = (
     <Stage
       stageTab={shell.stageTab} onSelect={openStage} density={density}

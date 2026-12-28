@@ -3,6 +3,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { createPushedReadController, ReadInvalidated, throwReadFailures, type PushedReadController } from '../bridge/stateTopic';
 import type { RecoveryContext } from '../bridge/reconnectController';
 import { usePaneRecoveryReader } from '../shell/paneRecovery';
+import { acrossDrops } from '../bridge/acrossDrops';
 import type { HostClient, HostReady } from '../bridge/client';
 import type { PalaceAccessLevel, PalaceFaceState, PalaceToolFaceConfig } from '../bridge/configClient';
 import { adminErrorText } from './adminErrorText';
@@ -102,6 +103,7 @@ export function PalaceToolFacesSettings({ client, ready, visible = true }: {
 }) {
   const [saved, setSaved] = useState<FaceDraft[]>([]);
   const [draft, setDraft] = useState<FaceDraft[]>([]); const [error, setError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null); const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [runtime, setRuntime] = useState<{ capturedAt: string; composed: boolean; faces: readonly PalaceFaceState[] } | null>(null);
@@ -124,7 +126,7 @@ export function PalaceToolFacesSettings({ client, ready, visible = true }: {
       // Both authorities are awaited, even when either one refuses.
       const results = await Promise.allSettled([
         client.readConfig(),
-        client.hostDiagnostics({ sections: ['tool_faces'], limit: 0 }).then(reply => {
+        acrossDrops(() => client.hostDiagnostics({ sections: ['tool_faces'], limit: 0 })).then(reply => {
           const failure = reply.section_errors?.tool_faces;
           if (failure) throw failure;
           if (!reply.tool_faces) throw new Error('Host diagnostics omitted the tool_faces section.');
@@ -142,8 +144,8 @@ export function PalaceToolFacesSettings({ client, ready, visible = true }: {
             setSaved(previous => current() ? rows : previous);
             setDraft(previous => current() ? cloneDrafts(rows) : previous);
           }
-          setError(previous => guard.isCurrent() ? null : previous);
-        } else setError(previous => guard.isCurrent() ? adminErrorText(config.reason, 'Palace face configuration could not be read.') : previous);
+          setReadError(previous => guard.isCurrent() ? null : previous);
+        } else setReadError(previous => guard.isCurrent() ? adminErrorText(config.reason, 'Palace face configuration could not be read.') : previous);
         if (diagnostics.status === 'fulfilled') {
           setRuntime(previous => guard.isCurrent() ? diagnostics.value : previous);
           setRuntimeError(previous => guard.isCurrent() ? null : previous);
@@ -164,7 +166,7 @@ export function PalaceToolFacesSettings({ client, ready, visible = true }: {
         });
         throw cause;
       } finally {
-        if (reset.current === requestedReset) reset.current = null;
+        if (guard.isCurrent() && reset.current === requestedReset) reset.current = null; // a read that was superseded leaves it to the next one
         setRefreshing(previous => guard.isCurrent() ? false : previous);
       }
     }, { isCurrent: () => shown.current, initialRead: false });
@@ -205,6 +207,7 @@ export function PalaceToolFacesSettings({ client, ready, visible = true }: {
       reset.current = editVersion;
       await controller.refresh();
     } catch (cause) {
+      if (applied && cause instanceof ReadInvalidated) return; // a cut read: the next connection reads again
       const detail = adminErrorText(cause, 'Palace face configuration save or readback failed.');
       setError(previous => current() ? (applied ? `Saved, but readback failed: ${detail}` : detail) : previous);
     } finally {
@@ -230,6 +233,6 @@ export function PalaceToolFacesSettings({ client, ready, visible = true }: {
     })}</div>
     {removedRuntime.length > 0 && <div className="palaceFaces__list" aria-label="Runtime observations without a draft face"><h3>Runtime observations without a draft face</h3>{removedRuntime.map((face) => <div className="palaceFaces__runtime" key={face.id}><strong>{face.id} · {liveRuntime ? 'live observation' : 'startup host-ready snapshot'} · revision {face.config_revision}</strong><span>{face.serving ? 'Serving' : face.cause ? 'Failed' : 'Not serving'} · bound address: <code>{face.address || 'none reported'}</code></span>{saved.some((item) => item.id === face.id) ? <span>This face remains in saved configuration but is removed from the current draft.</span> : <span>No matching saved face.</span>}{face.cause && <span className="palaceFaces__error">{face.cause}</span>}</div>)}</div>}
     <div className="palaceFaces__actions"><span>{dirty ? 'Unsaved changes' : 'All changes saved'}</span><button type="button" disabled={busy} onClick={() => changeDraft((items) => [...items, blankFace()])}>Add face</button><button type="button" disabled={busy || !dirty} onClick={() => { changeDraft(cloneDrafts(saved)); setError(null); setStatus(null); reset.current = version.current; void refreshRuntime(); }}>Discard</button><button className="palaceFaces__primary" type="button" disabled={busy || !dirty} onClick={() => void save()}>{busy ? 'Saving…' : 'Save faces'}</button></div>
-    {error && <p className="palaceFaces__error" role="alert"><CodedMessage text={error} /></p>}{status && <p role="status">{status}</p>}
+    {(error ?? readError) && <p className="palaceFaces__error" role="alert"><CodedMessage text={error ?? readError ?? ''} /></p>}{status && <p role="status">{status}</p>}
   </section>;
 }

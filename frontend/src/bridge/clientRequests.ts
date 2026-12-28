@@ -1,3 +1,4 @@
+import { requestsAcrossDrops } from './acrossDrops';
 import { askUserRequests } from './askUserClient';
 import { securityRequests } from './securityClient';
 import { webmcpRequests } from './webmcpClient';
@@ -68,6 +69,7 @@ type EventListener = (event: SchemaEvent) => void;
 export type ClientRequest = (kind: string, schema: string, payload: Record<string, unknown>, replies: readonly string[], deadlineMs?: number | null, observeCorrelation?: (correlationID: string) => void) => Promise<unknown>;
 
 export function composeClientRequests(request: ClientRequest, subscribeEvents: (fn: EventListener) => () => void, recovery: RecoveryClient) {
+  const lasting = requestsAcrossDrops(request);
   return {
     ...askUserRequests(request),
     ...securityRequests(request),
@@ -89,9 +91,9 @@ export function composeClientRequests(request: ClientRequest, subscribeEvents: (
     ...runReviewRequests(request),
     ...alertsRequests(request),
     ...goalsRequests(request),
-    ...discordRequests(request),
+    ...discordRequests(lasting),
     ...goalEfficiencyRequests(request),
-    ...palaceRequests(request),
+    ...palaceRequests(request, lasting),
     ...recovery,
     ...usageRequests(request),
     ...usageHistoryRequests(request),
@@ -101,17 +103,17 @@ export function composeClientRequests(request: ClientRequest, subscribeEvents: (
     ...conversationRequests(request),
     ...computerUseRequests(request),
     ...conversationModelChoiceRequests(request),
-    ...routePoolsRequests(request),
-    ...secureBrowsingRequests(request),
-    ...configRequests(request),
+    ...routePoolsRequests(lasting),
+    ...secureBrowsingRequests(lasting),
+    ...configRequests(lasting),
     ...policyParkRequests(request),
     ...orphanRecoveryRequests(request),
     ...imageImportRequests(request),
     ...jobsRequests(request),
     ...jobFilesRequests(request),
-    ...storageRequests(request),
+    ...storageRequests(lasting),
     ...teamsRequests(request),
-    ...heartbeatRequests(request),
+    ...heartbeatRequests(lasting),
     ...providerAdminRequests(request),
     ...childResultRequests(request),
     ...contextStatusRequests(request),
@@ -122,7 +124,7 @@ export function composeClientRequests(request: ClientRequest, subscribeEvents: (
     ...ms365Requests(request),
     ...providerModelsRequests(request),
     ...providerRouteEnrollmentRequests(request),
-    ...providerAccountRequests(request),
+    ...providerAccountRequests(request, lasting),
     ...turnRouteRequests(request),
     ...credentialDiscoveryRequests(request),
     ...compatPresetsRequests(request),

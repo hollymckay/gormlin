@@ -6,6 +6,7 @@ import { createPushedReadController, ReadInvalidated, throwReadFailures, type Pu
 import type { RecoveryContext } from '../bridge/reconnectController';
 import { usePaneRecoveryReader } from '../shell/paneRecovery';
 import type { HostClient } from '../bridge/client';
+import { acrossDrops } from '../bridge/acrossDrops';
 import type { ConfigView } from '../bridge/configClient';
 import type { HostDiagnosticsReply } from '../bridge/generated/hostDiagnostics.gen';
 import { ConfigToggle, UnavailableToggle, type GeneralToggleSpec, type ToggleKey } from './GeneralToggle';
@@ -90,6 +91,7 @@ export function GeneralPanel({ client, displayControls, headerAction, onUnsavedC
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [readError, setReadError] = useState<string | null>(null); // apart: a later read must not take a refused save off the page
   const [primaryAgentID, setPrimaryAgentID] = useState<string | null>(null);
   const [primaryAgentReadError, setPrimaryAgentReadError] = useState<string | null>(null);
   const toggleDirty = (key: ToggleKey): boolean => toggles[key] !== savedToggles[key];
@@ -133,7 +135,7 @@ export function GeneralPanel({ client, displayControls, headerAction, onUnsavedC
     const controller = createPushedReadController(client, 'config', async guard => {
       const resetting = reset.current;
       try {
-        const replies = await Promise.allSettled([client.readConfig(), client.ready(), client.hostDiagnostics({ sections: ['session'] })] as const);
+        const replies = await Promise.allSettled([client.readConfig(), acrossDrops(() => client.ready()), acrossDrops(() => client.hostDiagnostics({ sections: ['session'] }))] as const);
         guard.check();
         const [configReply, readyReply, diagnosticsReply] = replies;
         const failures = replies.filter(result => result.status === 'rejected').map(result => (result as PromiseRejectedResult).reason);
@@ -153,8 +155,8 @@ export function GeneralPanel({ client, displayControls, headerAction, onUnsavedC
             setCompaction(previous => current() ? nextCompaction : previous); setSavedCompaction(previous => current() ? nextCompaction : previous);
             setToggles(previous => current() ? nextToggles : previous); setSavedToggles(previous => current() ? nextToggles : previous);
           }
-          setError(previous => guard.isCurrent() ? null : previous);
-        } else setError(previous => guard.isCurrent() ? errorText(configReply.reason) : previous);
+          setReadError(previous => guard.isCurrent() ? null : previous);
+        } else setReadError(previous => guard.isCurrent() ? errorText(configReply.reason) : previous);
         if (readyReply.status === 'fulfilled') {
           setPrimaryAgentID(previous => guard.isCurrent() ? readyReply.value.standing_agent_id : previous);
           setPrimaryAgentReadError(previous => guard.isCurrent() ? null : previous);
@@ -164,7 +166,7 @@ export function GeneralPanel({ client, displayControls, headerAction, onUnsavedC
           setLoggingObservationError(previous => guard.isCurrent() ? null : previous);
         } else setLoggingObservationError(previous => guard.isCurrent() ? errorText(diagnosticsReply.reason) : previous);
         throwReadFailures(failures);
-      } finally { if (resetting) reset.current = false; }
+      } finally { if (resetting && guard.isCurrent()) reset.current = false; }
     }, { isCurrent: () => shown.current, initialRead: false });
     owner.current = controller;
     if (shown.current) void controller.refresh().catch(() => undefined);
@@ -184,7 +186,8 @@ export function GeneralPanel({ client, displayControls, headerAction, onUnsavedC
   const load = async () => {
     if (!owner.current) throw new ReadInvalidated();
     reset.current = true;
-    await owner.current.refresh();
+    try { await owner.current.refresh(); }
+    catch (cause) { if (cause instanceof ReadInvalidated) return; reset.current = false; throw cause; } // a cut read: the next connection reads again
   };
   const save = async (retryLogging = false) => {
     if (!config || (!hasUnsaved && !retryLogging)) return;
@@ -253,8 +256,8 @@ export function GeneralPanel({ client, displayControls, headerAction, onUnsavedC
 
   return <section className="generalPanel" aria-labelledby="admin-general-heading">
     <header className="generalPanel__header"><h2 id="admin-general-heading">General</h2><p>Defaults every agent inherits unless it overrides them.</p>{headerAction}</header>
-    {error && <p className="generalPanel__capability" role="alert"><strong>Settings need attention.</strong> {error}</p>}
-    {status && !error && <p className="generalPanel__srOnly" role="status">{status}</p>}
+    {(error ?? readError) && <p className="generalPanel__capability" role="alert"><strong>Settings need attention.</strong> {error ?? readError}</p>}
+    {status && !error && !readError && <p className="generalPanel__srOnly" role="status">{status}</p>}
     <PersonNameFields draft={personDraft} saved={personSaved} disabled={busy || !config} onChange={(next) => { setPersonDraft(next); setStatus(null); }} />
     {sections.map((section) => <section className="generalPanel__section" key={section.title} aria-labelledby={`general-section-${section.title.toLowerCase().replace(/\s+/g, '-')}`}>
       <div className="generalPanel__sectionHead"><h3 id={`general-section-${section.title.toLowerCase().replace(/\s+/g, '-')}`}>{section.title}{sectionDirty.has(section.title) && <span className="generalPanel__sectionBadge">Unsaved</span>}</h3><span>{section.description}</span></div>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { HostClient } from '../bridge/client';
 import type { DefaultBrowserAction, DefaultBrowserState } from '../bridge/securityClient';
+import { acrossEveryDrop } from '../bridge/acrossDrops';
 import { adminErrorText } from '../admin/adminErrorText';
 
 export interface DefaultBrowserView {
@@ -22,7 +23,7 @@ export function useDefaultBrowser(client: HostClient, enabled = true): DefaultBr
     catch (cause) { setError(adminErrorText(cause, 'The default browser state could not be read.')); }
     finally { setBusy(false); }
   }, []);
-  const refresh = useCallback(() => run(() => client.defaultBrowser()), [client, run]);
+  const refresh = useCallback(() => run(() => acrossEveryDrop(() => client.defaultBrowser())), [client, run]);
   const act = useCallback((action: DefaultBrowserAction) => run(() => client.defaultBrowserAction(action)), [client, run]);
   useEffect(() => {
     if (!enabled) return undefined;

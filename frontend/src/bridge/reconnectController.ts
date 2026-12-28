@@ -16,6 +16,8 @@ export class ReconnectFailure extends Error {
     Object.freeze(this);
   }
 }
+/** What a person reads; why it ended is in the log. */
+export const CONNECTION_ENDED = 'The connection to Gormlin ended and does not come back by itself.';
 export type ReconnectSnapshot = Readonly<{
   epoch: number;
   phase: 'connecting' | 'offline' | 'reconnecting' | 'ready';
@@ -23,6 +25,7 @@ export type ReconnectSnapshot = Readonly<{
   cause?: string;
   failure?: ReconnectFailure;
   retryInMs?: number;
+  /** The app this page is connected to, or was last. */
   hostIncarnation?: string;
 }>;
 export type ReconnectAttempt = Readonly<{
@@ -138,7 +141,8 @@ export function createReconnectController(options: ReconnectOptions): ReconnectC
     closedAttempts += 1;
     if (closedAttempts >= 3) warnForOutage();
   };
-  let incarnation: string | undefined;
+  let incarnation: string | undefined; // whose views were read last
+  let connectedTo: string | undefined;
   let state: ReconnectSnapshot = Object.freeze({ epoch, phase: 'offline', action: 'none' });
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abort: AbortController | undefined;
@@ -147,10 +151,10 @@ export function createReconnectController(options: ReconnectOptions): ReconnectC
   const listeners = new Set<() => void>();
   const normalize = (error: unknown): ReconnectFailure => error instanceof ReconnectFailure
     ? error : new ReconnectFailure('unknown', 'Unclassified connection or recovery failure', error);
-  const publish = (next: ReconnectSnapshot): void => {
-    state = Object.freeze(next);
+  const publish = (next: Omit<ReconnectSnapshot, 'hostIncarnation'>): void => {
+    state = Object.freeze({ ...next, hostIncarnation: connectedTo });
     console.info('bridge.reconnect', { epoch: next.epoch, phase: next.phase,
-      host_incarnation: next.hostIncarnation, cause: next.cause ?? next.phase });
+      host_incarnation: connectedTo, cause: next.cause ?? next.phase });
     for (const listener of [...listeners]) {
       try { listener(); } catch {
         console.warn('bridge.reconnect', { epoch: next.epoch, cause: 'status observer threw' });
@@ -187,7 +191,7 @@ export function createReconnectController(options: ReconnectOptions): ReconnectC
     }
     publish({
       epoch, phase: 'offline', action: failure.kind === 'auth' ? 'sign-in' : retry ? 'none' : 'retry',
-      cause: failure.message, failure, retryInMs, hostIncarnation: incarnation,
+      cause: failure.message, failure, retryInMs,
     });
     return fencedEpoch;
   };
@@ -251,7 +255,8 @@ export function createReconnectController(options: ReconnectOptions): ReconnectC
       }
       clearOutage();
       failures = 0;
-      publish({ epoch, phase: 'ready', action: 'none', hostIncarnation: ready.hostIncarnation });
+      connectedTo = ready.hostIncarnation;
+      publish({ epoch, phase: 'ready', action: 'none' });
       void recover(attempt, context);
     } catch (error) { fail(attempt, error); }
   };
@@ -285,7 +290,7 @@ export function createReconnectController(options: ReconnectOptions): ReconnectC
       ++epoch;
       clearOutage();
       release();
-      publish({ epoch, phase: 'offline', action: 'none', hostIncarnation: incarnation });
+      publish({ epoch, phase: 'offline', action: 'none' });
     },
     snapshot: () => state,
     subscribe(listener): () => void {
