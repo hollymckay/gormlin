@@ -79,6 +79,8 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
     if (flow.step === 'accessibility' && accessibilityCurrent && accessibility.preference !== '') flow.answerAccessibility();
   }, [flow, accessibilityCurrent, accessibility.preference]);
   const designStep = designStepOf(flow.step);
+  // Another service picked in the list does not disconnect the account that is there.
+  const anyConnected = flow.connected !== null || (topology.view?.accounts.length ?? 0) > 0;
   const pendingReview = (memoryFailure(ollama, memoryChoice) ? 1 : 0) + (starting.presence === 'absent' ? 1 : 0);
   // The page's own two buttons are the answer; Continue is for the pages without a question.
   const asking = flow.step === 'ollama' && memory === 'ask';
@@ -119,7 +121,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       <p>{RAIL_COPY[designStep].body}</p>
       <OnboardingStepper current={designStep} onGoto={goto} />
       <div className="onboarding__skipNote"><strong>SKIPPABLE</strong>
-        <p>{flow.connected !== null ? 'You can do all of this later in Admin. What you connected stays connected.' : 'You can do all of this later in Admin. Gormlin cannot answer you until an AI service is connected.'}</p></div>
+        <p>{anyConnected ? 'You can do all of this later in Admin. What you connected stays connected.' : 'You can do all of this later in Admin. Gormlin cannot answer you until an AI service is connected.'}</p></div>
     </aside>
     <main className="onboarding__main">
       <div className="onboarding__content">
@@ -149,7 +151,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
       </div>
       <footer className="onboarding__footer">
         <button type="button" onClick={onSkip} disabled={onSkip === undefined}>Skip setup</button>
-        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : modelWait || (asking ? 'Your choice' : footNote(designStep, flow.connected !== null, pendingReview))}</span>
+        <span role="status">{flow.busy ? 'Connecting…' : flow.step === 'accessibility' && accessibilityCurrent ? 'One choice left' : modelWait || (asking ? 'Your choice' : footNote(designStep, anyConnected, pendingReview))}</span>
         {!asking && (flow.step !== 'accessibility' || !accessibilityCurrent) ? <button ref={continueButton} type="button" className="onboarding__continue" onClick={continueAction} disabled={disabled}>{label}</button> : null}
       </footer>
     </main>
