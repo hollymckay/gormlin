@@ -184,8 +184,8 @@ int shim_create_shell_window(int x, int y, int width, int height, int center_def
 #if defined(_WIN32)
   if (!shim_taskbar_register())
     return shim_creation_fail("shell_taskbar_registration_failed");
-#else
-  (void)icon; (void)icon_len;
+#elif defined(__APPLE__)
+  (void)icon; (void)icon_len; /* the bundle's own */
 #endif
   g_x = x; g_y = y; g_width = width; g_height = height;
   g_center_default = center_default;
@@ -236,7 +236,7 @@ int shim_create_shell_window(int x, int y, int width, int height, int center_def
   shim_set_str(&native_title, title, title_len);
   window->set_title(window, &native_title);
   REQUIRE_WINDOW();
-#if defined(_WIN32)
+#if !defined(__APPLE__)
   if (icon_len <= 0 || !shim_views_apply_icons(window, icon, icon_len)) {
     if (g_window == window && shell_window_token == token) window->close(window);
     window->base.base.base.release(&window->base.base.base);

@@ -37,7 +37,7 @@ int shim_private_popup_admitted(shim_lifecycle_browser_t* opener,
     shim_private_popup_refused(opener->handle, url, "private_context_unavailable");
     return 0;
   }
-  if (!SHIM_POPUP_TABS || !opener->handle || shim_table_find_by_browser_id(opener->browser_id) != opener->handle ||
+  if (!opener->handle || shim_table_find_by_browser_id(opener->browser_id) != opener->handle ||
       shim_popup_opener_kind(opener->handle) != SHIM_CONTEXT_PRIVATE ||
       (disposition != CEF_WOD_NEW_FOREGROUND_TAB && disposition != CEF_WOD_NEW_BACKGROUND_TAB &&
        disposition != CEF_WOD_NEW_POPUP && disposition != CEF_WOD_NEW_WINDOW)) {

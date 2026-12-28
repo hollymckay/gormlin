@@ -16,14 +16,17 @@ export interface OnboardingStateRowProps {
   readonly cause?: string;
   /** 'alert' for a row a person must act on; the default 'status' does not steal focus. */
   readonly live?: 'status' | 'alert';
+  /** The line says it all: the state's glyph is shown without its word. So is a state with nothing in it: "empty" tells nobody anything. */
+  readonly plain?: boolean;
   /** An explicit action the operator takes after a failure; nothing is retried on its own. */
   readonly retry?: { readonly run: () => void; readonly label?: string };
 }
 
-export function OnboardingStateRow({ state, line, cause, live = 'status', retry }: OnboardingStateRowProps) {
+export function OnboardingStateRow({ state, line, cause, live = 'status', plain = state.kind === 'empty', retry }: OnboardingStateRowProps) {
   return <p className={`setup__row setup__row--${state.kind}`} role={live}>
     {/* A found row says what was found in its line; the word "healthy" would certify more than discovery observed. */}
-    <StatusIndicator state={state} showWord={state.kind !== 'healthy'} className="setup__rowState" inheritColor />
+    {plain ? <span aria-hidden="true"><StatusIndicator state={state} showWord={false} className="setup__rowState" inheritColor /></span>
+      : <StatusIndicator state={state} showWord={state.kind !== 'healthy'} className="setup__rowState" inheritColor />}
     <span className="setup__rowLine">{line}</span>
     {cause !== undefined && <span className="setup__rowCause">{cause}</span>}
     {retry !== undefined && <button type="button" className="setup__retry" onClick={retry.run}>{retry.label ?? 'Retry'}</button>}

@@ -25,11 +25,13 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import { fixture812Rows } from './fixture812.mjs';
+import { answerWindowed, countTokens } from './mock-window.mjs';
 import { SUMMARY_BRIEF, SUMMARY_DROP, SUMMARY_BAD, HANDOFF_BRIEF, HANDOFF_BAD } from './mock-briefs.mjs';
 
 export const DOWNLOAD_BODY = 'gormlin witness download\n';
 
-export function startMockModel({ port = 0, logPath }) {
+// window: the context window the model list states; the model then counts each request (mock-window.mjs).
+export function startMockModel({ port = 0, logPath, window = 0 }) {
   const log = (o) => fs.appendFileSync(logPath, JSON.stringify({ at: new Date().toISOString(), ...o }) + '\n');
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -39,14 +41,14 @@ export function startMockModel({ port = 0, logPath }) {
       if (req.method === 'GET' && url.endsWith('/models')) {
         log({ kind: 'models' });
         res.setHeader('content-type', 'application/json');
-        // Only the account of the image-notice scenario has a model that says it takes pictures.
-        const pictures = /witness-pictures/.test(req.headers.authorization || '') ? { architecture: { input_modalities: ['text', 'image'] } } : {};
-        return res.end(JSON.stringify({ object: 'list', data: [{ id: 'witness-model', object: 'model', ...pictures }] }));
+        // A model with the window under test takes pictures; otherwise only the account of the image-notice scenario has one that does.
+        const pictures = window || /witness-pictures/.test(req.headers.authorization || '') ? { architecture: { input_modalities: ['text', 'image'] } } : {};
+        return res.end(JSON.stringify({ object: 'list', data: [{ id: 'witness-model', object: 'model', ...(window ? { context_length: window } : {}), ...pictures }] }));
       }
       if (req.method === 'POST' && url.endsWith('/chat/completions')) {
         let body = {};
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { /* logged below */ }
-        return chat(body, res, log);
+        return chat(body, res, log, window);
       }
       if (req.method === 'GET' && url === '/never-progress') { res.writeHead(200, {'content-type':'text/html'}); res.write('<html><head>'); res.on('close', () => log({kind:'never-progress-closed'})); return; }
       if (req.method === 'GET' && url === '/never-load') { res.writeHead(200, {'content-type':'text/html'}); return res.end('<html><body>Witness readable article text.<iframe src="/stall"></iframe></body></html>'); }
@@ -79,7 +81,7 @@ function text(m) {
   return '';
 }
 
-function chat(body, res, log) {
+function chat(body, res, log, window) {
   const msgs = body.messages || [];
   // On Chat Completions a tool round's images follow its tool messages as one user message of image_url parts
   // (internal/provider/openai/chat_tool_images.go); that message belongs to the tool round, not a new prompt.
@@ -133,6 +135,7 @@ function chat(body, res, log) {
     res.on('close', () => { clearTimeout(timer); log({ kind: 'stall-closed', prompt }); });
     return;
   }
+  if (window && answerWindowed(body, res, log)) return undefined;
   if (summaryRequest) { // before every WITNESS_ branch: the source quotes earlier prompts
     const reply = { BAD: SUMMARY_BAD, DROP: SUMMARY_DROP }[nextSummary] || SUMMARY_BRIEF;
     log({ kind: 'summary-reply', variant: nextSummary || 'brief', bytes: reply.length });
@@ -179,7 +182,7 @@ function chat(body, res, log) {
     res.write('data: [DONE]\n\n');
     res.end();
   };
-  const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
+  const usage = window ? { prompt_tokens: countTokens(body), completion_tokens: 5, total_tokens: countTokens(body) + 5 } : { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
   if (!body.stream) { // only the connect probe uses this; keep it minimal
     return res.end(JSON.stringify({ id: 'wit-1', object: 'chat.completion', created: 1, model: 'witness-model', choices: [{ index: 0, message: { role: 'assistant', content: 'mock reply' }, finish_reason: 'stop' }], usage }));
   }

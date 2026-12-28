@@ -192,7 +192,7 @@ export async function firstDay(ctx) {
   await restartApp((root) => { seen['setup was saved as in progress'] = settingsOf(root).onboarding === 'in_progress'; });
   await page.setViewportSize(PHONE);
   await see('setup goes on after the app was closed', setupShown(page));
-  await see('the connected account is chosen', page.getByText('Current account: Witness mock'));
+  await see('the connected account is chosen', page.getByText('Use Witness mock'));
   gate.hold = true;
   await setupWalk(ctx, 'resumed-phone', {
     start: async () => {

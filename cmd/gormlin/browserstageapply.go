@@ -148,6 +148,13 @@ func (b *browserWiring) applyStageRect(ctx context.Context, ev bridge.StageRectE
 		presentationErr, err = pending.Cause, nil
 	}
 	if err != nil && b.stageEffectReplaced("presentation", handle, tabID, cause, err) {
+		b.mu.Lock()
+		now := b.tabs[b.activeHandle]
+		chosen := b.adapter == host && now != nil && (now.Handle != handle || now.Key != key)
+		b.mu.Unlock()
+		if chosen { // another tab was chosen meanwhile: this place is its place
+			b.applyStageRect(ctx, ev, sequence, admit)
+		}
 		return
 	}
 	if err != nil {

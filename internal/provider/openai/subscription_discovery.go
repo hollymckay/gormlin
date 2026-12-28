@@ -46,7 +46,7 @@ func (d *subscriptionRouteDiscoverer) DiscoverModels(ctx context.Context, creden
 	}
 	req.Header.Set("Accept", "application/json")
 	if err := cred.Apply(req); err != nil {
-		return seam.ProviderModelList{}, errors.New("openai subscription: apply selected credential failed")
+		return seam.ProviderModelList{}, fmt.Errorf("openai subscription: apply selected credential: %w", err)
 	}
 	resp, err := readhttp.Do(d.client, req, "openai.subscription.responses")
 	if err != nil {

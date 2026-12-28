@@ -83,6 +83,7 @@ int shim_popup_tab_prepare(int opener_handle, int opener_id, int popup_id, int d
   *extra_info = extra; /* CEF takes this reference; NULL for a secure popup */
   SetRectEmpty(&r);
   if (opener != NULL && GetWindowRect(opener, &r)) MapWindowPoints(NULL, shell, (POINT*)&r, 2);
+  else GetClientRect(shell, &r); /* the stage places it when it is shown */
   memset(p, 0, sizeof(*p));
   p->handle = handle;
   p->opener_id = opener_id;

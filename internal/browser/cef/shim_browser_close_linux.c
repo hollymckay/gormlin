@@ -12,7 +12,9 @@ int CEF_CALLBACK shim_on_do_close(cef_life_span_handler_t* self,
   int handle;
   (void)self;
   if (browser == NULL) return 1;
-  handle = shim_table_find_by_browser_id(browser->get_identifier(browser));
+  /* A kept browser still has its native child until this close. */
+  shim_lifecycle_browser_t* entry = shim_lifecycle_find_browser(browser);
+  handle = entry ? entry->handle : 0;
   if (handle == 0 && shim_popup_tracked(browser->get_identifier(browser))) return 0;
   if (handle > 0 && shim_views_is_handle(handle) &&
       shim_slot_get(handle)->context_kind == SHIM_CONTEXT_SHELL) return 0;

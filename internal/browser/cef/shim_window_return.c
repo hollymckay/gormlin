@@ -16,7 +16,7 @@ static int left_page;
 
 static int page_is_live(int handle) {
   shim_slot_t* slot = handle > 0 ? shim_slot_get(handle) : NULL;
-  return slot != NULL && !slot->retiring && slot->browser != NULL &&
+  return slot != NULL && !slot->retiring && !slot->kept && slot->browser != NULL &&
       shim_kind_is_page(slot->context_kind);
 }
 

@@ -136,6 +136,18 @@ func (n *Names) Pick(dir, name string, id uint32) (string, error) {
 	return "", &Failure{Code: CodeNoFreeName, Folder: dir}
 }
 
+// Path returns the path reserved for download id, or "".
+func (n *Names) Path(id uint32) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for path, owner := range n.reserved {
+		if owner == id {
+			return path
+		}
+	}
+	return ""
+}
+
 // Release frees the names held for a download that finished or stopped.
 func (n *Names) Release(id uint32) {
 	n.mu.Lock()

@@ -214,6 +214,7 @@ func pageClosedCause(err error) string {
 // post posts one outbound message and logs a post failure rather than
 // propagating it: page delivery is best-effort, not a data-safety operation.
 func (r *Router) post(kind string, payload any, corr string) {
+	r.keepAnswer(kind, payload, corr)
 	if err := r.postTo(kind, payload, corr); err != nil {
 		// A page that closed or reconnected (including the LAN UI page channel) is a normal page lifecycle.
 		if closed := pageClosedCause(err); closed != "" {

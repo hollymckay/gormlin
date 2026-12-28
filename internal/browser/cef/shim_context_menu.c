@@ -3,6 +3,7 @@
 #include "shim_internal.h"
 #include "shim_context_menu_filter.h"
 #include "shim_shell_menu.h"
+#include "shim_link_referrer.h"
 #include "include/capi/cef_context_menu_handler_capi.h"
 #include "include/capi/cef_menu_model_capi.h"
 #include "include/cef_command_ids.h"
@@ -85,12 +86,14 @@ static void CEF_CALLBACK before_context_menu(
     cef_menu_model_t* model) {
   int handle = menu_handle(browser);
   shim_slot_t* slot = handle > 0 ? shim_slot_get(handle) : NULL;
-  int context_kind = slot != NULL ? slot->context_kind : 0;
+  int context_kind = slot != NULL ? slot->context_kind : shim_page_kind(browser, 0);
   shim_context_menu_policy_t policy;
   int decision;
   (void)self;
-  shim_context_menu_filter(params, model, context_kind, &policy);
-  shim_context_menu_add_gormlin_items(params, model, context_kind, &policy);
+  /* A window has a profile but no tab to run the tab's clipboard and image commands on. */
+  shim_context_menu_filter(params, model, slot != NULL ? context_kind : 0, &policy);
+  if (slot != NULL) shim_context_menu_add_gormlin_items(params, model, context_kind, &policy);
+  else if (shim_kind_is_page(context_kind) && policy.has_link) shim_context_menu_add_link(model, &policy);
   shim_shell_menu_add(handle, model, context_kind, &policy);
   theme_menu(model);
   shim_context_menu_record_kept_ids(model, &policy);
@@ -123,7 +126,7 @@ static int CEF_CALLBACK context_menu_command(
     int command_id, cef_event_flags_t event_flags) {
   int handle = menu_handle(browser);
   shim_slot_t* slot = handle > 0 ? shim_slot_get(handle) : NULL;
-  int context_kind = slot != NULL ? slot->context_kind : 0;
+  int context_kind = slot != NULL ? slot->context_kind : shim_page_kind(browser, 0);
   int performed = 0;
   int handled = 0;
   int shell_menu_handled = 0;
@@ -168,8 +171,9 @@ static int CEF_CALLBACK context_menu_command(
         if (params != NULL && params->get_link_url != NULL) {
           cef_string_userfree_t link = params->get_link_url(params);
           if (link != NULL && link->length > 0) {
+            if (handle == 0) handle = shim_popup_opener_handle(browser->get_identifier(browser));
             goCefEvent(handle, SHIM_EV_OPEN_LINK_TAB, link->str,
-                       (int)link->length, 0);
+                       (int)link->length, shim_link_referrer_note(browser, frame, link) << 1);
             performed = 1; /* queued; tab creation has a separate receipt */
             cause = 4;
           }

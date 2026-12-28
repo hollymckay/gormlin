@@ -27,7 +27,10 @@ int CEF_CALLBACK shim_focus_trace_window_key_fallback(
     cef_window_delegate_t* self, cef_window_t* window,
     const cef_key_event_t* event);
 
-#if defined(_WIN32)
+#if defined(__linux__)
+extern struct _cef_image_t* (*p_cef_image_create)(void);
+#endif
+#if !defined(__APPLE__)
 int shim_views_apply_icons(cef_window_t* window, const unsigned char* ico,
                            size_t length);
 #endif

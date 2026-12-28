@@ -1,4 +1,4 @@
-//go:build windows
+//go:build windows || linux
 
 #include "shim_views_private.h"
 #include "include/capi/cef_image_capi.h"
@@ -54,15 +54,21 @@ static cef_image_t* icon_image(create_image_t create, const unsigned char* ico,
   return image;
 }
 
+static create_image_t image_create(void) {
+#if defined(_WIN32)
+  HMODULE cefdll = GetModuleHandleW(L"libcef.dll");
+  return cefdll ? (create_image_t)(void*)GetProcAddress(cefdll, "cef_image_create") : NULL;
+#else
+  return p_cef_image_create;
+#endif
+}
+
 int shim_views_apply_icons(cef_window_t* window, const unsigned char* ico,
                            size_t length) {
-  HMODULE cefdll = GetModuleHandleW(L"libcef.dll");
-  create_image_t create;
+  create_image_t create = image_create();
   cef_image_t *small, *large;
-  if (window == NULL || cefdll == NULL || window->set_window_icon == NULL ||
+  if (window == NULL || create == NULL || window->set_window_icon == NULL ||
       window->set_window_app_icon == NULL) return 0;
-  create = (create_image_t)(void*)GetProcAddress(cefdll, "cef_image_create");
-  if (create == NULL) return 0;
   small = icon_image(create, ico, length, 16);
   large = icon_image(create, ico, length, 64);
   if (small == NULL || large == NULL) {

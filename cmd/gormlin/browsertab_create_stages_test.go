@@ -76,18 +76,10 @@ func TestCreatedTabPropagatesPresentationFailures(t *testing.T) {
 	op := &browserTabCreation{ctx: context.Background(), adoption: a}
 	child := &browserTabState{ID: a.tabID, Key: a.key, Handle: a.key.Handle()}
 	b := &browserWiring{log: slog.New(slog.DiscardHandler), tabs: map[cef.Handle]*browserTabState{child.Handle: child}}
-	for _, c := range []struct {
-		failure error
-		want    int
-	}{
-		{errRestoreGeometrySuperseded, adoptionPresentationLimit},
-		{context.Canceled, 1},
-		{errors.New(errRestoreSelectionSuperseded.Error()), 1},
-	} {
-		calls := 0
-		a.activation.nativeGuard = func() error { calls++; return c.failure }
-		if err := b.presentCreatedTab(op); err != c.failure || calls != c.want {
-			t.Errorf("presentation = %v after %d attempts, want %v after %d", err, calls, c.failure, c.want)
+	for _, failure := range []error{context.Canceled, errors.New(errRestoreSelectionSuperseded.Error())} {
+		a.activation.nativeGuard = func() error { return failure }
+		if err := b.presentCreatedTab(op); err != failure {
+			t.Errorf("presentation = %v, want %v", err, failure)
 		}
 	}
 	child.ID = "replacement"

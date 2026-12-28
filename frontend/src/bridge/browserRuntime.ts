@@ -3,6 +3,7 @@ import { createBrowserBootstrap, type BrowserBootstrap } from './browserBootstra
 import { installPageHostClient } from './client';
 import { markRecoveryStart } from './connectTiming';
 import { installPageTransport } from './transport';
+import { installPageConnection } from './acrossDrops';
 import { ReconnectFailure, type RecoveryContext } from './reconnectController';
 import { createRecoveryOwners, type Recovery } from './recoveryOwners';
 
@@ -46,6 +47,7 @@ export function initializeBrowserRuntime(): BrowserBootstrap | undefined {
   } });
   installPageTransport(runtime.transport);
   installPageHostClient(runtime.client);
+  installPageConnection(runtime.controller);
   const controller = runtime.controller, client = runtime.client;
   // A line logged while the socket is down (a Retry is pressed only then) would be refused unsent, so it waits for the
   // next ready connection and carries how long it waited; the page console has it at once. At most 16 wait.

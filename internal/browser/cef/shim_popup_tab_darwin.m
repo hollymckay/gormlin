@@ -42,7 +42,7 @@ int shim_popup_tab_prepare(int opener_handle, int opener_id, int popup_id, int d
   for (int i = 0; i < TAB_PENDING_MAX && p == NULL; i++)
     if (g_tabs[i].handle == 0) p = &g_tabs[i];
   shim_mac_content_t* opener = shim_mac_content_get(opener_handle);
-  if (!g_window || !opener) return refuse(opener_handle, popup_id, TAB_SHELL_GONE, "opener_record_missing");
+  if (!g_window) return refuse(opener_handle, popup_id, TAB_SHELL_GONE, "shell_window_missing");
   if (p == NULL) return refuse(opener_handle, popup_id, TAB_TABLE_FULL, "");
   /* As every tab of its kind: a secure popup gets no WebMCP polyfill. */
   int kind = shim_popup_opener_kind(opener_handle);
@@ -63,7 +63,8 @@ int shim_popup_tab_prepare(int opener_handle, int opener_id, int popup_id, int d
     shim_table_free(handle);
     return refuse(opener_handle, popup_id, TAB_SLOT_FAILED, "mac_content_state_unavailable");
   }
-  r->x = opener->x; r->y = opener->y; r->width = opener->width; r->height = opener->height;
+  r->width = 800; r->height = 600; /* the stage places it when it is shown */
+  if (opener) { r->x = opener->x; r->y = opener->y; r->width = opener->width; r->height = opener->height; }
   if (*extra_info != NULL) (*extra_info)->base.release(&(*extra_info)->base);
   *extra_info = extra; /* CEF takes this reference; NULL for a secure popup */
   memset(p, 0, sizeof(*p));

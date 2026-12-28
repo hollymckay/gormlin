@@ -30,7 +30,7 @@ func (s *Service) prepareRoute(ctx context.Context, req seam.PalaceTurnContextRe
 	// else the standing agent's profile, else the single-database fallback.
 	if route.Status == "workspace_route" {
 		s.logRouteSource(req, sourceWorkspace, route.Request.Profile, "", nil)
-	} else if profile := agentProfileName(req.StandingAgentID); profile != "" {
+	} else if profile := palacescope.AgentProfileName(req.StandingAgentID); profile != "" {
 		if r, prepared, ok := s.routeWithAgentProfile(ctx, req, excluded, profile); ok {
 			return r, prepared, nil
 		}

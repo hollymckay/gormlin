@@ -54,7 +54,7 @@ func (b *browserWiring) presentAdoptedTab(work context.Context, a *browserPopupA
 		}
 	}
 	if !a.background && b.adoptionSelectionCurrent(a) {
-		err := b.presentPopupActivation(ctx, a, nil)
+		err := b.presentPopupActivation(ctx, a)
 		// No fresh epoch after timeout/cancellation. Existing tickets stay
 		// retained on the tab for factual settlement or explicit Retry.
 		if err != nil {

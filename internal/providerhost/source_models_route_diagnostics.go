@@ -50,7 +50,7 @@ func discoverySourceCause(cause string) seam.SourceModelsCause {
 		return seam.SourceModelsCauseInventoryInvalid
 	case "route_credential_mismatch", "credential_expired", "credential_absent":
 		return seam.SourceModelsCauseCredentialAbsent
-	case "credential_rejected", "provider_http_401", "provider_http_403":
+	case "credential_rejected", "provider_http_401", "provider_http_403", seam.CauseChatGPTSignInAgain:
 		return seam.SourceModelsCauseCredentialRejected
 	case "discovery_unsupported":
 		return seam.SourceModelsCauseUnsupported

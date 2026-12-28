@@ -172,6 +172,8 @@ func handleApplyFailure(err error) error {
 			return typed
 		}
 		switch typed.UnderlyingCause.Type {
+		case seam.CauseChatGPTSignInAgain:
+			return typed
 		case CauseCredentialAbsent:
 			return unavailableFailure(CauseCredentialAbsent)
 		case CauseCredentialRejected:

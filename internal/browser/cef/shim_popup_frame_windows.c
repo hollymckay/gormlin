@@ -132,6 +132,7 @@ static int register_frame_class(HINSTANCE instance) {
   wc.cbWndExtra = sizeof(void*);
   wc.lpfnWndProc = frame_proc;
   wc.hInstance = instance;
+  wc.hIcon = LoadIconW(instance, MAKEINTRESOURCEW(1)); /* tools/icons/gormlin.rc */
   wc.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
   wc.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
   wc.lpszClassName = k_frame_class;
@@ -203,7 +204,9 @@ int shim_popup_frame_prepare(int opener_handle, int opener_id, int popup_id,
   slot->popup_id = popup_id;
   slot->seq = shim_popup_seq_next();
   slot->window_token = window_token;
-  HWND frame = CreateWindowExW(0, k_frame_class, L"", style, x, y, w, h, owner, NULL, instance, data);
+  /* An owned window never goes behind its owner; a link's own window can. */
+  int own = popup_id > 0 && (popup_id & SHIM_LINK_WINDOW_ID) != 0;
+  HWND frame = CreateWindowExW(0, k_frame_class, L"", style, x, y, w, h, own ? NULL : owner, NULL, instance, data);
   DWORD create_error = frame == NULL ? GetLastError() : 0;
   if (frame == NULL || !IsWindow(frame)) {
     shim_popup_frame_data_release(data);

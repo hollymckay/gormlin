@@ -29,6 +29,7 @@ fp_create_window_t p_cef_window_create_top_level;
 fp_create_browser_view_t p_cef_browser_view_create;
 fp_get_browser_view_t p_cef_browser_view_get_for_browser;
 Display* (*p_cef_get_xdisplay)(void);
+struct _cef_image_t* (*p_cef_image_create)(void); /* shim_views_icon.c */
 cef_task_runner_t* (*p_cef_task_runner_get_for_current_thread)(void);
 cef_v8value_t* (*p_cef_v8value_create_function)(const cef_string_t*, cef_v8handler_t*);
 cef_v8value_t* (*p_cef_v8value_create_string)(const cef_string_t*);
@@ -118,6 +119,7 @@ static int load_cef(const unsigned short* dir, int len) {
   LOAD_REQUIRED(cef_browser_view_create, fp_create_browser_view_t);
   LOAD_REQUIRED(cef_browser_view_get_for_browser, fp_get_browser_view_t);
   LOAD_REQUIRED(cef_get_xdisplay, void*);
+  LOAD_REQUIRED(cef_image_create, void*);
   LOAD_REQUIRED(cef_task_runner_get_for_current_thread, void*);
   p_cef_v8value_create_function = (void*)dlsym(g_cef, "cef_v8_value_create_function");
   p_cef_v8value_create_string = (void*)dlsym(g_cef, "cef_v8_value_create_string");

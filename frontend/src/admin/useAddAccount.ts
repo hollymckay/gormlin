@@ -1,6 +1,8 @@
 /** One route setup session shared by Admin and onboarding. Connect enrolls through the canonical host authority. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { acrossEveryDrop, commandAcrossDrops, NoLongerWanted } from '../bridge/acrossDrops';
+import { transportDropCause } from '../bridge/transportDropCause';
 import type { ProviderTopology } from '../bridge/generated/providers.gen';
 import { type ProviderRouteEnrollment } from '../bridge/generated/providers.gen';
 import type { DiscoveredCredentialSource } from '../bridge/generated/providers.gen';
@@ -15,9 +17,8 @@ import { DEFAULT_PROVIDER_ROUTE, providerRoute, type ProviderRouteId, } from '..
 import { providerChoiceForRoute, routeKeyProvider } from './addAccountRoute';
 import { codexAccountCount, codexSignInLine, effectiveScreen, ollamaCloudLine, ollamaCloudSource, ollamaHalfAccount, sourceInUse, type KeyChoice } from './addAccountExisting';
 import { useOllamaEndpoint } from './ollamaEndpoint';
-import { routeForSource, defaultAccountName, enrollmentFailureLine, enrollmentFailureState, observedRouteEnrollment, } from './providerAddAccount';
+import { cancelledLine, routeForSource, defaultAccountName, enrollmentFailureLine, enrollmentFailureState, observedRouteEnrollment, } from './providerAddAccount';
 import { routeKind } from './providerAccounts';
-import { connectionCancelLine } from '../bridge/providerConnectionCancel';
 import { stateFor, type PresentationState } from '../state-vocab';
 import { adminErrorText } from './adminErrorText';
 const errorText = (e: unknown) => adminErrorText(e, 'Not confirmed');
@@ -39,23 +40,26 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
     const revisionRef = useRef(revision);
     revisionRef.current = revision;
     const sourceIntent = useRef<ProviderRouteEnrollment>();
-    const cancelWanted = useRef(false), connectionRunning = useRef(false);
+    const connectionRunning = useRef(false);
+    const attempt = useRef<AbortController>(); // the last Connect; aborted once the person cancelled it, or left
     const [cancelPending, setCancelPending] = useState(false);
     const lifetime = useRef(0);
     useEffect(() => {
         lifetime.current++;
         return () => {
             lifetime.current++;
+            attempt.current?.abort();
             // ChatGPT opens a browser tab that can unmount Admin. Explicit Cancel still owns cancellation.
-            if (connectionRunning.current && sourceIntent.current && sourceIntent.current.route_type_id !== 'openai.subscription.responses')
-                void client.cancelProviderRouteEnrollment(sourceIntent.current.command_id).catch(() => undefined);
+            const running = connectionRunning.current ? sourceIntent.current : undefined;
+            if (running && running.route_type_id !== 'openai.subscription.responses')
+                void acrossEveryDrop(() => client.cancelProviderRouteEnrollment(running.command_id)).catch(() => undefined);
         };
     }, [active, client]);
     const route = providerRoute(routeId);
     const discovery = useRouteDiscovery(client, active);
     const setup = useClaudeCodeSetup(client);
     const codexInstall = useCodexInstall(client, active && routeId === 'openai-codex', discovery.recheck, freshSetup ? 'onboarding' : 'admin');
-    const apiKeys: OnboardingAPIKeyController = useOnboardingAPIKeys(client.connectOnboardingAPIKey, freshSetup, client.cancelOnboardingAPIKey, client.uiEvent);
+    const apiKeys: OnboardingAPIKeyController = useOnboardingAPIKeys(client, freshSetup);
     const sources = useMemo(() => {
         if (!discovery.sources)
             return null;
@@ -98,6 +102,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         setKeyChoice('found');
         setPicked(null);
         sourceIntent.current = undefined;
+        attempt.current = undefined; // what a cancel of it is still to say is not about this service
         setConnectError(null);
         setConnectErrorState(undefined);
         setFilePickError(null);
@@ -135,7 +140,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
             }
             setPicked(pickedCodexSource(reply.path, reply.installation_path));
             sourceIntent.current = undefined;
-        }).catch((e) => setFilePickError(errorText(e)))
+        }).catch((e) => setFilePickError(transportDropCause(e) === null ? errorText(e) : 'The connection to Gormlin was lost while you chose. Choose the file again.'))
             .finally(() => setFilePickPending(false));
     }, [client, filePickPending]);
     const canConnect = Boolean(chosen && !connecting && !cancelPending
@@ -151,7 +156,8 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         if (!canConnect || connecting)
             return null;
         const session = lifetime.current;
-        cancelWanted.current = false;
+        const stop = new AbortController(), button = freshSetup ? 'Continue' : 'Connect';
+        attempt.current = stop;
         connectionRunning.current = true;
         setConnecting(true);
         setConnectError(null);
@@ -193,23 +199,21 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
                 });
                 sourceIntent.current = request;
                 const epoch = lifetime.current;
-                if (cancelWanted.current)
-                    throw Object.assign(new Error('Cancellation requested. Connect again to retry the same request.'), {
-                        code: 'ERR-CANCELLED'
-                    });
                 try {
-                    await client.enrollProviderRoute(request);
+                    await commandAcrossDrops(button, () => client.enrollProviderRoute(request), stop.signal);
                 }
                 catch (cause) {
                     if (lifetime.current !== epoch)
                         return null;
+                    if (cause instanceof NoLongerWanted)
+                        throw cause; // the connection is down: there is nothing to look at
                     const observed = await refreshTopology().catch(() => null);
                     if (!(observed && observedRouteEnrollment(observed, request)))
                         throw cause;
                 }
                 if (lifetime.current !== epoch)
                     return null;
-                if (cancelWanted.current) {
+                if (stop.signal.aborted) {
                     fail('This connection committed before cancellation completed and is preserved.');
                     return null;
                 }
@@ -218,12 +222,12 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
                     const companion = cloudRequest({ account_id: request.account_id, label: request.account_label });
                     sourceIntent.current = companion;
                     try {
-                        await client.enrollProviderRoute(companion);
+                        await commandAcrossDrops(button, () => client.enrollProviderRoute(companion), stop.signal);
                     }
                     catch (cause) {
                         if (lifetime.current !== epoch)
                             return null;
-                        const observed = await refreshTopology().catch(() => null);
+                        const observed = cause instanceof NoLongerWanted ? null : await refreshTopology().catch(() => null);
                         if (!(observed && observedRouteEnrollment(observed, companion))) {
                             fail(`Ollama is connected with its local models. Its cloud models were not added: ${errorText(cause)}. Press Connect to try again.`);
                             return null;
@@ -243,7 +247,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
                 if (lifetime.current !== session)
                     return null;
                 void refreshTopology().catch(() => undefined);
-                if (cancelWanted.current) {
+                if (stop.signal.aborted) {
                     fail('This connection committed before cancellation completed and is preserved.');
                     return null;
                 }
@@ -253,7 +257,11 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
             }
         }
         catch (e) {
-            if (lifetime.current === session) {
+            if (lifetime.current === session && e instanceof NoLongerWanted) {
+                setConnectError(e.message);
+                setConnectErrorState(stateFor('cancelled'));
+            }
+            else if (lifetime.current === session) {
                 void client.uiEvent({ level: 'warn', event: 'provider.route_connect_failed', surface: 'admin', cause: errorText(e).slice(0, 200) }).catch(() => undefined);
                 setConnectError(enrollmentFailureLine(e));
                 setConnectErrorState(enrollmentFailureState(e));
@@ -261,35 +269,42 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         }
         finally {
             connectionRunning.current = false;
+            // The host has answered this command and would only repeat the answer: another press is a new command for the same account.
+            if (sourceIntent.current)
+                sourceIntent.current = { ...sourceIntent.current, command_id: crypto.randomUUID() };
             if (lifetime.current === session)
                 setConnecting(false);
         }
         return null;
-    }, [apiKeys, canConnect, client, cloud, connecting, fail, joins, keyProvider, refreshTopology, route, routeId, screen.source, taken, endpoint.labelSuffix]);
+    }, [apiKeys, canConnect, client, cloud, connecting, fail, freshSetup, joins, keyProvider, refreshTopology, route, routeId, screen.source, taken, endpoint.labelSuffix]);
     const cancelConnect = useCallback(async () => {
         if (cancelPending)
             return;
-        cancelWanted.current = true;
+        const cancelled = attempt.current;
+        cancelled?.abort();
         setCancelPending(true);
         const epoch = lifetime.current;
+        const running = sourceIntent.current?.command_id;
+        const added = sourceIntent.current?.route_instance_id ?? (keyProvider === undefined ? undefined : apiKeys.request(keyProvider)?.route_instance_id);
         try {
-            const reply = sourceIntent.current
-                ? await client.cancelProviderRouteEnrollment(sourceIntent.current.command_id)
+            const reply = running !== undefined
+                ? await acrossEveryDrop(() => client.cancelProviderRouteEnrollment(running))
                 : keyProvider !== undefined ? await apiKeys.cancel(keyProvider) : null;
-            if (reply && lifetime.current === epoch) {
-                setConnectError(connectionCancelLine(reply));
+            const line = reply && await cancelledLine(reply, added, refreshTopology);
+            if (line && lifetime.current === epoch && attempt.current === cancelled) {
+                setConnectError(line);
                 setConnectErrorState(stateFor('cancelled'));
             }
         }
         catch (cause) {
-            if (lifetime.current === epoch)
+            if (lifetime.current === epoch && attempt.current === cancelled)
                 fail(`Cancellation was not confirmed: ${errorText(cause)}`);
         }
         finally {
             if (lifetime.current === epoch)
                 setCancelPending(false);
         }
-    }, [apiKeys, cancelPending, client, fail, keyProvider]);
+    }, [apiKeys, cancelPending, client, fail, keyProvider, refreshTopology]);
     return {
         route, chosen, setRoute, screen, discoveryReading: discovery.reading, setup, codexInstall, runSetupCommand, recheck, apiKeyProvider: keyProvider, keyGuidance: route.keyGuidance, apiKeys, keyChoice, setKeyChoice,
         keyChoiceOffered: Boolean(baseScreen.alternativePaste && !inUseBy), codexSignInLine: codexSignInLine(codexAccountCount(existing)),

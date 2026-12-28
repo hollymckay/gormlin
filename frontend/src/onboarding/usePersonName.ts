@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { unanswered } from '../bridge/acrossDrops';
 import { createPushedReadController } from '../bridge/stateTopic';
 import { createUIEventReporter } from '../diagnostic/uiEvent';
 import { setupCause } from './setupDiagnostics';
@@ -40,11 +41,14 @@ export function usePersonName(client: HostClient, active: boolean): PersonNameFi
     alive.current = true; reporter.current = createUIEventReporter((event) => client.uiEvent(event));
     return () => { alive.current = false; reporter.current?.dispose(); reporter.current = undefined; };
   }, [client]);
+  // Typed text that is not saved: a read that comes late, as after a dropped connection, must not write over it.
+  const guard = useRef({ dirty: false, saving: false });
+  guard.current = { dirty: saved !== null && value !== saved, saving };
   const read = useCallback(async () => {
     try {
       const config = await client.readConfig(); if (!alive.current) return;
       const name = config.general.person_name ?? '';
-      setSaved(name); setValue(name); setAboutDatabase(config.general.about_database ?? ''); setError('');
+      setSaved(name); if (!guard.current.dirty) setValue(name); setAboutDatabase(config.general.about_database ?? ''); setError('');
       reporter.current?.report({ level: 'debug', event: 'onboarding.person_name_read', surface: 'onboarding', fields: { config_revision: config.revision, ...facts(name) } });
     } catch (cause) {
       if (!alive.current) return;
@@ -55,8 +59,6 @@ export function usePersonName(client: HostClient, active: boolean): PersonNameFi
   }, [client]);
   useEffect(() => { if (active) void read(); }, [active, read]);
   // Admin > General or another surface changed the name: follow it while the field is clean. Typed text or a running save is kept (logged).
-  const guard = useRef({ dirty: false, saving: false });
-  guard.current = { dirty: saved !== null && value !== saved, saving };
   useEffect(() => active ? createPushedReadController(client, 'config', async () => {
     if (guard.current.dirty || guard.current.saving) {
       reporter.current?.report({ level: 'info', event: 'onboarding.person_name_push_read_skipped', surface: 'onboarding', fields: { cause: guard.current.saving ? 'busy' : 'unsaved_edits' } });
@@ -79,7 +81,7 @@ export function usePersonName(client: HostClient, active: boolean): PersonNameFi
       return true;
     } catch (cause) {
       const code = setupCause(cause);
-      if (alive.current) setError(`What to call you was not saved: ${causeWords(code)}.`);
+      if (alive.current) setError(`What to call you ${unanswered(cause) ? 'could not be confirmed as saved' : 'was not saved'}: ${causeWords(code)}.`);
       reporter.current?.report({ level: 'warn', event: 'onboarding.person_name_save_failed', surface: 'onboarding', cause: code,
         fields: { ...facts(name), effect: 'stays on the step; nothing retried on its own' } });
       return false;

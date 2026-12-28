@@ -68,6 +68,10 @@ int shim_lifecycle_window_show_allowed(uint64_t token) {
  for(life_window_t* w=windows;w;w=w->next) if(w->token==token) return !profile_hidden(w->profile);
  return 1;
 }
+int shim_lifecycle_window_hide(uint64_t token) {
+ for(life_window_t* w=windows;w;w=w->next) if(w->token==token) return shim_window_native_hide(w->native_handle);
+ return 0;
+}
 
 uint64_t shim_lifecycle_window_reserve(int kind) {
  // A reserved asynchronous browser may produce its window after the fence.

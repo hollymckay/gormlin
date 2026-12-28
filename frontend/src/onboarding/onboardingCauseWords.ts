@@ -7,6 +7,8 @@ const CAUSE_WORDS: Readonly<Record<string, string>> = {
   onboarding_route_identity_unobserved: 'the chosen model is not tied to a listed route yet',
   inventory_not_observed: 'the model list was not returned',
   setup_transport_unavailable: 'Gormlin could not reach the host',
+  host_restarted: 'Gormlin was restarted before it answered; press Continue again',
+  disconnected: 'the connection to Gormlin ended',
   setup_reply_invalid: 'the host reply was not usable',
   config_transport_unavailable: 'Gormlin could not reach its settings',
   config_reply_invalid: 'the settings reply was not usable',

@@ -24,8 +24,11 @@ func cloneUsageData[T any](source T) T {
 
 // detachedViews deep-copies the views of frozen book states for a read whose
 // result leaves the store's ownership (AttemptsInWindow). Reads that stay
-// inside one summary use views instead.
-func detachedViews(states []attemptState) []seam.UsageAttemptView {
+// inside one summary use views instead. States arrive as pointers to frozen
+// book entries or to this read's own detached clones; either way each view is
+// cloned again, so nested evidence, overrides and numeric facts never alias
+// the store or a sibling row.
+func detachedViews(states []*attemptState) []seam.UsageAttemptView {
 	out := make([]seam.UsageAttemptView, len(states))
 	for i := range states {
 		out[i] = cloneUsageData(states[i].view)

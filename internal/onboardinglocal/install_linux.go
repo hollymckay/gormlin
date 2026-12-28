@@ -22,9 +22,9 @@ func (linuxInstaller) observe(context.Context, *Manager, *operation) installObse
 	if err != nil {
 		path = linuxUserOllamaPath()
 	}
-	effects := []string{"Download the official Ollama Linux archive for this CPU architecture.", "Install only under your user account; no system directories, administrator privileges, or background services are used.", "Start Ollama for this user and pull the configured embedding model."}
+	effects := []string{"Download the official Ollama Linux archive for this CPU architecture.", "Install only under your user account; no system directories, administrator privileges, or background services are used.", "Start Ollama now and whenever Gormlin starts, and pull the configured embedding model."}
 	if path != "" {
-		return installObservation{platform: "linux", state: "installed", appPath: path, available: true, effects: effects}
+		return installObservation{platform: "linux", state: "installed", appPath: path, place: filepath.Dir(path), available: true, effects: effects}
 	}
 	if _, ok := linuxArchiveName(runtime.GOARCH); !ok {
 		return installObservation{platform: "linux", state: "unsupported", cause: "unsupported_architecture"}

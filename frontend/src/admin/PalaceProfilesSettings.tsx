@@ -80,7 +80,8 @@ export function PalaceProfilesSettings({ client, visible = true }: { readonly cl
   const [editor, setEditor] = useState<Editor>({ resetVersion: 0, latestSaved: null, draftBase: null, draft: [] });
   const { latestSaved, draftBase, draft } = editor;
   const [busy, setBusy] = useState(false); const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null); const [status, setStatus] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null); const [readError, setReadError] = useState<string | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
   const { announce } = useAnnouncer();
   const [loadedAnnouncement, setLoadedAnnouncement] = useState<{ snapshot: SavedProfilesSnapshot; current(): boolean } | null>(null);
   const observed = useRef<{ snapshot: SavedProfilesSnapshot; current(): boolean } | null>(null);
@@ -138,10 +139,10 @@ export function PalaceProfilesSettings({ client, visible = true }: { readonly cl
             ? { ...previous, latestSaved: snapshot }
             : { resetVersion: reset, latestSaved: snapshot, draftBase: snapshot, draft: cloneDrafts(snapshot.rows) };
         });
-        setError(previous => guard.isCurrent() ? null : previous);
+        setReadError(previous => guard.isCurrent() ? null : previous);
       } catch (cause) {
         if (guard.isCurrent()) {
-          if (resetRequest.current <= cancelledReset.current) setError(previous => guard.isCurrent() ? adminErrorText(cause, 'configuration readback failed.') : previous);
+          setReadError(previous => guard.isCurrent() ? adminErrorText(cause, 'configuration readback failed.') : previous);
           void client.uiEvent({ level: 'error', event: 'pane.read.failed', surface: 'admin', fields: {
             reader: 'admin.palace-profiles', selection: 'palace-profiles', epoch: guard.epoch ?? -1,
             required: guard.recovery !== undefined, cause: cause instanceof ReadInvalidated ? 'invalidated' : 'read-refused',
@@ -184,9 +185,9 @@ export function PalaceProfilesSettings({ client, visible = true }: { readonly cl
       resetRequest.current++;
       const messages = ['Palace profiles saved.'];
       if (receipt.consumer_errors.length) messages.push(`Consumer reported: ${receipt.consumer_errors.join(' · ')}`);
-      try { await owner!.refresh(); }
-      catch { return; } finally { cancelledReset.current = resetRequest.current; }
       if (current()) setStatus(previous => current() ? messages.join(' ') : previous);
+      try { await owner!.refresh(); cancelledReset.current = resetRequest.current; }
+      catch (cause) { if (!(cause instanceof ReadInvalidated)) cancelledReset.current = resetRequest.current; } // a cut read: the next connection reads again
     } catch (cause) {
       if (current()) setError(previous => current() ? adminErrorText(cause, 'Palace profiles could not be saved.') : previous);
     } finally { setBusy(previous => controller.current === owner ? false : previous); }
@@ -201,7 +202,7 @@ export function PalaceProfilesSettings({ client, visible = true }: { readonly cl
     <div className="palaceProfiles__actions"><span>{editorStatus}</span><button type="button" disabled={locked} onClick={() => void reload()}>{refreshing ? 'Reloading…' : 'Reload saved settings'}</button><button type="button" disabled={locked} onClick={() => setDraft((items) => [...items, blankProfile()])}>Add profile</button><button type="button" disabled={locked || !dirty || !latestSaved} onClick={() => { if (latestSaved) { loadSaved(latestSaved); setError(null); setStatus('Loaded the saved Palace profiles.'); } }}>Discard</button><button className="palaceProfiles__primary" type="button" disabled={locked || !dirty} onClick={() => void save()}>{busy ? 'Saving…' : 'Save profiles'}</button></div>
     {profileStatus && nativeStatusText(profileStatus) !== '' && <p role="status">{nativeStatusText(profileStatus)}</p>}
     {retry && !dirty && <button type="button" disabled={locked} onClick={() => void save(true)}>Retry saved profiles</button>}
-    {error && <p className="palaceProfiles__error" role="alert"><CodedMessage text={error} /></p>}{status && <p role="status">{status}</p>}
+    {(error ?? readError) && <p className="palaceProfiles__error" role="alert"><CodedMessage text={error ?? readError ?? ''} /></p>}{status && <p role="status">{status}</p>}
   </section>;
 }
 

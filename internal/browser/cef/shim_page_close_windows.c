@@ -52,7 +52,7 @@ static int live_page_tab(int handle) {
 
 static int page_tab_count(void) {
   int count = 0;
-  for (int handle = shim_table_next(0); handle; handle = shim_table_next(handle))
+  for (int handle = shim_native_next(0); handle; handle = shim_native_next(handle))
     if (live_page_tab(handle)) ++count;
   return count;
 }
@@ -174,13 +174,14 @@ int shim_close_ask(int handle) {
 }
 
 int shim_page_close_ready(void) {
-  for (int handle = shim_table_next(0); handle; handle = shim_table_next(handle))
+  /* WM_CLOSE can also belong to a browser kept after its tab went away. */
+  for (int handle = shim_native_next(0); handle; handle = shim_native_next(handle))
     if (finish_if_ready(handle, shim_lifecycle_creation_key(handle), 1)) return handle;
   return 0;
 }
 
 static void ask_page_tabs(void) {
-  for (int handle = shim_table_next(0); handle; handle = shim_table_next(handle))
+  for (int handle = shim_native_next(0); handle; handle = shim_native_next(handle))
     if (live_page_tab(handle)) (void)shim_close_ask(handle);
 }
 

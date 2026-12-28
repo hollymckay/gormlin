@@ -5,6 +5,7 @@ import type { ProviderTopology } from '../bridge/generated/providers.gen';
 import type { RecoverableProviderTopologyObservation } from '../admin/providerTopologyObservation';
 import { adminErrorText } from '../admin/adminErrorText';
 import type { RecoveryContext } from '../bridge/reconnectController';
+import { acrossDrops } from '../bridge/acrossDrops';
 import { createPushedReadController, ReadInvalidated, type PushedReadController, type ReadGuard } from '../bridge/stateTopic';
 import { subscribeProviderModelInvalidation } from '../bridge/providerModelInvalidationEvents';
 
@@ -148,7 +149,16 @@ export function useChatModelCatalog(client: HostClient, ready: HostReady | null,
   }), [refreshChatModels]);
 
   const recover = useCallback((recovery: RecoveryContext) => drain(recovery), [drain]);
-  const refresh = useCallback(() => drain(), [drain]);
+  // A read that a new connection cut off is asked again for that one: once per replacement, never for a failed read.
+  const refresh = useCallback(async () => {
+    for (;;) {
+      const admission = lifetime.current, asked = identity(inputs.current.ready);
+      try { return await acrossDrops(() => drain()); }
+      catch (cause) {
+        if (!(cause instanceof ReadInvalidated) || lifetime.current === admission && identity(inputs.current.ready) === asked) throw cause;
+      }
+    }
+  }, [drain]);
   const current = source !== null || (!!context.current && context.current.isCurrent() && !context.current.signal.aborted);
   const observationCurrent = current && !!latest.current?.guard.isCurrent();
   const providerTopology: RecoverableProviderTopologyObservation = {

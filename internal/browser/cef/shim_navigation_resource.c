@@ -8,6 +8,7 @@
  * browser and frame may be NULL for requests no browser owns. Each callback
  * releases every one once, on every exit (gormlin_bugs:591). */
 #include "shim_navigation_private.h"
+#include "shim_link_referrer.h"
 
 static void release_resource_args(cef_browser_t* browser, cef_frame_t* frame,
     cef_request_t* request, cef_response_t* response) {
@@ -35,6 +36,14 @@ static void CEF_CALLBACK on_resource_redirect(
   release_resource_args(browser, frame, request, response);
 }
 
+static int CEF_CALLBACK on_resource_response(
+    cef_resource_request_handler_t* self, cef_browser_t* browser,
+    cef_frame_t* frame, cef_request_t* request, cef_response_t* response) {
+  shim_link_policy_note(((shim_site_handler_t*)self)->site.browser_id, frame, request, response);
+  release_resource_args(browser, frame, request, response);
+  return 0;
+}
+
 static void CEF_CALLBACK on_resource_load_complete(
     cef_resource_request_handler_t* self, cef_browser_t* browser,
     cef_frame_t* frame, cef_request_t* request, cef_response_t* response,
@@ -58,10 +67,16 @@ static cef_resource_request_handler_t* resource_request_handler(
   nav_resource_handler_t* h;
   int trunc_frame = 0, trunc_url = 0;
   if (request == NULL || browser == NULL) return NULL;
-  /* Only main-frame navigations are observed; every other request takes
-   * CEF's default path unless an agent drives a browser. */
-  if (!is_navigation || !frame_is_main(frame))
-    return shim_site_handler(browser, frame, is_navigation, initiator);
+  if (!is_navigation) return shim_site_handler(browser, frame, is_navigation, initiator);
+  /* A subframe has its own header but no top-level navigation receipts. */
+  if (!frame_is_main(frame)) {
+    shim_site_handler_t* sub = (shim_site_handler_t*)shim_nav_rc_new(sizeof(cef_resource_request_handler_t), sizeof(*sub));
+    if (!sub) return NULL;
+    shim_site_request_init(sub, browser, SHIM_SITE_FRAME, initiator);
+    shim_file_serve(&sub->handler);
+    sub->handler.on_resource_response = on_resource_response;
+    return &sub->handler;
+  }
   int bid = browser_id(browser);
   h = (nav_resource_handler_t*)shim_nav_rc_new(
       sizeof(cef_resource_request_handler_t), sizeof(*h));
@@ -84,6 +99,7 @@ static cef_resource_request_handler_t* resource_request_handler(
   shim_file_serve(&h->base.handler);
   h->base.handler.on_resource_redirect = on_resource_redirect;
   h->base.handler.on_resource_load_complete = on_resource_load_complete;
+  h->base.handler.on_resource_response = on_resource_response;
   emit_native(0, SHIM_NAV_RESOURCE_START, h->browser_id, h->request_id, 0,
                 0, h->transition, h->flags, h->frame_id, h->frame_len, h->url,
                 h->url_len, h->truncated);

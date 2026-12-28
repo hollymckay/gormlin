@@ -96,6 +96,7 @@ function AccountRow({ row, client, revision, shortname, shortnameRevision, onSho
 }) {
   const compatRoute = row.routes.find(({ route }) => route.route_type_id === COMPAT_ROUTE_TYPE_ID && route.compat);
   const [priceOpen, setPriceOpen] = useState(false);
+  const [signIns, setSignIns] = useState(0);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const openPrice = () => { if (detailsRef.current) detailsRef.current.open = true; setPriceOpen(true); };
   const label = generatedCollisionLabel(row, shortname) ?? row.account.label;
@@ -129,11 +130,12 @@ function AccountRow({ row, client, revision, shortname, shortnameRevision, onSho
             value={shortname.image_generation} onSaved={onShortnameSaved} />}
         {ollamaSubscription &&
           <ProviderAccountPlanCredit client={client} account={row.account} onSaved={refreshTopology} />}
-        <ProviderAccountActions client={client} row={row} source={source} onChanged={onChanged} />
+        <ProviderAccountActions client={client} row={row} source={source} onChanged={onChanged}
+          onSignedIn={async () => { await onChanged(); setSignIns((count) => count + 1); }} />
       </div>
       {compatRoute?.route.compat && <CompatAccountSection client={client} accountID={row.account.account_id} compat={compatRoute.route.compat}
         models={modelIds} onProbed={onChanged} priceOpen={priceOpen} onPriceOpen={setPriceOpen} />}
-      <ProviderAccountModels client={client} row={row} revision={revision} refreshTopology={refreshTopology} />
+      <ProviderAccountModels client={client} row={row} revision={revision} signIns={signIns} refreshTopology={refreshTopology} />
       <details className="providerAccounts__identity"><summary>Details Gormlin keeps</summary>
         <dl>
           <div><dt>Account</dt><dd>{label} · <code>{row.account.account_id}</code></dd></div>

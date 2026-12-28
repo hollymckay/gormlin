@@ -233,6 +233,11 @@ static int add_search_item(cef_context_menu_params_t* params,
   return added;
 }
 
+void shim_context_menu_add_link(cef_menu_model_t* model, shim_context_menu_policy_t* policy) {
+  add_recorded_item(model, GORM_MENU_OPEN_LINK_TAB,
+                    SHIM_UTF16_LITERAL("Open link in new tab"), policy);
+}
+
 void shim_context_menu_add_gormlin_items(cef_context_menu_params_t* params,
                                          cef_menu_model_t* model,
                                          int context_kind,
@@ -266,8 +271,7 @@ void shim_context_menu_add_gormlin_items(cef_context_menu_params_t* params,
   }
   if (has_link) {
     if (shim_kind_is_page(context_kind))
-      add_recorded_item(model, GORM_MENU_OPEN_LINK_TAB,
-          SHIM_UTF16_LITERAL("Open link in new tab"), policy);
+      shim_context_menu_add_link(model, policy);
     add_recorded_item(model, GORM_MENU_COPY_LINK_ADDRESS,
         SHIM_UTF16_LITERAL("Copy link address"), policy);
   }

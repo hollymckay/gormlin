@@ -5,6 +5,7 @@
 #include "include/capi/views/cef_fill_layout_capi.h"
 #include "shim_mac_page_window.h"
 #include "shim_secure_capture.h"
+#include "shim_download.h"
 
 #define POPUP_WINDOWS_MAX 128
 typedef struct {
@@ -55,16 +56,38 @@ static int CEF_CALLBACK popup_window_allows(cef_window_delegate_t* self, cef_win
   return 1;
 }
 
-/* Centered, as large as the page asked for its content to be (800 by 600 when
- * it did not ask), and no larger than the screen. */
-static void popup_window_size(cef_window_t* window, int width, int height) {
+/* As large as the page asked for its content to be (800 by 600 when it did not
+ * ask), and no larger than its screen. Where the page asked, wholly on the
+ * screen that place is on; in the middle of the active one when it did not ask,
+ * or no screen is there. A page counts from the top left of the first screen,
+ * Cocoa from its bottom left. */
+static void popup_window_place(cef_window_t* window, const shim_lifecycle_browser_t* entry) {
+  int width = entry->popup_width, height = entry->popup_height, asked = 0;
   NSView* view = (NSView*)window->get_window_handle(window);
   NSWindow* native = [view window];
   NSSize outer = [native frameRectForContentRect:NSMakeRect(0, 0, width > 0 ? width : 800,
                                                             height > 0 ? height : 600)].size;
-  NSSize screen = [[NSScreen mainScreen] visibleFrame].size;
-  cef_size_t size = {(int)MIN(outer.width, screen.width), (int)MIN(outer.height, screen.height)};
+  NSRect free = [[NSScreen mainScreen] visibleFrame];
+  CGFloat x = entry->popup_x_set ? entry->popup_x : NSMidX(free);
+  CGFloat y = entry->popup_y_set ? NSMaxY([[[NSScreen screens] firstObject] frame]) - entry->popup_y : NSMidY(free);
+  if (entry->popup_x_set || entry->popup_y_set) {
+    for (NSScreen* at in [NSScreen screens]) {
+      NSRect all = [at frame];
+      if (x < NSMinX(all) || x >= NSMaxX(all) || y <= NSMinY(all) || y > NSMaxY(all)) continue;
+      free = [at visibleFrame];
+      asked = 1;
+      break;
+    }
+  }
+  CGFloat w = MIN(outer.width, NSWidth(free)), h = MIN(outer.height, NSHeight(free));
+  cef_size_t size = {(int)w, (int)h};
   window->center_window(window, &size);
+  if (!asked) return;
+  if (!entry->popup_x_set) x = NSMidX(free) - w / 2;
+  if (!entry->popup_y_set) y = NSMidY(free) + h / 2; /* the window's upper edge */
+  x = MAX(NSMinX(free), MIN(x, NSMaxX(free) - w));
+  y = MIN(NSMaxY(free), MAX(y, NSMinY(free) + h));
+  [native setFrame:NSMakeRect(x, y - h, w, h) display:NO];
 }
 
 static void CEF_CALLBACK popup_window_created(cef_window_delegate_t* self,
@@ -100,7 +123,10 @@ static int CEF_CALLBACK popup_can_close(cef_window_delegate_t* self,
   popup->closing = 1; /* Guard synchronous OnBeforeClose re-entry. */
   cef_browser_t* browser = popup->view ? popup->view->get_browser(popup->view) : NULL;
   cef_browser_host_t* host = browser ? browser->get_host(browser) : NULL;
-  int allowed = host ? host->try_close_browser(host) : 1;
+  shim_lifecycle_browser_t* entry = browser ? shim_lifecycle_find_browser(browser) : NULL;
+  int allowed = 0;
+  if (shim_download_keeps(entry)) shim_lifecycle_close(entry->token, 0, 0); /* hides this window, or asks its page */
+  else allowed = host ? host->try_close_browser(host) : 1;
   if (host) host->base.release(&host->base);
   if (browser) browser->base.release(&browser->base);
   if (!allowed) popup->closing = 0;
@@ -120,6 +146,8 @@ static void popup_hand_key_back(int opener_handle) {
     if (![NSApp keyWindow]) shim_mac_shell_take_key("popup_closed");
   });
 }
+
+void shim_mac_popup_hidden(int browser_id) { popup_hand_key_back(shim_popup_opener_handle(browser_id)); }
 
 static void CEF_CALLBACK popup_window_destroyed(cef_window_delegate_t* self,
                                                  cef_window_t* window) {
@@ -225,8 +253,9 @@ static int popup_native_window_create(shim_lifecycle_browser_t* entry,
   if (!popup->destroyed) {
     view->base.base.add_ref(&view->base.base); /* add_child_view consumes this ref */
     window->base.add_child_view(&window->base, &view->base);
+    popup->browser_id = entry->browser_id; /* a link's own window makes its browser only here */
   }
-  if (!popup->destroyed) popup_window_size(window, entry->popup_width, entry->popup_height);
+  if (!popup->destroyed) popup_window_place(window, entry);
   /* The one native show gate, sign-out first: a popup or DevTools window of a
    * profile a sign-out has hidden is never ordered in, before or after its
    * bind, and is closed. */
@@ -340,6 +369,10 @@ void shim_mac_popup_place(shim_lifecycle_browser_t* entry) {
     popup_close_unseen(view);
   }
   view->base.base.release(&view->base.base);
+}
+
+int shim_mac_link_window_place(shim_lifecycle_browser_t* entry, cef_browser_view_t* view) {
+  return popup_native_window_create(entry, view, 0);
 }
 
 void shim_mac_popup_title(int browser_id, const cef_string_t* title) {
