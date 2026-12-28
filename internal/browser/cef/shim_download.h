@@ -48,8 +48,6 @@ void shim_download_browser_gone(cef_browser_t* browser);
 void shim_download_ended(cef_browser_t* browser);
 /* A download of the browser has its file, or was refused one: a popup that never showed a page is reported to Go, once. */
 void shim_download_placed(cef_browser_t* browser);
-/* A page of the browser has a renderer now: it can be asked what it shows. */
-void shim_download_frame_attached(cef_browser_t* browser, cef_frame_t* frame);
 /* Native Chrome keeps its ordinary download UI, behind the same mode fence. */
 void shim_download_install_gate(cef_download_handler_t* handler);
 

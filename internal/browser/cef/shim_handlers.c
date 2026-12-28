@@ -110,7 +110,6 @@ static void CEF_CALLBACK on_address_change(cef_display_handler_t* self,
   int h;
   (void)self;
   if (frame == NULL || !frame->is_main(frame) || shim_download_page_left(browser, url)) goto done;
-  shim_link_policy_moved(browser, url);
   h = shim_table_find_by_browser_id(browser->get_identifier(browser));
   if (h == 0) shim_popup_address(browser, url);
   if (h != 0) shim_emit_event(h, SHIM_EV_ADDRESS, url, shim_address_entry_has_post_data(browser));
@@ -186,10 +185,12 @@ static void CEF_CALLBACK on_after_created(cef_life_span_handler_t* self,
 static void CEF_CALLBACK on_before_close(cef_life_span_handler_t* self,
                                          cef_browser_t* browser) {
   (void)self;
+  shim_link_forget(browser->get_identifier(browser));
   shim_page_access_browser_closing(browser);
   int h = shim_table_find_by_browser_id(browser->get_identifier(browser));
   shim_lifecycle_browser_t* entry = shim_lifecycle_find_browser(browser);
   int kept = entry != NULL && entry->kept; /* closed for Go already (shim_download_keep.c) */
+  if (kept) h = entry->handle;
   if (!kept && shim_lifecycle_phase == SHIM_LIFE_RUNNING)
     shim_download_browser_gone(browser);
   if (h != 0) {

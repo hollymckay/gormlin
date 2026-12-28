@@ -27,6 +27,8 @@ void shim_context_menu_filter(cef_context_menu_params_t* params,
                               int context_kind,
                               shim_context_menu_policy_t* policy);
 
+void shim_context_menu_add_link(cef_menu_model_t* model, shim_context_menu_policy_t* policy);
+
 void shim_context_menu_add_gormlin_items(cef_context_menu_params_t* params,
                                          cef_menu_model_t* model,
                                          int context_kind,

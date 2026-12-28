@@ -130,6 +130,7 @@ static void CEF_CALLBACK on_frame_destroyed(cef_frame_handler_t* self,
                                              cef_browser_t* browser,
                                              cef_frame_t* frame) {
   (void)self;
+  shim_link_frame_gone(frame);
   shim_artifact_navigation_frame_destroyed(browser, frame);
   release_nav_args(browser, frame, NULL);
 }

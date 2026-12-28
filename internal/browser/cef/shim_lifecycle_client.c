@@ -127,6 +127,7 @@ static int before_popup_impl(cef_life_span_handler_t* self,cef_browser_t* browse
   return 1;
  }
  e->popup_started=started;
+ e->initial_target=!shim_url_is_blank(url);
  shim_lifecycle_browser_t* previous=shim_lifecycle_popup_scope_enter(e);
  int refused=p->backing && p->backing->on_before_popup?p->backing->on_before_popup(p->backing,browser,frame,
   popup_id,url,name,disposition,gesture,features,wi,client,settings,extra,no_js):0;

@@ -69,21 +69,8 @@ func downloadUnfinished(state seam.BrowserDownloadState) bool {
 func (b *browserWiring) observeDownload(ev cef.Event) {
 	d := ev.Download
 	b.mu.Lock()
-	knownDownload := false
-	for _, item := range b.chrome.downloads {
-		if item.ID == d.ID {
-			knownDownload = true
-			break
-		}
-	}
-	// Handle 0 is a link's own window (Shift+click) with no ordinary tab open. Private and Secure downloads never get here:
-	// shim_download.c refuses them by the profile they run in.
-	if ev.Handle != 0 && b.tabs[ev.Handle] == nil && !knownDownload {
-		b.mu.Unlock()
-		b.log.Debug("browser download from a non-tab handle ignored", "module", string(seam.ModuleBrowser),
-			"handle", ev.Handle, "download_id", d.ID, "state", d.State)
-		return
-	}
+	// The file owns its row, not the tab. The tab can go before the first update.
+	// shim_download_boundary admits downloads by request context before they reach Go.
 	entry := bridge.BrowserDownload{ID: d.ID, Name: downloadDisplayName(d), Path: d.Path, State: seam.BrowserDownloadState(d.State),
 		ReceivedBytes: d.ReceivedBytes, TotalBytes: d.TotalBytes, Cancellable: d.Cancellable, Paused: d.Paused, InterruptReason: d.InterruptReason,
 		Failure: d.Failure}

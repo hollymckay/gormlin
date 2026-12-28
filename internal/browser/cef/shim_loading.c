@@ -58,9 +58,9 @@ static void CEF_CALLBACK on_load_start(cef_load_handler_t* self,
   int h;
   (void)self;
   shim_file_frame_committed(browser, frame, 0, NULL);
+  if (frame) shim_link_policy_page(browser, frame, transitionType);
   if (frame == NULL || !frame->is_main(frame)) goto done;
   shim_page_canvas_apply(browser, frame);
-  shim_link_policy_page(browser, frame);
   h = shim_table_find_by_browser_id(browser->get_identifier(browser));
   if (h != 0) shim_emit_event(h, SHIM_EV_LOADSTART, NULL, 0);
   if (h != 0) {

@@ -3,7 +3,6 @@
 /* The browser process's half of the WebRTC rule (shim_webrtc.h). UI thread. */
 #include "shim_navigation_private.h"
 #include "shim_webrtc.h"
-#include "shim_download.h"
 
 extern void goCefWebRTC(int browser_id, unsigned long long nonce, int ruled, int attempt);
 
@@ -146,7 +145,6 @@ void shim_rtc_committed(cef_browser_t* browser) {
 void CEF_CALLBACK shim_rtc_frame_attached(cef_frame_handler_t* self,
     cef_browser_t* browser, cef_frame_t* frame, int reattached) {
   (void)self; (void)reattached;
-  shim_download_frame_attached(browser, frame);
   if (frame != NULL && shim_rtc_rule(browser_id(browser)) == SHIM_RTC_DENY)
     shim_rtc_send(frame, PID_RENDERER, SHIM_RTC_CHECK, SHIM_RTC_NEUTRALISE, 0);
   if (frame != NULL) frame->base.release(&frame->base);

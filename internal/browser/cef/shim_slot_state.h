@@ -9,6 +9,7 @@
  * Lookup returns live records during ordered retirement; shim_table_get
  * excludes retiring records. Never retain a slot pointer across a callback
  * that can retire that lifetime. Iterate by handle and re-lookup each record. */
+enum { SHIM_SLOT_FREEING = 1, SHIM_SLOT_KEPT };
 typedef struct shim_slot_t {
   int handle, browser_id, context_kind, retiring;
   int close_detached; /* Windows: page window moved under the close sink */

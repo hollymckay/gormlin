@@ -17,7 +17,6 @@
 #include "shim_download.h"
 #include "shim_presentation_trace.h"
 #include "include/capi/cef_task_capi.h"
-#include "include/capi/cef_string_visitor_capi.h"
 #if defined(__APPLE__)
 #include "shim_mac_popup_window.h"
 #endif
@@ -45,6 +44,8 @@ static void keep(shim_lifecycle_browser_t* e) {
     shim_mac_popup_hidden(e->browser_id);
 #endif
   }
+  /* Stop tab lookups now. Only the lifecycle entry keeps the handle for native teardown. */
+  if (handle > 0) shim_slot_get(handle)->retiring = SHIM_SLOT_KEPT;
   goCefBrowserKept(handle, e->browser_id, hidden ? EV_KEPT : EV_STILL_ON_SCREEN);
   shim_page_access_browser_kept(browser); /* its questions and popups, and a popup's own close event */
   if (handle > 0) {
@@ -58,7 +59,7 @@ int shim_download_keep(shim_lifecycle_browser_t* e, uint64_t attempt) {
   static const unsigned short blank[] = {'a','b','o','u','t',':','b','l','a','n','k',0};
   if (e->kept) return shim_download_keeps(e);
   if (!shim_download_keeps(e)) return 0;
-  int own = !e->showed_nothing || shim_page_history(e->browser) != SHIM_POPUP_HISTORY_BLANK;
+  int own = !e->initial_target;
   cef_frame_t* frame = own ? e->browser->get_main_frame(e->browser) : NULL;
   if (own && frame == NULL) return 0; /* no page to leave: closed as any other */
   e->close_attempt = e->join_attempt = attempt;
@@ -107,6 +108,7 @@ int shim_download_page_left(cef_browser_t* browser, const cef_string_t* url) {
   shim_lifecycle_browser_t* e = shim_lifecycle_find_browser(browser);
   if (e == NULL) return 0;
   if (e->kept) return 1;
+  if (!shim_url_is_blank(url)) e->initial_target = 0;
   if (!e->leaving || !shim_url_is_blank(url)) return 0;
   if (shim_download_keeps(e)) {
     e->leaving = 0;
@@ -123,51 +125,15 @@ void shim_download_ended(cef_browser_t* browser) {
   if (e->kept || (e->leaving && !shim_jsdialog_leave_open(e->browser_id))) close_soon(e);
 }
 
-static void showed_nothing(shim_lifecycle_browser_t* e) {
-  e->showed_nothing = 1;
-  goCefDownloadPopup(e->handle > 0 ? e->handle : shim_popup_opener_handle(e->browser_id), e->browser_id,
-                     e->epoch, e->token, e->profile, e->kind);
-}
-
-/* A document nobody wrote into, as Chromium writes it out. Any element or attribute in it can show something, a <style>
- * too, and the page that opened the window put it there. */
-static int untouched(const cef_string_t* source) {
-  static const char blank[] = "<html><head></head><body></body></html>";
-  const int n = (int)sizeof(blank) - 1;
-  if (source == NULL || source->str == NULL || source->length == 0) return 1;
-  return (int)source->length == n && shim_utf16_has_prefix((const unsigned short*)source->str, n, blank);
-}
-
-typedef struct {
-  cef_string_visitor_t api;
-  uint64_t key;
-} source_visitor_t;
-
-static void CEF_CALLBACK read_source(cef_string_visitor_t* self, const cef_string_t* source) {
-  shim_lifecycle_browser_t* e = shim_lifecycle_find(((source_visitor_t*)self)->key);
-  if (e != NULL && !e->retired && e->browser != NULL && untouched(source)) showed_nothing(e);
-}
-
-void shim_download_frame_attached(cef_browser_t* browser, cef_frame_t* frame) {
-  shim_lifecycle_browser_t* e = browser != NULL ? shim_lifecycle_find_browser(browser) : NULL;
-  if (e != NULL && frame != NULL && frame->is_main(frame)) e->attached = 1;
-}
-
-/* The address alone does not say that a popup is empty: the page that opened it can have written into its about:blank. */
+/* Chrome checks IsInitialNavigation (download_ui_controller.cc). CEF tells us
+ * the target at creation and reports commits by OnAddressChange. Our own tabs
+ * and Shift+click windows start on a host-supplied about:blank before the link.
+ * A page that asked for a blank window owns it from the start: it can write a
+ * report there without ever navigating. Never inspect that document. */
 void shim_download_placed(cef_browser_t* browser) {
   shim_lifecycle_browser_t* e = shim_lifecycle_find_browser(browser);
-  if (e == NULL || e->download_placed) return;
+  if (e == NULL || !e->initial_target || e->download_placed) return;
   e->download_placed = 1;
-  if (shim_page_history(browser) != SHIM_POPUP_HISTORY_BLANK) return;
-  cef_frame_t* frame = e->attached ? browser->get_main_frame(browser) : NULL; /* no renderer: nothing was written */
-  source_visitor_t* visitor = frame != NULL
-      ? (source_visitor_t*)shim_nav_rc_new(sizeof(cef_string_visitor_t), sizeof(*visitor)) : NULL;
-  if (visitor != NULL) {
-    visitor->api.visit = read_source;
-    visitor->key = e->token;
-    frame->get_source(frame, &visitor->api); /* CEF adopts the visitor's reference */
-  } else {
-    showed_nothing(e);
-  }
-  if (frame != NULL) frame->base.release(&frame->base);
+  goCefDownloadPopup(e->handle > 0 ? e->handle : shim_popup_opener_handle(e->browser_id), e->browser_id,
+                     e->epoch, e->token, e->profile, e->kind);
 }

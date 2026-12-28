@@ -75,8 +75,8 @@ int shim_table_find_by_browser_id(int browser_id) {
 
 void shim_table_free(int handle) {
   shim_slot_t* slot = shim_slot_get(handle);
-  if (!slot || slot->retiring) return;
-  slot->retiring = 1;
+  if (!slot || slot->retiring == SHIM_SLOT_FREEING) return;
+  slot->retiring = SHIM_SLOT_FREEING;
   /* Keep lookup available to subsystem cleanup, but exclude new operations
    * and browser-ID callbacks before any native release can re-enter CEF. */
 #if defined(__APPLE__)
