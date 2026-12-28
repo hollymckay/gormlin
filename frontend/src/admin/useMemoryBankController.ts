@@ -52,7 +52,8 @@ export function useMemoryBankController(client: HostClient | null, enabled = tru
     } finally { if (mounted.current && generation === databaseGeneration.current) setDatabaseLoading(false); }
   }, [client, enabled]);
   useEffect(() => { if (enabled) void refreshDatabases(); }, [enabled, refreshDatabases]);
-  useEffect(() => { if (!enabled) return; const changed = lastDatabase.current !== database; lastDatabase.current = database; if (changed) { readGeneration.current += 1; pageGeneration.current += 1; savedDraftRef.current = blank(); setPage(null); setSelectedID(null); setDraft(blank()); setKeywordText(''); setTagText(''); setReadError(null); setSaveError(null); setSavedStatus(null); } if (database) void loadPage(database, 0); }, [database, enabled]);
+  // The first database to be known clears nothing: what was typed before it was known is a draft for it.
+  useEffect(() => { if (!enabled) return; const changed = !!lastDatabase.current && lastDatabase.current !== database; lastDatabase.current = database; if (changed) { readGeneration.current += 1; pageGeneration.current += 1; savedDraftRef.current = blank(); setPage(null); setSelectedID(null); setDraft(blank()); setKeywordText(''); setTagText(''); setReadError(null); setSaveError(null); setSavedStatus(null); } if (database) void loadPage(database, 0); }, [database, enabled]);
   useEffect(() => { if (enabled) { setPage(null); if (database) void loadPage(database, 0); } }, [archive, appliedText, enabled]);
   const dirty = !sameMemory(draft, savedDraftRef.current) || keywordText !== (savedDraftRef.current.keywords ?? []).join('\n') || tagText !== (savedDraftRef.current.tags ?? []).join('\n');
   const dirtyRef = useRef(dirty); dirtyRef.current = dirty;
