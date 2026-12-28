@@ -2,11 +2,12 @@
 // chat's folder. Then the folder is deleted while a turn runs, once alone and once with the default folder: the tools say
 // that it is gone, nothing is written anywhere else, and the reply ends as usual. Then the helper's own chat goes to Plan,
 // takes a message, and goes back to Project while it works on it.
-// The chat's folder is written into settings.json while the app is down: the Repository dialog opens the system's folder
+// The chat's folder is written into gormlin.json, which the app follows: the Repository dialog opens the system's folder
 // picker, which only the app's own window has.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { sleep } from './lib.mjs';
 import { choose } from './send-after-access.mjs';
 import { requireAll, sendPrompt, untilLine, untilTrue } from './scenarios.mjs';
 
@@ -36,18 +37,19 @@ export async function helperAndFolder(ctx) {
   const quiet = () => page.getByRole('button', { name: 'Stop current chat' }).waitFor({ state: 'hidden', timeout: 30000 });
 
   make(usual); make(chosen);
+  await page.locator('[data-session-picker]').click(); // a chat of its own: an earlier walk's helper is in the open one
+  await page.locator('.conversationWorkflowControls__actions').getByRole('button', { name: 'New conversation' }).click();
+  await sleep(2500);
+  await page.locator('[data-transcript-row-id]').first().waitFor({ state: 'hidden', timeout: 30000 });
   const first = ctx.log.mark();
   await sendPrompt(ctx, 'hello');
   await untilLine(ctx, first, committed, 60000);
   const chat = ctx.log.after(first).find((r) => r.msg === 'conversation.dispatch.admitted')?.conversation_id;
   if (!chat) throw new Error('the chat has no id in the log');
-  await ctx.restartApp((dataRoot) => {
-    const file = path.join(dataRoot, 'settings.json');
-    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
-    saved.conversation_workspaces = { ...saved.conversation_workspaces, [chat]: { path: chosen, revision: 1 } };
-    fs.writeFileSync(file, JSON.stringify(saved));
-    fs.writeFileSync(path.join(dataRoot, 'gormlin.json'), JSON.stringify({ tools: { workspace: usual } }));
-  }, { cwd: usual });
+  const settings = (more) => fs.writeFileSync(path.join(ctx.dataRoot, 'gormlin.json'), JSON.stringify({ tools: { workspace: usual }, ...more }));
+  const mark = ctx.log.mark();
+  settings({ conversation_workspaces: { [chat]: { path: chosen, revision: 1 } } });
+  if (!await untilLine(ctx, mark, (r) => r.msg === 'configuration published', 30000)) throw new Error('the app did not follow gormlin.json');
 
   // The helper starts in the chat's folder.
   if (!await page.getByRole('button', { name: /^Permission tier: Full/ }).isVisible()) await access(/^Full/);
@@ -102,5 +104,6 @@ export async function helperAndFolder(ctx) {
   tell('helper in its own chat', before);
   seen['in Plan the helper wrote nothing'] = !there(chosen, 'helper-in-plan.txt');
   seen['back in Project it wrote in the folder of the chat'] = there(chosen, 'helper-in-project.txt') && !there(usual, 'helper-in-project.txt');
+  settings();
   requireAll('helper-and-folder', seen);
 }
