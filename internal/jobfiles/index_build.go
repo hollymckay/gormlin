@@ -67,7 +67,7 @@ func (s *Store) awaitKindLocked(kind, trigger string) error {
 			}
 			continue
 		}
-		b := &indexBuild{kind: kind, done: make(chan struct{}), overlay: map[string]*Job{}, cause: s.indexDropCause, trigger: trigger}
+		b := &indexBuild{kind: kind, done: make(chan struct{}), overlay: map[string]*JobSnapshot{}, cause: s.indexDropCause, trigger: trigger}
 		if b.trigger == "" {
 			b.trigger = "first_list"
 			if b.cause != "" {
