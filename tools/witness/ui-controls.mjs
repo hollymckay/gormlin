@@ -152,6 +152,7 @@ try {
     const from = mono();
     app = await startApp({ pkg, dataRoot, port, display: xvfb.display, outDir, extraArgs: [...extraArgs, '--restart-running'] });
     while (!old.exited() && mono() - from < ms) await sleep(50);
+    console.log(`the old app's end: ${JSON.stringify(old.exited())}`);
     if (old.exited()) return Math.round(mono() - from);
     old.child.kill('SIGKILL');
     return null;
