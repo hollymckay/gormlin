@@ -217,6 +217,13 @@ click(next)
 see("3-tab-from-that-tab", ["This is the third page", "\(address)third"], gone: ["This is the second page"])
 need(usual, "with the tab from that tab")
 
+// Presses the close button of the small window, which is as wide as the page asked for.
+func closeSmallWindow() {
+  guard let small = appWindows().first(where: { $0.frame.width == 520 })?.frame else { fail("no window 520 wide, as the page asked for: \(appWindows())") }
+  print("small window: \(small)")
+  press(CGPoint(x: small.minX + 14, y: small.minY + 14))
+}
+
 openFirstPage()
 click(see("4-first-page", ["Open a small window", first])[0])
 click(see("5-new-window", ["Close it again", "This is the small window", "Title of it"])[0])
@@ -224,17 +231,16 @@ let again = see("6-closed-by-the-page", ["Open a small window", "Windows closed:
 need(usual, "after the page closed the small one")
 click(again)
 see("7-new-window-again", ["This is the small window", "Title of it"])
-guard let small = appWindows().first(where: { $0.frame.width == 520 })?.frame else { fail("no window as wide as the page asked for (520): \(appWindows())") }
-print("small window: \(small)")
-click(CGPoint(x: small.minX + 14, y: small.minY + 14)) // its close button
+closeSmallWindow()
 see("8-closed-by-its-button", ["Windows closed: 2"], gone: ["This is the small window"])
 need(usual, "after its button closed the small one")
 
 save("Save from a new tab", "tabfile.txt")
 openFirstPage()
 save("Save from an own window", "windowfile.txt")
-openFirstPage()
-see("9-first-page", [first])
+closeSmallWindow() // it stays, empty
+see("9-first-page", ["Windows closed: 1", address])
+need(usual, "after the empty window was closed")
 command(38) // J
 see("10-downloads", files.map(\.lastPathComponent), gone: ["Failed after", "Not saved"])
 for file in files { try! FileManager.default.moveItem(at: file, to: out.appendingPathComponent(file.lastPathComponent)) }
