@@ -83,29 +83,11 @@ static int CEF_CALLBACK on_before_browse(cef_request_handler_t* self,
   return cancel;
 }
 
-/* Shift+click: the page opens its link in a small window, as if it had asked for
- * one itself, so the window, its closing and a file in it go one way. */
-static void open_link_window(cef_frame_t* frame, const unsigned short* url, int length) {
-  static const char before[] = "window.open(\"", after[] = "\",\"_blank\",\"noopener,popup,width=1000,height=720\")";
-  unsigned short* script = malloc(sizeof(before) * 2 + sizeof(after) * 2 + (size_t)length * 4);
-  int n = 0;
-  if (script == NULL) return;
-  for (const char* c = before; *c; c++) script[n++] = (unsigned short)*c;
-  for (int i = 0; i < length; i++) {
-    if (url[i] == '"' || url[i] == '\\') script[n++] = '\\';
-    script[n++] = url[i];
-  }
-  for (const char* c = after; *c; c++) script[n++] = (unsigned short)*c;
-  cef_string_t text;
-  shim_set_str(&text, script, n);
-  frame->execute_java_script(frame, &text, NULL, 0);
-  free(script);
-}
-
 /* A click on a link with Ctrl, Cmd, Shift or the middle button. Left to itself
  * Chromium opens a window of its own for it, which a file never leaves again
  * (Dec 28 2026). It is a tab behind this one, as the page menu's "Open link in
- * new tab"; Ctrl+Shift puts it in front, and Shift alone asks for a window. */
+ * new tab"; Ctrl+Shift puts it in front, and Shift alone asks for a window of
+ * its own (shim_link_window.c). */
 static int CEF_CALLBACK on_open_urlfrom_tab(cef_request_handler_t* self,
     cef_browser_t* browser, cef_frame_t* frame, const cef_string_t* url,
     cef_window_open_disposition_t disposition, int user_gesture) {
@@ -115,11 +97,11 @@ static int CEF_CALLBACK on_open_urlfrom_tab(cef_request_handler_t* self,
   shim_slot_t* slot = handle ? shim_slot_get(handle) : NULL;
   const unsigned short* text = url ? (const unsigned short*)url->str : NULL;
   int length = text ? (int)url->length : 0;
-  int ours = user_gesture && frame && slot && shim_kind_is_page(slot->context_kind) &&
+  int ours = user_gesture && slot && shim_kind_is_page(slot->context_kind) &&
       (disposition == CEF_WOD_NEW_FOREGROUND_TAB || disposition == CEF_WOD_NEW_BACKGROUND_TAB ||
        disposition == CEF_WOD_NEW_WINDOW) &&
       (shim_utf16_has_prefix(text, length, "http://") || shim_utf16_has_prefix(text, length, "https://"));
-  if (ours && disposition == CEF_WOD_NEW_WINDOW) open_link_window(frame, text, length);
+  if (ours && disposition == CEF_WOD_NEW_WINDOW) ours = shim_link_window_open(browser, url);
   else if (ours) shim_emit_event(handle, SHIM_EV_OPEN_LINK_TAB, url, disposition == CEF_WOD_NEW_BACKGROUND_TAB);
   release_nav_args(browser, frame, NULL);
   return ours;

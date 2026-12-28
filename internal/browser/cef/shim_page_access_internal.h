@@ -81,6 +81,9 @@ static inline void shim_popup_frame_release(void* f) { (void)f; }
 static inline void shim_popup_frame_abort(int o, int p, int h) { (void)o; (void)p; (void)h; }
 #endif
 
+/* shim_link_window.c */
+int shim_link_window_open(cef_browser_t* browser, const cef_string_t* url);
+
 /* Page popups adopted as Gormlin tabs (shim_popup_tab_windows.c,
  * shim_popup_tab_darwin.m, shim_popup_tab_linux.c). */
 int shim_popup_tab_prepare(int opener_handle, int opener_id, int popup_id, int disposition,

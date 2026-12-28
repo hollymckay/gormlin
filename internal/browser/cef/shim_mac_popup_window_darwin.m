@@ -231,6 +231,7 @@ static int popup_native_window_create(shim_lifecycle_browser_t* entry,
   if (!popup->destroyed) {
     view->base.base.add_ref(&view->base.base); /* add_child_view consumes this ref */
     window->base.add_child_view(&window->base, &view->base);
+    popup->browser_id = entry->browser_id; /* a link's own window makes its browser only here */
   }
   if (!popup->destroyed) popup_window_size(window, entry->popup_width, entry->popup_height);
   /* The one native show gate, sign-out first: a popup or DevTools window of a
@@ -346,6 +347,10 @@ void shim_mac_popup_place(shim_lifecycle_browser_t* entry) {
     popup_close_unseen(view);
   }
   view->base.base.release(&view->base.base);
+}
+
+int shim_mac_link_window_place(shim_lifecycle_browser_t* entry, cef_browser_view_t* view) {
+  return popup_native_window_create(entry, view, 0);
 }
 
 void shim_mac_popup_title(int browser_id, const cef_string_t* title) {

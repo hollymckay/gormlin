@@ -105,11 +105,12 @@ static void emit_withheld(int opener_handle, int opener, int popup_id) {
 int shim_popup_after_created(cef_browser_t* browser) {
   cef_browser_host_t* host;
   int id, opener, popup_id = -1;
-  if (browser == NULL || !browser->is_popup(browser)) return 0;
+  shim_lifecycle_browser_t* entry=shim_lifecycle_find_browser(browser);
+  int link_window = entry && entry->popup_id >= 0; /* Gormlin made it: no popup for CEF */
+  if (browser == NULL || (!link_window && !browser->is_popup(browser))) return 0;
   host = browser->get_host(browser);
   opener = host != NULL ? host->get_opener_identifier(host) : -1;
   if (host != NULL) host->base.release(&host->base);
-  shim_lifecycle_browser_t* entry=shim_lifecycle_find_browser(browser);
   if (entry && entry->kind == SHIM_CONTEXT_PRIVATE && entry->popup_id >= 0)
     return shim_private_popup_adopt(entry, browser);
   if(entry){opener=entry->opener_id;popup_id=entry->popup_id;}

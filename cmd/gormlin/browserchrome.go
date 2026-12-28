@@ -23,7 +23,7 @@ const (
 // downloads and the active tab's find result. It ends with the process.
 type browserChromeState struct {
 	downloads    []bridge.BrowserDownload // oldest first
-	followed     map[uint32]bool          // by id: seen on the disk only (browser_download_follow.go)
+	followed     map[uint32]bool          // by id, true once cancelled: CEF says no more of it (browser_download_follow.go)
 	lastProgress time.Time
 	find         *bridge.BrowserFind
 	// zoomSeenHandle is the active tab whose zoom was last read for the chrome.
@@ -193,6 +193,7 @@ func (b *browserWiring) controlChrome(ctx context.Context, cmd bridge.BrowserCon
 			b.log.Warn("browser download cancel refused", "effect", "download_keeps_running", "module", string(seam.ModuleBrowser), "download_id", id, "state", d.State, "error", err)
 			return "download_cancel_failed", err
 		}
+		b.followedDownloadCancelled(id)
 		b.log.Info("browser download cancel requested", "module", string(seam.ModuleBrowser), "download_id", id)
 		return "", nil
 	case bridge.BrowserActionDownloadPause, bridge.BrowserActionDownloadResume:

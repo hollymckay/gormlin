@@ -192,6 +192,28 @@ int shim_mac_page_window_for_popup(int handle, cef_browser_view_t* popup_view) {
   return 1;
 }
 
+/* shim_link_window.c. The view makes its browser when it stands in the window. */
+int shim_mac_link_window_create(shim_lifecycle_browser_t* entry, cef_client_t* client,
+    const cef_string_t* url, const cef_browser_settings_t* settings,
+    cef_dictionary_value_t* extra, cef_request_context_t* context) {
+  page_view_delegate_t* delegate = (page_view_delegate_t*)shim_nav_rc_new(
+      sizeof(cef_browser_view_delegate_t), sizeof(*delegate));
+  if (!delegate) {
+    client->base.release(&client->base);
+    if (extra) extra->base.release(&extra->base);
+    context->base.base.release(&context->base.base);
+    return 0;
+  }
+  delegate->api.get_delegate_for_popup_browser_view = view_popup_delegate;
+  delegate->api.on_popup_browser_view_created = shim_mac_popup_view_created;
+  delegate->api.get_browser_runtime_style = view_style;
+  delegate->api.get_chrome_toolbar_type = view_toolbar;
+  cef_browser_view_t* view = p_cef_browser_view_create(client, url, settings, extra, context, &delegate->api);
+  int placed = view && shim_mac_link_window_place(entry, view);
+  if (view) view->base.base.release(&view->base.base);
+  return placed;
+}
+
 int shim_mac_content_create(int x, int y, int w, int h,
     const unsigned short* url, int len, int kind) {
   shim_creation_begin();
