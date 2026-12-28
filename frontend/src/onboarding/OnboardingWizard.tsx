@@ -90,7 +90,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
     : flow.step === 'model' ? () => void continueModel() : flow.step === 'ollama' ? () => flow.finishOllama(`continued_${memory}`)
       : () => { void onOpenGormlin?.(); };
   const label = flow.step === 'done' ? 'Open Gormlin'
-    : flow.step === 'provider' && flow.account.route.id === 'openai-chatgpt' && !flow.chosenAccount ? 'Continue with ChatGPT' : 'Continue';
+    : flow.step === 'provider' && !flow.compat.kind && flow.account.route.id === 'openai-chatgpt' && !flow.chosenAccount ? 'Continue with ChatGPT' : 'Continue';
   const disabled = flow.step === 'provider' ? flow.busy || !flow.canContinueProvider
     : flow.step === 'model' ? !flow.modelId || !flow.models.observed || primary.saving || person.saving || person.problem !== ''
       : flow.step !== 'ollama' && (onOpenGormlin === undefined || modelDefault.persisting);
@@ -108,7 +108,7 @@ export function OnboardingWizard({ client, topology, ready, accessibility, model
     <main className="onboarding__main">
       <div className="onboarding__content">
         {flow.error && <OnboardingStateRow state={stateFor('failed')} line={flow.error} live="alert" retry={{ run: flow.retry }} />}
-        {flow.account.connectError && <OnboardingStateRow state={flow.account.connectErrorState ?? stateFor('failed')} line={flow.account.connectError} live="alert" />}
+        {!flow.compat.kind && flow.account.connectError && <OnboardingStateRow state={flow.account.connectErrorState ?? stateFor('failed')} line={flow.account.connectError} live="alert" />}
         {modelDefault.error && <OnboardingStateRow state={stateFor('unavailable')} line={modelDefault.error} live="alert" retry={{ run: modelDefault.read, label: 'Try again' }} />}
         {modelDefault.persisting && !modelDefault.error && <OnboardingStateRow state={stateFor('loading')} line="Saving the starting model" />}
         {flow.step === 'provider' && <OnboardingProviderQuestion account={flow.account} compat={flow.compat} busy={flow.busy} heading={heading} selectedAccount={flow.chosenAccount}

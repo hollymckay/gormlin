@@ -72,7 +72,7 @@ export function useCompatConnect(client: HostClient, refreshTopology: () => Prom
       return reply;
     } catch (cause) {
       const text = cause instanceof Error ? cause.message : '';
-      const words = hostCauseWords(text) !== text ? `${hostCauseWords(text)}.` : enrollmentFailureLine(cause) || adminErrorText(cause, 'Not confirmed');
+      const words = text !== '' && hostCauseWords(text) !== text ? `${hostCauseWords(text)}.` : enrollmentFailureLine(cause) || adminErrorText(cause, 'Not confirmed');
       setFailure(words);
       receipt('warn', 'failed', words);
       return null;

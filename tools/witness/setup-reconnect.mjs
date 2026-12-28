@@ -94,7 +94,7 @@ export async function setupReconnect(ctx) {
     // The person says no in their browser while the page is away: that is an answer, and it stays.
     const asked = new URL(opened()[0]).searchParams;
     await drop('sign-in refused', async () => { await fetch(`${asked.get('redirect_uri')}?${new URLSearchParams({ state: asked.get('state'), error: 'access_denied' })}`); });
-    const refused = page.getByText('ChatGPT sign-in did not complete.');
+    const refused = page.getByText('ChatGPT plan access was not granted.');
     seen['a refused sign-in is an error'] = await shown(refused);
     await drop('another drop', undefined, false);
     seen['the refusal stays after another drop'] = await refused.isVisible();
@@ -102,7 +102,7 @@ export async function setupReconnect(ctx) {
   } else console.log('setup-reconnect: the ChatGPT sign-in is checked on the Linux build only');
 
   const host = await slowHost();
-  await service.selectOption('compat:custom');
+  await service.selectOption('compat:custom'); // another service: what the last one said is dealt with
   const address = page.getByPlaceholder('https://host.example/v1'), key = page.getByPlaceholder('API key');
   await address.fill(host.url);
   await page.locator('input[id$="-name"]').fill('Witness slow host');
