@@ -116,7 +116,7 @@ export function SecureBrowsingPanel({ client, onOpenBrowser, visible = true }: {
           <dt>Token expires</dt><dd>{localTime(session!.expires_at)} (renewed automatically before then)</dd>
           <dt>Reachable sites</dt><dd>{session!.reach_origins.length ? session!.reach_origins.join(', ') : 'Only the sign-in pages'}</dd>
         </dl>}
-        {session!.state === 'signing_in' && <p className="secureBrowsing__help">Take the time you need. The sign-in waits until you finish or cancel it.</p>}
+        {session!.state === 'signing_in' && <p className="secureBrowsing__help">Take the time you need. The sign-in waits until you finish or cancel it. If you closed its tab, cancel it and sign in again.</p>}
         {session!.cause && <p className="secureBrowsing__error">Last problem: {session!.cause}</p>}
         {session!.persist_error && <p className="secureBrowsing__help">{session!.persist_error}</p>}
         <div className="secureBrowsing__actions">

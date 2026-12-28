@@ -123,15 +123,17 @@ func (m *Manager) signInLocked(op string) (seam.MS365Status, error) {
 	ctx, cancel := context.WithCancel(m.life)
 	m.cancelIn, m.state, m.cause, m.account = cancel, "signing_in", "", ""
 	m.signInID++
+	m.helperEnd = make(chan struct{})
 	m.log.Info("ms365 sign-in starting", "module", "mcp.ms365", "receipt", true, "operation_id", op, "client_id", m.settings.ClientID,
 		"tenant_id", m.settings.TenantID, "decision", "system browser via the pinned server's --auth-browser loopback redirect")
-	go m.finishSignIn(ctx, cancel, m.signInID, op)
+	go m.finishSignIn(ctx, cancel, m.helperEnd, m.signInID, op)
 	return m.snapshotLocked(), nil
 }
 
-func (m *Manager) finishSignIn(ctx context.Context, cancel context.CancelFunc, id uint64, op string) {
+func (m *Manager) finishSignIn(ctx context.Context, cancel context.CancelFunc, ended chan struct{}, id uint64, op string) {
 	defer cancel()
 	res := m.runServer(ctx, "--login")
+	close(ended)
 	m.publishSignIn(ctx, id, op, res)
 }
 

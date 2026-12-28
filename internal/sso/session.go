@@ -171,6 +171,9 @@ func (a *Authority) endSession(gen uint64, end, cause string, removeSealed bool)
 	a.gen++
 	a.changed()
 	a.mu.Unlock()
+	// The browser retires every secure tab with the session, the tab of a sign-in under way included: say so,
+	// or that sign-in would wait for a tab that is gone.
+	a.CancelSignIn(cause)
 	a.sessionEnding(end) // before the vault: the browser hides first
 	removed := false
 	if removeSealed {

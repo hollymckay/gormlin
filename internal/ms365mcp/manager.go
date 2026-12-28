@@ -32,6 +32,7 @@ type Manager struct {
 	account   string
 	cause     string
 	cancelIn  context.CancelFunc // non-nil while a sign-in helper runs
+	helperEnd chan struct{}      // closed once the last sign-in helper has exited
 	signInID  uint64             // exact attempt allowed to publish completion
 	envSource func() string
 	op        string
@@ -176,6 +177,12 @@ func (m *Manager) signOutLocked(ctx context.Context, op string) (seam.MS365Statu
 	if m.cancelIn != nil {
 		m.cancelIn()
 		m.cancelIn = nil
+		select { // the helper writes the same cache that --logout clears
+		case <-m.helperEnd:
+		case <-ctx.Done():
+			m.state, m.cause = "error", "sign_out_failed: the sign-in helper has not stopped: "+ctx.Err().Error()
+			return m.snapshotLocked(), errors.New(m.cause)
+		}
 	}
 	if _, ok := m.layout.installedVersion(); !ok || !m.settings.configured() {
 		m.state, m.account = "", ""
