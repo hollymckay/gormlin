@@ -58,32 +58,40 @@ func (s *Store) List(ctx context.Context, query seam.JobListQuery) (page seam.Jo
 	case query.BeforeJobID != "":
 		source = "cursor"
 		var snaps []*jobfiles.JobSnapshot
-		if snaps, err = s.jobs.ListSnapshots(Kind); err == nil {
+		if snaps, err = s.jobs.ListSnapshots(Kind); err != nil {
+			err = storeErr("list job files", err)
+		} else {
 			hot, decoded = s.indexedKeys(snaps)
 		}
 	default:
 		source = "fast"
 		var snaps []*jobfiles.JobSnapshot
 		var indexed bool
-		if snaps, indexed, err = s.jobs.IndexedSnapshots(Kind); err == nil {
-			if indexed {
-				source = "index"
-				hot, decoded = s.indexedKeys(snaps)
-			} else {
-				// No index yet: this first page is read newest-first exactly as before, and the
-				// keys filled from an earlier index version are dropped with it.
-				s.pageKeys = nil
-				all, err = s.allForPage(query, limit)
-			}
+		switch snaps, indexed, err = s.jobs.IndexedSnapshots(Kind); {
+		case err != nil:
+			err = storeErr("list job files", err)
+		case indexed:
+			source = "index"
+			hot, decoded = s.indexedKeys(snaps)
+		default:
+			// No index yet: this first page is read newest-first exactly as before, and the
+			// keys filled from an earlier index version are dropped with it. Its own errors
+			// are already typed and are returned as they are.
+			s.pageKeys = nil
+			all, err = s.allForPage(limit)
 		}
 	}
 	scan = time.Since(scanStarted)
 	s.mu.Unlock()
 	if err != nil {
-		return seam.JobList{}, storeErr("list job files", err)
+		return seam.JobList{}, err
 	}
-	rows := make([]hotPageRow, 0, len(hot)+len(all))
-	rows = append(rows, hot...)
+	// The indexed rows are this call's own slice (indexedKeys builds it fresh), so the page works on
+	// it in place; only a list of decoded bodies needs a slice made for it.
+	rows := hot
+	if rows == nil {
+		rows = make([]hotPageRow, 0, len(all))
+	}
 	for i := range all {
 		if unfinished && all[i].Record.State == seam.JobTerminal {
 			continue

@@ -56,10 +56,11 @@ func pageBefore(a, b pageKey) bool {
 // pays one decode, and nothing kept here holds a job's bytes alive between
 // requests. A snapshot that does not decode is skipped once with the same
 // skip line every other reader prints, and its version is remembered as
-// unreadable (the empty id sentinel) so paging does not decode it again.
+// unreadable (the empty id sentinel) so paging does not decode it again. decoded counts every miss, readable or
+// not.
 func (s *Store) indexedKeys(snaps []*jobfiles.JobSnapshot) (rows []hotPageRow, decoded int) {
 	keys := make(map[weak.Pointer[jobfiles.JobSnapshot]]pageKey, len(snaps))
-	reused := 0
+	rows = make([]hotPageRow, 0, len(snaps))
 	for _, snap := range snaps {
 		if snap == nil {
 			continue
@@ -71,11 +72,11 @@ func (s *Store) indexedKeys(snaps []*jobfiles.JobSnapshot) (rows []hotPageRow, d
 				continue
 			}
 			rows = append(rows, hotPageRow{key: key, snapshot: snap})
-			reused++
 			continue
 		}
 		job := snap.Job()
 		b, err := decodeBody(job, seam.JobTarget{})
+		decoded++
 		if err != nil {
 			s.skipUnreadable(job.ID, err)
 			keys[wk] = pageKey{}
@@ -84,16 +85,11 @@ func (s *Store) indexedKeys(snaps []*jobfiles.JobSnapshot) (rows []hotPageRow, d
 		key := recordKey(&b.Record)
 		keys[wk] = key
 		rows = append(rows, hotPageRow{key: key, snapshot: snap})
-		decoded++
 	}
 	// Rebuilt, not extended: only the snapshots this listing holds keep a key,
 	// so the map is bounded by the last indexed listing and dropped jobs and
 	// replaced versions leave nothing behind.
 	s.pageKeys = keys
-	if decoded > 0 {
-		s.log.Debug("command job page keys filled from the index", "module", "jobs", "snapshots", len(rows), "decoded", decoded, "reused", reused,
-			"effect", "later pages reuse these keys until the index replaces a job")
-	}
 	return rows, decoded
 }
 
@@ -117,25 +113,29 @@ func (s *Store) listPage(ctx context.Context, query seam.JobListQuery, limit int
 			return seam.JobList{}, 0, 0, err
 		}
 	}
-	rows := make([]hotPageRow, 0, len(hot)+len(archived))
-	rows = append(rows, hot...)
+	// hot is this call's own slice, so it is filtered in place: the archived rows are
+	// dropped when their id is hot (before any scoping) and only the ones in scope are
+	// gathered, then added after the in-scope hot rows.
+	var have map[seam.OpaqueID]struct{}
 	if len(archived) > 0 {
-		have := make(map[seam.OpaqueID]struct{}, len(hot))
+		have = make(map[seam.OpaqueID]struct{}, len(hot))
 		for _, row := range hot {
 			have[row.key.id] = struct{}{}
 		}
-		for i := range archived {
-			key := recordKey(&archived[i])
-			if _, dup := have[key.id]; dup {
-				continue
-			}
-			rows = append(rows, hotPageRow{key: key, record: &archived[i]})
+	}
+	inScope := func(key pageKey) bool {
+		return (query.HostID != "" && key.host == query.HostID) || (query.OwnerMachineID != "" && key.machine == query.OwnerMachineID)
+	}
+	scoped := hot[:0]
+	for _, row := range hot {
+		if inScope(row.key) {
+			scoped = append(scoped, row)
 		}
 	}
-	scoped := make([]hotPageRow, 0, len(rows))
-	for _, row := range rows {
-		if (query.HostID != "" && row.key.host == query.HostID) || (query.OwnerMachineID != "" && row.key.machine == query.OwnerMachineID) {
-			scoped = append(scoped, row)
+	for i := range archived {
+		key := recordKey(&archived[i])
+		if _, dup := have[key.id]; !dup && inScope(key) {
+			scoped = append(scoped, hotPageRow{key: key, record: &archived[i]})
 		}
 	}
 	candidates = len(scoped)
@@ -169,11 +169,12 @@ func (s *Store) listPage(ctx context.Context, query seam.JobListQuery, limit int
 		b, decodeErr := decodeBody(job, seam.JobTarget{})
 		decoded++
 		if decodeErr != nil {
-			// A snapshot is immutable and was decoded when its key was filled,
-			// so this should not happen; a row that still does not read is
-			// skipped with the usual line rather than shown empty.
-			s.skipUnreadable(job.ID, decodeErr)
-			continue
+			// A snapshot is immutable and was decoded when its key was filled, so this
+			// cannot happen. If it does, the page fails: dropping the row would show a
+			// page the cursor then steps past, hiding the job.
+			s.log.Error("command job page row did not decode after its key was filled", "module", "jobs", "job_id", job.ID, "error", decodeErr.Error(),
+				"decision", "fail the page", "effect", "the list read fails rather than skip a row its cursor would pass")
+			return seam.JobList{}, candidates, decoded, storeErr("read job page row", decodeErr)
 		}
 		page.Jobs = append(page.Jobs, b.Record)
 	}
