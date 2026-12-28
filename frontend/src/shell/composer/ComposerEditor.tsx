@@ -124,7 +124,8 @@ export function ComposerEditor(props: ComposerFieldProps) {
     reportStructure(editor);
   }, [editor, props.value]);
 
-  useEffect(() => { if (editor !== null && !editor.isDestroyed) editor.setEditable(!props.disabled); }, [editor, props.disabled]);
+  // false: TipTap otherwise reports this as an edit, and a box that was just built would empty the draft.
+  useEffect(() => { if (editor !== null && !editor.isDestroyed) editor.setEditable(!props.disabled, false); }, [editor, props.disabled]);
 
   // The placeholder is a decoration: it is re-read when its words change (a host connecting, say).
   useEffect(() => {

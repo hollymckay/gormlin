@@ -2,7 +2,8 @@
 // large that one save takes seconds, as on a slow or busy disk.
 //   send-after-access: Plan is on, the person chooses Full access and presses Send at once: the message is answered with
 //     Full access. A message whose work folder is gone then comes back into the box with the reason on the screen.
-//     It is still there after a reload, and a second window keeps what the person typed there.
+//     It is there once after a reload. Sent again from one window it goes out once and leaves a second window, which keeps
+//     what the person typed or changed there. Deleted, it does not come back.
 //   send-without-access: the choice cannot be saved, and a message edited during a save.
 //   image-notice: a picture sent to a model that takes pictures, then two messages to one that does not: the notice that the
 //     picture is not sent stands open after the turn it belongs to, and is folded once the later turn has ended.
@@ -26,6 +27,9 @@ async function choose(page, tier) {
   await page.getByRole('option', { name: tier }).click();
 }
 
+// The chat is open: its model is on the screen.
+const opened = (page) => page.getByRole('button', { name: /^Selected model for next message: .*witness-model/ }).waitFor({ timeout: 60000 });
+
 // The app again, started in a project folder, with the large settings file.
 async function slowSaves(ctx) {
   const project = path.join(path.dirname(ctx.mockLog), 'project');
@@ -34,6 +38,7 @@ async function slowSaves(ctx) {
     const file = path.join(dataRoot, 'settings.json');
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), witness_ballast: 'x'.repeat(BALLAST) }));
   }, { cwd: project });
+  await opened(ctx.page);
   return project;
 }
 
@@ -72,26 +77,60 @@ export async function sendAfterAccess(ctx) {
   const own = 'my own words in the second window';
   const other = await (await page.context().browser().newContext()).newPage();
   await other.goto(page.url());
-  await other.getByRole('button', { name: /^Selected model for next message: .*witness-model/ }).waitFor({ timeout: 60000 });
+  await opened(other);
   await composer(other).fill(own);
+  const box = async (at) => (await composer(at).innerText()).trim();
+  const times = (all, part) => all.split(part).length - 1;
+  const shotOther = (name) => other.screenshot({ path: path.join(path.dirname(ctx.mockLog), `second-window-${name}.png`) });
   const text = 'a message without a work folder';
   await sendPrompt(ctx, text);
-  await untilTrue(async () => (await composer(page).innerText()).includes(text), 60000, 'the message is back in the box');
+  await untilTrue(async () => (await box(page)).includes(text), 60000, 'the message is back in the box');
   const reason = page.getByText(/^Your message was not sent and is back in the message box\. The selected workspace is unavailable\./);
   await reason.waitFor({ timeout: 10000 }).catch(() => {});
   await ctx.shot('back-with-reason');
-  await untilTrue(async () => (await composer(other).innerText()).includes(text), 15000, 'the text in the second window').catch((e) => console.log(e.message));
-  await other.screenshot({ path: path.join(path.dirname(ctx.mockLog), 'second-window.png') });
-  const second = (await composer(other).innerText()).trim();
+  await untilTrue(async () => (await box(other)).includes(text), 15000, 'the text in the second window').catch((e) => console.log(e.message));
+  await shotOther('1-text-back');
+  const second = await box(other);
   console.log(`second window: ${JSON.stringify(second)}`);
-  requireAll('second-window', { 'what the person typed there is still there': second.includes(own) });
-  await other.close();
+  requireAll('second-window', { 'what the person typed there is still there': second.includes(own), 'the returned text is there once': times(second, text) === 1 });
   requireAll('back-with-reason', { 'the screen says why': await reason.isVisible() });
   await page.reload();
-  await composer(page).waitFor({ timeout: 60000 });
-  const kept = await untilTrue(async () => (await composer(page).innerText()).includes(text), 30000, 'the text after a reload').then(() => true, () => false);
+  await opened(page);
+  await untilTrue(async () => (await box(page)).includes(text), 30000, 'the text after a reload').catch((e) => console.log(e.message));
   await ctx.shot('back-after-reload');
-  requireAll('back-after-reload', { 'the text is still in the box': kept });
+  requireAll('back-after-reload', { 'the text is in the box once': times(await box(page), text) === 1 });
+
+  // The folder is there again and the person sends the text from this window.
+  execFileSync('git', ['init', '-q', project]);
+  await page.getByRole('button', { name: 'Send message' }).click();
+  await page.getByText('mock reply', { exact: true }).waitFor({ timeout: 60000 });
+  await untilTrue(async () => await box(other) === own, 15000, 'only their own words in the second window').catch((e) => console.log(e.message));
+  const reasons = [page, other].map((at) => at.getByText(/is back in the message box/));
+  await untilTrue(async () => (await Promise.all(reasons.map((r) => r.filter({ visible: true }).count()))).every((n) => n === 0), 15000, 'the reason is gone in both windows').catch((e) => console.log(e.message));
+  await ctx.shot('sent-again');
+  await shotOther('2-sent-again');
+  const asked = fs.readFileSync(ctx.mockLog, 'utf8').split('\n').filter((line) => line.includes('"kind":"chat"') && JSON.parse(line).prompt?.startsWith(text)).length;
+  console.log(`sent again: the model was asked ${asked} times; boxes ${JSON.stringify([await box(page), await box(other)])}`);
+  requireAll('sent-again', { 'it went out once': asked === 1, 'this box is empty': !(await box(page)).includes(text), 'the second window has only their own words': await box(other) === own,
+    'the reason is gone in this window': await reasons[0].filter({ visible: true }).count() === 0, 'the reason is gone in the second window': await reasons[1].filter({ visible: true }).count() === 0 });
+
+  // Another message comes back. The person changes it in the second window and deletes it in this one.
+  fs.rmSync(project, { recursive: true });
+  const next = 'another message without a work folder';
+  await sendPrompt(ctx, next);
+  for (const at of [page, other]) await untilTrue(async () => (await box(at)).includes(next), 60000, 'the second message is back in both boxes');
+  const changed = `${next}, changed in the second window`;
+  await composer(other).fill(changed);
+  const cleared = ctx.log.mark();
+  await composer(page).fill('');
+  await untilLine(ctx, cleared, (r) => r.msg === 'conversation.inbox.changed' && r.state === 'removed', 3000);
+  await page.reload();
+  await opened(page);
+  const again = await untilTrue(async () => (await box(page)).includes(next), 5000, 'the deleted text').then(() => true, () => false);
+  await ctx.shot('deleted-after-reload');
+  await shotOther('3-changed-stays');
+  requireAll('deleted', { 'it does not come back': !again, 'the changed text stays in the second window': await box(other) === changed });
+  await other.close();
 }
 
 export async function sendDuringSave(ctx) {

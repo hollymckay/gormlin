@@ -14,7 +14,7 @@ import { BUSY_SEND_HOLD_MS, sendHoldFor } from './sendHoldTiming';
 import { reportControlMiss } from './controlMiss';
 import { createReturnLedger, removeInboxItem, type InboxRemoval } from './inboxRemove';
 import { inboxDeliveryUncertain, submissionFailure } from './pendingInboxLine';
-import { inboxText, restoredInboxImages, returnUndeliveredMessage } from './pendingInboxReturn';
+import { inboxText, restoredInboxImages, returnUndeliveredMessage, withoutReturned } from './pendingInboxReturn';
 import { accessSave } from './accessSave';
 import { noteGoneMessage } from './goneInboxMessage';
 import { escapeAfterHold, logStopRequest } from './inboxEscape';
@@ -79,6 +79,9 @@ export function useConversationInbox(client: HostClient, journal: ConversationJo
       const stillWaiting = Object.entries(current.current).some(([conversationID, entry]) =>
         (conversationID === id ? items : entry.inbox).some((item) => ['pending', 'preparing'].includes(item.state)));
       mutate(id, (latest) => ({ ...latest, inbox: items }));
+      // A returned message the host no longer keeps was sent or cleared in another window: its text leaves this box too.
+      const kept = inBox.current.get(id) ?? []; const gone = kept.filter((item) => !items.some((row) => row.item_id === item.item_id && row.state === 'failed'));
+      if (gone.length > 0) { inBox.current.set(id, kept.filter((item) => !gone.includes(item))); mutate(id, (latest) => gone.reduce(withoutReturned, latest)); }
       if (settled && !stillWaiting) announce?.('polite', '', WAITING_FOR_DELIVERY);
       for (const item of items) {
         const local = held.current.get(item.item_id);
