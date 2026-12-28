@@ -15,6 +15,7 @@ import (
 
 type installObservation struct {
 	platform, state, cause, minimumOS, appPath string
+	place                                      string // where the installed Ollama is, in the person's words
 	available                                  bool
 	effects                                    []string
 }
@@ -124,6 +125,9 @@ func startOwnedCommandWithEnv(ctx context.Context, m *Manager, op *operation, ex
 				exitCode = *exit.RootExitCode
 			}
 			m.log.Warn("owned Ollama serve process ended with an error", "effect", "the local model server stopped; pulls and local chat fail until it is started again", "operation_id", operationID(op), "root_exit_code", exitCode, "cleanup_unconfirmed", !settled, "cleanup_error", cleanupErr)
+		}
+		if !intentional {
+			m.changedGlobal() // the setup page and Admin no longer show it as running
 		}
 	}()
 	return nil

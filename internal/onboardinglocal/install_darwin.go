@@ -24,7 +24,7 @@ func newPlatformInstaller() platformInstaller { return darwinInstaller{} }
 
 func (darwinInstaller) observe(ctx context.Context, m *Manager, op *operation) installObservation {
 	obs := installObservation{platform: "darwin", state: "missing", minimumOS: "14.0", available: true,
-		effects: []string{"Download the official Ollama disk image.", "Copy Ollama.app into your user Applications folder if it is absent.", "Start its server while Gormlin is open and pull the configured embedding model. macOS asks nothing and no administrator password is needed."}}
+		effects: []string{"Download the official Ollama disk image.", "Copy Ollama.app into " + darwinPlace(darwinApplications()) + ".", "Start its server now and whenever Gormlin starts, and pull the configured embedding model. macOS asks nothing and no administrator password is needed."}}
 	osVersion, err := darwinOSVersion(ctx, m, op)
 	if err != nil {
 		obs.cause = "os_version_unavailable"
@@ -35,7 +35,7 @@ func (darwinInstaller) observe(ctx context.Context, m *Manager, op *operation) i
 			executable, err := darwinBundleExecutable(ctx, m, op, path)
 			if err == nil && executable != "" && filepath.Base(executable) == executable {
 				if _, err := os.Stat(filepath.Join(path, "Contents", "MacOS", executable)); err == nil {
-					obs.state, obs.appPath = "installed", path
+					obs.state, obs.appPath, obs.place = "installed", path, darwinPlace(filepath.Dir(path))
 					if minimum, err := darwinMinimumOS(ctx, m, op, path); err == nil {
 						obs.minimumOS = minimum
 					} else {
@@ -57,8 +57,8 @@ func (darwinInstaller) observe(ctx context.Context, m *Manager, op *operation) i
 }
 
 func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) (err error) {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
+	applications := darwinApplications()
+	if applications == "" {
 		return &Error{Cause: "install_path_unavailable"}
 	}
 	staging, stagingID, err := m.createSetupStage(op, os.TempDir(), "gormlin-ollama-", "", "download_stage")
@@ -165,7 +165,6 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) (
 	if !versionAtLeast(osVersion, minimum) {
 		return &Error{Cause: "unsupported_os_version"}
 	}
-	applications := filepath.Join(home, "Applications")
 	if err := os.MkdirAll(applications, 0755); err != nil {
 		return &Error{Cause: "install_path_unavailable"}
 	}
@@ -253,9 +252,32 @@ func darwinVolumeMounted(parent, mount string) bool {
 	return outer.Dev != inner.Dev
 }
 
+const darwinSharedApplications = "/Applications"
+
+// darwinApplications is the folder Ollama is copied into: /Applications when this account may write there, as an
+// administrator's may without a password, else the Applications folder in the person's home. "" when there is none.
+func darwinApplications() string {
+	if unix.Access(darwinSharedApplications, unix.W_OK) == nil {
+		return darwinSharedApplications
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, "Applications")
+}
+
+func darwinPlace(applications string) string {
+	if applications == darwinSharedApplications {
+		return "the Applications folder"
+	}
+	return "the Applications folder inside your home folder"
+}
+
+// darwinAppPaths includes the home folder on every account: an earlier Gormlin put Ollama there.
 func darwinAppPaths() []string {
 	home, _ := os.UserHomeDir()
-	return []string{filepath.Join(home, "Applications", "Ollama.app"), "/Applications/Ollama.app"}
+	return []string{filepath.Join(darwinSharedApplications, "Ollama.app"), filepath.Join(home, "Applications", "Ollama.app")}
 }
 
 func versionAtLeast(actual, minimum string) bool {
