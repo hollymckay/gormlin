@@ -51,8 +51,9 @@ export function configRequests({ setting, once }: LastingRequests): RequestPolic
     },
     async applyConfig(payload) {
       const command = { command_id: payload.command_id ?? crypto.randomUUID(), patch: payload.patch };
-      // An added MCP server is refused as already there when it is added again; every other patch is a value.
-      const save = payload.patch.mcp_server ? once : setting;
+      // An MCP server that is added, removed or renamed a second time is refused; every other patch is a value.
+      const server = payload.patch.mcp_server;
+      const save = server && (server.op !== 'edit' || server.server?.name !== server.name) ? once : setting;
       const receipt = (await save('command', SchemaConfigApply, command, [SchemaConfigApply], 30_000)) as ConfigApplyReceipt;
       if (receipt.outcome === 'applied') window.dispatchEvent(new Event('gormlin.config.changed'));
       return receipt;
