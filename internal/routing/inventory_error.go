@@ -50,6 +50,8 @@ func inventoryListingMessage(cause string) string {
 	switch detail {
 	case "credential_rejected":
 		return "The provider rejected this route's credential. Check the account in Admin and refresh its model list."
+	case seam.CauseChatGPTSignInAgain:
+		return seam.ChatGPTSignInAgainMessage
 	case "credential_absent":
 		return "This route has no available credential. Connect the account in Admin and refresh its model list."
 	case "provider_unreachable":

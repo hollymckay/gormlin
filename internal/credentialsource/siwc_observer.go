@@ -75,7 +75,7 @@ func (h *siwcHandle) Apply(req *http.Request) error {
 	if time.Until(session.ExpiresAt) <= time.Minute {
 		session, err = h.store.Refresh(ctx, h.sourceID)
 		if errors.Is(err, siwc.ErrReauthorize) {
-			return providerHTTPFailure("siwc_sign_in_again")
+			return providerHTTPFailure(seam.CauseChatGPTSignInAgain)
 		}
 		if err != nil {
 			return providerHTTPFailure("siwc_refresh_failed")

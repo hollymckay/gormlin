@@ -24,6 +24,7 @@ const detailText: Readonly<Record<string, string>> = {
   refresh_cancelled: 'The model listing was cancelled before it finished.',
   route_busy: 'Another model listing for this route is still running.',
   refresh_capacity: 'Too many model listings are running at once; this one was not started.',
+  siwc_sign_in_again: 'ChatGPT ended this account’s sign-in. Sign in again: Admin > Providers, this account, Continue with ChatGPT. Its chats and settings stay.',
   credential_absent: 'No credential is available for this account.',
   credential_expired: 'This account’s credential has expired. Sign in again in Admin.',
   route_credential_mismatch: 'This route’s credential changed while the listing ran.',
