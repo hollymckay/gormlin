@@ -150,7 +150,8 @@ export function RequestPolicyPanel({ client }: RequestPolicyPanelProps) {
       const nextRule = retainedIdentity ? ruleFor(current, retainedIdentity) : undefined;
       if (!preserveDraft && retainedIdentity) { const nextDraft = draftFor(nextRule); setDraft(nextDraft); setSavedDraft(nextDraft); }
       setReadNotes(notes);
-      setStatus(inventoryNotices.length > 0 ? inventoryNotices.join(' ') : null);
+      // Only a read of the models has said something here. The read after every save keeps its "Saved."
+      if (refreshInventories) setStatus(inventoryNotices.length > 0 ? inventoryNotices.join(' ') : null);
     } catch (reason) { setReadNotes([errorText(reason)]); }
     finally { setBusy(false); }
   }, [client, selectedId, selectedIdentity, targets]);
