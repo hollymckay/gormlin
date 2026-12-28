@@ -122,6 +122,34 @@ func (s *Store) fastFromIndex(kind, why string) (FastList, error) {
 	return FastList{Jobs: jobs, Source: "index", Complete: true, Cause: why}, err
 }
 
+// IndexedSnapshots says whether a listing of kind ("" for every kind) is answered by the index, and when it is,
+// returns that index's own entries, oldest first, as the immutable snapshots it holds. Only the pointers are copied
+// under mu: no body is copied or decoded here, so a caller that shows one page pays only for the rows it materializes
+// with Job(). indexed is false, with no error, when the index cannot answer yet; the caller keeps its own path.
+//
+// When the check does say yes, the listing still goes through ListSnapshots, so an index dropped between the check
+// and the listing waits for its rebuild exactly as a listing from the index always has: the answer stays complete
+// rather than silently falling back to a fast page a caller has already stopped preparing for. beginUse comes first
+// so a closed or nil store is refused before mu is touched; ListSnapshots takes its own use of the same authority.
+func (s *Store) IndexedSnapshots(kind string) (snaps []*JobSnapshot, indexed bool, err error) {
+	finish, err := s.beginUse()
+	if err != nil {
+		return nil, false, err
+	}
+	defer finish()
+	s.mu.Lock()
+	indexed = s.kindIndexedLocked(kind)
+	s.mu.Unlock()
+	if !indexed {
+		return nil, false, nil
+	}
+	snaps, err = s.ListSnapshots(kind)
+	if err != nil {
+		return nil, false, err
+	}
+	return snaps, true, nil
+}
+
 // readExactMany reads the files of ids in parallel, without a lock. A job that left the active folder since it was
 // named is left out; a file that cannot be read is logged and left out, as the index build leaves it out.
 func (s *Store) readExactMany(ids []string, kind string) []Job {
