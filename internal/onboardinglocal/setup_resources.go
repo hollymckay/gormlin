@@ -38,6 +38,16 @@ func (m *Manager) reserveSetupResource(op *operation, kind, root, path, related 
 	if kind == "" || len(kind) > 64 || len(root) > 4096 || len(path) > 4096 || len(related) > 64 {
 		return "", errors.New("setup resource identity exceeds its bounds")
 	}
+	// setupPersistError is also set while a write is still under way. Saving once
+	// more waits for that write, and fails only when a write really failed.
+	m.mu.Lock()
+	unsaved := op.setupPersistError
+	m.mu.Unlock()
+	if unsaved {
+		if err := m.persistSetup(op); err != nil {
+			return "", err
+		}
+	}
 	m.mu.Lock()
 	if op.setupPersistError || op.setupAggregateFence != nil || len(op.setupResources) >= maxSetupResources {
 		m.mu.Unlock()

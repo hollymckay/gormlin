@@ -161,6 +161,7 @@ func (darwinInstaller) install(ctx context.Context, m *Manager, op *operation) e
 	}
 	copyPath, copyID, err := m.createSetupStage(op, applications, ".Ollama.app-install-", ".app", "macos_copy_stage")
 	if err != nil {
+		m.log.Warn("Ollama installer copy folder could not be prepared", "effect", "Ollama was not installed; the person can press Install Ollama again", "module", "onboarding.local", "operation_id", operationID(op), "cause", err.Error())
 		return &Error{Cause: "install_staging_failed"}
 	}
 	published := false

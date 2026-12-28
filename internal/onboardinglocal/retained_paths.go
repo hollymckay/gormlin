@@ -23,6 +23,12 @@ func (m *Manager) retryRetainedPathsFor(ctx context.Context, op *operation) bool
 	m.mu.Lock()
 	paths := make([]string, 0, len(m.retainedPaths))
 	for path, owner := range m.retainedPaths {
+		// A reserved cleanup whose effect is still running cannot be retried. An
+		// attempt here did nothing but save the status once more in the background,
+		// and that write in flight made the installer's next step refuse itself.
+		if lock := m.retainedPathLocks[path]; lock != nil && lock.cleanup != nil && !lock.cleanup.ready {
+			continue
+		}
 		if owner == op {
 			paths = append(paths, path)
 		}
