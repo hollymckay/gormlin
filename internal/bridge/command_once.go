@@ -139,7 +139,10 @@ func (l *Lanes) alreadyDone(id seam.OpaqueID) bool {
 	defer c.mu.Unlock()
 	for _, schema := range []string{seam.ProviderRouteEnrollmentSchema, SchemaProviderAccountSignIn, seam.OnboardingAPIKeySchema} {
 		if call := c.calls[commandKey{schema, string(id)}]; call != nil {
-			_, done := call.answer.(outboundPayload)
+			reply, done := call.answer.(outboundPayload)
+			if connect, ok := reply.Inner.(seam.APIKeyConnectReply); ok {
+				return connect.Status == "connected" // a key the provider refused is an answer too
+			}
 			return done
 		}
 	}
