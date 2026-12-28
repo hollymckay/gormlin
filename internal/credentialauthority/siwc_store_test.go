@@ -51,6 +51,30 @@ func TestChatGPTSessionIsSavedAndReplaced(t *testing.T) {
 	}
 }
 
+// An attempt that ends its exchange after a newer one has saved must not replace the newer session.
+func TestEndedSignInNeverReplacesANewerOne(t *testing.T) {
+	store := openStore(t, t.TempDir())
+	t.Cleanup(func() { siwcSignIn = siwc.SignIn; _ = store.Remove(context.Background(), "source") })
+	newer := bigSession(3800)
+	newer.RefreshToken = "newer"
+	siwcSignIn = func(context.Context, string, *siwc.Session, func(string) error) (siwc.Session, error) {
+		// While the older attempt is between its exchange and its save, a newer one runs to its end.
+		siwcSignIn = func(context.Context, string, *siwc.Session, func(string) error) (siwc.Session, error) {
+			return newer, nil
+		}
+		if err := store.SignIn(t.Context(), "source", func(string) error { return nil }); err != nil {
+			t.Errorf("the newer sign-in failed: %v", err)
+		}
+		return bigSession(3800), nil
+	}
+	if err := store.SignIn(t.Context(), "source", func(string) error { return nil }); !errors.Is(err, ErrSIWCSuperseded) {
+		t.Fatalf("the older sign-in ended with %v", err)
+	}
+	if got, err := store.Load(t.Context(), "source"); err != nil || got.RefreshToken != "newer" {
+		t.Fatalf("the saved session is not the newer one: %v", err)
+	}
+}
+
 // gormlin_bugs:823: a waiting sign-in has no clock, holds no other account, and ends when a newer one starts.
 func TestWaitingSignInHoldsNothing(t *testing.T) {
 	store := openStore(t, t.TempDir())

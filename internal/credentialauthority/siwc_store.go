@@ -186,15 +186,15 @@ func (s *SIWCStore) SignIn(ctx context.Context, sourceID string, open func(strin
 		return err
 	}
 	waiting, done := siwcWait(ctx)
+	defer done()
 	session, err := siwcSignIn(waiting, hostID, prior, open)
-	done()
 	if err != nil {
 		return err
 	}
 	if prior != nil && prior.Subject != session.Subject {
 		return errors.New("SIWC subject changed; remove the selected source before switching accounts")
 	}
-	if err := s.saveSignIn(ctx, sourceID, prior, session); err != nil {
+	if err := s.saveSignIn(waiting, sourceID, prior, session); err != nil {
 		return errors.Join(ErrSIWCSave, err)
 	}
 	return nil
@@ -230,15 +230,22 @@ func (s *SIWCStore) registration(ctx context.Context, sourceID string) (string, 
 }
 
 // saveSignIn stores a finished sign-in in the document as it is now, which other
-// sources may have changed while the person signed in.
+// sources may have changed while the person signed in. An attempt a newer one ended is
+// refused under the lock, so it never replaces what the newer one saved.
 func (s *SIWCStore) saveSignIn(ctx context.Context, sourceID string, prior *siwc.Session, session siwc.Session) error {
 	siwcMu.Lock()
 	defer siwcMu.Unlock()
 	unlock, err := s.acquire(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		return err
 	}
 	defer unlock()
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
 	doc, err := s.read()
 	if err != nil {
 		return err

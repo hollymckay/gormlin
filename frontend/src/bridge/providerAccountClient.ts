@@ -10,8 +10,8 @@ export interface ProviderAccountClient {
   /** One account Save. `secret` is only sent for replace_key; `model` for probe, or the price-table row a set_price edits ("*" = every other model); the price only for set_price. */
   readonly updateProviderAccount: (input: { accountID: string; action: ProviderAccountAction; secret?: string; model?: string; commandID?: string;
     price?: { source: CompatPriceSource; input?: string; output?: string } }) => Promise<ProviderAccountUpdateReply>;
-  /** Opens the vendor's own sign-in for this account where it reads its login. */
-  readonly launchProviderAccountSignIn: (accountID: string) => Promise<ProviderAccountSignInReply>;
+  /** Opens the vendor's own sign-in for this account where it reads its login. cancelProviderRouteEnrollment(commandID) ends one that waits. */
+  readonly launchProviderAccountSignIn: (accountID: string, commandID: string) => Promise<ProviderAccountSignInReply>;
 }
 
 const invalidationCause = (action: ProviderAccountAction) =>
@@ -40,8 +40,8 @@ export function providerAccountRequests(request: ClientRequest): ProviderAccount
       if (cause && (input.action !== 'probe' || reply.probe?.save_state === 'saved')) publishProviderModelInvalidation({ cause, accountId: reply.account_id, configurationRevision: reply.resulting_revision });
       return reply;
     },
-    async launchProviderAccountSignIn(accountID) {
-      const payload: ProviderAccountSignIn = { command_id: crypto.randomUUID(), account_id: accountID };
+    async launchProviderAccountSignIn(accountID, commandID) {
+      const payload: ProviderAccountSignIn = { command_id: commandID, account_id: accountID };
       // No clock runs while a person signs in; a newer sign-in ends a waiting one.
       return (await request('command', ProviderAccountSignInSchema, { ...payload }, [ProviderAccountSignInSchema], null)) as ProviderAccountSignInReply;
     },

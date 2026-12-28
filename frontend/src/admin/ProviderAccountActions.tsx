@@ -49,12 +49,18 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
 
   // A ChatGPT sign-in waits as long as the person needs, so its button stays usable: pressing it again opens a new
   // page, the host ends the earlier attempt, and only the newest attempt reports here.
-  const attempt = useRef(0);
+  const attempt = useRef('');
+  const [waiting, setWaiting] = useState(false);
+  const cancelSignIn = () => {
+    const ended = attempt.current; attempt.current = '';
+    setWaiting(false); setSignIn('ChatGPT sign-in cancelled. The account is as it was.');
+    void client.cancelProviderRouteEnrollment(ended).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
+  };
   const launchSignIn = async () => {
-    const mine = ++attempt.current;
+    const mine = crypto.randomUUID(); attempt.current = mine; setWaiting(source.siwc);
     setBusy(!source.siwc); setError(null); setSignIn(source.siwc ? 'Finish in your browser, take the time you need. Press the button again for a new page.' : null);
     try {
-      const reply = await client.launchProviderAccountSignIn(row.account.account_id);
+      const reply = await client.launchProviderAccountSignIn(row.account.account_id, mine);
       if (mine !== attempt.current) return;
       if (source.siwc) {
         if (reply.state !== 'signed_in') throw new Error('ChatGPT reauthorization was not confirmed.');
@@ -66,12 +72,13 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
     } catch (cause) {
       if (mine !== attempt.current) return;
       setSignIn(null); setError(adminErrorText(cause, 'The sign-in could not be opened.'));
-    } finally { if (!source.siwc) setBusy(false); }
+    } finally { if (mine === attempt.current) setWaiting(false); if (!source.siwc) setBusy(false); }
   };
 
   return <div className="providerAccounts__accountActions">
     {(source.codex || source.siwc) && <div className="providerAccounts__actions">
       <button type="button" disabled={busy} onClick={() => void launchSignIn()}>{source.siwc ? 'Continue with ChatGPT' : 'Sign in'}</button>
+      {waiting && <button type="button" onClick={cancelSignIn}>Cancel sign-in</button>}
       {source.siwc && <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">Manage usage</a>}
       {signIn && <span role="status" className="providerAccounts__meta">{signIn}</span>}
     </div>}
