@@ -33,6 +33,7 @@ import { archiveMonths } from './archive-months.mjs';
 import { composer, firstDay, setupShown, setupWalk } from './first-day.mjs';
 import { subagentReport, jobsLaterTurn } from './subagent-report.mjs';
 import { compactBrief } from './compact-brief.mjs';
+import { COMPACT_AUTO_WINDOW, compactAuto } from './compact-auto.mjs';
 import { workFolder } from './work-folder.mjs';
 import { boardClose, dagShortId, execMissingFolder, fileNameDownload } from './small-2.mjs';
 import { heartbeatEditPause } from './heartbeat-edit-pause.mjs';
@@ -57,6 +58,7 @@ scenarios['archive-months'] = archiveMonths;
 scenarios['subagent-report'] = subagentReport;
 scenarios['jobs-later-turn'] = jobsLaterTurn;
 scenarios['compact-brief'] = compactBrief;
+scenarios['compact-auto'] = compactAuto;
 scenarios['work-folder'] = workFolder;
 scenarios['board-close'] = boardClose;
 scenarios['file-name-download'] = fileNameDownload;
@@ -108,7 +110,7 @@ const { chromium } = createRequire(`${tools}/`)('playwright-core'); // npm i pla
 
 console.log(`pkg=${pkg}\ndata_root=${dataRoot}\nout=${outDir}\nscenarios=${names.join(',')}`);
 const xvfb = await startXvfb();
-const mock = await startMockModel({ logPath: path.join(outDir, 'mock-model.jsonl') });
+const mock = await startMockModel({ logPath: path.join(outDir, 'mock-model.jsonl'), window: names.includes('compact-auto') ? COMPACT_AUTO_WINDOW : 0 });
 // bridge, dag and goals log their route lines (request arrived / served / recorded) only when enabled,
 // and the default level is WARN, so the INFO receipts the harness waits for (remote listener
 // serving, controls, compaction) need --log-level=info.
