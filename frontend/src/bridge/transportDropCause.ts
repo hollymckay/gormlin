@@ -1,9 +1,10 @@
 /**
- * The cause text of a rejected in-flight read whose socket dropped, or null for
- * every other rejection.
+ * The cause text of a read rejected because its socket dropped or was down, or
+ * null for every other rejection.
  *
  * Every pending request is rejected with code 'disconnected' when the transport
- * closes (pendingRequests.disconnect, client.ts ready-waiters). The reconnect
+ * closes (pendingRequests.disconnect, client.ts ready-waiters), and so is one
+ * made while it is not open. The reconnect
  * controller records that drop once, as bridge.transport.closed, and the read
  * repeats by itself on the new connection. A read must therefore not restate a
  * drop as its own problem: nothing an operator can do would follow. A host

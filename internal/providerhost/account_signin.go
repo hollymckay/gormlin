@@ -22,9 +22,16 @@ import (
 // signs in through Codex; when login writes auth.json there, the account's
 // unavailable route is retried by route recovery (at most ~10 s later) and
 // picks the login up. Nothing here reads the login or the terminal.
-func (a *AccountAdmin) LaunchAccountSignIn(ctx context.Context, request seam.ProviderAccountSignIn, endpoint seam.SurfaceEndpoint) (seam.ProviderAccountSignInReply, error) {
+func (a *AccountAdmin) LaunchAccountSignIn(ctx context.Context, request seam.ProviderAccountSignIn, _ seam.SurfaceEndpoint) (seam.ProviderAccountSignInReply, error) {
+	if ctx == nil || a == nil {
+		return seam.ProviderAccountSignInReply{}, accountError(seam.CodeRouteUnavailable, "account_admin_unavailable")
+	}
+	return a.signIns.do(request.CommandID, func() (seam.ProviderAccountSignInReply, error) { return a.launchAccountSignIn(ctx, request) })
+}
+
+func (a *AccountAdmin) launchAccountSignIn(ctx context.Context, request seam.ProviderAccountSignIn) (seam.ProviderAccountSignInReply, error) {
 	var out seam.ProviderAccountSignInReply
-	if ctx == nil || a == nil || a.config == nil || a.resources == nil || a.resources.Credentials == nil {
+	if a.config == nil || a.resources == nil || a.resources.Credentials == nil {
 		return out, accountError(seam.CodeRouteUnavailable, "account_admin_unavailable")
 	}
 	if !enrollmentText(string(request.CommandID)) || !enrollmentText(request.AccountID) {

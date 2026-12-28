@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { acrossDrops } from '../bridge/acrossDrops';
 import type { RouteModelChoice } from '../bridge/routeModelChoiceClient';
 import type { LocalModelOperation } from '../bridge/generated/onboardingLocal.gen';
 import { useOllamaModelPull, pullFinished } from '../admin/useOllamaModelPull';
@@ -46,8 +47,8 @@ export function useStartingModelPresence(client: HostClient, active: boolean, ch
     const report = createUIEventReporter((event) => client.uiEvent(event));
     try {
       if (!choice || !local) { setPresence('not_local'); return; }
-      const list = () => client.listSourceModels({ command_id: crypto.randomUUID(), account_id: choice.account_id,
-        route_instance_id: choice.route_instance_id, force: true });
+      const list = () => acrossDrops(client, () => client.listSourceModels({ command_id: crypto.randomUUID(), account_id: choice.account_id,
+        route_instance_id: choice.route_instance_id, force: true }));
       let reply = await list();
       if (mine !== epoch.current) return;
       const retried = !reply.inventory_observed && reply.cause_detail === REVISION_STALE;

@@ -1,6 +1,8 @@
 /** One route setup session shared by Admin and onboarding. Connect enrolls through the canonical host authority. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { acrossDrops } from '../bridge/acrossDrops';
+import { transportDropCause } from '../bridge/transportDropCause';
 import type { ProviderTopology } from '../bridge/generated/providers.gen';
 import { type ProviderRouteEnrollment } from '../bridge/generated/providers.gen';
 import type { DiscoveredCredentialSource } from '../bridge/generated/providers.gen';
@@ -47,15 +49,16 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         return () => {
             lifetime.current++;
             // ChatGPT opens a browser tab that can unmount Admin. Explicit Cancel still owns cancellation.
-            if (connectionRunning.current && sourceIntent.current && sourceIntent.current.route_type_id !== 'openai.subscription.responses')
-                void client.cancelProviderRouteEnrollment(sourceIntent.current.command_id).catch(() => undefined);
+            const running = connectionRunning.current ? sourceIntent.current : undefined;
+            if (running && running.route_type_id !== 'openai.subscription.responses')
+                void acrossDrops(client, () => client.cancelProviderRouteEnrollment(running.command_id)).catch(() => undefined);
         };
     }, [active, client]);
     const route = providerRoute(routeId);
     const discovery = useRouteDiscovery(client, active);
     const setup = useClaudeCodeSetup(client);
     const codexInstall = useCodexInstall(client, active && routeId === 'openai-codex', discovery.recheck, freshSetup ? 'onboarding' : 'admin');
-    const apiKeys: OnboardingAPIKeyController = useOnboardingAPIKeys(client.connectOnboardingAPIKey, freshSetup, client.cancelOnboardingAPIKey, client.uiEvent);
+    const apiKeys: OnboardingAPIKeyController = useOnboardingAPIKeys(client, freshSetup);
     const sources = useMemo(() => {
         if (!discovery.sources)
             return null;
@@ -135,7 +138,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
             }
             setPicked(pickedCodexSource(reply.path, reply.installation_path));
             sourceIntent.current = undefined;
-        }).catch((e) => setFilePickError(errorText(e)))
+        }).catch((e) => setFilePickError(transportDropCause(e) === null ? errorText(e) : 'The connection to Gormlin was lost while you chose. Choose the file again.'))
             .finally(() => setFilePickPending(false));
     }, [client, filePickPending]);
     const canConnect = Boolean(chosen && !connecting && !cancelPending
@@ -198,7 +201,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
                         code: 'ERR-CANCELLED'
                     });
                 try {
-                    await client.enrollProviderRoute(request);
+                    await acrossDrops(client, () => client.enrollProviderRoute(request));
                 }
                 catch (cause) {
                     if (lifetime.current !== epoch)
@@ -218,7 +221,7 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
                     const companion = cloudRequest({ account_id: request.account_id, label: request.account_label });
                     sourceIntent.current = companion;
                     try {
-                        await client.enrollProviderRoute(companion);
+                        await acrossDrops(client, () => client.enrollProviderRoute(companion));
                     }
                     catch (cause) {
                         if (lifetime.current !== epoch)
@@ -261,6 +264,9 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         }
         finally {
             connectionRunning.current = false;
+            // The host has answered this command and would only repeat the answer: another press is a new command for the same account.
+            if (sourceIntent.current)
+                sourceIntent.current = { ...sourceIntent.current, command_id: crypto.randomUUID() };
             if (lifetime.current === session)
                 setConnecting(false);
         }
@@ -272,9 +278,10 @@ export function useAddAccount(client: HostClient, active: boolean, revision: num
         cancelWanted.current = true;
         setCancelPending(true);
         const epoch = lifetime.current;
+        const running = sourceIntent.current?.command_id;
         try {
-            const reply = sourceIntent.current
-                ? await client.cancelProviderRouteEnrollment(sourceIntent.current.command_id)
+            const reply = running !== undefined
+                ? await acrossDrops(client, () => client.cancelProviderRouteEnrollment(running))
                 : keyProvider !== undefined ? await apiKeys.cancel(keyProvider) : null;
             if (reply && lifetime.current === epoch) {
                 setConnectError(connectionCancelLine(reply));

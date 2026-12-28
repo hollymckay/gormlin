@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { acrossDrops } from '../bridge/acrossDrops';
 import { createPushedReadController } from '../bridge/stateTopic';
 import type { StandingAgentDefinition } from '../bridge/configClient';
 import { AGENTS_DATABASE, PRIME_ID, commandId, writeAgentDefFields } from '../admin/agentEntries';
@@ -48,7 +49,7 @@ export function usePrimaryAgentFields(client: HostClient, active: boolean): Prim
   const adopt = (next: Base | null) => { current.current = next; setBase(next); };
   const read = useCallback(async () => {
     try {
-      const config = await client.readConfig(); if (!alive.current) return;
+      const config = await acrossDrops(client, () => client.readConfig()); if (!alive.current) return;
       const agent = config.standing_agents.find((row) => row.standing_agent_id === PRIME_ID);
       if (!agent) throw { code: 'primary_agent_unlisted' };
       adopt({ agent, level: config.general.thinking_level }); setName(agent.display_name); setLevel(config.general.thinking_level); setError('');
@@ -83,18 +84,19 @@ export function usePrimaryAgentFields(client: HostClient, active: boolean): Prim
     let step = nameChanged ? 'name' : 'thinking_level';
     try {
       if (nameChanged) {
-        const def = await client.palaceMemoryGet({ database: AGENTS_DATABASE, memory_id: start.agent.agent_def_entry });
+        const def = await acrossDrops(client, () => client.palaceMemoryGet({ database: AGENTS_DATABASE, memory_id: start.agent.agent_def_entry }));
         if (def.subject !== PRIME_ID) throw { code: 'primary_agent_definition_mismatch' };
         const content = writeAgentDefFields(def.content, { name: nextName, enabled: start.agent.enabled, standing: start.agent.standing,
           entries: { soul: start.agent.soul_entry ?? null, role: start.agent.role_entry ?? null, agent_instructions: start.agent.agent_instructions_entry ?? null } });
-        await client.palaceMemoryMutate({ command_id: commandId('agent-def'), database: AGENTS_DATABASE, action: 'save',
-          memory: { ...def, content } });
+        const command = commandId('agent-def');
+        await acrossDrops(client, () => client.palaceMemoryMutate({ command_id: command, database: AGENTS_DATABASE, action: 'save',
+          memory: { ...def, content } }));
         // A retry after a later failure must not write the name again.
         adopt({ ...start, agent: { ...start.agent, display_name: nextName } });
       }
       step = 'thinking_level';
       if (levelChanged) {
-        const receipt = await client.applyConfig({ patch: { general: { thinking_level: level } } });
+        const receipt = await acrossDrops(client, () => client.applyConfig({ patch: { general: { thinking_level: level } } }));
         if (receipt.outcome !== 'applied') throw { code: receipt.error_code ?? receipt.outcome };
       }
       reporter.current?.report({ level: 'info', event: 'onboarding.primary_agent_saved', surface: 'onboarding',

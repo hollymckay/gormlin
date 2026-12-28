@@ -21,12 +21,13 @@ function ConnectionStatus({ controller }: { controller: NonNullable<ReturnType<t
     return () => { window.removeEventListener('online', retryIfOffline); document.removeEventListener('visibilitychange', retryIfOffline); };
   }, [controller]);
   if (state.phase === 'ready') return null;
+  // The cause of a drop is in the page console and, once connected, in the host log (bridge.socket.drop).
   const message = state.phase === 'connecting' ? 'Connecting to Gormlin...'
-    : state.phase === 'reconnecting' ? 'Reconnecting to Gormlin...'
-      : state.action === 'sign-in' ? 'Sign-in is required to reconnect.'
-        : 'Connection unavailable.';
+    : state.action === 'sign-in' ? 'Sign-in is required to reconnect.'
+      : state.action === 'retry' ? 'The connection to Gormlin was lost. Press Retry to connect again.'
+        : 'The connection to Gormlin was lost. Trying to connect again.';
   return <div role={state.phase === 'offline' ? 'alert' : 'status'} className="remote-connection-status">
-    <span>{message}</span>{state.cause && <span> {state.cause}</span>}
+    <span>{message}</span>
     {state.phase === 'offline' && <button type="button" onClick={() => restartBrowserConnection('Retry button',
       `pressed while the connection was down${state.cause ? `: ${state.cause}` : ''}`)}>Retry</button>}
   </div>;

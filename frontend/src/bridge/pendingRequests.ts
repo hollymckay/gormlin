@@ -36,9 +36,14 @@ export function createPendingRequests(transport: Transport) {
       }), deadline);
       try {
         const state = transport.state();
-        if (state.state === 'no-host' || transport.connection?.().phase === 'closed') {
-          settle(env.correlation_id, { unsent: true, error: failure('no-host', env.schema_version, env.correlation_id,
-            state.state === 'no-host' ? state.reason : transport.connection?.().cause ?? 'The host connection is closed.') });
+        if (state.state === 'no-host') {
+          settle(env.correlation_id, { unsent: true, error: failure('no-host', env.schema_version, env.correlation_id, state.reason) });
+          return;
+        }
+        const connection = transport.connection?.();
+        if (connection !== undefined && connection.phase !== 'open') {
+          settle(env.correlation_id, { unsent: true, error: failure('disconnected', env.schema_version, env.correlation_id,
+            connection.cause ?? 'The host connection is not open yet.') });
           return;
         }
         // A synchronous disconnect or throw during send can follow a host effect.

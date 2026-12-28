@@ -1,0 +1,134 @@
+// First-run setup while the page's connection to the app drops and comes back, as it does when a laptop lid is closed for
+// some minutes (gormlin_bugs:832). While it is down the page says so; once it is back nothing says that anything failed,
+// what was typed is still there, and what was waiting for an answer still waits or has it. An error that is not about
+// the connection stays. On Linux a ChatGPT sign-in waits too: there the browser the app opens is a script that notes the
+// address. On a Mac it would be the real one, on OpenAI's real page, so only the other steps run there.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { sleep } from './lib.mjs';
+import { requireAll, untilTrue } from './scenarios.mjs';
+
+// The page's connection, which can be cut and stays cut until up(). It covers sockets made after it is set up.
+async function cuttable(page) {
+  let cut = false;
+  const sockets = [];
+  await page.routeWebSocket(/\/lan\/ws/, (ws) => {
+    if (cut) { ws.close({ code: 1013, reason: 'witness: no connection' }); return; }
+    sockets.push({ ws, app: ws.connectToServer() });
+  });
+  return {
+    down() { cut = true; const { ws, app } = sockets.at(-1); ws.close({ code: 1001, reason: 'witness: the lid was closed' }); app.close(); },
+    up() { cut = false; },
+  };
+}
+
+// A model host whose first answer waits until it is let go.
+async function slowHost() {
+  let letGo;
+  const held = new Promise((resolve) => { letGo = resolve; });
+  const host = { asked: 0, letGo };
+  const server = http.createServer(async (req, res) => {
+    host.asked++;
+    await held;
+    res.setHeader('content-type', 'application/json');
+    res.end(JSON.stringify({ object: 'list', data: [{ id: 'witness-model', object: 'model' }] }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  host.url = `http://127.0.0.1:${server.address().port}/v1`;
+  host.close = () => server.close();
+  return host;
+}
+
+// A browser that only notes what it was asked to open.
+function notingBrowser(dir) {
+  const bin = path.join(dir, 'browser'), opened = path.join(dir, 'opened.txt');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'xdg-open'), `#!/bin/sh\nprintf '%s\\n' "$1" >>'${opened}'\n`, { mode: 0o755 });
+  process.env.PATH = `${bin}:${process.env.PATH}`;
+  return () => fs.existsSync(opened) ? fs.readFileSync(opened, 'utf8').split('\n').filter(Boolean) : [];
+}
+
+export async function setupReconnect(ctx) {
+  const { page, shot, log, restartApp } = ctx;
+  const seen = {};
+  const notice = page.locator('.remote-connection-status');
+  const service = page.locator('#setup-provider-route');
+  const next = page.locator('.onboarding__continue');
+  const waiting = page.getByRole('button', { name: 'Cancel connection', exact: true });
+  const shown = (locator, ms = 15000) => locator.waitFor({ timeout: ms }).then(() => true, () => false);
+  // What the page says is wrong, apart from the line that is there while the connection is down.
+  const errors = async () => (await page.locator('.setup__row--failed, [role=alert]:not(.remote-connection-status)').allTextContents()).map((text) => text.trim()).filter(Boolean);
+  const noError = async (where) => {
+    const wrong = await errors();
+    seen[`${where}: no error`] = wrong.length === 0;
+    if (wrong.length) console.log(`setup-reconnect: ${where}: the page says: ${wrong.join(' | ')}`);
+  };
+  const link = await cuttable(page);
+  // The connection is down for some seconds; meanwhile runs in them. clean: no error is on the page before.
+  const drop = async (where, meanwhile = async () => {}, clean = true) => {
+    link.down();
+    seen[`${where}: the page says that the connection is lost`] = await shown(notice.filter({ hasText: 'The connection to Gormlin was lost.' }), 5000);
+    await meanwhile();
+    await sleep(3000);
+    if (clean) await noError(`${where}, connection down`);
+    await shot(`${where.replace(/\W+/g, '-')}-down`);
+    link.up();
+    await untilTrue(async () => await notice.count() === 0, 30000, `${where}: the line about the connection goes`);
+    await sleep(2000);
+    await shot(`${where.replace(/\W+/g, '-')}-back`);
+  };
+
+  const opened = process.platform === 'linux' ? notingBrowser(path.dirname(ctx.mockLog)) : null;
+  await restartApp((root) => fs.rmSync(root, { recursive: true, force: true }));
+  await service.waitFor({ timeout: 30000 });
+
+  if (opened) {
+    await service.selectOption('openai-chatgpt');
+    await next.click();
+    await untilTrue(() => opened().length > 0, 30000, 'the app opens the sign-in page');
+    await drop('sign-in');
+    await noError('sign-in, connection back');
+    seen['the sign-in still waits'] = await waiting.isVisible();
+    seen['it is the same sign-in'] = opened().length === 1;
+    // The person says no in their browser while the page is away: that is an answer, and it stays.
+    const asked = new URL(opened()[0]).searchParams;
+    await drop('sign-in refused', async () => { await fetch(`${asked.get('redirect_uri')}?${new URLSearchParams({ state: asked.get('state'), error: 'access_denied' })}`); });
+    const refused = page.getByText('ChatGPT sign-in did not complete.');
+    seen['a refused sign-in is an error'] = await shown(refused);
+    await drop('another drop', undefined, false);
+    seen['the refusal stays after another drop'] = await refused.isVisible();
+    seen['no second sign-in page was opened'] = opened().length === 1;
+  } else console.log('setup-reconnect: the ChatGPT sign-in is checked on the Linux build only');
+
+  const host = await slowHost();
+  await service.selectOption('compat:custom');
+  const address = page.getByPlaceholder('https://host.example/v1'), key = page.getByPlaceholder('API key');
+  await address.fill(host.url);
+  await page.locator('input[id$="-name"]').fill('Witness slow host');
+  await key.fill('witness-not-a-secret');
+  await page.locator('input[type=radio][value=unpriced]').check();
+  await drop('half filled in');
+  await noError('half filled in, connection back');
+  seen['what was typed is still there'] = await address.inputValue() === host.url && await key.inputValue() === 'witness-not-a-secret';
+  const connecting = log.mark();
+  await next.click();
+  await untilTrue(() => host.asked > 0, 15000, 'the app asks the model host');
+  await drop('connecting', async () => { host.letGo(); }); // the answer comes while nobody is there to hear it
+  await noError('connecting, connection back');
+  seen['the account is connected and setup goes on'] = await shown(page.locator('#setup-model'));
+  seen['it was connected once'] = log.after(connecting).filter((r) => r.msg === 'api key connect preparing exact selected source').length === 1;
+
+  // Continue is pressed while the connection is down: it takes effect when it is back.
+  await page.locator('#setup-person-name').fill('Witness Person');
+  await untilTrue(() => next.isEnabled(), 15000, 'Continue on page 2');
+  await drop('continue while down', () => next.click());
+  await noError('continue while down, connection back');
+  const decline = page.getByRole('button', { name: 'Decline', exact: true });
+  seen['the page pressed on goes on'] = await shown(page.getByRole('button', { name: 'Not now', exact: true }).or(decline).first());
+  await shot('next-page');
+  host.close();
+  for (const [what, ok] of Object.entries(seen)) console.log(`setup-reconnect: ${ok ? 'yes' : 'NO '} ${what}`);
+  ctx.results.push({ name: 'setup-reconnect', ...seen });
+  requireAll('setup-reconnect', seen);
+}

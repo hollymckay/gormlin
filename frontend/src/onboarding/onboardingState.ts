@@ -1,5 +1,6 @@
 import type { ConfigApplyReceipt, ConfigView, OnboardingPreference, RequestPolicyClient } from '../bridge/configClient';
 import type { UIEventInput } from '../bridge/uiEventClient';
+import { transportDropCause } from '../bridge/transportDropCause';
 import { causeWords } from './onboardingCauseWords';
 
 /** How the person ended setup. */
@@ -40,7 +41,7 @@ function classifiedCause(value: unknown): string {
 
 /**
  * One mounted workspace keeps the identity of a possibly committed write. It makes one attempt per action: a failure is
- * shown with the host's cause and an explicit Retry (retry()), and nothing is retried automatically. Completion is a
+ * shown with the host's cause and an explicit Retry (retry()). Only one that died with the connection is retried by itself, on the next one. Completion is a
  * preference, never admission.
  *
  * The host applies the individual preference to live settings. An unconfirmed save keeps its command for Retry.
@@ -63,6 +64,7 @@ export class OnboardingStateOwner {
   private rerun = false;
   private listener?: (state: OnboardingState) => void;
   private error = '';
+  private dropped = false;
   private readonly mint: () => string;
   constructor(dependencies: Dependencies) { this.dependencies = dependencies; this.mint = dependencies.mint ?? (() => crypto.randomUUID()); }
   snapshot(): OnboardingState {
@@ -73,6 +75,8 @@ export class OnboardingStateOwner {
   start(listener: (state: OnboardingState) => void): void { this.alive = true; this.epoch += 1; this.working = false; this.rerun = false; this.listener = listener; this.publish(); void this.run(); }
   stop(): void { this.alive = false; this.epoch += 1; this.listener = undefined; }
   setReady(ready: boolean): void { this.ready = ready; if (ready) void this.run(); }
+  /** A new connection: what failed only because the old one was gone is asked again. */
+  connected(): void { if (this.dropped) { this.dropped = false; this.retry(); } }
   /** Observe host changes without retrying or replacing an outstanding choice. */
   configChanged(): void {
     if (this.pending) return;
@@ -114,6 +118,7 @@ export class OnboardingStateOwner {
   }
   private failed(stage: 'read' | 'persist', value: unknown): void {
     const cause = classifiedCause(value);
+    this.dropped = transportDropCause(value) !== null;
     this.error = `Setup preference could not be ${stage === 'read' ? 'read' : 'saved'}: ${causeWords(cause)}.${this.workspace ? ' Chat is open for this session.' : ''}`;
     this.report(`onboarding.${stage}_failed`, cause);
     this.publish();

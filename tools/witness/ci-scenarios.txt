@@ -1,5 +1,6 @@
 # The scenarios CI runs (tools/witness/ci.sh), one per line.
 first-day
+setup-reconnect
 work-folder
 stop
 background

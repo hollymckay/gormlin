@@ -115,7 +115,11 @@ func NewAPIKeyConnector(db *homes.Homes, authority *config.Authority, resources 
 		admin.log.Info("api key connected", "module", "providerhost", "command_id", request.CommandID, "provider", request.Provider, "account_id", request.AccountID, "route_instance_id", request.RouteInstanceID, "inventory_observed", inventory.Observed, "model_count", len(inventory.Models))
 		return out, nil
 	}
-	return seam.APIKeyConnector{Connect: connect, Track: func(id seam.OpaqueID) (context.Context, func()) { return admin.TrackConnection(id, endpoint) }, Cancel: func(ctx context.Context, id seam.OpaqueID) (seam.ConnectionCancelReply, error) {
+	calls := &commandCalls[seam.APIKeyConnectReply]{}
+	connectOnce := func(ctx context.Context, request seam.APIKeyConnectRequest, secret []byte, list seam.APIKeyModelLister) (seam.APIKeyConnectReply, error) {
+		return calls.do(request.CommandID, func() (seam.APIKeyConnectReply, error) { return connect(ctx, request, secret, list) })
+	}
+	return seam.APIKeyConnector{Connect: connectOnce, Track: func(id seam.OpaqueID) (context.Context, func()) { return admin.TrackConnection(id, endpoint) }, Cancel: func(ctx context.Context, id seam.OpaqueID) (seam.ConnectionCancelReply, error) {
 		return admin.CancelConnection(ctx, id, endpoint)
 	}, Close: admin.cancelConnections}
 

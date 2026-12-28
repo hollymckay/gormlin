@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { acrossDrops } from '../bridge/acrossDrops';
 import type { ProviderAccountAction } from '../bridge/generated/providers.gen';
 import { providerKeyGuidance } from '../providers/providerKeyGuidance';
 import { StatusIndicator } from '../primitives/status-indicator/StatusIndicator';
@@ -55,13 +56,14 @@ export function ProviderAccountActions({ client, row, source, onChanged }: {
   const cancelled = useRef('');
   const cancelSignIn = () => {
     cancelled.current = attempt.current; setSignIn('Cancelling the sign-in.');
-    void client.cancelProviderRouteEnrollment(attempt.current).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
+    const running = attempt.current;
+    void acrossDrops(client, () => client.cancelProviderRouteEnrollment(running)).catch((cause: unknown) => setError(adminErrorText(cause, 'The sign-in could not be cancelled.')));
   };
   const launchSignIn = async () => {
     const mine = crypto.randomUUID(); attempt.current = mine; setWaiting(source.siwc);
     setBusy(!source.siwc); setError(null); setSignIn(source.siwc ? 'Finish in your browser, take the time you need. Press the button again for a new page.' : null);
     try {
-      const reply = await client.launchProviderAccountSignIn(row.account.account_id, mine);
+      const reply = await acrossDrops(client, () => client.launchProviderAccountSignIn(row.account.account_id, mine));
       if (mine !== attempt.current) return;
       setWaiting(false);
       if (source.siwc) {

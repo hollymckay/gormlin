@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
+import { acrossDrops } from '../bridge/acrossDrops';
 import type { DiscoveredCredentialSource } from '../bridge/generated/providers.gen';
 import { causeTypeOf, refusalPresentation } from '../bridge/refusalCause';
 
@@ -42,7 +43,7 @@ export function useRouteDiscovery(client: HostClient, active: boolean): RouteDis
     const current = () => epoch.current === version;
     setReading(true);
     try {
-      const reply = await client.readCredentialDiscovery();
+      const reply = await acrossDrops(client, () => client.readCredentialDiscovery());
       if (!current()) return;
       setSources(reply.sources); setObservedAt(reply.observed_at); setFailure(null);
     } catch (reason) {

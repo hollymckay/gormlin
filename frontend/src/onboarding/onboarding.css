@@ -3,6 +3,8 @@
 /* Onboarding geometry, including border-box widths. */
 .layout--onboarding { height: 100dvh; min-height: 0; overflow: hidden; }
 .layout--onboarding .titlebar { height: 32px; flex-basis: 32px; padding-left: 12px; }
+.layout--onboarding .remote-connection-status { display: flex; align-items: center; gap: 16px; flex: 0 0 auto; padding: 10px 24px; border-bottom: 1px solid var(--color-shell-border); color: var(--onboarding-text); background: var(--color-shell-chat-chrome); font: var(--font-size-15) var(--font-sans); }
+.layout--onboarding .remote-connection-status button { min-height: 44px; padding: 0 16px; border: 1px solid var(--onboarding-input-border); border-radius: 8px; color: var(--onboarding-body); background: transparent; font: inherit; }
 .titlebar__firstRun { color: var(--onboarding-titlebar-note); }
 .onboarding { box-sizing: border-box; display: flex; flex: 1 1 0; min-width: 0; min-height: 0; width: 100%; overflow: hidden; color: var(--onboarding-text); background: var(--color-shell-chat); font-family: var(--font-sans); font-size: var(--font-size-15); line-height: normal; }
 .onboarding * { box-sizing: border-box; }
