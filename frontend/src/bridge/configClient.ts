@@ -1,3 +1,4 @@
+import type { LastingRequests } from './acrossDrops';
 import { SchemaConfigApply, SchemaConfigRead, SchemaPolicySummary, SchemaRequestTargetsRead, SchemaTimePolicySummary } from './generated/config.gen';
 import type {
   ConfigApplyReceipt, ConfigPatch, ConfigReadQuery, ConfigView, RequestLimitScope, RequestPolicyQuery, RequestPolicySummary, RequestTargetsView, TimePolicySummary,
@@ -38,7 +39,8 @@ export const requestLimitScopeKey = (value: RequestLimitScope): string => JSON.s
 // Replies come from Gormlin's own host and are typed by the generated wire
 // layer (go run ./tools/wiregen), so they are not re-validated here. Go
 // validates every inbound query and patch.
-export function configRequests(request: Request): RequestPolicyClient {
+export function configRequests({ setting, once }: LastingRequests): RequestPolicyClient {
+  const request: Request = setting;
   return {
     async readConfig(conversationId) {
       const query: ConfigReadQuery = conversationId ? { conversation_id: conversationId } : {};
@@ -49,7 +51,9 @@ export function configRequests(request: Request): RequestPolicyClient {
     },
     async applyConfig(payload) {
       const command = { command_id: payload.command_id ?? crypto.randomUUID(), patch: payload.patch };
-      const receipt = (await request('command', SchemaConfigApply, command, [SchemaConfigApply], 30_000)) as ConfigApplyReceipt;
+      // An added MCP server is refused as already there when it is added again; every other patch is a value.
+      const save = payload.patch.mcp_server ? once : setting;
+      const receipt = (await save('command', SchemaConfigApply, command, [SchemaConfigApply], 30_000)) as ConfigApplyReceipt;
       if (receipt.outcome === 'applied') window.dispatchEvent(new Event('gormlin.config.changed'));
       return receipt;
     },

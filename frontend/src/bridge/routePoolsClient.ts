@@ -1,3 +1,4 @@
+import type { LastingRequests } from './acrossDrops';
 import { SchemaPools } from './generated/routePools.gen';
 import type { AutoView, DeciderStatus, Member, Pool, PoolsReply, PoolsRequest, RouteModelIntent, VendorOrder } from './generated/routePools.gen';
 
@@ -12,16 +13,14 @@ export type RouteVendorOrder = VendorOrder;
 /** The local decision model (tev1 on the operator's Ollama): ready, or why not, and the latest Download. */
 export type RouteDeciderStatus = DeciderStatus;
 
-type Request = (kind: string, schema: string, payload: Record<string, unknown>, replies: readonly string[], deadlineMs?: number) => Promise<unknown>;
-
 /** Fired on window after Admin changes a pool, so open model menus reload the list. */
 export const ROUTE_POOLS_CHANGED = 'gormlin:route-pools-changed';
 
 // Replies come from Gormlin's own host and are typed by the generated wire
 // layer (go run ./tools/wiregen), so they are not re-validated here.
-export function routePoolsRequests(request: Request) {
+export function routePoolsRequests({ setting, once }: LastingRequests) {
   const ask = async (kind: 'query' | 'command', payload: PoolsRequest): Promise<PoolsReply> =>
-    (await request(kind, SchemaPools, { ...payload }, [SchemaPools])) as PoolsReply;
+    (await (kind === 'query' || payload.action === 'save_vendor_order' || payload.action === 'save' && payload.pool?.pool_id ? setting : once)(kind, SchemaPools, { ...payload }, [SchemaPools])) as PoolsReply;
   const call = async (kind: 'query' | 'command', payload: PoolsRequest): Promise<readonly RoutePool[]> => (await ask(kind, payload)).pools;
   return {
     routePoolsList: (): Promise<readonly RoutePool[]> => call('query', { action: 'list' }),

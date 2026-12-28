@@ -42,7 +42,7 @@ function nextConnection(cause: unknown, signal?: AbortSignal, standing = false):
   });
 }
 
-/** For a read that belongs to an action: asked again of whichever app answers next. */
+/** For a read that belongs to an action, and for the save of a setting: asked again of whichever app answers next. */
 export async function acrossDrops<T>(send: () => Promise<T>): Promise<T> {
   for (;;) {
     try { return await send(); }
@@ -74,9 +74,15 @@ export async function commandAcrossDrops<T>(button: string, send: () => Promise<
   }
 }
 
-/** The page's request path for reads and saves that go on over a drop; a command among them needs a command_id. */
-export function requestAcrossDrops(request: ClientRequest): ClientRequest {
-  return (kind, ...rest) => kind === 'command' ? commandAcrossDrops('Save', () => request(kind, ...rest)) : acrossDrops(() => request(kind, ...rest));
+/** How a page's requests go on over a drop. A command among them needs a command_id. */
+export interface LastingRequests {
+  /** A read, or the save of a setting. Saving the same value a second time changes nothing, so a restarted app gets it too. */
+  readonly setting: ClientRequest;
+  /** What would make a second copy, or do something a second time: after a restart only the person can ask for it again. */
+  readonly once: ClientRequest;
+}
+export function requestsAcrossDrops(request: ClientRequest): LastingRequests {
+  return { setting: (...args) => acrossDrops(() => request(...args)), once: (...args) => commandAcrossDrops('Save', () => request(...args)) };
 }
 
 /** The command had no answer: it may have been done all the same, so nobody may say that it was not. */

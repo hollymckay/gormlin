@@ -1,6 +1,6 @@
 // First-run setup while the page's connection to the app drops and comes back, as it does when a laptop lid is closed for
 // some minutes (gormlin_bugs:832). While it is down the page says so; once it is back no red box is left, what was typed
-// is still there, and the sign-in or the connecting of an account goes on. When the app itself was restarted meanwhile,
+// is still there, the sign-in or the connecting of an account goes on, and who works by keyboard has kept their place. When the app itself was restarted meanwhile,
 // the page says what to press. The ChatGPT sign-in is on Linux only: there the browser the app opens is a script that
 // notes the address. On a Mac it would be the real one, on OpenAI's real page.
 import fs from 'node:fs';
@@ -11,15 +11,17 @@ import { requireAll, untilTrue } from './scenarios.mjs';
 
 // The page's connection, which can be cut and stays cut until up(). It covers sockets made after it is set up.
 async function cuttable(page) {
-  let cut = false;
+  let cut = 0;
   const sockets = [];
   await page.routeWebSocket(/\/lan\/ws/, (ws) => {
-    if (cut) { ws.close({ code: 1013, reason: 'witness: no connection' }); return; }
+    if (cut) { ws.close({ code: cut, reason: 'witness: no connection' }); return; }
     sockets.push({ ws, app: ws.connectToServer() });
   });
   return {
-    down() { cut = true; const { ws, app } = sockets.at(-1); ws.close({ code: 1001, reason: 'witness: the lid was closed' }); app.close(); },
-    up() { cut = false; },
+    down() { cut = 1013; const { ws, app } = sockets.at(-1); ws.close({ code: 1001, reason: 'witness: the lid was closed' }); app.close(); },
+    // From the next try on the page is told that there is no use in trying (1002, a protocol error).
+    forGood() { cut = 1002; },
+    up() { cut = 0; },
   };
 }
 
@@ -65,12 +67,13 @@ async function walk(ctx, seen) {
   const waiting = page.getByRole('button', { name: 'Cancel connection', exact: true });
   const shown = (locator, ms = 15000) => locator.waitFor({ timeout: ms }).then(() => true, () => false);
   // What the page says is wrong, apart from the line that is there while the connection is down.
-  const errors = async () => (await page.locator('.setup__row--failed, [role=alert]:not(.remote-connection-status)').allTextContents()).map((text) => text.trim()).filter(Boolean);
+  const errors = async () => (await page.locator('.setup__row--failed, [role=alert]:not(.remote-connection-status):not(.setup__row--cancelled)').allTextContents()).map((text) => text.trim()).filter(Boolean);
   const noError = async (where) => {
     const wrong = await errors();
     seen[`${where}: no error`] = wrong.length === 0;
     if (wrong.length) console.log(`setup-reconnect: ${where}: the page says: ${wrong.join(' | ')}`);
   };
+  const hasFocus = (locator) => locator.evaluate((control) => control === document.activeElement);
   const link = await cuttable(page);
   // The connection is down for some seconds; meanwhile runs in them.
   const drop = async (where, meanwhile = async () => {}) => {
@@ -106,6 +109,13 @@ async function walk(ctx, seen) {
     await sleep(3000);
     await shot('app-restarted');
     seen['a restart opens no sign-in page by itself'] = opened().length === 1;
+
+    // By keyboard, both while the connection is down: Continue, and then Cancel.
+    await drop('cancelled', async () => { await next.press('Enter'); await waiting.press('Enter'); });
+    seen['after a cancel it says what came of it'] = await shown(page.getByText('Cancelled. No account was added.'));
+    await untilTrue(() => next.isEnabled(), 15000, 'Continue after the cancel');
+    seen['after a cancel the focus is on Continue'] = await hasFocus(next);
+    await shot('cancelled-by-keyboard');
   } else console.log('setup-reconnect: the ChatGPT sign-in is checked on the Linux build only');
 
   const host = await slowHost();
@@ -122,10 +132,10 @@ async function walk(ctx, seen) {
     await retry.focus();
     await page.keyboard.press('Enter');
     await sleep(2000);
-    seen['Retry keeps the focus from one try to the next'] = await retry.evaluate((button) => button === document.activeElement);
+    seen['Retry keeps the focus from one try to the next'] = await hasFocus(retry);
   });
   await noError('half filled in, connection back');
-  seen['the focus is back in the field'] = await key.evaluate((field) => field === document.activeElement);
+  seen['the focus is back in the field'] = await hasFocus(key);
   seen['a screen reader is told that the connection is back'] = await page.locator('#gormlin-announcer').textContent() === 'Connected to Gormlin again.';
   seen['what was typed is still there'] = await address.inputValue() === host.url && await key.inputValue() === 'witness-not-a-secret';
   await next.click();
@@ -134,10 +144,24 @@ async function walk(ctx, seen) {
   await noError('connecting, connection back');
   seen['the account is connected and setup goes on'] = await shown(page.locator('#setup-model'));
 
-  // Continue is pressed while the connection is down: it takes effect when it is back.
   await page.locator('#setup-person-name').fill('Witness Person');
   await untilTrue(() => next.isEnabled(), 15000, 'Continue on page 2');
-  await drop('continue while down', () => next.click());
+  // Continue is pressed while the connection is down, and the connection does not come back by itself.
+  link.down();
+  await shown(notice);
+  await next.press('Enter');
+  link.forGood();
+  seen['a connection that does not come back is told with its cause'] = await shown(notice.filter({ hasText: 'does not come back by itself: socket closed by peer (code 1002)' }), 40000);
+  seen['a save without an answer is unconfirmed'] = await shown(page.getByText('What to call you could not be confirmed as saved: the connection to Gormlin ended.'), 5000);
+  seen['the focus is on Continue again'] = await hasFocus(next);
+  await shot('unconfirmed');
+  link.up();
+  await retry.press('Enter');
+  await untilTrue(async () => await notice.count() === 0, 30000, 'Retry connects again');
+  seen['after Retry the focus is on Continue'] = await hasFocus(next);
+
+  // Continue is pressed while the connection is down: it takes effect when it is back.
+  await drop('continue while down', () => next.press('Enter'));
   await noError('continue while down, connection back');
   const decline = page.getByRole('button', { name: 'Decline', exact: true });
   seen['the page pressed on goes on'] = await shown(page.getByRole('button', { name: 'Not now', exact: true }).or(decline).first());

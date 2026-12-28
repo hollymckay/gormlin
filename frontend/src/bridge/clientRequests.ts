@@ -1,4 +1,4 @@
-import { requestAcrossDrops } from './acrossDrops';
+import { requestsAcrossDrops } from './acrossDrops';
 import { askUserRequests } from './askUserClient';
 import { securityRequests } from './securityClient';
 import { webmcpRequests } from './webmcpClient';
@@ -69,7 +69,7 @@ type EventListener = (event: SchemaEvent) => void;
 export type ClientRequest = (kind: string, schema: string, payload: Record<string, unknown>, replies: readonly string[], deadlineMs?: number | null, observeCorrelation?: (correlationID: string) => void) => Promise<unknown>;
 
 export function composeClientRequests(request: ClientRequest, subscribeEvents: (fn: EventListener) => () => void, recovery: RecoveryClient) {
-  const lasting = requestAcrossDrops(request);
+  const lasting = requestsAcrossDrops(request);
   return {
     ...askUserRequests(request),
     ...securityRequests(request),
