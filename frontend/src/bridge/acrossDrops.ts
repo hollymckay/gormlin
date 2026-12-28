@@ -1,5 +1,5 @@
 import type { ClientRequest } from './clientRequests';
-import type { ReconnectController } from './reconnectController';
+import { connectionEndedText, type ReconnectController } from './reconnectController';
 import { transportDropCause } from './transportDropCause';
 
 /**
@@ -34,7 +34,7 @@ function nextConnection(cause: unknown, signal?: AbortSignal, standing = false):
       const now = page.snapshot();
       if (signal?.aborted) settle(() => reject(new NoLongerWanted()));
       else if (now.phase === 'ready') settle(resolve);
-      else if (now.action !== 'none' && !standing) settle(() => reject({ ...cause as object, message: `The connection to Gormlin ended and does not come back by itself (${now.cause}).` }));
+      else if (now.action !== 'none' && !standing) settle(() => reject({ ...cause as object, message: connectionEndedText(now.failure) }));
     };
     const stop = page.subscribe(look);
     signal?.addEventListener('abort', look);

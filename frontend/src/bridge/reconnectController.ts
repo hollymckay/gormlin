@@ -16,6 +16,12 @@ export class ReconnectFailure extends Error {
     Object.freeze(this);
   }
 }
+/** What a person reads about a connection that does not come back by itself; the failure's own words are for the log. */
+export function connectionEndedText(failure: ReconnectFailure | undefined): string {
+  const why = failure?.kind === 'protocol' ? ': this page and the app did not understand each other'
+    : failure?.kind === 'oversize' ? ': this page sent more at once than the app takes' : '';
+  return `The connection to Gormlin ended${why}. It does not come back by itself.`;
+}
 export type ReconnectSnapshot = Readonly<{
   epoch: number;
   phase: 'connecting' | 'offline' | 'reconnecting' | 'ready';

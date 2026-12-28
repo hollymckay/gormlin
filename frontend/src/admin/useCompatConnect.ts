@@ -75,7 +75,7 @@ export function useCompatConnect(client: HostClient, refreshTopology: () => Prom
       const text = cause instanceof Error ? cause.message : '';
       const words = text !== '' && hostCauseWords(text) !== text ? `${hostCauseWords(text)}.` : enrollmentFailureLine(cause) || adminErrorText(cause, 'Not confirmed');
       setFailure(words);
-      receipt('warn', 'failed', words);
+      receipt('warn', 'failed', adminErrorText(cause, words)); // with the code, which the person does not need
       return null;
     }
   }, [apiKeys, canConnect, receipt, refreshTopology, values]);

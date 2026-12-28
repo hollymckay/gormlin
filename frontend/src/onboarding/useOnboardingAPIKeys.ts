@@ -12,7 +12,11 @@ type KeyRecord = {
     error?: string;
 };
 type Records = Partial<Record<APIKeyProvider, KeyRecord>>;
-const messageOf = (error: unknown) => error instanceof Error ? error.message : 'Provider connection was not confirmed.';
+/** The host's own sentence: a refusal comes as an object with a message, not as an Error. */
+const messageOf = (error: unknown): string => {
+    const message = error && typeof error === 'object' ? (error as { readonly message?: unknown }).message : undefined;
+    return typeof message === 'string' && message !== '' ? message : 'Provider connection was not confirmed.';
+};
 const unknownOutcome = (value: unknown) => {
     const error = value && typeof value === 'object' ? value as Record<string, unknown> : {};
     const nested = error.underlying_cause && typeof error.underlying_cause === 'object' ? error.underlying_cause as Record<string, unknown> : {};

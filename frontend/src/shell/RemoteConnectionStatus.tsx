@@ -1,6 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { browserRuntime, restartBrowserConnection } from '../bridge/browserRuntime';
+import { connectionEndedText } from '../bridge/reconnectController';
 import { useAnnouncer } from './useAnnouncer';
+
+const never = () => () => undefined;
+/** True while the page has no connection to the app. */
+export function useConnectionLost(): boolean {
+  const controller = browserRuntime()?.controller;
+  return useSyncExternalStore(controller?.subscribe ?? never, () => controller !== undefined && controller.snapshot().phase !== 'ready');
+}
 
 export function RemoteConnectionStatus() {
   const runtime = browserRuntime();
@@ -36,11 +44,10 @@ function ConnectionStatus({ controller }: { controller: NonNullable<ReturnType<t
     if (back?.isConnected) back.focus();
   }, [announce, lost, state.phase]);
   if (state.phase === 'ready') return null;
-  // A drop that mends itself needs no cause here: it is in the page console and, once connected, in the host log
-  // (bridge.socket.drop). One that does not is told with it.
+  // The code a drop came with is in the page console and, once connected, in the host log (bridge.socket.drop).
   const message = state.phase === 'connecting' && !lost ? 'Connecting to Gormlin...'
     : state.action === 'sign-in' ? 'Sign-in is required to reconnect.'
-      : state.action === 'retry' ? `The connection to Gormlin ended and does not come back by itself: ${state.cause}. Press Retry to connect again.`
+      : state.action === 'retry' ? `${connectionEndedText(state.failure)} Press Retry to connect again.`
         : 'The connection to Gormlin was lost. Trying to connect again.';
   // The line and its button stay as they are from one try to the next, so the focus stays on Retry and the line is read once.
   return <div role={lost || state.phase === 'offline' ? 'alert' : 'status'} className="remote-connection-status">

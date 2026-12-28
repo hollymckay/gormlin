@@ -7,6 +7,7 @@ import { providerKeyGuidance } from '../providers/providerKeyGuidance';
 import { PROVIDER_ROUTE_CHOICES, type ProviderRouteId } from '../providers/providerRoutes';
 import { ClaudeCodeConsentPanel } from '../onboarding/ClaudeCodeConsentPanel';
 import { OnboardingStateRow } from '../onboarding/OnboardingStateRow';
+import { SignInWaitRow } from '../onboarding/SignInWaitRow';
 import { KeySourceChoice } from '../onboarding/KeySourceChoice';
 import type { AddAccountController } from './useAddAccount';
 
@@ -62,7 +63,8 @@ export function ProviderAddAccountForm({ account, onDone }: { readonly account: 
       <input id={`${id}-endpoint`} type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="http://127.0.0.1:11434"
         disabled={account.connecting} value={account.ollamaEndpoint} onChange={(event) => account.setOllamaEndpoint(event.target.value)} />
     </div>}
-    <OnboardingStateRow state={screen.state} line={screen.line} cause={screen.cause} />
+    {account.connecting && account.route.id === 'openai-chatgpt' ? <SignInWaitRow />
+      : <OnboardingStateRow state={screen.state} line={screen.line} cause={screen.cause} />}
     {screen.source?.kind === 'claude-signin-file' && <p className="providerAccounts__keyGuidance">{claudeSessionOwnership}</p>}
     {account.route.id === 'openai-chatgpt' && <p className="providerAccounts__keyGuidance">Gormlin will open your external browser for authorization. Your ChatGPT plan is used only if the account grants plan access.</p>}
     {account.ollamaLine && <p className="providerAccounts__keyGuidance">{account.ollamaLine}</p>}
@@ -110,9 +112,8 @@ export function ProviderAddAccountForm({ account, onDone }: { readonly account: 
       <input id={`${id}-key`} type="password" autoComplete="off" spellCheck={false} placeholder={guidance.placeholder}
         disabled={account.connecting || keyStatus === 'connecting'}
         value={account.apiKeys.value(keyProvider)} onChange={(event) => account.apiKeys.setValue(keyProvider, event.target.value)} />
-      <span role="status"><StatusIndicator state={stateFor(keyStatus === 'connected' ? 'healthy'
-        : keyStatus === 'failed' ? 'failed' : keyStatus === 'connecting' ? 'loading'
-        : keyStatus === 'interrupted' ? 'interrupted' : 'empty')} /></span>
+      <span role="status">{keyStatus !== 'idle' && <StatusIndicator state={stateFor(keyStatus === 'connected' ? 'healthy'
+        : keyStatus === 'failed' ? 'failed' : keyStatus === 'connecting' ? 'loading' : 'interrupted')} />}</span>
     </div>}
 
     {account.connectHold && <p className="providerAccounts__cause" role="status">

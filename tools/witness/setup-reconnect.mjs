@@ -95,9 +95,14 @@ async function walk(ctx, seen) {
 
   if (opened) {
     await service.selectOption('openai-chatgpt');
+    seen['before the sign-in it says what to press, and not "empty"'] = await shown(page.locator('.setup__row').filter({ hasText: 'Continue with ChatGPT to connect' }))
+      && await page.locator('.setup__row .statusIndicator--full').filter({ hasText: 'empty' }).count() === 0; // the word a person sees
     await next.click();
     await untilTrue(() => opened().length > 0, 30000, 'the app opens the sign-in page');
-    await drop('sign-in');
+    const signingIn = page.locator('.setup__row').filter({ hasText: 'Gormlin is waiting for you to sign in to ChatGPT in your browser.' });
+    seen['it says that it waits for the sign-in in the browser'] = await shown(signingIn);
+    await drop('sign-in', async () => { seen['while the connection is down it says that the sign-in goes on afterwards'] = await shown(page.getByText('Gormlin goes on with the sign-in when the connection is back.')); });
+    seen['then it waits for the sign-in again'] = await shown(signingIn);
     await noError('sign-in, connection back');
     seen['the sign-in still waits'] = await waiting.isVisible();
     seen['it is the same sign-in'] = opened().length === 1;
@@ -143,6 +148,7 @@ async function walk(ctx, seen) {
   await drop('connecting', async () => { host.letGo(); }); // the answer comes while nobody is there to hear it
   await noError('connecting, connection back');
   seen['the account is connected and setup goes on'] = await shown(page.locator('#setup-model'));
+  seen['a list of models that was just read needs no words'] = await page.getByText(/retained|list of models was read/).count() === 0;
 
   await page.locator('#setup-person-name').fill('Witness Person');
   await untilTrue(() => next.isEnabled(), 15000, 'Continue on page 2');
@@ -151,7 +157,7 @@ async function walk(ctx, seen) {
   await shown(notice);
   await next.press('Enter');
   link.forGood();
-  seen['a connection that does not come back is told with its cause'] = await shown(notice.filter({ hasText: 'does not come back by itself: socket closed by peer (code 1002)' }), 40000);
+  seen['a connection that does not come back is told in plain words'] = await shown(notice.filter({ hasText: 'The connection to Gormlin ended: this page and the app did not understand each other. It does not come back by itself. Press Retry to connect again.' }), 40000);
   seen['a save without an answer is unconfirmed'] = await shown(page.getByText('What to call you could not be confirmed as saved: the connection to Gormlin ended.'), 5000);
   seen['the focus is on Continue again'] = await hasFocus(next);
   await shot('unconfirmed');
@@ -166,5 +172,29 @@ async function walk(ctx, seen) {
   const decline = page.getByRole('button', { name: 'Decline', exact: true });
   seen['the page pressed on goes on'] = await shown(page.getByRole('button', { name: 'Not now', exact: true }).or(decline).first());
   await shot('next-page');
+
+  // The same key a second time, in setup and in Admin: the person reads the app's own sentence, without a code.
+  const sameKey = async (where, form, connect) => {
+    await form.getByPlaceholder('https://host.example/v1').fill(host.url);
+    await form.locator('input[id$="-name"]').fill('Witness second host');
+    await form.getByPlaceholder('API key').fill('witness-not-a-secret');
+    await form.locator('input[type=radio][value=unpriced]').check();
+    await connect.click();
+    const told = form.locator('.providerAccounts__cause').filter({ hasText: 'already uses this exact key' });
+    seen[`${where}: a key that is already connected is said to be`] = await shown(told) && !/ERR-|undefined|Not confirmed/.test(await told.innerText());
+    if (await told.count()) await told.scrollIntoViewIfNeeded();
+    await shot(`same-key-${where}`);
+  };
+  await page.locator('.onboarding__step--done').filter({ hasText: 'AI service' }).click();
+  await service.selectOption('claude-api');
+  await service.selectOption('compat:custom');
+  await sameKey('setup', page.locator('.setup__question'), next);
+  await page.getByRole('button', { name: 'Skip setup', exact: true }).click();
+  await page.getByRole('tab', { name: 'Admin', exact: true }).first().click();
+  await page.locator('#admin-section-providers').click();
+  await page.getByRole('button', { name: 'Add an OpenAI-compatible host', exact: true }).click();
+  const form = page.getByRole('form', { name: 'Add an OpenAI-compatible host' });
+  await form.getByLabel('Host', { exact: true }).selectOption('custom');
+  await sameKey('admin', form, form.getByRole('button', { name: 'Connect', exact: true }));
   host.close();
 }

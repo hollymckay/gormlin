@@ -206,8 +206,8 @@ export function projectRetainedComposerInventory(view: ProviderTopology, route: 
         && inventoryMatches(prior.reply, route, view) ? prior.lastListedAt : undefined;
     return { reply, retained, retainedStatus: stale ? 'stale' : 'current', lastListedAt,
         unavailableReason: reason, retry: stale || Boolean(reason),
-        reuseNote: stale ? 'Using a stale retained model list.'
-            : snapshot.refreshing ? 'Using the retained model list; a listing is in progress.' : 'Using the retained model list.' };
+        reuseNote: stale ? 'This list of models is out of date.'
+            : snapshot.refreshing ? 'This list of models was read earlier. A new one is being read.' : 'This list of models was read earlier.' };
 }
 
 /** Reads every displayed topology route, including disabled/unavailable routes.

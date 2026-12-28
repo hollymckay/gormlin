@@ -224,7 +224,7 @@ export function enrollmentFailureLine(error: unknown): string {
     const message = error && typeof error === 'object' && 'message' in error && typeof error.message === 'string' ? error.message : '';
     const tag = /^ERR-[A-Z0-9-]{1,80}$/.test(code) ? ` (${code})` : '';
     const classified = refusalPresentation(causeTypeOf(error));
-    return message ? `${message}${tag}` : `${classified?.word ?? 'Provider connection failed'}${tag}`;
+    return message || `${classified?.word ?? 'Provider connection failed'}${tag}`;
 }
 /** What a cancel came to. The app had nothing running: whether the account was added is looked up, not left to the person. */
 export async function cancelledLine(reply: ProviderConnectionCancelReply, routeInstanceId: string | undefined, refreshTopology: () => Promise<ProviderTopology | undefined>): Promise<string> {
