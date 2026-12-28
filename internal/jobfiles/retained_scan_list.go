@@ -259,11 +259,10 @@ func (s *Store) readRawEnvelope(folder, id string, bothHomes bool, kind string, 
 			return rawEnvelope{err: readErr}
 		}
 	}
-	rest, err := io.ReadAll(io.LimitReader(file, filestore.ReadLimit()-int64(len(prefix))))
+	data, err := readWholeEnvelope(file, prefix)
 	if err != nil {
 		return rawEnvelope{err: err}
 	}
-	data := append(prefix, rest...)
 	if err := filestore.CheckFileRead(folder+"/"+id+".json", int64(len(data))); err != nil {
 		return rawEnvelope{err: err}
 	}
