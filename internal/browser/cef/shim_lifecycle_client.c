@@ -1,6 +1,9 @@
 //go:build windows || darwin || linux
 #include "shim_internal.h"
 #include "shim_site_policy.h"
+#if defined(__APPLE__)
+#include "shim_mac_popup_window.h"
+#endif
 
 /* CEF transfers one reference for each non-self RefPtr callback argument.
  * Lifespan backing hooks borrow browser/frame; this proxy consumes them
@@ -64,6 +67,9 @@ static void CEF_CALLBACK after_created(cef_life_span_handler_t* self,cef_browser
  g_pending_handle=old;
  int handle=shim_table_find_by_browser_id(e->browser_id);
  if(handle)shim_lifecycle_adopted(browser,handle);
+#if defined(__APPLE__)
+ shim_mac_popup_place(e);
+#endif
  if(e->close_on_created && !e->retired){
   int cleanup=(e->secure_devtools || (e->profile && !e->presented))?SHIM_LIFECYCLE_CLOSE_NEVER_SHOWN:0;
   int rc=shim_lifecycle_close(e->token,shim_lifecycle_attempt,cleanup);
@@ -289,6 +295,16 @@ cef_client_t* shim_lifecycle_client(cef_client_t* backing,shim_lifecycle_browser
  p->api.get_life_span_handler=get_life;p->api.on_process_message_received=message;
  return &p->api;
 }
+#if defined(__APPLE__)
+shim_lifecycle_browser_t* shim_lifecycle_reservation(cef_browser_t* browser) {
+ cef_browser_host_t* host=browser->get_host(browser);
+ cef_client_t* client=host?host->get_client(host):NULL;
+ shim_lifecycle_browser_t* e=client && client->base.release==client_release?((life_client_t*)client)->life->entry:NULL;
+ if(client)client->base.release(&client->base);
+ if(host)host->base.release(&host->base);
+ return e && !e->created?e:NULL;
+}
+#endif
 cef_client_t* shim_lifecycle_client_for(cef_client_t* backing,int handle,int kind) {
  uint64_t profile=kind==SHIM_CONTEXT_SECURE?shim_lifecycle_secure_generation():0;
  shim_lifecycle_browser_t* e=shim_lifecycle_reserve(handle,kind,profile,0,-1);

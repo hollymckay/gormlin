@@ -238,32 +238,46 @@ static int popup_native_window_create(shim_lifecycle_browser_t* entry,
   return 1;
 }
 
+/* CEF calls this before on_after_created, so the popup is not adopted yet and
+ * has no slot to give a window to. Its view must outlive this callback: CEF
+ * holds it only weakly and stops the app when it is gone at the next step
+ * (chrome_browser_host_impl.cc Attach, NotifyBrowserCreated; Dec 27 2026). The
+ * reservation keeps it, and shim_mac_popup_place gives it its window. */
 int CEF_CALLBACK shim_mac_popup_view_created(cef_browser_view_delegate_t* self,
     cef_browser_view_t* browser_view, cef_browser_view_t* popup_view, int is_devtools) {
-  if (!popup_view) goto done;
-  cef_browser_t* browser = popup_view->get_browser(popup_view);
-  int browser_id = browser ? browser->get_identifier(browser) : 0;
-  shim_lifecycle_browser_t* entry = browser ? shim_lifecycle_find_browser(browser) : NULL;
-  if (browser) browser->base.release(&browser->base);
-  if (!entry) {
-    shim_mac_page_receipt("popup_window_failed", 0, browser_id, 0, 0, 0, 0, 0,
-        "lifecycle_browser_entry_missing");
-    goto done;
+  cef_browser_t* browser = popup_view ? popup_view->get_browser(popup_view) : NULL;
+  shim_lifecycle_browser_t* entry = browser ? shim_lifecycle_reservation(browser) : NULL;
+  int kept = entry && !entry->popup_view;
+  (void)self;
+  if (kept) {
+    entry->popup_view = popup_view; /* takes the callback's reference */
+    entry->popup_is_devtools = is_devtools;
+  } else {
+    shim_mac_page_receipt("popup_window_failed", 0, browser ? browser->get_identifier(browser) : 0,
+        0, 0, 0, 0, 0, "popup_reservation_missing");
+    if (popup_view) popup_view->base.base.release(&popup_view->base.base);
   }
+  if (browser) browser->base.release(&browser->base);
+  if (browser_view) browser_view->base.base.release(&browser_view->base.base);
+  return kept; /* 0: CEF gives the popup a window of its own */
+}
+
+/* From on_after_created, once the popup is adopted: a tab gets its page window,
+ * any other popup a window of its own. */
+void shim_mac_popup_place(shim_lifecycle_browser_t* entry) {
+  cef_browser_view_t* view = entry->popup_view;
+  if (!view) return;
+  entry->popup_view = NULL;
   if (entry->handle > 0) {
-    if (!shim_mac_page_window_for_popup(entry->handle, popup_view) &&
+    if (!shim_mac_page_window_for_popup(entry->handle, view) &&
         entry->kind == SHIM_CONTEXT_PRIVATE && entry->popup_id >= 0)
       shim_private_popup_fail_created(entry, entry->browser, "popup_window_creation_failed");
-    goto done;
+  } else if (entry->kind != SHIM_CONTEXT_PRIVATE || entry->popup_id < 0) {
+    popup_native_window_create(entry, view, entry->popup_is_devtools);
   }
-  (void)self;
-  (void)browser_view;
-  if (entry->kind != SHIM_CONTEXT_PRIVATE || entry->popup_id < 0)
-    (void)popup_native_window_create(entry, popup_view, is_devtools);
-done:
-  if (popup_view) popup_view->base.base.release(&popup_view->base.base);
-  if (browser_view) browser_view->base.base.release(&browser_view->base.base);
-  return 1;
+  /* CEF still reads the view after on_after_created returns, also where no
+   * window took it. The next turn of the main loop is past that. */
+  dispatch_async(dispatch_get_main_queue(), ^{ view->base.base.release(&view->base.base); });
 }
 
 void shim_mac_popup_browser_before_close(cef_browser_t* browser) {

@@ -46,6 +46,17 @@ done:
   if (view) view->base.base.release(&view->base.base);
 }
 
+/* A page's popups keep its delegate: a tab opened from a link can open tabs. */
+static cef_browser_view_delegate_t* CEF_CALLBACK view_popup_delegate(
+    cef_browser_view_delegate_t* self, cef_browser_view_t* view,
+    const cef_browser_settings_t* settings, cef_client_t* client, int is_devtools) {
+  (void)settings; (void)is_devtools;
+  if (client) client->base.release(&client->base);
+  if (view) view->base.base.release(&view->base.base);
+  self->base.base.add_ref(&self->base.base);
+  return self;
+}
+
 /* The page browser is gone (page-initiated close, or our own close): the
  * window goes with it, once. */
 static void CEF_CALLBACK view_browser_destroyed(cef_browser_view_delegate_t* self,
@@ -230,6 +241,7 @@ int shim_mac_content_create(int x, int y, int w, int h,
   delegate->handle = handle;
   delegate->api.on_browser_created = view_browser_created;
   delegate->api.on_browser_destroyed = view_browser_destroyed;
+  delegate->api.get_delegate_for_popup_browser_view = view_popup_delegate;
   delegate->api.on_popup_browser_view_created = shim_mac_popup_view_created;
   delegate->api.get_browser_runtime_style = view_style;
   delegate->api.get_chrome_toolbar_type = view_toolbar;

@@ -6,6 +6,7 @@
 int CEF_CALLBACK shim_mac_popup_view_created(
     cef_browser_view_delegate_t* self, cef_browser_view_t* browser_view,
     cef_browser_view_t* popup_view, int is_devtools);
+void shim_mac_popup_place(shim_lifecycle_browser_t* entry);
 void shim_mac_popup_browser_before_close(cef_browser_t* browser);
 
 #endif
