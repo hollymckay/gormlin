@@ -170,11 +170,13 @@ jobs:
           path: |
             ~/gormlin-witness-out/failed
             ~/gormlin-witness-out/witness-ci-*/logs
-      - name: Keep the pictures of the first day
+      - name: Keep the pictures of the first day and of a finished background command
         uses: actions/upload-artifact@v4
         with:
           name: app-first-day
-          path: ~/gormlin-witness-out/ci/first-day/*.png
+          path: |
+            ~/gormlin-witness-out/ci/first-day/*.png
+            ~/gormlin-witness-out/ci/background/*.png
 
   app-macos:
     name: app (macOS)

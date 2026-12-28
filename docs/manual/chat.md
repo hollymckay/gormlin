@@ -245,7 +245,7 @@ A stopped reply keeps the work it had done, and its heading shows **Stopped** be
 
 To interrupt and send something new in one step, press Ctrl or Cmd+Enter.
 
-While the agent is waiting on a command it ran, a **Run in background** button appears beside Stop and on the command's row; Ctrl+B (Cmd+B on a Mac) does the same with the keyboard anywhere in the chat or in a Board pane's conversation. The command keeps running, the agent carries on at once, and when the command finishes its result arrives in the conversation as a **Job result**; meanwhile the command is listed in Jobs, where it can be stopped. Moving a command to the background ends its time limit: it runs until it finishes or is stopped from Jobs, and stopping the reply afterwards does not stop it.
+While the agent is waiting on a command it ran, a **Run in background** button appears beside Stop and on the command's row; Ctrl+B (Cmd+B on a Mac) does the same with the keyboard anywhere in the chat or in a Board pane's conversation. The command keeps running, the agent carries on at once, and when the command finishes the conversation shows a **Background command** row: what ran, how it ended and how long it took. Open the row for the folder and the output; meanwhile the command is listed in Jobs, where it can be stopped. Moving a command to the background ends its time limit: it runs until it finishes or is stopped from Jobs, and stopping the reply afterwards does not stop it.
 
 ## Archive and delete
 
