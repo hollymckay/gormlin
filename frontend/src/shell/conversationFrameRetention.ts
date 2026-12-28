@@ -8,7 +8,22 @@ import { object, payload, string } from './conversationFrameBasics';
  * every reply chunk and tool output of every turn used to stay in the page
  * until the conversation was loaded again, and a page left open ran out of
  * memory. The host drops its own copy at the same point (frame_store.go).
+ * Queued work and child results draw nothing: only their place in the sequence counts, which the caller keeps.
  */
+const DRAWS_NOTHING = new Set(['gormlin.conversation.work-queued.v1', 'gormlin.conversation.child-result.v1']);
+
+const weighed = new WeakMap<ConversationFrame, number>();
+/** What the frames of ended turns weigh, as the host sent them. */
+export function endedTurnBytes(frames: readonly ConversationFrame[]): number {
+  let total = 0;
+  for (const frame of frames) {
+    if (frame.schema_version === SchemaStreamEvent) continue;
+    let bytes = weighed.get(frame);
+    if (bytes === undefined) { bytes = JSON.stringify(frame.payload).length; weighed.set(frame, bytes); }
+    total += bytes;
+  }
+  return total;
+}
 
 /** Tool frames already cut down to what toolTimings and computerUseFrameScopes read. */
 const slimmed = new WeakSet<ConversationFrame>();
@@ -42,8 +57,8 @@ function settledOperations(frames: readonly ConversationFrame[], through: number
  * the caller keeps `through`, so a dropped frame never reads as a gap. */
 export function retainFrames(frames: readonly ConversationFrame[], through: number): readonly ConversationFrame[] {
   const settled = settledOperations(frames, through);
-  if (settled.size === 0) return frames;
   return frames.flatMap((frame) => {
+    if (frame.conversation_sequence <= through && DRAWS_NOTHING.has(frame.schema_version)) return [];
     if (frame.schema_version !== SchemaStreamEvent || frame.conversation_sequence > through || !settled.has(frame.operation_id)) return [frame];
     const slim = slimToolFrame(frame);
     return slim === null ? [] : [slim];

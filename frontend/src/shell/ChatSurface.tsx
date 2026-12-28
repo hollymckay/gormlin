@@ -122,7 +122,7 @@ export function ChatSurface({
   const savedHistory = host.active?.history ?? null;
   const history = host.active?.hydrated || savedHistory?.olderFailure === 'refresh' ? savedHistory : null;
   const olderHistory = conversationId ? olderTranscriptHistory(history,
-    (signal) => host.journal.loadOlderHistory(conversationId, signal), () => host.refreshHistory(conversationId)) : undefined;
+    (signal) => host.journal.loadOlderHistory(conversationId, signal), () => host.refreshHistory(conversationId), (scrolledUp) => host.journal.watchReader(conversationId, scrolledUp)) : undefined;
   const focusReporter = useMemo(() => createUIEventReporter((event) => host.client.uiEvent(event)), [host.client]);
   useEffect(() => () => focusReporter.dispose(), [focusReporter]);
   useChatFirstPaint(host.client, host.ready, { activeId: host.activeId, hydrated: host.active?.hydrated === true, messages: host.messages.length,

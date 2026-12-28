@@ -38,10 +38,16 @@ export function stableRows(rows: readonly ShellMessage[], prefix: string, chrono
     segments: row.segments.map((segment, part) => ({ ...segment, id: `${prefix}-${index}-${part}` })),
   }));
 }
+/** A row without a failure to fold comes back as it is: a copy of every row, made with every pushed frame, was memory. */
 export function historicalFailure(row: ShellMessage): ShellMessage {
-  return { ...row, segments: row.segments.map((segment) => segment.kind === 'tool-call' && (segment.toolCall.kind === 'typed-error'
-    || segment.toolCall.kind === 'outcome' && segment.toolCall.outcome === 'failed')
-    ? { ...segment, toolCall: { ...segment.toolCall, historical: true } } : segment) };
+  let changed = false;
+  const segments = row.segments.map((segment) => {
+    if (segment.kind !== 'tool-call' || !(segment.toolCall.kind === 'typed-error'
+      || segment.toolCall.kind === 'outcome' && segment.toolCall.outcome === 'failed') || segment.toolCall.historical === true) return segment;
+    changed = true;
+    return { ...segment, toolCall: { ...segment.toolCall, historical: true } };
+  });
+  return changed ? { ...row, segments } : row;
 }
 export function terminalState(value: unknown): ComposerOperationState {
   switch (value) {

@@ -8,12 +8,14 @@ export interface OlderTranscriptHistory {
   readonly prependCount: number;
   readonly load: (signal: AbortSignal) => Promise<void>;
   readonly refresh: () => Promise<void>;
+  /** While a transcript stands scrolled up, the older turns it holds stay. */
+  readonly watchReader: (scrolledUp: () => boolean) => () => void;
 }
 
 export function olderTranscriptHistory(history: ConversationHistoryWindow | null,
-  load: OlderTranscriptHistory['load'], refresh: OlderTranscriptHistory['refresh']): OlderTranscriptHistory | undefined {
+  load: OlderTranscriptHistory['load'], refresh: OlderTranscriptHistory['refresh'], watchReader: OlderTranscriptHistory['watchReader']): OlderTranscriptHistory | undefined {
   return history === null ? undefined : { hasOlder: history.olderCursor !== undefined, loading: history.loadingOlder,
-    failure: history.olderFailure, prependCount: history.prependCount, load, refresh };
+    failure: history.olderFailure, prependCount: history.prependCount, load, refresh, watchReader };
 }
 
 interface Anchor { readonly id: string; readonly offset: number }

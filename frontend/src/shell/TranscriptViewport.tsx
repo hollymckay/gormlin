@@ -196,6 +196,9 @@ export function TranscriptViewport({ revision, children, olderHistory, positionK
     };
   }, []);
 
+  // The chat lets go of older turns only while nobody stands among them.
+  useLayoutEffect(() => olderHistory?.watchReader(() => !followLatestRef.current), [olderHistory !== undefined]);
+
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     return () => { if (viewport !== null) saveTranscriptPosition(positionKey, viewport, followLatestRef.current); };

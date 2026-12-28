@@ -3,7 +3,8 @@ package seam
 import "context"
 
 // ConversationHistoryRequest reads older durable history for this endpoint's
-// already-open conversation. The cursor carries the observation to continue.
+// already-open conversation. The cursor carries the observation to continue;
+// an empty one reads the newest page.
 type ConversationHistoryRequest struct {
 	Endpoint       SurfaceEndpoint `json:"-"`
 	ConversationID OpaqueID        `json:"conversation_id"`

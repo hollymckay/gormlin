@@ -204,6 +204,27 @@ function operationRows(frames: readonly ConversationFrame[], activeHostOperation
   return { rows, operation, head: committedHead };
 }
 
+type OperationProjection = ReturnType<typeof operationRows>;
+const settledTurns = new WeakMap<ConversationFrame, { readonly frames: readonly ConversationFrame[]; readonly computerCalls: string; readonly projection: OperationProjection }>();
+
+/** The rows of a turn that has its result are made once and then shared, with their times on them. Every pushed frame
+ * projects the whole chat again, and the page's remembered callbacks each hold the chat of the render they were made in:
+ * with new rows each time, every one of them held its own copy of all the text. */
+function turnRows(frames: readonly ConversationFrame[], activeHostOperations: ReadonlySet<string>,
+  observedComputerCalls: ReadonlySet<string> | undefined): OperationProjection {
+  const result = frames.find((frame) => frame.schema_version === 'gormlin.message.result.v1');
+  if (result === undefined) return operationRows(frames, activeHostOperations, observedComputerCalls);
+  const computerCalls = observedComputerCalls === undefined ? '' : [...observedComputerCalls].join();
+  const known = settledTurns.get(result);
+  if (known !== undefined && known.computerCalls === computerCalls && known.frames.length === frames.length
+    && known.frames.every((frame, index) => frame === frames[index])) return known.projection;
+  const made = operationRows(frames, activeHostOperations, observedComputerCalls);
+  const projection = { ...made, rows: withToolAndTurnTimings(made.rows, toolTimings(frames),
+    turnTimings(new Map([[frames[0].operation_id, frames]]), activeHostOperations)) };
+  settledTurns.set(result, { frames, computerCalls, projection });
+  return projection;
+}
+
 /** One projection for live delivery, replay and hydration. Callers retain an
  * immutable transcript baseline and a deduped, ordered frame log, buffering
  * sequence gaps before this function. No paid work or external state here. */
@@ -227,7 +248,7 @@ export function projectConversationFrames(
   const computerUseOperations = computerUseFrameScopes(orderedFrames);
   let committedHead: ConversationProjection['committedHead'] = null;
   for (const frames of byOperation.values()) {
-    const projected = operationRows(frames, activeHostOperations, computerUseOperations.get(frames[0].operation_id));
+    const projected = turnRows(frames, activeHostOperations, computerUseOperations.get(frames[0].operation_id));
     retained.push(...projected.rows); operations.push(projected.operation);
     if (projected.head !== null && (committedHead === null || projected.head.generation > committedHead.generation)) committedHead = projected.head;
   }

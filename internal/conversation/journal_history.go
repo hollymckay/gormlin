@@ -16,9 +16,12 @@ func (s *Store) ReadConversationHistory(ctx context.Context, request seam.Conver
 	if request.ExpandEntryID != "" {
 		return s.readHistoryEntry(ctx, request)
 	}
-	cursor, err := decodeHistoryCursor(request.OlderCursor)
-	if err != nil {
-		return seam.ConversationHistoryPage{}, err
+	var cursor historyCursor // none: the newest page
+	if request.OlderCursor != "" {
+		var err error
+		if cursor, err = decodeHistoryCursor(request.OlderCursor); err != nil {
+			return seam.ConversationHistoryPage{}, err
+		}
 	}
 	attachment, err := historyAttachment(request.Endpoint, request.ConversationID, "")
 	if err != nil {
