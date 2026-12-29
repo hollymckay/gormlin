@@ -86,7 +86,7 @@ func (s *Store) placeDeferred(id string, archive bool) (notify func(), result er
 		if changed {
 			notify = func() {
 				defer finish()
-				s.changed(kind)
+				s.changed(kind, id)
 				if completed {
 					s.log.Info("job placement completed", "module", "jobs", "job_id", id, "kind", kind, "folder", to)
 				}
@@ -262,7 +262,7 @@ func (s *Store) deleteRetainedSlot(id, by string, expected *Job, gate *archiveGa
 	reservedBytes, reservedChunks := reservedOutput(job)
 	*notify = func() {
 		defer finish()
-		s.changed(kind)
+		s.changed(kind, id)
 		if completed {
 			// A storage sweep deletes thousands of finished command jobs in one pass and logs one INFO summary
 			// ('storage sweep: finished commands deleted'); its per-job lines are DEBUG so the first pass after

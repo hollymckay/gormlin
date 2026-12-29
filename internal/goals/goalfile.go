@@ -122,8 +122,9 @@ type goal struct {
 	// trigger names why a save that writes staged usage memberships was made (attribution_batch.go).
 	trigger string
 	// hist is the goal's history as the process remembers it (history_entry.go); nil for a goal not yet saved.
-	hist *cachedHistory
-	disk *historyDirectory // only for one history page of a finished goal
+	hist   *cachedHistory
+	disk   *historyDirectory // only for one history page of a finished goal
+	layout *historyLayout    // immutable offsets of a terminal goal, shared with its index row
 }
 
 func (g *goal) id() seam.OpaqueID { return seam.OpaqueID(g.job.ID) }

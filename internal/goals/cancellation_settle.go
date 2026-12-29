@@ -15,8 +15,8 @@ func cancellationPending(state string) bool {
 // process recorded (a boot epoch other than this one, or none; boot_epoch.go):
 // that process ended before it observed the cancel. A Stop made by this
 // process is still being observed by it and is not listed.
-func (s *Store) PendingGoalCancellations(_ context.Context) ([]seam.GoalCancellationObservation, error) {
-	goals, err := s.recovering(oweCancellation, "cancellations")
+func (s *Store) PendingGoalCancellations(ctx context.Context) ([]seam.GoalCancellationObservation, error) {
+	goals, err := s.recovering(ctx, oweCancellation, "cancellations")
 	if err != nil {
 		return nil, err
 	}

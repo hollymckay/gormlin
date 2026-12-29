@@ -14,23 +14,67 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// A page owns its directory. A position names the last complete line for
-// that list and index, not a decoded record. No directory survives the read.
+// Only positions survive a read. A page opens its own file, so an atomic
+// replacement never changes the contents beneath its offsets.
+type historyPosition struct{ start, size int64 }
 type completionKey struct {
 	ID       seam.OpaqueID `json:"completion_receipt_id"`
 	Revision uint64        `json:"goal_revision"`
 	State    string        `json:"state"`
 }
-type historyPosition struct {
-	start, size int64
-	completion  completionKey
+type historyLayout struct {
+	rows                            map[string][]historyPosition
+	completions                     []completionKey
+	newest                          map[seam.OpaqueID]int
+	budgets                         []int
+	creator                         int
+	size, committed, lastMembership int64
+	repair                          bool
 }
 type historyDirectory struct {
-	file   *os.File
-	rows   map[string][]historyPosition
-	newest map[seam.OpaqueID]int
+	*historyLayout
+	file *os.File
 }
 
+func newLayout(committed int64) *historyLayout {
+	return &historyLayout{rows: map[string][]historyPosition{}, newest: map[seam.OpaqueID]int{}, creator: -1, committed: committed}
+}
+func (d *historyLayout) put(name string, i int, p historyPosition) error {
+	rows := d.rows[name]
+	if i < 0 || i > len(rows) {
+		return fmt.Errorf("history %s: record %d follows %d records", name, i, len(rows))
+	}
+	if i == len(rows) {
+		rows = append(rows, p)
+		if name == "memberships" {
+			d.lastMembership = p.start + p.size
+		}
+	} else {
+		rows[i] = p
+	}
+	d.rows[name] = rows
+	return nil
+}
+func (d *historyLayout) finish(g *goal) {
+	for i, c := range d.completions {
+		d.newest[c.ID] = i
+	}
+	for i, r := range g.body.Receipts {
+		if r.Action == seam.GoalCreate {
+			d.creator = i
+			break
+		}
+	}
+	latest := map[seam.OpaqueID]int{}
+	for i, b := range g.body.Budgets {
+		if old, ok := latest[b.BudgetID]; !ok || b.ObservedAt.After(g.body.Budgets[old].ObservedAt) {
+			latest[b.BudgetID] = i
+		}
+	}
+	for _, i := range latest {
+		d.budgets = append(d.budgets, i)
+	}
+}
 func (d *historyDirectory) close() {
 	if d.file != nil {
 		d.file.Close()
@@ -39,6 +83,9 @@ func (d *historyDirectory) close() {
 
 func (p historyPosition) read(f *os.File) (histLine, error) {
 	var ln histLine
+	if f == nil {
+		return ln, fmt.Errorf("goals: history file disappeared")
+	}
 	raw := make([]byte, p.size)
 	if _, err := f.ReadAt(raw, p.start); err != nil {
 		return ln, err
@@ -47,37 +94,12 @@ func (p historyPosition) read(f *os.File) (histLine, error) {
 	return ln, err
 }
 
-// lineOf writes the list and index before r, and an accounting record
-// names its completion before its usage. Skip the payload, even when it
-// spans many buffers. For other field orders decode just this one line.
-func (p *historyPosition) header(f *os.File, first []byte) (histLine, error) {
-	var ln histLine
-	prefix, rec, ok := bytes.Cut(first, []byte(`,"r":`))
-	if ok && bytes.Contains(prefix, []byte(`,"i":`)) && json.Unmarshal(append(bytes.Clone(prefix), '}'), &ln) == nil && ln.List != "" {
-		if ln.List != accountingList {
-			return ln, nil
-		}
-		var key completionKey
-		if head, _, ok := bytes.Cut(rec, []byte(`,"accounting":`)); ok && json.Unmarshal(append(bytes.Clone(head), '}'), &key) == nil && key.ID != "" {
-			p.completion = key
-			return ln, nil
-		}
-	}
-	ln, err := p.read(f)
-	if err == nil && ln.List == accountingList {
-		var key completionKey
-		err = json.Unmarshal(ln.Rec, &key)
-		p.completion = key
-	}
-	return ln, err
-}
-
 func (hs *historyStore) openDirectory(g *goal) (*historyDirectory, error) {
 	path, err := historyPath(hs.files, g.job.ID)
 	if err != nil {
 		return nil, err
 	}
-	d := &historyDirectory{rows: make(map[string][]historyPosition), newest: make(map[seam.OpaqueID]int)}
+	d := &historyDirectory{historyLayout: g.layout}
 	d.file, err = openHistory(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return d, nil
@@ -87,82 +109,218 @@ func (hs *historyStore) openDirectory(g *goal) (*historyDirectory, error) {
 	}
 	return d, nil
 }
-func (hs *historyStore) directory(g *goal) (*historyDirectory, error) {
-	d, err := hs.openDirectory(g)
-	if err != nil || d.file == nil {
-		return d, err
-	}
-	err = d.walk(g.body.HistoryBytes, nil, func(p historyPosition, ln histLine, _ []byte) error {
-		rows := d.rows[ln.List]
-		if ln.Index < 0 || ln.Index > len(rows) {
-			return fmt.Errorf("history %s: record %d follows %d records", ln.List, ln.Index, len(rows))
-		}
-		if ln.Index == len(rows) {
-			rows = append(rows, p)
-		} else {
-			rows[ln.Index] = p
-		}
-		d.rows[ln.List] = rows
-		return nil
-	})
-	for i, p := range d.rows[accountingList] {
-		d.newest[p.completion.ID] = i
-	}
-	if err != nil {
-		d.close()
-		return nil, fmt.Errorf("goals: history of goal %s: %w", g.id(), err)
-	}
-	return d, nil
+
+// A line reader never lets json.Decoder read ahead into the following
+// record. Unneeded fields can be discarded directly from the buffered file.
+type historyLine struct {
+	r    *bufio.Reader
+	part []byte
+	err  error
+	size int64
 }
 
-func (d *historyDirectory) walk(committed int64, need func(string) bool, visit func(historyPosition, histLine, []byte) error) error {
-	r := bufio.NewReaderSize(d.file, 64<<10)
-	var at int64
-	for {
-		part, err := r.ReadSlice('\n')
-		p := historyPosition{start: at}
-		first := part
-		var keep bool
-		if err == bufio.ErrBufferFull {
-			first = bytes.Clone(part)
-			if need != nil {
-				prefix, _, ok := bytes.Cut(part, []byte(`,"r":`))
-				var head histLine
-				keep = !ok || json.Unmarshal(append(bytes.Clone(prefix), '}'), &head) != nil || need(head.List)
-			}
+func (l *historyLine) next() { l.part, l.err = l.r.ReadSlice('\n'); l.size += int64(len(l.part)) }
+func (l *historyLine) Read(b []byte) (int, error) {
+	if len(l.part) == 0 {
+		if l.err != bufio.ErrBufferFull {
+			return 0, io.EOF
 		}
-		at += int64(len(part))
-		for err == bufio.ErrBufferFull {
-			part, err = r.ReadSlice('\n')
-			if keep {
-				first = append(first, part...)
-			}
-			at += int64(len(part))
-		}
+		l.next()
+	}
+	n := copy(b, l.part)
+	l.part = l.part[n:]
+	return n, nil
+}
+
+// Decode a single attempt at a time, never a snapshot or the attempts array.
+func (l *historyLine) covers(ms []membershipRecord, rev uint64) (bool, error) {
+	missing := membershipSet(ms, rev)
+	dec := json.NewDecoder(l)
+	depth := 0
+	for len(missing) > 0 {
+		t, err := dec.Token()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
-		if len(bytes.TrimSpace(first)) == 0 {
+		switch t {
+		case json.Delim('{'), json.Delim('['):
+			depth++
+		case json.Delim('}'), json.Delim(']'):
+			depth--
+		}
+		if depth != 3 || t != "attempts" {
 			continue
 		}
-		p.size = at - p.start
-		ln, err := p.header(d.file, first)
+		t, err = dec.Token()
 		if err != nil {
-			return err
+			return false, err
 		}
-		l, ok := histListNamed(ln.List)
+		if t != json.Delim('[') {
+			return false, nil
+		}
+		for dec.More() {
+			var a struct {
+				Membership seam.GoalUsageMembership `json:"membership"`
+			}
+			if err := dec.Decode(&a); err != nil {
+				return false, err
+			}
+			delete(missing, a.Membership)
+		}
+		break
+	}
+	return len(missing) == 0, nil
+}
+
+func (hs *historyStore) projectHistory(g *goal, lists []string) error {
+	d, err := hs.openDirectory(g)
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	if d.file == nil && g.body.HistoryBytes > 0 {
+		return fmt.Errorf("goals: missing history of goal %s", g.id())
+	}
+	if d.historyLayout == nil {
+		d.historyLayout = newLayout(g.body.HistoryBytes)
+		if d.file != nil {
+			if err = d.scan(g, lists); err != nil {
+				return fmt.Errorf("goals: history of goal %s: %w", g.id(), err)
+			}
+		}
+		d.finish(g)
+		g.layout = d.historyLayout
+	} else {
+		for _, name := range lists {
+			if name == accountingList {
+				continue
+			}
+			for i, p := range d.rows[name] {
+				if err = d.apply(g, name, i, p); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	if slices.Contains(lists, accountingList) {
+		for _, c := range d.completions {
+			g.body.Accounting = append(g.body.Accounting, seam.GoalAccountingSnapshot{CompletionReceiptID: c.ID, GoalRevision: c.Revision, State: c.State})
+		}
+	}
+	return nil
+}
+func (d *historyDirectory) apply(g *goal, name string, i int, p historyPosition) error {
+	ln, err := p.read(d.file)
+	if err != nil {
+		return err
+	}
+	if ln.List != name || ln.Index != i {
+		return fmt.Errorf("goals: history position changed for %s %d", name, i)
+	}
+	list, _ := histListNamed(name)
+	ln.Index = list.count(&g.body.goalHistory)
+	return applyLine(&g.body.goalHistory, ln)
+}
+func (d *historyDirectory) scan(g *goal, lists []string) error {
+	r := bufio.NewReaderSize(d.file, 64<<10)
+	for {
+		l := historyLine{r: r}
+		l.next()
+		if l.err == io.EOF {
+			d.repair = d.repair || l.size != 0
+			break
+		}
+		if l.err != nil && l.err != bufio.ErrBufferFull {
+			return l.err
+		}
+		var ln histLine
+		var key completionKey
+		prefix, rec, ok := bytes.Cut(l.part, []byte(`,"r":`))
+		if !ok || !bytes.Contains(prefix, []byte(`,"i":`)) || json.Unmarshal(append(bytes.Clone(prefix), '}'), &ln) != nil {
+			// Older writers may have ordered fields differently. A short record
+			// already fits the input buffer; never materialize a long one here.
+			if l.err != nil {
+				return fmt.Errorf("history header exceeds %d bytes", r.Size())
+			}
+			if len(bytes.TrimSpace(l.part)) == 0 {
+				d.size += l.size
+				continue
+			}
+			if err := json.Unmarshal(l.part, &ln); err != nil {
+				return err
+			}
+			rec = ln.Rec
+		}
+		list, ok := histListNamed(ln.List)
 		if !ok {
 			return fmt.Errorf("unknown list %q", ln.List)
 		}
-		if at <= committed || l.fact {
-			if err := visit(p, ln, first); err != nil {
+		need := slices.Contains(lists, ln.List)
+		var raw []byte
+		var parseErr error
+		if ln.List == accountingList {
+			if head, _, ok := bytes.Cut(rec, []byte(`,"accounting":`)); ok {
+				parseErr = json.Unmarshal(append(bytes.Clone(head), '}'), &key)
+			} else if l.err == nil {
+				parseErr = json.Unmarshal(bytes.TrimSuffix(bytes.TrimSpace(rec), []byte("}")), &key)
+			} else {
+				parseErr = fmt.Errorf("accounting header exceeds %d bytes", r.Size())
+			}
+			if need && key.State == "settled" && len(g.body.Children) > 0 && parseErr == nil {
+				var covered bool
+				covered, parseErr = l.covers(g.body.Memberships, key.Revision)
+				if !covered {
+					key.State = ""
+				}
+			}
+		} else if need {
+			if l.err == nil {
+				raw = l.part
+			} else {
+				raw, parseErr = io.ReadAll(&l)
+			}
+		}
+		for l.err == bufio.ErrBufferFull {
+			l.next()
+		}
+		if l.err == io.EOF {
+			d.repair = true
+			break
+		}
+		if l.err != nil {
+			return l.err
+		}
+		p := historyPosition{d.size, l.size}
+		d.size += l.size
+		if d.size > d.committed && !list.fact {
+			d.repair = true
+			continue
+		}
+		if parseErr != nil {
+			return parseErr
+		}
+		if err := d.put(ln.List, ln.Index, p); err != nil {
+			return err
+		}
+		if ln.List == accountingList {
+			if ln.Index == len(d.completions) {
+				d.completions = append(d.completions, key)
+			} else {
+				d.completions[ln.Index] = key
+			}
+		} else if need {
+			if err := json.Unmarshal(raw, &ln); err != nil {
+				return err
+			}
+			if err := applyLine(&g.body.goalHistory, ln); err != nil {
 				return err
 			}
 		}
 	}
+	d.repair = d.repair || d.size < d.committed
 	return nil
 }
 
@@ -179,7 +337,7 @@ func (d *historyDirectory) entry(source goalHistorySource, pos int64) (historyEn
 	if err = applyLine(&one.body.goalHistory, ln); err != nil {
 		return historyEntry{}, err
 	}
-	if source.list == accountingList && d.newest[p.completion.ID] > int(pos-1) {
+	if source.list == accountingList && d.newest[d.completions[pos-1].ID] > int(pos-1) {
 		if r := &one.body.Accounting[0]; holdsRequests(r.Accounting) {
 			dropRequests(r)
 		}
@@ -211,90 +369,4 @@ func (hs *historyStore) selected(job jobfiles.Job, lists ...string) (*goal, erro
 		return g, nil
 	}
 	return g, hs.projectHistory(g, lists)
-}
-
-// Project selected records while streaming the file. Skip request arrays
-// unless verifying the actual membership IDs of a child settlement.
-func (hs *historyStore) projectHistory(g *goal, lists []string) error {
-	d, err := hs.openDirectory(g)
-	if err != nil {
-		return err
-	}
-	if d.file == nil {
-		if g.body.HistoryBytes > 0 {
-			return fmt.Errorf("goals: missing history of goal %s", g.id())
-		}
-		return nil
-	}
-	defer d.close()
-	var snapshots []historyPosition
-	var lastMembership int64
-	need := func(list string) bool {
-		return slices.Contains(lists, list) && (list != accountingList || len(g.body.Children) > 0)
-	}
-	err = d.walk(g.body.HistoryBytes, need, func(p historyPosition, ln histLine, first []byte) error {
-		if !slices.Contains(lists, ln.List) {
-			return nil
-		}
-		if ln.List == accountingList {
-			if ln.Index < 0 || ln.Index > len(snapshots) {
-				return fmt.Errorf("accounting record %d follows %d records", ln.Index, len(snapshots))
-			}
-			if need(ln.List) && p.completion.State == "settled" {
-				covered, err := p.covers(first, g.body.Memberships)
-				if err != nil {
-					return err
-				}
-				if !covered {
-					p.completion.State = ""
-				}
-			}
-			if ln.Index == len(snapshots) {
-				snapshots = append(snapshots, p)
-			} else {
-				snapshots[ln.Index] = p
-			}
-			return nil
-		}
-		if ln.List == "memberships" && ln.Index == len(g.body.Memberships) {
-			lastMembership = p.start + p.size
-		}
-		if err := json.Unmarshal(first, &ln); err != nil {
-			return err
-		}
-		return applyLine(&g.body.goalHistory, ln)
-	})
-	if err != nil {
-		return fmt.Errorf("goals: history of goal %s: %w", g.id(), err)
-	}
-	for i, p := range snapshots {
-		d.newest[p.completion.ID] = i
-	}
-	for id, i := range d.newest {
-		p := snapshots[i]
-		key := p.completion
-		if key.State != "settled" || p.start < lastMembership {
-			continue
-		}
-		g.body.Accounting = append(g.body.Accounting, seam.GoalAccountingSnapshot{CompletionReceiptID: id, GoalRevision: key.Revision, State: key.State})
-	}
-	return nil
-}
-
-func (p historyPosition) covers(raw []byte, ms []membershipRecord) (bool, error) {
-	var line struct {
-		Rec struct {
-			Accounting struct {
-				Attempts []accountedMembership `json:"attempts"`
-			} `json:"accounting"`
-		} `json:"r"`
-	}
-	if err := json.Unmarshal(raw, &line); err != nil {
-		return false, err
-	}
-	return membershipsCovered(ms, p.completion.Revision, line.Rec.Accounting.Attempts, func(a accountedMembership) seam.GoalUsageMembership { return a.Membership }), nil
-}
-
-type accountedMembership struct {
-	Membership seam.GoalUsageMembership `json:"membership"`
 }

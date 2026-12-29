@@ -73,7 +73,7 @@ func (s *Store) readGoalCandidates(ctx context.Context, q seam.GoalReadQuery, af
 		if q.ConversationID != "" {
 			err = s.indexConversation(ctx, q.ConversationID)
 		} else {
-			err = s.ensureAttributionIndex()
+			err = s.ensureAttributionIndex(ctx)
 		}
 		if err != nil {
 			return nil, err
@@ -167,7 +167,7 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 		}
 		var g *goal
 		if (job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled) && (coreOnly || q.Projection == seam.GoalReadCurrent) {
-			g, err = s.hist.selected(job, "specs", "receipts", "progress", "budgets")
+			g, err = s.current(ctx, job)
 		} else {
 			g, err = s.decode(job, true)
 			if err == nil {

@@ -66,7 +66,7 @@ func (s *Store) CreateIfAbsent(ctx context.Context, prepared Job) (created, atte
 	defer func() {
 		s.mu.Unlock()
 		if attempted {
-			s.changed(prepared.Kind)
+			s.changed(prepared.Kind, prepared.ID)
 		}
 		if created {
 			s.log.Info("job file created after retained snapshot", "module", "jobs", "job_id", prepared.ID, "kind", prepared.Kind, "state", prepared.State)

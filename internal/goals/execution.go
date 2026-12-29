@@ -48,7 +48,7 @@ func (s *Store) CaptureGoalExecution(ctx context.Context, request seam.GoalExecu
 		return s.noteChildConversation(s.captureInheritedGoalExecution(request))
 	}
 	if request.DAGSource != nil {
-		return s.noteChildConversation(s.captureDAGGoalExecution(request))
+		return s.noteChildConversation(s.captureDAGGoalExecution(ctx, request))
 	}
 	if len(request.AmbiguousExplicitGoalIDs) > 0 {
 		s.recordSelection(request, "multiple_active_goals")

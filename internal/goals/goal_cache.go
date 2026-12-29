@@ -2,20 +2,19 @@ package goals
 
 import (
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
+	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
 // goalCache holds only unfinished goals. Terminal jobs leave it on save.
 type goalCache struct {
-	mu    sync.Mutex
-	jobs  map[string]jobfiles.Job // nil until built, and after a change this store did not make
-	gen   uint64                  // bumped by every put and drop, so a build that raced one is retried
-	build sync.Mutex              // one build at a time
-	// writing counts this store's own goal saves in flight; the change notification of such a write is not foreign.
-	writing atomic.Int32
+	mu      sync.Mutex
+	jobs    map[string]jobfiles.Job // nil until built, and after a change this store did not make
+	gen     uint64                  // bumped by every put and drop, so a build that raced one is retried
+	build   sync.Mutex              // one build at a time
+	writing sync.Map                // IDs being saved by this store, under their respective goal locks
 }
 
 func (c *goalCache) put(job jobfiles.Job) {
@@ -29,19 +28,6 @@ func (c *goalCache) put(job jobfiles.Job) {
 	}
 	c.gen++
 	c.mu.Unlock()
-}
-
-// foreign is the change notification of a job file write, move or delete: kind is "" when unknown.
-func (c *goalCache) foreign(kind string) (dropped bool) {
-	if (kind != KindGoal && kind != "") || c.writing.Load() > 0 {
-		return false
-	}
-	c.mu.Lock()
-	dropped = c.jobs != nil
-	c.jobs = nil
-	c.gen++
-	c.mu.Unlock()
-	return dropped
 }
 
 // goalJobs returns every unfinished goal file envelope with its body, from memory once built.
@@ -96,16 +82,34 @@ func (s *Store) observeGoalChanges() {
 	if s.homes == nil || s.homes.Jobs == nil {
 		return
 	}
-	s.homes.Jobs.ObserveChanges(func(kind string) {
-		if (kind == KindGoal || kind == "") && s.cache.writing.Load() == 0 {
-			s.attr.mu.Lock()
-			s.attr.built = false
-			s.attr.dirty = true
-			s.attr.mu.Unlock()
+	s.homes.Jobs.ObserveJobChanges(func(kind, id string) {
+		if kind != "" && kind != KindGoal {
+			return
 		}
-		if s.cache.foreign(kind) {
-			s.logEvent("goal cache dropped", "cause", "a goal job was changed, archived or deleted outside this store", "kind", kind,
-				"effect", "the next read of the goals lists them again")
+		if _, own := s.cache.writing.Load(id); own {
+			return
 		}
+		s.cache.mu.Lock()
+		s.cache.jobs = nil
+		s.cache.gen++
+		s.cache.mu.Unlock()
+		s.hist.mu.Lock()
+		if id == "" {
+			clear(s.hist.byGoal)
+		} else {
+			delete(s.hist.byGoal, id)
+		}
+		s.hist.mu.Unlock()
+		a := &s.attr
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		a.built = false
+		a.dirty = true
+		for key, r := range a.loading {
+			if id == "" || string(key) == id {
+				r.stale = true
+			}
+		}
+		a.dropChanged(seam.OpaqueID(id))
 	})
 }

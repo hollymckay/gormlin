@@ -12,7 +12,7 @@ import (
 // Resume, without the bounded GoalView history projection. The caller must
 // distinguish a prepared wake, a claimed wake, and absent legacy evidence.
 func (s *Store) ResumeRecoveryCandidate(ctx context.Context, principal seam.OpaqueID, receipt seam.GoalReceipt) (*seam.GoalContinuationDecision, error) {
-	g, err := s.load(receipt.GoalID)
+	g, err := s.loadForUpdate(receipt.GoalID)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func (s *Store) RestoreResumeBinding(ctx context.Context, principal seam.OpaqueI
 		return fmt.Errorf("goals: recovery requires exact decision, item and command")
 	}
 	defer s.lockGoal(receipt.GoalID, "restore_resume_binding")()
-	g, err := s.load(receipt.GoalID)
+	g, err := s.loadForUpdate(receipt.GoalID)
 	if err != nil {
 		return err
 	}

@@ -28,7 +28,7 @@ func (s *Store) RecoverDAGChildConversation(ctx context.Context, conversation se
 	s.cross.link.Lock()
 	defer s.cross.link.Unlock()
 	link := childRecord{WorkOriginID: origin, GoalRevision: source.RunGoalRevision, ParentOperationID: source.CallerOperationID}
-	linked, err := s.checkChildOwner(goalID, link)
+	linked, err := s.checkChildOwner(ctx, goalID, link)
 	if err != nil {
 		return err
 	}
@@ -36,7 +36,7 @@ func (s *Store) RecoverDAGChildConversation(ctx context.Context, conversation se
 		return s.recordChildConversation(goalID, origin, conversation, "retained_dag_attempt")
 	}
 	defer s.lockGoal(goalID, "recover_dag_child")()
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if isMissingGoal(err) {
 		return nil
 	}

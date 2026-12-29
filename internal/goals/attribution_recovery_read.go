@@ -18,7 +18,7 @@ func (s *Store) GoalChildAttributionRecoveryPage(ctx context.Context, cursor str
 	if limit == 0 {
 		limit = 25
 	}
-	goals, err := s.recovering(oweAttribution, "children", "memberships", "specs")
+	goals, err := s.recovering(ctx, oweAttribution, "children", "specs")
 	if err != nil {
 		return out, err
 	}
@@ -28,10 +28,9 @@ func (s *Store) GoalChildAttributionRecoveryPage(ctx context.Context, cursor str
 	}
 	var children []linked
 	for _, g := range goals {
-		settled := settledAttributions(g)
 		for _, c := range g.body.Children {
 			// A command job runs no model and has no usage to attribute.
-			if c.Kind != childKindJob && string(c.WorkOriginID) > cursor && !settled[c.WorkOriginID] {
+			if c.Kind != childKindJob && string(c.WorkOriginID) > cursor {
 				children = append(children, linked{g, c})
 			}
 		}

@@ -27,7 +27,7 @@ func (r *Runtime) ObserveChildJobTerminal(ctx, lifetime context.Context, store c
 	if r == nil || r.store == nil || job.State != seam.JobTerminal {
 		return fmt.Errorf("goal child job observation lacks a terminal job")
 	}
-	return r.recordChildJob(ctx, lifetime, store, job.JobTarget, childJobState(job.Outcome), job.UpdatedAt, selectCurrent, true)
+	return r.recordChildJob(ctx, lifetime, store, job.JobTarget, childJobState(job.Outcome), job.UpdatedAt, selectCurrent)
 }
 
 // ReconcileChildJobs resolves goal-linked command jobs that ended while no
@@ -39,7 +39,13 @@ func (r *Runtime) ReconcileChildJobs(ctx, lifetime context.Context, store comman
 	if r == nil || r.store == nil || read == nil {
 		return fmt.Errorf("cannot check child jobs: the goal store or job reader is unavailable")
 	}
-	targets, err := r.store.OutstandingChildJobs(ctx)
+	return r.reconcileTargets(ctx, lifetime, store, read, selectCurrent, r.store.OutstandingChildJobs)
+}
+func (r *Runtime) ReconcileWorkingChildJobs(ctx, lifetime context.Context, store commandBoundaryStore, read ChildJobReader, selectCurrent GoalContinuationSelection) error {
+	return r.reconcileTargets(ctx, lifetime, store, read, selectCurrent, r.store.WorkingChildJobs)
+}
+func (r *Runtime) reconcileTargets(ctx, lifetime context.Context, store commandBoundaryStore, read ChildJobReader, selectCurrent GoalContinuationSelection, list func(context.Context) ([]seam.JobTarget, error)) error {
+	targets, err := list(ctx)
 	if err != nil {
 		return err
 	}
@@ -64,7 +70,7 @@ func (r *Runtime) ReconcileChildJobs(ctx, lifetime context.Context, store comman
 		default:
 			state, at = childJobState(job.Outcome), job.UpdatedAt
 		}
-		if recordErr := r.recordChildJob(ctx, lifetime, store, target, state, at, selectCurrent, !at.Before(processStart)); recordErr != nil {
+		if recordErr := r.recordChildJob(ctx, lifetime, store, target, state, at, selectCurrent); recordErr != nil {
 			failures = errors.Join(failures, recordErr)
 			continue
 		}
@@ -75,7 +81,7 @@ func (r *Runtime) ReconcileChildJobs(ctx, lifetime context.Context, store comman
 	return errors.Join(failures, r.recoverChildJobWakes(ctx, lifetime, store, selectCurrent))
 }
 
-func (r *Runtime) recordChildJob(ctx, lifetime context.Context, store commandBoundaryStore, target seam.JobTarget, state string, at time.Time, selectCurrent GoalContinuationSelection, notify bool) error {
+func (r *Runtime) recordChildJob(ctx, lifetime context.Context, store commandBoundaryStore, target seam.JobTarget, state string, at time.Time, selectCurrent GoalContinuationSelection) error {
 	finish, coalesced, err := r.store.TryBeginChildJobObservation(ctx, target, state)
 	if err != nil {
 		return err
@@ -87,8 +93,7 @@ func (r *Runtime) recordChildJob(ctx, lifetime context.Context, store commandBou
 	var notifyGoal seam.OpaqueID
 	defer func() {
 		finish()
-		// Pre-start results belong to completion recovery, not live settlement.
-		if notify && notifyGoal != "" {
+		if notifyGoal != "" {
 			r.notifyAccountingChange(ctx, notifyGoal)
 		}
 	}()

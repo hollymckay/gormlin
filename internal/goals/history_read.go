@@ -79,7 +79,10 @@ func (s *Store) readGoalHistory(ctx context.Context, q seam.GoalReadQuery) (repl
 	staged := len(s.attr.pending[g.id()]) != 0
 	s.attr.mu.Unlock()
 	if goalEnded(g) && !staged && !bytes.Contains(job.Body, []byte(`"specs"`)) {
-		g.disk, err = s.hist.directory(g)
+		if err = s.positions(ctx, g); err != nil {
+			return reply, err
+		}
+		g.disk, err = s.hist.openDirectory(g)
 		if err != nil {
 			return reply, err
 		}

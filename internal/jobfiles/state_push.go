@@ -41,14 +41,14 @@ func (s *Store) SidecarChanged(kind string) {
 		return
 	}
 	defer finish()
-	s.changed(kind)
+	s.changed(kind, "")
 }
 
 // changed reports that a job file of this kind was written, moved or deleted. A kind of "" means the kind
 // is not known at that point (a move, a delete), so every view that reads any kind is told. The jobs home is
 // the one place every job write passes through, which is why the topics derived from it are published here.
-func (s *Store) changed(kind string) {
-	s.rootAuthority.observers.notify(kind)
+func (s *Store) changed(kind, id string) {
+	s.rootAuthority.observers.notify(kind, id)
 	s.publishState(func(sink seam.StateChangeSink) { notifySink(sink, kind) })
 }
 

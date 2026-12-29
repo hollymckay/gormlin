@@ -80,7 +80,7 @@ func (s *Store) GoalMovedFrom(goalID, conversation seam.OpaqueID) bool {
 	if s == nil || goalID == "" || conversation == "" {
 		return false
 	}
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	return err == nil && g.movedFrom(conversation)
 }
 

@@ -74,7 +74,7 @@ func (s *Store) ApplyGoal(ctx context.Context, command seam.GoalCommand, caller 
 		unlock, wait := s.lockGoalTimed(command.GoalID, "apply_"+string(command.Action))
 		defer unlock()
 		lockWait = wait
-		if g, err = s.load(command.GoalID); err != nil {
+		if g, err = s.loadForUpdate(command.GoalID); err != nil {
 			return seam.GoalReceipt{}, err
 		}
 		if command.Action == seam.GoalStop && caller.PlanOrigin != nil {

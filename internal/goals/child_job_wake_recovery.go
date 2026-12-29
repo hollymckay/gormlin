@@ -102,7 +102,7 @@ func (s *Store) StartChildJobWake(ctx context.Context, goalID seam.OpaqueID, tar
 		return err
 	}
 	defer s.lockGoal(goalID, "start_child_job_wake")()
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return err
 	}
@@ -173,7 +173,7 @@ func (s *Store) RestoreChildJobWakeBinding(ctx context.Context, candidate ChildJ
 		return fmt.Errorf("goal child wake recovery requires exact decision, item and command")
 	}
 	defer s.lockGoal(candidate.GoalID, "restore_child_job_wake_binding")()
-	g, err := s.load(candidate.GoalID)
+	g, err := s.loadForUpdate(candidate.GoalID)
 	if err != nil {
 		return err
 	}

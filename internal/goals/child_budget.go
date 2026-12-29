@@ -7,7 +7,7 @@ import (
 )
 
 func (s *Store) ChildBudgetView(id seam.OpaqueID) (seam.GoalView, error) {
-	g, err := s.load(id)
+	g, err := s.loadForUpdate(id)
 	if isMissingGoal(err) {
 		return seam.GoalView{}, nil
 	}
@@ -28,7 +28,7 @@ func (s *Store) ChildBudgetView(id seam.OpaqueID) (seam.GoalView, error) {
 // A child observes the parent's budget without deciding its continuation.
 func (s *Store) ObserveChildBudget(view seam.GoalView, conversation, operation seam.OpaqueID, boundary string, at time.Time, supplied []seam.GoalBudgetObservation) (seam.GoalState, bool, error) {
 	defer s.lockGoal(view.GoalID, "child_budget_boundary")()
-	g, err := s.load(view.GoalID)
+	g, err := s.loadForUpdate(view.GoalID)
 	if isMissingGoal(err) {
 		return "", false, nil
 	}

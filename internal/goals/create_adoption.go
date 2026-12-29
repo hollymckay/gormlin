@@ -27,7 +27,7 @@ func (s *Store) AdoptDeliveredGoal(goalID, operation, conversation seam.OpaqueID
 		return nil
 	}
 	defer s.lockGoal(goalID, "adopt_delivered_goal")()
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err != nil || g.body.State != seam.GoalActive {
 		return err
 	}

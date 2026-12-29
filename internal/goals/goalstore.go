@@ -17,13 +17,7 @@ func (s *Store) jobs() (*jobfiles.Store, error) {
 	return s.homes.Jobs, nil
 }
 
-// load reads one goal file. A missing goal is reported with its id. It takes no
-// lock: jobfiles replaces the file whole and serializes that against its own
-// reads, so a reader sees the goal before or after a write, never half of one
-// (goal_locks.go). A writer calls it under the goal's lock (lockGoal, mutate),
-// which is what keeps its load-change-save from interleaving with another
-// writer of the same goal. Decoding works on the copy just read and touches no
-// store state.
+// load explicitly requests the full history, including accounting evidence.
 func (s *Store) load(id seam.OpaqueID) (*goal, error) {
 	started := time.Now()
 	job, err := s.readJob(id)
@@ -96,7 +90,7 @@ func (s *Store) withLists(lists ...string) ([]*goal, error) {
 		if err != nil {
 			return nil, err
 		}
-		g, err := s.hist.selected(job, lists...)
+		g, err := s.selected(job, lists...)
 		if err != nil {
 			return nil, err
 		}
@@ -136,9 +130,9 @@ func (s *Store) save(g *goal) error {
 		return err
 	}
 	ended := goalEnded(g)
-	s.cache.writing.Add(1)
+	s.cache.writing.Store(g.job.ID, true)
 	out, err := s.hist.save(jobs, g)
-	s.cache.writing.Add(-1)
+	s.cache.writing.Delete(g.job.ID)
 	if err != nil {
 		return err
 	}
@@ -184,7 +178,7 @@ func (s *Store) save(g *goal) error {
 // no other goal waits for it. site names the caller in the slow-lock line.
 func (s *Store) mutate(id seam.OpaqueID, change func(*goal) error) error {
 	defer s.lockGoal(id, savingCaller())()
-	g, err := s.load(id)
+	g, err := s.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -192,24 +186,6 @@ func (s *Store) mutate(id seam.OpaqueID, change func(*goal) error) error {
 		return err
 	}
 	return s.save(g)
-}
-
-// findDecision locates a continuation decision by id across all goals. It is a
-// lock-free scan: a caller that changes the goal it finds locks that goal and
-// loads it again (decisions are only ever added, so the one found stays).
-func (s *Store) findDecision(id seam.OpaqueID) (*goal, int, error) {
-	goals, err := s.withLists("decisions")
-	if err != nil {
-		return nil, 0, err
-	}
-	for _, g := range goals {
-		for i := range g.body.Decisions {
-			if g.body.Decisions[i].DecisionID == id {
-				return g, i, nil
-			}
-		}
-	}
-	return nil, 0, fmt.Errorf("goals: continuation decision %s does not exist", id)
 }
 
 // errNothingToSave is returned by a mutate callback that found the change

@@ -29,7 +29,7 @@ func (s *Store) TagGoalChildJob(ctx context.Context, goalID seam.OpaqueID, job s
 	defer finish()
 	// The plain refusal for a job of another goal uses the ownership table; linkChildRecordRev decides the owner again
 	// under the link lock and records the tag at the goal's revision as it is under the goal's own lock.
-	if err := s.ensureAttributionIndex(); err != nil {
+	if err := s.ensureAttributionIndex(ctx); err != nil {
 		return 0, false, err
 	}
 	if owner, ok := s.originOwnerOf(job.JobID); ok && owner != goalID {
@@ -40,7 +40,7 @@ func (s *Store) TagGoalChildJob(ctx context.Context, goalID seam.OpaqueID, job s
 			return 0, false, refuse(seam.CodeJobConflict, "goals: command job %s already belongs to goal %s; a job belongs to one goal", job.JobID, owner)
 		}
 	}
-	added, revision, err := s.linkChildRecordRev(goalID, childRecord{WorkOriginID: job.JobID, Kind: childKindJob, JobAttemptID: job.JobAttemptID,
+	added, revision, err := s.linkChildRecordRev(ctx, goalID, childRecord{WorkOriginID: job.JobID, Kind: childKindJob, JobAttemptID: job.JobAttemptID,
 		TagOperationID: operation}, true)
 	return revision, added, err
 }
@@ -72,7 +72,7 @@ func (s *Store) ChildJobRuns(ctx context.Context, goalID seam.OpaqueID, limit in
 	if err != nil {
 		return nil, false, err
 	}
-	g, err := s.hist.selected(job, "children")
+	g, err := s.selected(job, "children")
 	if err != nil {
 		return nil, false, err
 	}

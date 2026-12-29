@@ -10,8 +10,9 @@ import (
 
 // historyPlan is what a save appends to the sidecar: the records that are new or changed since the last save.
 type historyPlan struct {
-	lines   []byte
-	records int
+	positions []appendedPosition
+	lines     []byte
+	records   int
 	// nonFact is true when any record is not a usage membership: the goal file must then be written, to commit them.
 	nonFact bool
 	hashes  map[string][]uint64
@@ -53,6 +54,7 @@ func (e *cachedHistory) plan(h *goalHistory) (historyPlan, error) {
 					next = append(next, recordHash(raw))
 				}
 			}
+			p.positions = append(p.positions, appendedPosition{l.name, i, historyPosition{int64(len(p.lines)), int64(len(line))}})
 			p.lines = append(p.lines, line...)
 			p.records++
 			p.nonFact = p.nonFact || !l.fact
@@ -165,6 +167,9 @@ func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, er
 			out.skipped, out.historyBytes = true, size
 			return out, nil
 		}
+		if err = g.advanceLayout(p); err != nil {
+			return out, err
+		}
 		if err = appendSidecar(path, p.lines, size, false); err != nil {
 			return out, err
 		}
@@ -177,6 +182,9 @@ func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, er
 		base = 0
 	}
 	g.body.HistoryBytes = base + int64(len(p.lines))
+	if err = g.advanceLayout(p); err != nil {
+		return out, err
+	}
 	if job, err = g.encode(); err != nil {
 		g.body.HistoryBytes = committed
 		return out, err

@@ -64,7 +64,7 @@ func composeGoalChildJobs(lifetime context.Context, jobs *jobcontrol.Authority, 
 	}
 	jobs.SetMovedLink(goalMovedJobLink(goals, read, observeEnd, log))
 	return func(ctx context.Context) error {
-		if err := goals.ReconcileChildJobs(ctx, lifetime, store, read, selectRoute); err != nil && ctx.Err() == nil {
+		if err := goals.ReconcileWorkingChildJobs(ctx, lifetime, store, read, selectRoute); err != nil && ctx.Err() == nil {
 			log.Warn("goal child job reconciliation incomplete", "module", "goals", "cause", err.Error())
 		}
 		return recoverContinuations(ctx)

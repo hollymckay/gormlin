@@ -105,7 +105,7 @@ func (s *Store) AppendEfficiencyAcceptance(_ context.Context, event seam.GoalEff
 		return old, err
 	}
 	defer s.lockGoal(event.GoalID, "append_efficiency_acceptance")()
-	g, err := s.load(event.GoalID)
+	g, err := s.loadForUpdate(event.GoalID)
 	if err != nil {
 		return seam.GoalEfficiencyAcceptanceEvent{}, err
 	}

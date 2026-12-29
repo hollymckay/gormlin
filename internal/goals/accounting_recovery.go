@@ -24,10 +24,13 @@ func (s *Store) CompletionAccountingReceiptsForAttempt(ctx context.Context, atte
 	if s == nil || s.homes == nil || attempt == "" {
 		return nil, fmt.Errorf("goals: exact usage attempt is required")
 	}
-	if err := s.ensureAttributionIndex(); err != nil {
-		return nil, err
-	}
 	owner, ok := s.attemptOwnerOf(attempt)
+	if !ok {
+		if err := s.ensureAttributionIndex(ctx); err != nil {
+			return nil, err
+		}
+		owner, ok = s.attemptOwnerOf(attempt)
+	}
 	if !ok {
 		return nil, nil
 	}
@@ -38,7 +41,7 @@ func (s *Store) CompletionAccountingReceiptsForAttempt(ctx context.Context, atte
 	if err != nil {
 		return nil, err
 	}
-	g, err := s.hist.selected(job, "receipts")
+	g, err := s.selected(job, "receipts")
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +65,7 @@ func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, goalID 
 	if err != nil {
 		return nil, err
 	}
-	g, err := s.hist.selected(job, "receipts", "memberships", "children", "unallocated", accountingList)
+	g, err := s.selected(job, "receipts", "memberships", "children", "unallocated", accountingList)
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +92,7 @@ func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor stri
 	if err != nil {
 		return seam.GoalAccountingRecoveryPage{}, err
 	}
-	goals, err := s.pendingGoals()
+	goals, err := s.pendingGoals(ctx)
 	if err != nil {
 		return seam.GoalAccountingRecoveryPage{}, err
 	}
@@ -110,4 +113,35 @@ func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor stri
 		last = g
 	}
 	return out, nil
+}
+
+// CompletionInputs excludes past snapshots: only a replay without new
+// evidence needs the actual saved record, and only for this receipt.
+func (s *Store) CompletionInputs(ctx context.Context, id seam.OpaqueID) (seam.GoalView, error) {
+	job, err := s.readJob(id)
+	if err != nil {
+		return seam.GoalView{}, err
+	}
+	g, err := s.selected(job, "specs", "receipts", "memberships", "children", "unallocated")
+	if err != nil {
+		return seam.GoalView{}, err
+	}
+	s.overlay(g)
+	return g.detailView(), nil
+}
+func (s *Store) LatestCompletion(ctx context.Context, id, receipt seam.OpaqueID) (seam.GoalAccountingSnapshot, error) {
+	job, err := s.readJob(id)
+	if err != nil {
+		return seam.GoalAccountingSnapshot{}, err
+	}
+	g, err := s.selected(job, accountingList)
+	if err != nil {
+		return seam.GoalAccountingSnapshot{}, err
+	}
+	for i := len(g.body.Accounting) - 1; i >= 0; i-- {
+		if g.body.Accounting[i].CompletionReceiptID == receipt {
+			return s.snapshotAt(g, i)
+		}
+	}
+	return seam.GoalAccountingSnapshot{}, nil
 }

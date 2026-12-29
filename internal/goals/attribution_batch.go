@@ -27,7 +27,7 @@ import (
 //
 // The same index answers "which goal owns this attempt / child origin" without decoding every goal. It is
 // built once, lazily, from the goals the store holds; after that it follows the writes made here. Lock order:
-// attr.buildMu and attr.mu are leaves (attr.mu is never held across file I/O).
+// attr.mu is a leaf (attr.mu is never held across file I/O).
 
 // attributionFlushEvery is the longest a staged membership waits before it is written.
 var attributionFlushEvery = 30 * time.Second
@@ -153,7 +153,7 @@ func (s *Store) flushGoalAttribution(goalID seam.OpaqueID, trigger string) error
 	}
 	unlock := s.lockGoal(goalID, "flush_usage_attribution")
 	defer unlock()
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err == nil {
 		g.trigger = trigger
 		err = s.save(g)

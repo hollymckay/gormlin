@@ -28,7 +28,7 @@ func (s *Store) moveLegacyInBackground(id seam.OpaqueID) {
 		}()
 		unlock := s.lockGoal(id, "move_history_to_sidecar")
 		defer unlock()
-		g, err := s.load(id)
+		g, err := s.loadForUpdate(id)
 		if err == nil && g.hist != nil && g.hist.isLegacy() {
 			g.trigger = "history_move"
 			err = s.save(g)

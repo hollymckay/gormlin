@@ -61,7 +61,7 @@ func (s *Store) snapshotFor(operation seam.OpaqueID) (seam.GoalExecutionSnapshot
 	if !ok {
 		return seam.GoalExecutionSnapshot{}, false, nil
 	}
-	g, err := s.load(snapshot.GoalID)
+	g, err := s.loadForUpdate(snapshot.GoalID)
 	if err != nil {
 		return seam.GoalExecutionSnapshot{}, false, err
 	}

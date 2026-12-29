@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"slices"
@@ -16,16 +17,19 @@ import (
 type goalRow struct {
 	id, principal, agent seam.OpaqueID
 	original             seam.ConversationCoordinate
-	created, updated     time.Time
+	created              time.Time
 	state                seam.GoalState
 	owes                 workDue
 	commands             bool
 	events               []seam.GoalControlEvent
+	layout               *historyLayout
+	needsLayout          bool
 }
 
 type indexRead struct {
-	done chan struct{}
-	err  error
+	done  chan struct{}
+	stale bool
+	err   error
 }
 
 func (a *attribution) init() {
@@ -42,32 +46,56 @@ func (a *attribution) init() {
 
 func (s *Store) indexed() bool { s.attr.mu.Lock(); defer s.attr.mu.Unlock(); return s.attr.built }
 
-// Boot recovery runs this in the background. A conversation never takes
-// buildMu: it can claim its own rows ahead of the walk.
-func (s *Store) ensureAttributionIndex() error {
-	if s.indexed() {
-		return nil
-	}
+// Only global queries wait for the boot walk. Cancelling one waiter does
+// not cancel the walk or leave other waiters with a partial result.
+func (s *Store) ensureAttributionIndex(ctx context.Context) error {
 	a := &s.attr
-	a.buildMu.Lock()
-	defer a.buildMu.Unlock()
-	if s.indexed() {
+	a.mu.Lock()
+	if a.built {
+		a.mu.Unlock()
 		return nil
 	}
-	started := time.Now()
-	if err := s.indexGoals(context.Background(), nil); err != nil {
-		return err
+	r := a.building
+	if r == nil {
+		r = &indexRead{done: make(chan struct{})}
+		a.building = r
+		go s.buildIndex(r)
 	}
+	a.mu.Unlock()
+	return r.wait(ctx)
+}
+func (r *indexRead) wait(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-r.done:
+		return r.err
+	}
+}
+func (s *Store) buildIndex(r *indexRead) {
+	a := &s.attr
+	started := time.Now()
 	a.mu.Lock()
-	a.built = !a.dirty
+	for {
+		a.dirty = false
+		a.mu.Unlock()
+		r.err = s.indexGoals(context.Background(), nil)
+		a.mu.Lock()
+		if r.err != nil || !a.dirty {
+			break
+		}
+	}
+	a.built = r.err == nil
+	a.building = nil
+	close(r.done)
 	n, attempts, origins, convs, ops, items := len(a.rows), len(a.attempt), len(a.origin), len(a.conv), len(a.operations), len(a.items)
 	a.mu.Unlock()
+	if r.err != nil {
+		return
+	}
 	s.logEvent("goal attribution index built", "goals", n, "attempts", attempts, "origins", origins, "child_conversations", convs, "operations", ops, "inbox_items", items, "elapsed_ms", time.Since(started).Milliseconds())
-	return nil
 }
 
-// The jobs envelope names the original chat. Include its committed
-// predecessors when looking up a turn in a successor chat.
 func (s *Store) indexConversation(ctx context.Context, conversation seam.OpaqueID) error {
 	if s.indexed() {
 		return nil
@@ -93,61 +121,55 @@ func (s *Store) indexGoals(ctx context.Context, chain []seam.OpaqueID) error {
 	if err != nil {
 		return err
 	}
-	a := &s.attr
-	a.mu.Lock()
-	var before map[seam.OpaqueID]time.Time
-	if a.dirty {
-		before = make(map[seam.OpaqueID]time.Time, len(a.rows))
-		for id, row := range a.rows {
-			before[id] = row.updated
-		}
-		a.dirty = false
-	}
-	a.mu.Unlock()
 	jobs, err := files.ListEnvelopes(KindGoal)
 	if err != nil {
-		if before != nil {
-			a.mu.Lock()
-			a.dirty = true
-			a.mu.Unlock()
-		}
 		return err
 	}
-	if before != nil {
-		for _, j := range jobs {
-			delete(before, seam.OpaqueID(j.ID))
-		}
-		a.dropMissing(before)
-	}
 	for _, j := range jobs {
-		if chain != nil && !slices.Contains(chain, seam.OpaqueID(j.Owner.ConversationID)) {
-			continue
-		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.indexOne(ctx, seam.OpaqueID(j.ID)); err != nil {
+		id := seam.OpaqueID(j.ID)
+		if chain != nil && !slices.Contains(chain, seam.OpaqueID(j.Owner.ConversationID)) {
+			// The envelope follows moves. Only the small goal body retains old
+			// conversations. Don't open an unrelated history to check them.
+			s.attr.mu.Lock()
+			_, known := s.attr.rows[id]
+			s.attr.mu.Unlock()
+			if known {
+				continue
+			}
+			job, err := s.readJob(id)
+			if isMissingGoal(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			g, err := decodeGoal(job)
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(chain, g.movedFrom) && !slices.Contains(chain, g.body.Original.ConversationID) {
+				continue
+			}
+		}
+		if err := s.indexOne(ctx, id); err != nil {
 			return err
 		}
 	}
 	return nil
 }
-
 func (s *Store) indexOne(ctx context.Context, id seam.OpaqueID) error {
 	a := &s.attr
 	a.mu.Lock()
-	if _, ok := a.rows[id]; ok {
+	if row, ok := a.rows[id]; ok && !row.needsLayout {
 		a.mu.Unlock()
 		return nil
 	}
 	if r := a.loading[id]; r != nil {
 		a.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-r.done:
-			return r.err
-		}
+		return r.wait(ctx)
 	}
 	r := &indexRead{done: make(chan struct{})}
 	a.loading[id] = r
@@ -156,7 +178,7 @@ func (s *Store) indexOne(ctx context.Context, id seam.OpaqueID) error {
 	if err == nil {
 		var g *goal
 		if job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled {
-			g, err = s.hist.selected(job, "receipts", "decisions", "memberships", "children", "cancellations", "unallocated", accountingList)
+			g, err = s.hist.selected(job, "receipts", "budgets", "decisions", "memberships", "children", "cancellations", "unallocated", accountingList)
 		} else {
 			g, err = s.decode(job, true)
 		}
@@ -168,6 +190,9 @@ func (s *Store) indexOne(ctx context.Context, id seam.OpaqueID) error {
 	}
 	a.mu.Lock()
 	delete(a.loading, id)
+	if r.stale {
+		err = nil
+	}
 	r.err = err
 	close(r.done)
 	a.mu.Unlock()
@@ -175,13 +200,15 @@ func (s *Store) indexOne(ctx context.Context, id seam.OpaqueID) error {
 }
 
 func rowOf(g *goal) goalRow {
-	return goalRow{id: g.id(), principal: g.body.PrincipalID, agent: g.body.StandingAgentID, original: g.body.Original, created: g.job.CreatedAt, updated: g.read.UpdatedAt, state: g.body.State}
+	return goalRow{id: g.id(), principal: g.body.PrincipalID, agent: g.body.StandingAgentID, original: g.body.Original, created: g.job.CreatedAt, state: g.body.State}
 }
 
 // Publish only after the durable save. If a save beat a boot read it has
 // already published the newer row, including ownership of the old records.
 func (s *Store) publishGoal(g *goal, initial bool) {
 	row := rowOf(g)
+	row.layout = g.layout
+	row.needsLayout = goalEnded(g) && g.layout == nil && !bytes.Contains(g.read.Body, []byte(`"specs"`))
 	row.events = s.controlEvents(g)
 	row.owes = g.pendingWork()
 	row.commands = slices.ContainsFunc(g.body.Children, func(c childRecord) bool { return c.Kind == childKindJob })
@@ -189,7 +216,7 @@ func (s *Store) publishGoal(g *goal, initial bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	old, exists := a.rows[row.id]
-	if exists && initial {
+	if initial && (exists && (!old.needsLayout || row.layout == nil) || a.loading[row.id].stale) {
 		return
 	}
 	if !exists {
@@ -273,45 +300,55 @@ func (s *Store) indexWorking() error {
 	return nil
 }
 
-// Archive and delete notifications carry the kind, not the job ID. Diff
-// only envelope keys. Do not discard a row published after the listing.
-func (a *attribution) dropMissing(before map[seam.OpaqueID]time.Time) {
-	if len(before) == 0 {
-		return
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for id, stamp := range before {
-		r, ok := a.rows[id]
-		if !ok || r.updated != stamp {
-			delete(before, id)
-			continue
+// Invalidate the row and its reverse links together, even on a restore
+// with the same ID and modification time. The caller holds a.mu.
+func (a *attribution) dropChanged(id seam.OpaqueID) {
+	gone := func(key seam.OpaqueID) bool { return id == "" || key == id }
+	for key, r := range a.rows {
+		if gone(key) {
+			a.linkEvents(r.events, false)
+			delete(a.rows, key)
 		}
-		a.linkEvents(r.events, false)
-		delete(a.rows, id)
 	}
 	for attempt, o := range a.attempt {
-		if _, gone := before[o.goal]; gone {
+		if gone(o.goal) {
 			delete(a.attempt, attempt)
 		}
 	}
-	for origin, id := range a.origin {
-		if _, gone := before[id]; gone {
+	for origin, owner := range a.origin {
+		if gone(owner) {
 			delete(a.origin, origin)
 			delete(a.legacyChildren, origin)
 		}
 	}
 	for key := range a.valid {
-		if _, gone := before[key.goal]; gone {
+		if gone(key.goal) {
 			delete(a.valid, key)
 		}
 	}
 	for conv, owners := range a.conv {
-		owners = slices.DeleteFunc(owners, func(o childConversationOwner) bool { _, gone := before[o.goal]; return gone })
+		owners = slices.DeleteFunc(owners, func(o childConversationOwner) bool { return gone(o.goal) })
 		if len(owners) > 0 {
 			a.conv[conv] = owners
 		} else {
 			delete(a.conv, conv)
 		}
 	}
+}
+
+func (s *Store) childOwner(ctx context.Context, origin seam.OpaqueID) (seam.OpaqueID, error) {
+	if id, ok := s.originOwnerOf(origin); ok {
+		return id, nil
+	}
+	if err := s.indexWorking(); err != nil {
+		return "", err
+	}
+	if id, ok := s.originOwnerOf(origin); ok {
+		return id, nil
+	}
+	if err := s.ensureAttributionIndex(ctx); err != nil {
+		return "", err
+	}
+	id, _ := s.originOwnerOf(origin)
+	return id, nil
 }

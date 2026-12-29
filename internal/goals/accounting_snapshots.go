@@ -32,14 +32,20 @@ func (s *Store) AppendGoalAccountingSnapshot(ctx context.Context, snapshot seam.
 		if receipt.Action != seam.GoalComplete || receipt.Revision != snapshot.GoalRevision {
 			return fmt.Errorf("goals: accounting snapshot does not match exact completion receipt")
 		}
-		for _, old := range g.body.Accounting {
+		for i := len(g.body.Accounting) - 1; i >= 0; i-- {
+			old := g.body.Accounting[i]
 			if old.CompletionReceiptID != snapshot.CompletionReceiptID {
 				continue
 			}
-			if old.EvidenceFingerprint == snapshot.EvidenceFingerprint {
+			old, err := s.snapshotAt(g, i)
+			if err != nil {
+				return err
+			}
+			if old.EvidenceFingerprint == snapshot.EvidenceFingerprint || old.State == "settled" && snapshot.State == "provisional" && membershipsCovered(g.body.Memberships, receipt.Revision, old.Accounting.Attempts) {
 				result = old
 				return errNothingToSave
 			}
+			break
 		}
 		if snapshot.SnapshotID == "" {
 			snapshot.SnapshotID = seam.NewOpaqueID()
@@ -81,7 +87,7 @@ func (s *Store) CompletionReceipt(ctx context.Context, principal, goalID, receip
 	if err != nil {
 		return seam.GoalReceipt{}, err
 	}
-	g, err := s.hist.selected(job, "receipts")
+	g, err := s.selected(job, "receipts")
 	if err != nil {
 		return seam.GoalReceipt{}, err
 	}

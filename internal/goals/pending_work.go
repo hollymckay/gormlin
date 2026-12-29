@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"context"
 	"sort"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -13,7 +14,6 @@ type workDue uint8
 const (
 	oweCancellation workDue = 1 << iota
 	oweCommand
-	oweChild
 	oweAttribution
 	oweAccounting
 )
@@ -27,7 +27,6 @@ func (g *goal) pendingWork() (due workDue) {
 			due |= oweCancellation
 		}
 	}
-	attributed := settledAttributions(g)
 	for _, c := range g.body.Children {
 		if c.Kind == childKindJob {
 			if c.State == "outstanding" {
@@ -35,12 +34,8 @@ func (g *goal) pendingWork() (due workDue) {
 			}
 			continue
 		}
-		if c.State == "outstanding" {
-			due |= oweChild
-		}
-		if !attributed[c.WorkOriginID] {
-			due |= oweAttribution
-		}
+		// Only the usage log knows how many attempts this child made.
+		due |= oweAttribution
 	}
 	for _, r := range completionReceipts(g) {
 		if !g.settled(r) {
@@ -63,39 +58,43 @@ func (g *goal) settled(r seam.GoalReceipt) bool {
 			return false
 		}
 		// A projected header has already been checked on the open sidecar.
-		if g.hist == nil {
-			return true
+		if g.layout != nil && i < len(g.layout.completions) && a.SnapshotID == "" {
+			return g.layout.rows[accountingList][i].start >= g.layout.lastMembership
 		}
-		return membershipsCovered(g.body.Memberships, r.Revision, a.Accounting.Attempts, func(a seam.GoalAttemptAccounting) seam.GoalUsageMembership { return a.Membership })
+		return membershipsCovered(g.body.Memberships, r.Revision, a.Accounting.Attempts)
 	}
 	return false
 }
 
-func membershipsCovered[T any](ms []membershipRecord, rev uint64, attempts []T, membership func(T) seam.GoalUsageMembership) bool {
-	seen := make(map[seam.GoalUsageMembership]bool, len(attempts))
-	for _, a := range attempts {
-		seen[membership(a)] = true
-	}
+func membershipSet(ms []membershipRecord, rev uint64) map[seam.GoalUsageMembership]bool {
+	missing := make(map[seam.GoalUsageMembership]bool, len(ms))
 	for _, m := range ms {
-		if m.GoalRevision <= rev && !seen[seam.GoalUsageMembership{AttemptID: m.AttemptID, WorkRole: m.WorkRole, GoalRevision: m.GoalRevision}] {
-			return false
+		if m.GoalRevision <= rev {
+			missing[seam.GoalUsageMembership{AttemptID: m.AttemptID, GoalRevision: m.GoalRevision, WorkRole: m.WorkRole}] = true
 		}
 	}
-	return true
+	return missing
+}
+func membershipsCovered(ms []membershipRecord, rev uint64, attempts []seam.GoalAttemptAccounting) bool {
+	missing := membershipSet(ms, rev)
+	for _, a := range attempts {
+		delete(missing, a.Membership)
+	}
+	return len(missing) == 0
 }
 
-func (s *Store) pendingGoals() ([]goalRow, error) {
-	if err := s.ensureAttributionIndex(); err != nil {
+func (s *Store) pendingGoals(ctx context.Context) ([]goalRow, error) {
+	if err := s.ensureAttributionIndex(ctx); err != nil {
 		return nil, err
 	}
 	return s.indexRows(true), nil
 }
-func (s *Store) recovering(want workDue, lists ...string) ([]*goal, error) {
+func (s *Store) recovering(ctx context.Context, want workDue, lists ...string) ([]*goal, error) {
 	goals, err := s.unfinished()
 	if err != nil {
 		return nil, err
 	}
-	pending, err := s.pendingGoals()
+	pending, err := s.pendingGoals(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +109,7 @@ func (s *Store) recovering(want workDue, lists ...string) ([]*goal, error) {
 		if err != nil {
 			return nil, err
 		}
-		g, err := s.hist.selected(job, lists...)
+		g, err := s.selected(job, lists...)
 		if err != nil {
 			return nil, err
 		}

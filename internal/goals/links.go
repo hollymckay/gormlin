@@ -13,7 +13,7 @@ func (s *Store) RecordGoalContinuationAdmission(ctx context.Context, admission s
 		return fmt.Errorf("goals: continuation admission needs exact inbox, operation, and receipt references")
 	}
 	defer s.lockGoal(admission.GoalID, "record_continuation_admission")()
-	g, err := s.load(admission.GoalID)
+	g, err := s.loadForUpdate(admission.GoalID)
 	if err != nil {
 		return err
 	}
@@ -119,7 +119,7 @@ func (s *Store) AttributeUsageAttempt(ctx context.Context, goalID seam.OpaqueID,
 		return nil
 	}
 	defer s.lockGoal(goalID, "attribute_usage_attempt")()
-	target, err := s.load(goalID)
+	target, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return err
 	}

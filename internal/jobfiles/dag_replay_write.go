@@ -21,7 +21,7 @@ func (s *Store) createDAGReplay(ctx context.Context, job Job, slot *DAGReplayBeg
 	defer finish()
 	defer func() {
 		if attempted {
-			s.changed(DAGReplayKind)
+			s.changed(DAGReplayKind, job.ID)
 		}
 	}()
 	defer s.logDAGReplayIO(job.ID, "create_intent", time.Now(), &err)
@@ -139,7 +139,7 @@ func (s *Store) replaceDAGReplay(ctx context.Context, expected, next Job, slot *
 	defer finish()
 	defer func() {
 		if slot.Attempted.ID != "" {
-			s.changed(DAGReplayKind)
+			s.changed(DAGReplayKind, next.ID)
 		}
 	}()
 	defer s.logDAGReplayIO(expected.ID, "replace", time.Now(), &err)

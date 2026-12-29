@@ -138,7 +138,7 @@ func boundedRecoveryCause(message string) string {
 }
 
 func (r *Runtime) recordRecovery(ctx context.Context, decision seam.GoalContinuationDecision, observation seam.GoalContinuationRecoveryObservation) error {
-	return r.store.RecordContinuationRecoveryObservation(ctx, decision.DecisionID, observation)
+	return r.store.RecordContinuationRecoveryObservation(ctx, decision.GoalID, decision.DecisionID, observation)
 }
 
 // continuationTargetOnCurrentChain reports whether the decision's chat is where the goal lives now: the

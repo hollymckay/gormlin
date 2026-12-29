@@ -21,7 +21,7 @@ type revisionKey struct {
 }
 
 type attribution struct {
-	buildMu             sync.Mutex // serializes the one-time index build (file reads); never held with mu
+	building            *indexRead
 	childRecoveryMu     sync.Mutex
 	mu                  sync.Mutex // guards everything below; held only for map operations
 	built               bool

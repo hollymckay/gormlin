@@ -16,7 +16,7 @@ func (s *Store) ReadGoalSpecRevision(ctx context.Context, principal, goalID seam
 	if s == nil || s.homes == nil || goalID == "" || revision == 0 {
 		return seam.GoalSpecRevision{}, fmt.Errorf("goals: goal and revision required")
 	}
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return seam.GoalSpecRevision{}, err
 	}

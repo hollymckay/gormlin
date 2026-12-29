@@ -84,7 +84,7 @@ func (s *Store) captureChildConversation(request seam.GoalExecutionCapture) (sea
 	if len(goalIDs) > 1 {
 		return notCounted("child_conversation_ambiguous")
 	}
-	g, err := s.load(goalIDs[0])
+	g, err := s.loadForUpdate(goalIDs[0])
 	if isMissingGoal(err) {
 		return seam.GoalExecutionCaptureReply{}, false, nil
 	}
@@ -146,7 +146,7 @@ func (s *Store) GoalChildConversationHold(ctx context.Context, conversation seam
 			return id, state, true, nil
 		}
 		if state == seam.GoalBlocked {
-			g, err := s.load(id)
+			g, err := s.loadForUpdate(id)
 			if err != nil || childGoalHeld(g) {
 				return id, state, true, err
 			}
@@ -170,7 +170,7 @@ func (s *Store) currentGoalState(id seam.OpaqueID) (seam.GoalState, error) {
 			return body.State, nil
 		}
 	}
-	g, err := s.load(id)
+	g, err := s.loadForUpdate(id)
 	if err != nil {
 		return "", err
 	}

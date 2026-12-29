@@ -28,12 +28,12 @@ func (s *Store) LinkGoalChildOrigin(ctx context.Context, goalID seam.OpaqueID, r
 	if goalID == "" || origin == "" {
 		return fmt.Errorf("goals: exact goal and child work origin required")
 	}
-	return s.linkChild(goalID, revision, "", origin)
+	return s.linkChild(ctx, goalID, revision, "", origin)
 }
 
 // linkChild records a child origin on its goal.
-func (s *Store) linkChild(goalID seam.OpaqueID, revision uint64, parent, origin seam.OpaqueID) error {
-	_, err := s.linkChildRecord(goalID, childRecord{WorkOriginID: origin, GoalRevision: revision, ParentOperationID: parent})
+func (s *Store) linkChild(ctx context.Context, goalID seam.OpaqueID, revision uint64, parent, origin seam.OpaqueID) error {
+	_, err := s.linkChildRecord(ctx, goalID, childRecord{WorkOriginID: origin, GoalRevision: revision, ParentOperationID: parent})
 	return err
 }
 
@@ -43,31 +43,31 @@ func (s *Store) linkChild(goalID seam.OpaqueID, revision uint64, parent, origin 
 //
 // Which goal owns a child origin is decided across all goals, so links take turns on the link lock; the
 // goal's own lock is taken only for the write. Pause, stop, resume and reads take neither.
-func (s *Store) linkChildRecord(goalID seam.OpaqueID, link childRecord) (bool, error) {
-	added, _, err := s.linkChildRecordRev(goalID, link, false)
+func (s *Store) linkChildRecord(ctx context.Context, goalID seam.OpaqueID, link childRecord) (bool, error) {
+	added, _, err := s.linkChildRecordRev(ctx, goalID, link, false)
 	return added, err
 }
 
 // linkChildRecordRev is linkChildRecord that also reports the goal's revision. With atCurrent the link is
 // recorded at the goal's revision as it is under the goal's lock (a tag follows the goal as it is when added).
-func (s *Store) linkChildRecordRev(goalID seam.OpaqueID, link childRecord, atCurrent bool) (added bool, revision uint64, err error) {
+func (s *Store) linkChildRecordRev(ctx context.Context, goalID seam.OpaqueID, link childRecord, atCurrent bool) (added bool, revision uint64, err error) {
 	files, err := s.jobs()
 	if err != nil || files == nil {
 		return false, 0, fmt.Errorf("goals: child work identity authority unavailable: %v", err)
 	}
-	finish, err := files.BeginOwnerOperation(context.Background(), string(link.WorkOriginID))
+	finish, err := files.BeginOwnerOperation(ctx, string(link.WorkOriginID))
 	if err != nil {
 		return false, 0, err
 	}
 	defer finish()
 	s.cross.link.Lock()
 	defer s.cross.link.Unlock()
-	linked, err := s.checkChildOwner(goalID, link)
+	linked, err := s.checkChildOwner(ctx, goalID, link)
 	if err != nil || (linked && !atCurrent) {
 		return false, link.GoalRevision, err
 	}
 	defer s.lockGoal(goalID, "link_child")()
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return false, 0, err
 	}
@@ -84,15 +84,15 @@ func (s *Store) linkChildRecordRev(goalID seam.OpaqueID, link childRecord, atCur
 
 // checkChildOwner reads which goal already owns the child origin. linked is true when it is this goal (nothing
 // to add); another goal is an error, never a relink. The caller holds the link lock.
-func (s *Store) checkChildOwner(goalID seam.OpaqueID, link childRecord) (linked bool, err error) {
-	if err = s.ensureAttributionIndex(); err != nil {
+func (s *Store) checkChildOwner(ctx context.Context, goalID seam.OpaqueID, link childRecord) (linked bool, err error) {
+	ownerID, err := s.childOwner(ctx, link.WorkOriginID)
+	if err != nil {
 		return false, err
 	}
-	ownerID, known := s.originOwnerOf(link.WorkOriginID)
-	if !known {
+	if ownerID == "" {
 		return false, nil
 	}
-	owner, err := s.load(ownerID)
+	owner, err := s.loadForUpdate(ownerID)
 	if err != nil {
 		if isMissingGoal(err) {
 			// The goal the index named is gone, so it owns nothing.
@@ -141,18 +141,18 @@ func (s *Store) LinkGoalChildOriginToParentOperation(ctx context.Context, parent
 	if parentOperationID == "" || origin == "" {
 		return seam.GoalExecutionSnapshot{}, false, fmt.Errorf("goals: exact parent operation and child origin required")
 	}
-	return s.linkChildToParent(parentOperationID, origin)
+	return s.linkChildToParent(ctx, parentOperationID, origin)
 }
 
-func (s *Store) linkChildToParent(parentOperationID, origin seam.OpaqueID) (seam.GoalExecutionSnapshot, bool, error) {
-	parent, found, _, err := s.linkRecordToParent(parentOperationID, childRecord{WorkOriginID: origin})
+func (s *Store) linkChildToParent(ctx context.Context, parentOperationID, origin seam.OpaqueID) (seam.GoalExecutionSnapshot, bool, error) {
+	parent, found, _, err := s.linkRecordToParent(ctx, parentOperationID, childRecord{WorkOriginID: origin})
 	return parent, found, err
 }
 
 // linkRecordToParent links a child to the goal of the exact parent operation
 // snapshot. It reports the snapshot, whether the parent runs under a goal, and
 // whether this call added the link. It takes the link and goal locks itself (linkChildRecord).
-func (s *Store) linkRecordToParent(parentOperationID seam.OpaqueID, link childRecord) (seam.GoalExecutionSnapshot, bool, bool, error) {
+func (s *Store) linkRecordToParent(ctx context.Context, parentOperationID seam.OpaqueID, link childRecord) (seam.GoalExecutionSnapshot, bool, bool, error) {
 	parent, found, err := s.snapshotFor(parentOperationID)
 	if err != nil {
 		return seam.GoalExecutionSnapshot{}, false, false, err
@@ -167,7 +167,7 @@ func (s *Store) linkRecordToParent(parentOperationID seam.OpaqueID, link childRe
 		return seam.GoalExecutionSnapshot{}, false, false, fmt.Errorf("goals: parent snapshot has unsupported work role")
 	}
 	link.GoalRevision, link.ParentOperationID = parent.GoalRevision, parentOperationID
-	added, err := s.linkChildRecord(parent.GoalID, link)
+	added, err := s.linkChildRecord(ctx, parent.GoalID, link)
 	if err != nil {
 		return seam.GoalExecutionSnapshot{}, false, false, err
 	}

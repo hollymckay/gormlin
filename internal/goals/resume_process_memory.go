@@ -39,7 +39,7 @@ func (s *Store) ContinuationHeldInProcess(d seam.GoalContinuationDecision) (oper
 // first, or the saved wake was restored instead). It reads and writes nothing
 // else, so an outcome can be reported without evaluating the boundary again.
 func (s *Store) ResumeBoundaryDecision(ctx context.Context, goalID, commandID seam.OpaqueID) (*seam.GoalContinuationDecision, error) {
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return nil, err
 	}
@@ -58,7 +58,7 @@ func (s *Store) ResumeBoundaryDecision(ctx context.Context, goalID, commandID se
 // boundary decided first, and that decision owns the next step. When none
 // follows the Resume it returns nil and says what the goal shows instead.
 func (s *Store) DecisionAfterResume(ctx context.Context, receipt seam.GoalReceipt) (*seam.GoalContinuationDecision, string, error) {
-	g, err := s.load(receipt.GoalID)
+	g, err := s.loadForUpdate(receipt.GoalID)
 	if err != nil {
 		return nil, "", err
 	}
@@ -87,7 +87,7 @@ func (s *Store) GoalStopInFlight(goalID seam.OpaqueID) bool { return s.goalStopp
 // Resume. Unrelated progress and edits are not evidence that admission lost
 // a lifecycle race.
 func (s *Store) ResumeLifecycleChange(receipt seam.GoalReceipt) (*seam.GoalReceipt, error) {
-	g, err := s.load(receipt.GoalID)
+	g, err := s.loadForUpdate(receipt.GoalID)
 	if err != nil {
 		return nil, err
 	}

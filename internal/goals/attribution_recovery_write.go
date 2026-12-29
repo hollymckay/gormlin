@@ -140,9 +140,6 @@ func (s *Store) repairGoalUsageMembership(g *goal, repair seam.GoalUsageAttribut
 	if sel, selected := s.ops.selection(source.OperationID); selected && sel.Reason != "no_active_goal" {
 		return true, false, nil
 	}
-	if err = s.ensureAttributionIndex(); err != nil {
-		return false, false, err
-	}
 	if owner, held := s.attemptOwnerOf(repair.AttemptID); held && (owner.goal != c.GoalID || owner.revision != c.GoalRevision || owner.role != "delegated") {
 		return true, false, nil
 	}

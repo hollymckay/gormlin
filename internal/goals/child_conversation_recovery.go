@@ -82,7 +82,7 @@ func (s *Store) RecoverGoalChildConversation(conversation seam.OpaqueID, admissi
 // Read each older unlinked origin once by exact ID, including archived
 // assignments. Failures retry independently of the chat that triggered this.
 func (s *Store) RecoverRetainedGoalChildren(ctx context.Context) error {
-	if err := s.ensureAttributionIndex(); err != nil {
+	if err := s.ensureAttributionIndex(ctx); err != nil {
 		return err
 	}
 	s.attr.childRecoveryMu.Lock()
