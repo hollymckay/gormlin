@@ -159,7 +159,11 @@ func (g *goal) advanceLayout(p historyPlan) error {
 		}
 		if a.name == accountingList {
 			r := g.body.Accounting[a.index]
-			d.completions = append(slices.Clip(d.completions), completionKey{r.CompletionReceiptID, r.GoalRevision, r.State})
+			state := r.State
+			if state == "settled" && !membershipsCovered(g.body.Memberships, r.GoalRevision, r.Accounting.Attempts) {
+				state = ""
+			}
+			d.completions = append(slices.Clip(d.completions), completionKey{r.CompletionReceiptID, r.GoalRevision, state})
 		}
 	}
 	d.finish(g)

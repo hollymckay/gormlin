@@ -56,7 +56,6 @@ func (s *Store) RecoverDAGChildConversation(ctx context.Context, conversation se
 	if err := s.save(g); err != nil {
 		return err
 	}
-	s.noteOrigin(origin, goalID)
 	s.indexChildConversation(conversation, childConversationOwner{goal: goalID, origin: origin})
 	s.logEvent("goal child conversation linked", "receipt", true, "goal_id", goalID, "origin", origin,
 		"conversation_id", conversation, "source", "retained_dag_attempt", "run_id", source.RunID, "attempt_id", source.AttemptID)

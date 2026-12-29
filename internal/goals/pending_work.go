@@ -14,7 +14,6 @@ type workDue uint8
 const (
 	oweCancellation workDue = 1 << iota
 	oweCommand
-	oweAttribution
 	oweAccounting
 )
 
@@ -28,14 +27,9 @@ func (g *goal) pendingWork() (due workDue) {
 		}
 	}
 	for _, c := range g.body.Children {
-		if c.Kind == childKindJob {
-			if c.State == "outstanding" {
-				due |= oweCommand
-			}
-			continue
+		if c.Kind == childKindJob && c.State == "outstanding" {
+			due |= oweCommand
 		}
-		// Only the usage log knows how many attempts this child made.
-		due |= oweAttribution
 	}
 	for _, r := range completionReceipts(g) {
 		if !g.settled(r) {

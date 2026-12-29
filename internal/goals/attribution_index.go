@@ -15,6 +15,11 @@ type attemptOwner struct {
 	role     string
 }
 
+type originOwner struct {
+	goal    seam.OpaqueID
+	command bool
+}
+
 type revisionKey struct {
 	goal     seam.OpaqueID
 	revision uint64
@@ -25,12 +30,12 @@ type attribution struct {
 	childRecoveryMu     sync.Mutex
 	mu                  sync.Mutex // guards everything below; held only for map operations
 	built               bool
-	dirty               bool // reconcile archive/restore against body-free envelopes
+	dirty               bool // a foreign change raced the walk
 	rows                map[seam.OpaqueID]goalRow
 	loading             map[seam.OpaqueID]*indexRead
 	operations, items   map[seam.OpaqueID][]*seam.GoalControlEvent
 	attempt             map[seam.OpaqueID]attemptOwner
-	origin              map[seam.OpaqueID]seam.OpaqueID
+	origin              map[seam.OpaqueID]originOwner
 	conv                map[seam.OpaqueID][]childConversationOwner
 	legacyChildren      map[seam.OpaqueID]seam.OpaqueID
 	legacyChildFailures map[seam.OpaqueID]map[seam.OpaqueID]error // conversation -> exact origins
@@ -56,15 +61,7 @@ func (s *Store) originOwnerOf(origin seam.OpaqueID) (seam.OpaqueID, bool) {
 	s.attr.mu.Lock()
 	defer s.attr.mu.Unlock()
 	id, ok := s.attr.origin[origin]
-	return id, ok
-}
-
-func (s *Store) noteOrigin(origin, goalID seam.OpaqueID) {
-	s.attr.mu.Lock()
-	if s.attr.origin != nil {
-		s.attr.origin[origin] = goalID
-	}
-	s.attr.mu.Unlock()
+	return id.goal, ok
 }
 
 func (s *Store) forgetOrigin(origin seam.OpaqueID) {

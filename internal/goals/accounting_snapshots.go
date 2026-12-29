@@ -41,7 +41,7 @@ func (s *Store) AppendGoalAccountingSnapshot(ctx context.Context, snapshot seam.
 			if err != nil {
 				return err
 			}
-			if old.EvidenceFingerprint == snapshot.EvidenceFingerprint || old.State == "settled" && snapshot.State == "provisional" && membershipsCovered(g.body.Memberships, receipt.Revision, old.Accounting.Attempts) {
+			if old.EvidenceFingerprint == snapshot.EvidenceFingerprint || old.State == "settled" && snapshot.State == "provisional" && !addsMembership(snapshot, old) {
 				result = old
 				return errNothingToSave
 			}
@@ -100,4 +100,19 @@ func (s *Store) CompletionReceipt(ctx context.Context, principal, goalID, receip
 		}
 	}
 	return seam.GoalReceipt{}, fmt.Errorf("goals: goal %s has no receipt %s", goalID, receipt)
+}
+
+// A late computation may predate newer memberships on the goal. Compare
+// the two snapshots themselves, not the membership list at write time.
+func addsMembership(next, old seam.GoalAccountingSnapshot) bool {
+	seen := make(map[seam.GoalUsageMembership]bool, len(old.Accounting.Attempts))
+	for _, a := range old.Accounting.Attempts {
+		seen[a.Membership] = true
+	}
+	for _, a := range next.Accounting.Attempts {
+		if !seen[a.Membership] {
+			return true
+		}
+	}
+	return false
 }

@@ -38,7 +38,7 @@ func (a *attribution) init() {
 	a.operations = make(map[seam.OpaqueID][]*seam.GoalControlEvent)
 	a.items = make(map[seam.OpaqueID][]*seam.GoalControlEvent)
 	a.attempt = make(map[seam.OpaqueID]attemptOwner)
-	a.origin = make(map[seam.OpaqueID]seam.OpaqueID)
+	a.origin = make(map[seam.OpaqueID]originOwner)
 	a.conv = make(map[seam.OpaqueID][]childConversationOwner)
 	a.legacyChildren = make(map[seam.OpaqueID]seam.OpaqueID)
 	a.valid = make(map[revisionKey]struct{})
@@ -225,10 +225,12 @@ func (s *Store) publishGoal(g *goal, initial bool) {
 				a.attempt[m.AttemptID] = attemptOwner{row.id, m.GoalRevision, m.WorkRole}
 			}
 		}
-		for _, c := range g.body.Children {
-			if _, dup := a.origin[c.WorkOriginID]; !dup {
-				a.origin[c.WorkOriginID] = row.id
-			}
+	}
+	for _, c := range g.body.Children {
+		if _, dup := a.origin[c.WorkOriginID]; !dup {
+			a.origin[c.WorkOriginID] = originOwner{row.id, c.Kind == childKindJob}
+		}
+		if !exists {
 			if c.Kind == "" && len(c.ConversationIDs) == 0 {
 				a.legacyChildren[c.WorkOriginID] = row.id
 			}
@@ -316,7 +318,7 @@ func (a *attribution) dropChanged(id seam.OpaqueID) {
 		}
 	}
 	for origin, owner := range a.origin {
-		if gone(owner) {
+		if gone(owner.goal) {
 			delete(a.origin, origin)
 			delete(a.legacyChildren, origin)
 		}

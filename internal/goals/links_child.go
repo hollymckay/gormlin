@@ -131,7 +131,6 @@ func (s *Store) linkIntoGoal(g *goal, link childRecord) (bool, error) {
 	if err := s.save(g); err != nil {
 		return true, err
 	}
-	s.noteOrigin(link.WorkOriginID, goalID)
 	return true, nil
 }
 
