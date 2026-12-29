@@ -39,7 +39,7 @@ func (s *Store) ListUnboundContinuationRecovery(ctx context.Context, principal, 
 	if err != nil {
 		return ContinuationRecoveryPage{}, err
 	}
-	goals, err := s.all()
+	goals, err := s.unfinished()
 	if err != nil {
 		return ContinuationRecoveryPage{}, err
 	}

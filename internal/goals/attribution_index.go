@@ -52,7 +52,7 @@ func (s *Store) ensureAttributionIndex() error {
 		return nil
 	}
 	started := time.Now()
-	goals, err := s.all()
+	goals, err := s.withLists("memberships", "children")
 	if err != nil {
 		return err
 	}

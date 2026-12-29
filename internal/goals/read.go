@@ -72,47 +72,54 @@ func (s *Store) readGoalCandidates(q seam.GoalReadQuery, after time.Time, afterI
 
 func (s *Store) readSelectionFiles(q seam.GoalReadQuery) ([]*goal, error) {
 	if q.GoalID != "" {
-		g, err := s.load(q.GoalID)
+		job, err := s.readJob(q.GoalID)
 		if isMissingGoal(err) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, err
 		}
+		g, err := decodeGoal(job)
+		if err != nil {
+			return nil, err
+		}
 		return []*goal{g}, nil
 	}
-	if !q.UnfinishedOnly {
-		return s.allExcept(func(job jobfiles.Job) bool {
-			return q.ExcludeCompleted && job.State == jobfiles.StateDone
-		})
+	if q.UnfinishedOnly {
+		return s.unfinished()
 	}
 	jobs, err := s.jobs()
 	if err != nil {
 		return nil, err
 	}
-	envelopes, err := jobs.ListActiveEnvelopes(KindGoal)
+	envelopes, err := jobs.ListEnvelopes(KindGoal)
 	if err != nil {
 		return nil, err
 	}
 	var out []*goal
-	for _, envelope := range envelopes {
-		if envelope.Owner.StandingAgentID != "" && envelope.Owner.StandingAgentID != string(q.StandingAgentID) {
+	for _, job := range envelopes {
+		if q.ExcludeCompleted && job.State == jobfiles.StateDone {
 			continue
 		}
-		g, err := s.load(seam.OpaqueID(envelope.ID))
+		if job.Owner.StandingAgentID != "" && q.StandingAgentID != "" && job.Owner.StandingAgentID != string(q.StandingAgentID) {
+			continue
+		}
+		full, err := s.readJob(seam.OpaqueID(job.ID))
 		if isMissingGoal(err) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		if g.body.State != seam.GoalStopped {
-			out = append(out, g)
+		g, err := decodeGoal(full)
+		if err != nil {
+			return nil, err
 		}
+		out = append(out, g)
 	}
+	sortGoals(out)
 	return out, nil
 }
-
 func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, coreOnly bool) (reply seam.GoalReadReply, resultErr error) {
 	started, scanned := time.Now(), 0
 	var listMS, resolveMS int64
@@ -182,6 +189,19 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 		out.NextCursor = encodeCursor(stamp(last.job.CreatedAt), string(last.id()))
 	}
 	for i, g := range selected {
+		if g.hist == nil {
+			if goalEnded(g) && (coreOnly || q.Projection == seam.GoalReadCurrent) {
+				g, err = s.hist.selected(g.job, "specs", "receipts", "progress", "budgets")
+			} else {
+				g, err = s.decode(g.job, true)
+				if err == nil {
+					s.overlay(g)
+				}
+			}
+			if err != nil {
+				return reply, err
+			}
+		}
 		var view seam.GoalView
 		switch {
 		case coreOnly:

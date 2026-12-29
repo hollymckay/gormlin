@@ -65,7 +65,7 @@ func (s *Store) RecordGoalChildJobOutcome(ctx context.Context, job seam.JobTarge
 	}
 	// A child origin belongs to one goal for good, so the owner is found by a lock-free scan; the outcome is
 	// then recorded on that goal's own fresh read, under its lock.
-	goals, err := s.all()
+	goals, err := s.recovering("children")
 	if err != nil {
 		return ChildJobOutcome{}, false, err
 	}
@@ -181,7 +181,7 @@ func childJobBoundary(g *goal, d seam.GoalContinuationDecision) bool {
 // OutstandingChildJobs lists every command job a goal still awaits, for the
 // restart pass that resolves jobs which ended while no observer was composed.
 func (s *Store) OutstandingChildJobs(ctx context.Context) ([]seam.JobTarget, error) {
-	goals, err := s.all()
+	goals, err := s.recovering("children")
 	if err != nil {
 		return nil, err
 	}

@@ -34,7 +34,7 @@ func (s *Store) TryBeginChildJobObservation(ctx context.Context, target seam.Job
 		}
 		found := false
 		for _, job := range all {
-			g, err := s.decode(job, false)
+			g, err := s.hist.selected(job, "children")
 			if err != nil {
 				return nil, false, fmt.Errorf("coalesce goal child observation %s: %w", job.ID, err)
 			}

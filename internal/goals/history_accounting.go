@@ -25,14 +25,17 @@ func (h *goalHistory) dropReplacedRequests() {
 			if !copied {
 				h.Accounting, copied = slices.Clone(h.Accounting), true
 			}
-			r := &h.Accounting[i]
-			r.Requests, r.Accounting.Attempts = requestsReplaced, []seam.GoalAttemptAccounting{}
-			r.Accounting.Breakdowns = slices.Clone(r.Accounting.Breakdowns)
-			for j := range r.Accounting.Breakdowns {
-				r.Accounting.Breakdowns[j].AttemptIDs = []seam.OpaqueID{}
-			}
+			dropRequests(&h.Accounting[i])
 		}
 		newer[id] = true
+	}
+}
+
+func dropRequests(r *seam.GoalAccountingSnapshot) {
+	r.Requests, r.Accounting.Attempts = requestsReplaced, []seam.GoalAttemptAccounting{}
+	r.Accounting.Breakdowns = slices.Clone(r.Accounting.Breakdowns)
+	for j := range r.Accounting.Breakdowns {
+		r.Accounting.Breakdowns[j].AttemptIDs = []seam.OpaqueID{}
 	}
 }
 

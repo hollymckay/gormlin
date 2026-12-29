@@ -89,6 +89,7 @@ func (o *goalUsageObserver) run() {
 	defer close(o.done)
 	o.settleStaleCancellations()
 	o.reconcileChildAttribution()
+	// Only queued work, never a walk of finished goals.
 	for cursor := ""; o.ctx.Err() == nil; {
 		next, err := o.runtime.ReconcileCompletionAccountingPage(o.ctx, cursor, 25)
 		if err != nil {

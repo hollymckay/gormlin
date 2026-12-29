@@ -80,7 +80,7 @@ func (s *Store) GoalControlEventsForOperations(ctx context.Context, operations [
 // controlEventsWhere builds control events from every goal's decisions that
 // match, resolving a command-bounded decision's receipt within its own goal.
 func (s *Store) controlEventsWhere(match func(seam.GoalContinuationDecision) bool) ([]seam.GoalControlEvent, error) {
-	goals, err := s.all()
+	goals, err := s.withLists("decisions", "receipts", "children")
 	if err != nil {
 		return nil, err
 	}

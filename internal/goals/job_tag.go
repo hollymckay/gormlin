@@ -29,7 +29,7 @@ func (s *Store) TagGoalChildJob(ctx context.Context, goalID seam.OpaqueID, job s
 	defer finish()
 	// The plain refusal for a job of another goal is a lock-free scan; linkChildRecordRev decides the owner again
 	// under the link lock and records the tag at the goal's revision as it is under the goal's own lock.
-	goals, err := s.all()
+	goals, err := s.withLists("children")
 	if err != nil {
 		return 0, false, err
 	}
@@ -135,7 +135,7 @@ func childJobViewState(state string) string {
 // ActiveGoalChoices lists the principal's active goals, newest first, for the
 // operator's add-to-goal picker.
 func (s *Store) ActiveGoalChoices(ctx context.Context, principal seam.OpaqueID) ([]seam.JobGoalChoice, error) {
-	goals, err := s.all()
+	goals, err := s.unfinished()
 	if err != nil {
 		return nil, err
 	}

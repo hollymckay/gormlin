@@ -86,7 +86,7 @@ func (s *Store) GoalMovedFrom(goalID, conversation seam.OpaqueID) bool {
 
 // refuseOccupiedChat keeps one unfinished goal per chat, as create does.
 func (s *Store) refuseOccupiedChat(ctx context.Context, moving *goal, destination seam.GoalTarget) error {
-	all, err := s.all()
+	all, err := s.unfinished()
 	if err != nil {
 		return err
 	}

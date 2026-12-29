@@ -61,7 +61,7 @@ func (s *Store) CaptureGoalExecution(ctx context.Context, request seam.GoalExecu
 			return reply, err
 		}
 	}
-	goals, err := s.all()
+	goals, err := s.unfinished()
 	if err != nil {
 		return seam.GoalExecutionCaptureReply{}, err
 	}

@@ -122,13 +122,19 @@ type goal struct {
 	trigger string
 	// hist is the goal's history as the process remembers it (history_entry.go); nil for a goal not yet saved.
 	hist *cachedHistory
+	disk *historyDirectory // only for one history page of a finished goal
 }
 
 func (g *goal) id() seam.OpaqueID { return seam.OpaqueID(g.job.ID) }
 
 // revision is the number of specification revisions: the goal's current
 // revision is simply how many times its plan or state has been committed.
-func (g *goal) revision() uint64 { return uint64(len(g.body.Specs)) }
+func (g *goal) revision() uint64 {
+	if g.disk != nil {
+		return uint64(len(g.disk.rows["specs"]))
+	}
+	return uint64(len(g.body.Specs))
+}
 
 // commitRevision appends the current spec and state as the next revision.
 func (g *goal) commitRevision(at time.Time) uint64 {

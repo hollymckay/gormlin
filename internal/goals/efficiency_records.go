@@ -23,7 +23,7 @@ func (s *Store) AppendEfficiencyAssessment(ctx context.Context, assessment seam.
 // EfficiencyAssessments returns the stored assessments of the goals in scope,
 // oldest first.
 func (s *Store) EfficiencyAssessments(ctx context.Context, goalID, standing seam.OpaqueID) ([]seam.GoalEfficiencyAssessment, error) {
-	goals, err := s.all()
+	goals, err := s.withLists("efficiency_assessments")
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +54,7 @@ func (s *Store) EfficiencyAcceptances(ctx context.Context, principal, goalID, st
 		if err == nil {
 			for _, job := range retained {
 				var g *goal
-				g, err = s.decode(job, false)
+				g, err = s.hist.selected(job, "efficiency_acceptances")
 				if err != nil {
 					break
 				}
@@ -62,7 +62,7 @@ func (s *Store) EfficiencyAcceptances(ctx context.Context, principal, goalID, st
 			}
 		}
 	} else {
-		goals, err = s.all()
+		goals, err = s.withLists("efficiency_acceptances")
 	}
 	if err != nil {
 		return nil, err

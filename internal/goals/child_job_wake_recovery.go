@@ -32,7 +32,7 @@ func (s *Store) PendingChildJobWakes(ctx context.Context) ([]ChildJobWakeCandida
 	if _, err := s.jobs(); err != nil {
 		return nil, fmt.Errorf("goal child wake recovery jobs authority unavailable: %v", err)
 	}
-	all, err := s.all()
+	all, err := s.unfinished()
 	if err != nil {
 		return nil, fmt.Errorf("goal child wake recovery read goals: %w", err)
 	}

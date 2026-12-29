@@ -40,7 +40,7 @@ type CheckInCandidate struct {
 // with a turn in flight, a continuation admitted, or a state other than
 // active is never listed: its own next boundary decides.
 func (s *Store) DueCheckIns(ctx context.Context, now time.Time, interval time.Duration) ([]CheckInCandidate, error) {
-	goals, err := s.all()
+	goals, err := s.unfinished()
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +89,7 @@ func (s *Store) DueCheckIns(ctx context.Context, now time.Time, interval time.Du
 // memberships and state change only through its file's save, which raises
 // Subscribe, so the moment is read again then.
 func (s *Store) NextCheckIn(ctx context.Context, interval time.Duration) (time.Time, bool, error) {
-	goals, err := s.all()
+	goals, err := s.unfinished()
 	if err != nil {
 		return time.Time{}, false, err
 	}

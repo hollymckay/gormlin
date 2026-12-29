@@ -24,26 +24,32 @@ func (s *Store) CompletionAccountingReceiptsForAttempt(ctx context.Context, atte
 	if s == nil || s.homes == nil || attempt == "" {
 		return nil, fmt.Errorf("goals: exact usage attempt is required")
 	}
-	goals, err := s.all()
+	if err := s.ensureAttributionIndex(); err != nil {
+		return nil, err
+	}
+	owner, ok := s.attemptOwnerOf(attempt)
+	if !ok {
+		return nil, nil
+	}
+	job, err := s.readJob(owner.goal)
+	if isMissingGoal(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	g, err := s.hist.selected(job, "receipts")
 	if err != nil {
 		return nil, err
 	}
 	refs := make([]seam.GoalCompletionAccountingRef, 0)
 	seen := make(map[seam.OpaqueID]bool)
-	for _, g := range goals {
-		for _, m := range g.body.Memberships {
-			if m.AttemptID != attempt {
-				continue
-			}
-			for _, receipt := range completionReceipts(g) {
-				if receipt.Revision < m.GoalRevision || seen[receipt.ReceiptID] {
-					continue
-				}
-				seen[receipt.ReceiptID] = true
-				refs = append(refs, seam.GoalCompletionAccountingRef{PrincipalID: g.body.PrincipalID, GoalID: g.id(), ReceiptID: receipt.ReceiptID,
-					CompletionRevision: receipt.Revision, MembershipRevision: m.GoalRevision})
-			}
+	for _, receipt := range completionReceipts(g) {
+		if receipt.Revision < owner.revision || seen[receipt.ReceiptID] {
+			continue
 		}
+		seen[receipt.ReceiptID] = true
+		refs = append(refs, seam.GoalCompletionAccountingRef{PrincipalID: g.body.PrincipalID, GoalID: g.id(), ReceiptID: receipt.ReceiptID, CompletionRevision: receipt.Revision, MembershipRevision: owner.revision})
 	}
 	return refs, nil
 }
@@ -72,7 +78,7 @@ func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, goalID 
 	}), nil
 }
 
-// CompletedAccountingRecoveryPage walks finished goals in stable keyset
+// CompletedAccountingRecoveryPage walks only queued settlements in stable keyset
 // order. The caller owns the background lifetime and repeats until cursor empty.
 func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor string, limit int) (seam.GoalAccountingRecoveryPage, error) {
 	if s == nil || s.homes == nil {
@@ -88,7 +94,7 @@ func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor stri
 	if err != nil {
 		return seam.GoalAccountingRecoveryPage{}, err
 	}
-	goals, err := s.all()
+	goals, err := s.pendingGoals()
 	if err != nil {
 		return seam.GoalAccountingRecoveryPage{}, err
 	}

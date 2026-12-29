@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
@@ -58,31 +57,14 @@ func (s *Store) readJob(id seam.OpaqueID) (jobfiles.Job, error) {
 	return job, nil
 }
 
-// all returns every goal, oldest first. It takes no lock: it is the goal files as the
-// jobs index holds them now, each goal whole.
-func (s *Store) all() ([]*goal, error) { return s.allExcept(nil) }
-
-// allExcept returns every goal whose file the skip rule does not leave out,
-// oldest first. A skipped file is not decoded.
-func (s *Store) allExcept(skip func(jobfiles.Job) bool) ([]*goal, error) {
-	started := time.Now()
+// unfinished is the working set for check-ins, execution and restart.
+func (s *Store) unfinished() ([]*goal, error) {
 	list, err := s.goalJobs()
 	if err != nil {
 		return nil, err
 	}
-	listed := time.Now()
 	out := make([]*goal, 0, len(list))
-	defer func() {
-		bytes := 0
-		for _, job := range list {
-			bytes += len(job.Body)
-		}
-		s.noteSlow("list", "", bytes, time.Since(started), "goals", len(out), "list_ms", listed.Sub(started).Milliseconds())
-	}()
 	for _, job := range list {
-		if skip != nil && skip(job) {
-			continue
-		}
 		g, err := s.decode(job, true)
 		if err != nil {
 			return nil, err
@@ -90,12 +72,31 @@ func (s *Store) allExcept(skip func(jobfiles.Job) bool) ([]*goal, error) {
 		s.overlay(g)
 		out = append(out, g)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if !out[i].job.CreatedAt.Equal(out[j].job.CreatedAt) {
-			return out[i].job.CreatedAt.Before(out[j].job.CreatedAt)
+	sortGoals(out)
+	return out, nil
+}
+
+// A cross-goal query declares the columns it needs from finished goals.
+
+func (s *Store) withLists(lists ...string) ([]*goal, error) {
+	jobs, err := s.jobs()
+	if err != nil {
+		return nil, err
+	}
+	list, err := jobs.List(KindGoal)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*goal, 0, len(list))
+	for _, job := range list {
+		g, err := s.hist.selected(job, lists...)
+		if err != nil {
+			return nil, err
 		}
-		return out[i].job.ID < out[j].job.ID
-	})
+		s.overlay(g)
+		out = append(out, g)
+	}
+	sortGoals(out)
 	return out, nil
 }
 
@@ -106,6 +107,7 @@ func (s *Store) decode(job jobfiles.Job, keep bool) (*goal, error) {
 	if err != nil {
 		return nil, err
 	}
+	keep = keep && !goalEnded(g)
 	if err = s.hist.attach(g, keep); err != nil {
 		return nil, err
 	}
@@ -124,6 +126,14 @@ func (s *Store) save(g *goal) error {
 	if err != nil {
 		return err
 	}
+	ended := goalEnded(g)
+	pending := ended && g.pendingWork()
+	queue := pendingFolder + "/" + string(g.id()) + ".json"
+	if pending {
+		if err = s.homes.Files.WriteJSON(queue, g.id()); err != nil {
+			return err
+		}
+	}
 	s.cache.writing.Add(1)
 	out, err := s.hist.save(jobs, g)
 	s.cache.writing.Add(-1)
@@ -132,6 +142,16 @@ func (s *Store) save(g *goal) error {
 	}
 	if out.fileWritten {
 		s.cache.put(g.read)
+	}
+	if ended {
+		s.hist.mu.Lock()
+		s.hist.byGoal[string(g.id())] = nil
+		s.hist.mu.Unlock()
+		if !pending {
+			if err = s.homes.Files.Remove(queue); err != nil {
+				s.logWarn("goal work queue removal failed", "goal_id", g.id(), "cause", err.Error())
+			}
+		}
 	}
 	id := g.id()
 	if out.skipped {
@@ -178,7 +198,7 @@ func (s *Store) mutate(id seam.OpaqueID, change func(*goal) error) error {
 // lock-free scan: a caller that changes the goal it finds locks that goal and
 // loads it again (decisions are only ever added, so the one found stays).
 func (s *Store) findDecision(id seam.OpaqueID) (*goal, int, error) {
-	goals, err := s.all()
+	goals, err := s.withLists("decisions")
 	if err != nil {
 		return nil, 0, err
 	}

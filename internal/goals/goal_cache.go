@@ -8,14 +8,7 @@ import (
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
 )
 
-// goalCache is the process's in-memory copy of the goal files, so a read of "every goal" (the send path's goal
-// capture, control events and related-goal read; the check-in and recovery loops) lists and decodes nothing from
-// the jobs store. It holds each goal's file envelope as last written or read: a few KB per goal now that the
-// history is in the sidecar. It is built once by one jobs listing, then follows this store's own writes (save puts
-// the file it wrote). This process is the only writer of its goal files, so that is the whole truth, with one
-// exception: a goal job that is archived or deleted through the jobs lifecycle. Those changes arrive as a
-// change notification this store did not cause (jobfiles ObserveChanges), and drop the cache; the next read
-// builds it again. Readers never wait for a goal write: they take c.mu for a map copy only.
+// goalCache holds only unfinished goals. Terminal jobs leave it on save.
 type goalCache struct {
 	mu    sync.Mutex
 	jobs  map[string]jobfiles.Job // nil until built, and after a change this store did not make
@@ -28,7 +21,11 @@ type goalCache struct {
 func (c *goalCache) put(job jobfiles.Job) {
 	c.mu.Lock()
 	if c.jobs != nil {
-		c.jobs[job.ID] = job
+		if job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled {
+			delete(c.jobs, job.ID)
+		} else {
+			c.jobs[job.ID] = job
+		}
 	}
 	c.gen++
 	c.mu.Unlock()
@@ -47,7 +44,7 @@ func (c *goalCache) foreign(kind string) (dropped bool) {
 	return dropped
 }
 
-// goalJobs returns every goal file envelope with its body, from memory once built.
+// goalJobs returns every unfinished goal file envelope with its body, from memory once built.
 func (s *Store) goalJobs() ([]jobfiles.Job, error) {
 	c := &s.cache
 	for attempt := 0; ; attempt++ {
@@ -69,7 +66,7 @@ func (s *Store) goalJobs() ([]jobfiles.Job, error) {
 			return nil, err
 		}
 		started := time.Now()
-		list, err := jobs.List(KindGoal)
+		list, err := jobs.ListUnfinished(KindGoal)
 		if err != nil {
 			c.build.Unlock()
 			return nil, err

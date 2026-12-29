@@ -53,7 +53,7 @@ type Store struct {
 	watch statewatch.Hub
 	// attr is the usage attribution batch and the attempt/origin -> goal index (attribution_batch.go).
 	attr attribution
-	// hist is every goal's history, read from its sidecar once and kept (history_entry.go).
+	// hist is the working history of unfinished goals (history_entry.go).
 	hist *historyStore
 	// moving is the goals whose history is being moved to its sidecar in the background (history_background.go); s.mem guards it.
 	moving map[seam.OpaqueID]bool

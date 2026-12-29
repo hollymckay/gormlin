@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -59,7 +60,11 @@ func (s *Store) readGoalHistory(ctx context.Context, q seam.GoalReadQuery) (repl
 	if q.GoalID == "" {
 		return s.readGoalHistoryCatalog(ctx, q, maxBytes)
 	}
-	g, err := s.load(q.GoalID)
+	job, err := s.readJob(q.GoalID)
+	if err != nil {
+		return unavailableGoalHistory(q), nil
+	}
+	g, err := decodeGoal(job)
 	if err != nil || (q.PrincipalID != "" && g.body.PrincipalID != q.PrincipalID) || (q.StandingAgentID != "" && g.body.StandingAgentID != q.StandingAgentID) ||
 		(q.ExcludeCompleted && g.body.State == seam.GoalCompleted) {
 		return unavailableGoalHistory(q), nil
@@ -69,6 +74,22 @@ func (s *Store) readGoalHistory(ctx context.Context, q seam.GoalReadQuery) (repl
 		if target.ChainState == "unavailable" || target.Current.ConversationID != q.ConversationID {
 			return unavailableGoalHistory(q), nil
 		}
+	}
+	s.attr.mu.Lock()
+	staged := len(s.attr.pending[g.id()]) != 0
+	s.attr.mu.Unlock()
+	if goalEnded(g) && !staged && !bytes.Contains(job.Body, []byte(`"specs"`)) {
+		g.disk, err = s.hist.directory(g, nil)
+		if err != nil {
+			return reply, err
+		}
+		defer g.disk.close()
+	} else {
+		g, err = s.decode(job, true)
+		if err != nil {
+			return reply, err
+		}
+		s.overlay(g)
 	}
 	reply = seam.GoalReadReply{Projection: seam.GoalReadDetail, Goals: []seam.GoalView{},
 		History: &seam.GoalHistoryPage{Mode: seam.GoalHistoryRecordsMode, GoalID: q.GoalID, GoalRevision: g.revision(), GoalState: g.body.State,

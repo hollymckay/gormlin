@@ -152,6 +152,19 @@ func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, er
 	if err != nil {
 		return out, err
 	}
+	// A detached reader may have raced an append. Never truncate while
+	// reading; only the writer, under this goal's lock, can discard a tail.
+	if e.repair != nil {
+		if err = cutSidecar(path, committed); err != nil {
+			return out, err
+		}
+		if len(e.repair) > 0 {
+			if err = appendSidecar(path, e.repair, committed, false); err != nil {
+				return out, err
+			}
+		}
+		e.repair = nil
+	}
 	if !p.nonFact && !legacy && unchangedOnDisk(g.read, job) {
 		if p.records == 0 {
 			out.skipped, out.historyBytes = true, size
