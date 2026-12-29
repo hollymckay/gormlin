@@ -274,6 +274,16 @@ func (r *Runtime) RecordCompletionAccounting(ctx context.Context, principal, goa
 		}
 	}
 	view.UsageMemberships = kept
+	// Without a usage reader or a membership there is no new evidence to
+	// replace an existing snapshot. Keep the completion queued: the next
+	// observation with actual usage can still settle it.
+	if settlementObserved && (r.usage == nil || len(kept) == 0) {
+		for i := len(view.CompletionAccounting) - 1; i >= 0; i-- {
+			if saved := view.CompletionAccounting[i]; saved.CompletionReceiptID == receipt {
+				return saved, nil
+			}
+		}
+	}
 	view.UsageAttemptIDs = ids
 	state := "provisional"
 	accounting := r.accountingView(ctx, view, time.Now().UTC())

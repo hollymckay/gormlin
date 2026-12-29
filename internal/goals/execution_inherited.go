@@ -26,7 +26,8 @@ func (s *Store) captureInheritedGoalExecution(request seam.GoalExecutionCapture)
 		s.recordSelection(request, reason)
 		return seam.GoalExecutionCaptureReply{Reason: reason}, nil
 	}
-	if _, ok := s.childOf(request.InheritedWorkOriginID); !ok {
+	// The exact parent is known. Do not wait for unrelated goals at boot.
+	if _, ok := s.childOnGoal(parent.GoalID, request.InheritedWorkOriginID); !ok {
 		return seam.GoalExecutionCaptureReply{}, fmt.Errorf("goals: child work origin %s is not linked to a goal", request.InheritedWorkOriginID)
 	}
 	// The child runs under its parent's goal snapshot.
@@ -55,6 +56,10 @@ func (s *Store) childOf(origin seam.OpaqueID) (childLink, bool) {
 	if !ok {
 		return childLink{}, false
 	}
+	return s.childOnGoal(id, origin)
+}
+
+func (s *Store) childOnGoal(id, origin seam.OpaqueID) (childLink, bool) {
 	job, err := s.readJob(id)
 	if err != nil {
 		return childLink{}, false
