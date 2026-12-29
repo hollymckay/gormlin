@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -64,7 +63,7 @@ func (s *Store) slimChildEnvelope(ctx context.Context, view *TranscriptFiles, st
 	case archived:
 		out.Skip = slimSkipArchived
 		return out, nil
-	case job.Kind != childJobKind || (job.State != jobfiles.StateDone && job.State != jobfiles.StateFailed && job.State != jobfiles.StateCancelled):
+	case job.Kind != childJobKind || !childJobStateFinished(job.State):
 		out.Skip = slimSkipNotFinished
 		return out, nil
 	}
@@ -123,11 +122,8 @@ func (s *Store) slimChildEnvelope(ctx context.Context, view *TranscriptFiles, st
 	}
 	applied := childEnvelopeSlimmed{BytesBefore: out.BytesBefore}
 	// A retry re-reads the file and adopts only what THAT attempt landed.
-	landed := map[seam.OpaqueID]seam.ChildResultObservation{}
-	landedBrief := false
 	err = s.updateChildJobBodyChecked(origin, func(cur *childOriginRecord) error {
 		applied.Results, applied.Briefs = 0, 0
-		landed, landedBrief = map[seam.OpaqueID]seam.ChildResultObservation{}, false
 		for i := range cur.Results {
 			curRow := &cur.Results[i]
 			cut, ok := slim[curRow.ResultID]
@@ -136,13 +132,11 @@ func (s *Store) slimChildEnvelope(ctx context.Context, view *TranscriptFiles, st
 			}
 			// Only the cut fields: a closeout marker stamped since the read stays.
 			curRow.Response, curRow.ResponseKept = cut.Response, cut.ResponseKept
-			landed[curRow.ResultID] = cut
 			applied.Results++
 		}
 		if kept != nil && cur.InputKept == nil {
 			if d, _ := childInputDigest(cur.Command.Input); d == kept.SHA256 {
 				cur.Command.Input, cur.InputKept = childInputStub(*kept), kept
-				landedBrief = true
 				applied.Briefs++
 			}
 		}
@@ -157,12 +151,6 @@ func (s *Store) slimChildEnvelope(ctx context.Context, view *TranscriptFiles, st
 	}
 	if err != nil {
 		return out, fmt.Errorf("write slimmed child job %s: %w", origin, err)
-	}
-	if !landedBrief {
-		kept = nil
-	}
-	if err = s.adoptSlimmed(st, origin, landed, verified, kept); err != nil {
-		return applied, fmt.Errorf("child job %s is cut but its in-process result is not: %w", origin, err)
 	}
 	if written, _, rerr := s.homes.Jobs.ReadRetained(string(origin)); rerr == nil {
 		applied.BytesAfter = len(written.Body)
@@ -204,7 +192,22 @@ func (s *Store) SlimChildEnvelopes(ctx context.Context) (childSlimPass, error) {
 		return pass, err
 	}
 	started := time.Now()
-	candidates := s.slimCandidates(st)
+	snapshots, err := s.homes.Jobs.ListSnapshots(childJobKind)
+	if err != nil {
+		return pass, err
+	}
+	var candidates []seam.OpaqueID
+	for _, snap := range snapshots {
+		if !childJobStateFinished(snap.Envelope().State) {
+			continue
+		}
+		if row := indexedChild(snap); row != nil && row.slim {
+			id := row.record.Admission.WorkOriginID
+			if _, gaveUp := slimGaveUp.Load(id); !gaveUp {
+				candidates = append(candidates, id)
+			}
+		}
+	}
 	pass.Candidates = len(candidates)
 	for _, origin := range candidates {
 		if err = ctx.Err(); err != nil {
@@ -240,31 +243,3 @@ func (s *Store) SlimChildEnvelopes(ctx context.Context) (childSlimPass, error) {
 // slimGaveUp holds the children whose transcript does not hold their run or
 // brief, so each later pass of this process does not read them again.
 var slimGaveUp sync.Map
-
-// slimCandidates lists the children whose books hold a big run or a big brief,
-// from memory: a child already cut costs nothing to pass over, but an earlier
-// process's row is listed while its job snapshot still backs an uncut file run.
-func (s *Store) slimCandidates(st *childState) []seam.OpaqueID {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	seen := map[seam.OpaqueID]bool{}
-	var out []seam.OpaqueID
-	for _, r := range st.results {
-		if _, gaveUp := slimGaveUp.Load(r.ChildWorkOriginID); gaveUp {
-			continue
-		}
-		if _, archived := st.recoveredOrigins[r.ChildWorkOriginID]; !archived && !seen[r.ChildWorkOriginID] && (st.runs[r.ResultID] != nil || childRunSlimmable(r)) {
-			seen[r.ChildWorkOriginID] = true
-			out = append(out, r.ChildWorkOriginID)
-		}
-	}
-	for id, rec := range st.origins {
-		if _, gaveUp := slimGaveUp.Load(id); !gaveUp && !seen[id] && rec.InputKept == nil {
-			if _, size := childInputDigest(rec.Command.Input); size >= childInputSlimMinSize {
-				seen[id] = true
-				out = append(out, id)
-			}
-		}
-	}
-	return out
-}

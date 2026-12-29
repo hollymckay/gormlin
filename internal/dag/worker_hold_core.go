@@ -51,9 +51,9 @@ func (s *Store) nextHoldSeq() int64 {
 	defer s.mu.Unlock()
 	max := s.reg.holdSeq
 	for _, r := range s.reg.runs {
-		for _, h := range r.Holds {
-			if h.Sequence > max {
-				max = h.Sequence
+		for _, h := range r.holds {
+			if h.sequence > max {
+				max = h.sequence
 			}
 		}
 	}
@@ -119,11 +119,11 @@ func (s *Store) BeginHold(ctx context.Context, id seam.DAGWorkerIdentity, reques
 // holdForCall finds the hold a parked call already opened.
 func (s *Store) holdForCall(id seam.DAGWorkerIdentity) (seam.DAGHoldSnapshot, bool, error) {
 	var hid seam.OpaqueID
-	err := s.readAll(func(all []*runDoc) error {
+	err := s.readAll(func(all []*runRow) error {
 		for _, r := range all {
-			for _, h := range r.Holds {
-				if h.Operation == string(id.OperationID) && h.ToolCallID == id.ToolCallID {
-					hid = h.ID
+			for _, h := range r.holds {
+				if h.operation == string(id.OperationID) && h.call == id.ToolCallID {
+					hid = h.id
 				}
 			}
 		}

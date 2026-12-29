@@ -41,12 +41,19 @@ func (s *Store) importLegacyJobWake(ctx context.Context, row seam.JobResultOutbo
 // LegacyJobResults returns pre-queue publications for the offline inbox
 // upgrade. The result ID, receipt and original item are already assigned.
 func (s *Store) LegacyJobResults() ([]seam.JobResultOutboxRecord, error) {
-	all, err := s.all()
+	all, err := s.commandRows()
 	if err != nil {
 		return nil, err
 	}
 	var rows []seam.JobResultOutboxRecord
-	for _, b := range all {
+	for _, row := range all {
+		if !row.legacy {
+			continue
+		}
+		b, err := s.load(seam.JobTarget{JobID: row.key.id})
+		if err != nil {
+			return nil, err
+		}
 		if legacyJobWake(b.Delivery) {
 			rows = append(rows, *b.Delivery)
 		}

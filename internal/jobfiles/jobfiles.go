@@ -57,8 +57,8 @@ var validID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
 // Store reads and writes job files. Each job has one writing owner (the
 // package of its kind), which serializes its own writes. Listing reads an
-// in-process index of the active folder, built on first use (by parallel
-// readers, off Store.mu: index_build.go) and updated by every write, archive
+// in-process index of the active folder, built on first use (one file at a time,
+// off Store.mu: index_build.go) and updated by every write, archive
 // and delete, so a Board refresh never re-reads files.
 type Store struct {
 	*rootAuthority
@@ -166,11 +166,16 @@ func (s *Store) List(kind string) ([]Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Bodies are copied or decoded here, after mu is released: a packed
-	// history body never decodes while the index is held.
-	jobs := make([]Job, len(snaps))
-	for i, snap := range snaps {
-		jobs[i] = snap.Job()
+	jobs := make([]Job, 0, len(snaps))
+	for _, snap := range snaps {
+		job, err := s.Read(snap.job.ID)
+		if IsMissing(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, job)
 	}
 	return jobs, nil
 }
@@ -186,18 +191,11 @@ func (s *Store) ListEnvelopes(kind string) ([]Job, error) {
 	}
 	jobs := make([]Job, len(snaps))
 	for i, snap := range snaps {
-		job := snap.job
-		job.Body = nil
-		jobs[i] = job
+		jobs[i] = snap.job
 	}
 	return jobs, nil
 }
 
-// ListSnapshots returns the matching index entries, oldest first, as the
-// immutable snapshots the index holds. Under mu it copies only the pointers,
-// so no body is copied or decoded for a listing the caller then filters; a
-// caller that needs a body asks the snapshot for its own Job. The snapshots
-// themselves are never modified, so holding them past mu is safe.
 func (s *Store) ListSnapshots(kind string) ([]*JobSnapshot, error) {
 	finish, err := s.beginUse()
 	if err != nil {
@@ -209,15 +207,38 @@ func (s *Store) ListSnapshots(kind string) ([]*JobSnapshot, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
+	snapshots := s.snapshotsLocked(kind)
+	s.mu.Unlock()
+	sortSnapshots(snapshots)
+	return snapshots, nil
+}
+
+// IndexedSnapshots reports a cold kind without starting or joining its build.
+func (s *Store) IndexedSnapshots(kind string) ([]*JobSnapshot, bool, error) {
+	finish, err := s.beginUse()
+	if err != nil {
+		return nil, false, err
+	}
+	defer finish()
+	s.mu.Lock()
+	if !s.kindIndexedLocked(kind) {
+		s.mu.Unlock()
+		return nil, false, nil
+	}
+	snapshots := s.snapshotsLocked(kind)
+	s.mu.Unlock()
+	sortSnapshots(snapshots)
+	return snapshots, true, nil
+}
+
+func (s *Store) snapshotsLocked(kind string) []*JobSnapshot {
 	var snapshots []*JobSnapshot
 	for _, snap := range s.active {
 		if (kind == "" && snap.job.Kind != DAGReplayKind) || snap.job.Kind == kind {
 			snapshots = append(snapshots, snap)
 		}
 	}
-	s.mu.Unlock()
-	sortSnapshots(snapshots)
-	return snapshots, nil
+	return snapshots
 }
 
 func cloneJob(job Job) Job {

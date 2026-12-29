@@ -38,11 +38,7 @@ func (s *Store) readChildStopAssignment(st *childState, origin seam.OpaqueID) (c
 	st.mu.Lock()
 	_, inOrigins := st.origins[origin]
 	_, boot := st.bootOrigins[origin]
-	_, inLight := st.light[origin]
-	if !inOrigins {
-		boot = inLight
-	}
-	found := inOrigins || inLight
+	found := inOrigins
 	if archived {
 		_, found = st.recoveredOrigins[origin]
 	}

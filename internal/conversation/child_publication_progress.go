@@ -33,6 +33,9 @@ func (s *Store) saveChildPublicationProgress(ctx context.Context, st *childState
 		}
 		for i := range rec.PublicationProgress {
 			if rec.PublicationProgress[i].Publication.ResultID == p.Publication.ResultID {
+				if p.Command.CommandID == "" {
+					p.Command = rec.PublicationProgress[i].Command
+				}
 				rec.PublicationProgress[i] = p
 				return nil
 			}
@@ -43,7 +46,7 @@ func (s *Store) saveChildPublicationProgress(ctx context.Context, st *childState
 		return err
 	}
 	st.mu.Lock()
-	st.progress[p.Publication.ResultID] = p
+	st.progress[p.Publication.ResultID] = p.header()
 	st.mu.Unlock()
 	return nil
 }
@@ -91,6 +94,18 @@ func (s *Store) publishChildWake(ctx context.Context, producer *WorkProducer, st
 		st.mu.Lock()
 		st.progress[obs.ResultID] = p
 		st.mu.Unlock()
+	}
+	if p.Command.CommandID == "" {
+		rec, err := s.readChildRecord(obs.ChildWorkOriginID)
+		if err != nil {
+			return p.Publication, err
+		}
+		for _, saved := range rec.PublicationProgress {
+			if saved.Publication.ResultID == obs.ResultID {
+				p.Command = saved.Command
+				break
+			}
+		}
 	}
 	if p.Phase == "activating" {
 		f := s.flight()

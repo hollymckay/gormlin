@@ -13,7 +13,7 @@ import (
 // archivedQuiet caches archive records for the Jobs panel and DAG evidence.
 type archivedQuiet struct {
 	mu      sync.Mutex
-	records map[string]seam.JobRecord
+	records map[string]commandRow
 	foreign map[string]struct{}
 	bad     map[string]time.Time // archived files that could not be read, and when: not opened again for archivedRetryAfter
 	fill    sync.Mutex           // one caller at a time reads what the cache lacks; the next finds it warm
@@ -55,9 +55,9 @@ func (s *Store) readArchived(id string) (b body, command, ok bool) {
 	}
 	s.archived.mu.Lock()
 	if s.archived.records == nil {
-		s.archived.records = map[string]seam.JobRecord{}
+		s.archived.records = map[string]commandRow{}
 	}
-	s.archived.records[id] = b.Record
+	s.archived.records[id] = commandHeader(b)
 	s.archived.mu.Unlock()
 	s.runs.add(b.Record)
 	return b, true, true

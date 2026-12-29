@@ -17,6 +17,13 @@ func (w *WorkDispatch) prepared(origin dispatchOrigin) (seam.SendCommand, error)
 	}
 	target := w.command.Target
 	input := origin.input
+	if origin.kind == "child" && w.command.Sequence <= 1 {
+		rec, err := w.store.readChildRecord(w.command.WorkOriginID)
+		if err != nil {
+			return seam.SendCommand{}, err
+		}
+		input = rec.Command.Input
+	}
 	var inboxIDs []seam.OpaqueID
 	var inboxBatch []seam.InboxItem
 	if w.command.Sequence > 1 {

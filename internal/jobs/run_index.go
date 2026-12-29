@@ -30,17 +30,23 @@ func (x *runIndex) add(record seam.JobRecord) {
 	if up == nil || up.RunID == "" || record.JobID == "" {
 		return
 	}
+	x.addKey(up.RunID, record.JobID)
+}
+func (x *runIndex) addKey(run, id seam.OpaqueID) {
+	if run == "" {
+		return
+	}
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if x.byRun == nil {
 		x.byRun = map[seam.OpaqueID]map[seam.OpaqueID]struct{}{}
 	}
-	set := x.byRun[up.RunID]
+	set := x.byRun[run]
 	if set == nil {
 		set = map[seam.OpaqueID]struct{}{}
-		x.byRun[up.RunID] = set
+		x.byRun[run] = set
 	}
-	set[record.JobID] = struct{}{}
+	set[id] = struct{}{}
 }
 
 func (x *runIndex) ids(run seam.OpaqueID) []seam.OpaqueID {
@@ -79,7 +85,7 @@ func (s *Store) buildRunIndex(ctx context.Context) error {
 	}
 	began := time.Now()
 	s.mu.Lock()
-	hot, err := s.all()
+	hot, err := s.commandRows()
 	s.mu.Unlock()
 	if err != nil {
 		s.log.Warn("command jobs by run could not be indexed", "module", "jobs", "stage", "hot", "cause", err.Error(), "elapsed_ms", time.Since(began).Milliseconds(),
@@ -95,10 +101,10 @@ func (s *Store) buildRunIndex(ctx context.Context) error {
 		return err
 	}
 	for _, b := range hot {
-		s.runs.add(b.Record)
+		s.runs.addKey(b.run, b.key.id)
 	}
 	for _, record := range archived {
-		s.runs.add(record)
+		s.runs.addKey(record.run, record.key.id)
 	}
 	s.runs.mu.Lock()
 	s.runs.built = true

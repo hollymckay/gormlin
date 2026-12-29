@@ -13,14 +13,12 @@ import (
 // it is cheap and never waits on a run write.
 func (s *Store) PendingCancelsAll(_ context.Context) ([]CancelWork, error) {
 	var out, answered []CancelWork
-	err := s.readAll(func(all []*runDoc) error {
+	err := s.readAll(func(all []*runRow) error {
 		for _, r := range all {
-			for _, c := range r.Cancels {
-				work := CancelWork{CommandID: c.CommandID, RunID: r.RunID, TaskID: c.TaskID, AttemptID: c.AttemptID, WorkOriginID: c.WorkOriginID}
-				if c.Response == "" {
+			for _, work := range r.cancels {
+				if work.Answered == "" {
 					out = append(out, work)
-				} else if t, a := r.attempt(c.AttemptID); a != nil && t.Current == a.ID && !terminalAttempt(a.State) {
-					work.Answered = c.Response
+				} else {
 					answered = append(answered, work)
 				}
 			}

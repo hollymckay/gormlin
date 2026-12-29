@@ -23,7 +23,7 @@ func (s *Store) QueryDAG(ctx context.Context, q seam.DAGQuery) (out seam.DAGSnap
 	out.GeneratedAt = time.Now().UTC()
 	out.Holds = []seam.DAGHoldSnapshot{}
 	out.Revision = s.catalogRevision()
-	err = s.readAll(func(all []*runDoc) error {
+	err = s.readAll(func(all []*runRow) error {
 		for i := len(all) - 1; i >= 0; i-- {
 			r := all[i]
 			if q.BeforeSequence > 0 && r.Sequence >= q.BeforeSequence {
@@ -33,7 +33,7 @@ func (s *Store) QueryDAG(ctx context.Context, q seam.DAGQuery) (out seam.DAGSnap
 				out.HasMore = true
 				break
 			}
-			out.Runs = append(out.Runs, summarize(r))
+			out.Runs = append(out.Runs, r.summary())
 		}
 		if out.Runs == nil {
 			out.Runs = []seam.DAGRunSummary{}
@@ -51,7 +51,11 @@ func (s *Store) QueryDAG(ctx context.Context, q seam.DAGQuery) (out seam.DAGSnap
 				if r.RunID != q.RunID {
 					continue
 				}
-				snap, er := s.snapshotRun(ctx, r)
+				run, _, er := s.readIndexedRun(r.RunID, r)
+				if er != nil {
+					return er
+				}
+				snap, er := s.snapshotRun(ctx, run)
 				if er != nil {
 					return er
 				}
@@ -61,8 +65,8 @@ func (s *Store) QueryDAG(ctx context.Context, q seam.DAGQuery) (out seam.DAGSnap
 				return invalid("run_missing", "The DAG run does not exist.")
 			}
 		}
-		out.Holds, out.HoldsHasMore, out.NextHoldSequence = s.holdPage(all, principal, q.RunID, q.HoldsAfterSequence, q.HoldLimit, q.IncludeSettledHolds)
-		return nil
+		out.Holds, out.HoldsHasMore, out.NextHoldSequence, err = s.holdPage(all, principal, q.RunID, q.HoldsAfterSequence, q.HoldLimit, q.IncludeSettledHolds)
+		return err
 	})
 	if err != nil {
 		return seam.DAGSnapshot{}, err
@@ -255,7 +259,7 @@ func (s *Store) ScanRuns(ctx context.Context, afterSequence int64, limit int) ([
 	}
 	out := []seam.DAGRunSummary{}
 	more := false
-	err := s.readAll(func(all []*runDoc) error {
+	err := s.readAll(func(all []*runRow) error {
 		for _, r := range all {
 			if r.Sequence <= afterSequence {
 				continue
@@ -264,7 +268,7 @@ func (s *Store) ScanRuns(ctx context.Context, afterSequence int64, limit int) ([
 				more = true
 				break
 			}
-			out = append(out, summarize(r))
+			out = append(out, r.summary())
 		}
 		return nil
 	})

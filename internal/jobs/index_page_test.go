@@ -16,7 +16,7 @@ import (
 // The job list pages from keys taken out of the full index and materializes only
 // the rows it shows (index_page.go). These tests pin that answer against an
 // independent implementation of the list as it was answered before the page
-// path existed: every readable body decoded (s.all), the archived command jobs
+// path existed: every readable body decoded (jobs.List), the archived command jobs
 // merged in, then the scope, the sort, the cursor and the limit. The fixtures
 // are the cases a key-only row can get wrong: a tie on CreatedAt broken by the
 // job id, two independent scopes (producer host, owner machine), a job of
@@ -166,7 +166,7 @@ func TestJobListPageMatchesFullDecodeReference(t *testing.T) {
 		if found < 0 {
 			t.Fatalf("cmd-alpha is not on the page: %v", page.Jobs)
 		}
-		// The row came from the index's body, decoded for this page; editing it
+		// The row came from the job file, decoded for this page; editing it
 		// must not reach the next page or the reference.
 		page.Jobs[found].Command.Args[0] = "mutated"
 		page.Jobs[found].Command.Argv[0] = "mutated"
@@ -250,11 +250,20 @@ func referencePage(hot []body, archived []seam.JobRecord, query seam.JobListQuer
 func comparePage(t *testing.T, r *archiveRig, query seam.JobListQuery, wantIDs ...string) {
 	t.Helper()
 	ctx := context.Background()
-	hot, err := r.s.all()
+	files, err := r.h.Jobs.List(Kind)
+	hot := r.s.decodeAll(files)
 	if err != nil {
 		t.Fatalf("%+v: read every body: %v", query, err)
 	}
-	archived, _, err := r.s.archivedRecords(ctx)
+	keys, _, err := r.s.archivedRecords(ctx)
+	var archived []seam.JobRecord
+	for _, row := range keys {
+		b, e := r.s.loadRetained(seam.JobTarget{JobID: row.key.id})
+		if e != nil {
+			t.Fatal(e)
+		}
+		archived = append(archived, b.Record)
+	}
 	if err != nil {
 		t.Fatalf("%+v: read the archive: %v", query, err)
 	}
