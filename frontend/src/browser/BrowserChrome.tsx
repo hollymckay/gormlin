@@ -51,7 +51,8 @@ export function BrowserChrome({
   const [highlightedSuggestionId, setHighlightedSuggestionId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const panels = useBrowserPanels();
-  const [findOpen, setFindOpen] = useState(false);
+  const [findTabs, setFindTabs] = useState<readonly string[]>([]); // the tabs whose find bar is open
+  const lastFind = useRef('');
   const [findFocus, setFindFocus] = useState(0);
   const [tabMenu, setTabMenu] = useState<{ readonly x: number; readonly y: number; readonly tabId: string } | null>(null);
   const listboxId = useId();
@@ -135,12 +136,15 @@ export function BrowserChrome({
   }, [busyActions, state.history_status?.revision]);
   useBrowserShortcutFocus(state, draft, inputRef, onDraftChange, markEditing);
   useBrowserChromeKeys({ state, answer, answerSelected, navigationDisabled, targetControlsDisabled, inputRef, onAction, onDraftChange, beginInputEditing, markEditing });
-  const panelHandlers = { openFind: () => { setFindOpen(true); setFindFocus((n) => n + 1); }, openDownloads: () => panels.show('downloads'), openBookmarks: () => panels.show('bookmarks'), showHistory: () => { if (trailCollapsed) onToggleTrail(); } };
+  const findTab = state.active_tab_id ?? '';
+  const panelHandlers = { openFind: () => { setFindTabs((open) => [...open.filter((id) => id !== findTab), findTab]); setFindFocus((n) => n + 1); }, openDownloads: () => panels.show('downloads'), openBookmarks: () => panels.show('bookmarks'), showHistory: () => { if (trailCollapsed) onToggleTrail(); } };
   // The Back key on an answer leaves the answer, as the Back button does.
   useBrowserShortcuts({ state, navigationDisabled, targetControlsDisabled, onAction: (action, url, options) => (action === 'back' && answerSelected ? leaveAnswer() : onAction(action, url, options)), ...panelHandlers });
   useBrowserShortcutReceipts(state, panelHandlers);
-  const closeFind = (): void => { setFindOpen(false); onAction('stop_find'); };
-  useEffect(() => { setFindOpen(false); setTabMenu(null); setModeOverride(null); panels.hide('extensions'); }, [state.active_tab_id, state.observation?.document_revision]);
+  const closeFindBar = (): void => setFindTabs((open) => open.filter((id) => id !== findTab));
+  const closeFind = (): void => { closeFindBar(); onAction('stop_find'); };
+  useEffect(closeFindBar, [state.observation?.document_revision]); // eslint-disable-line react-hooks/exhaustive-deps -- another page, not another tab
+  useEffect(() => { setTabMenu(null); setModeOverride(null); panels.hide('extensions'); }, [state.active_tab_id, state.observation?.document_revision]);
   const moveSuggestion = (direction: 1 | -1): void => {
     const enabled = suggestions.map((suggestion, index) => suggestion.disabled ? -1 : index).filter((index) => index >= 0);
     if (enabled.length === 0) return;
@@ -265,7 +269,7 @@ export function BrowserChrome({
         </div>}{notice !== '' && <div className="browser-chrome__mode-notice" role="status">{notice}</div>}
         <BrowserPageAccess prompts={state.page_permissions ?? []} popups={state.popups ?? []} rules={state.page_permission_rules ?? []} rulesOpen={panels.open === 'site_rules'} onRulesClose={() => panels.hide('site_rules')} activeTabId={state.active_tab_id} disabled={targetControlsDisabled} dismissDisabled={dismissDisabled} onAction={onAction} />
         {panels.open === 'bookmarks' && <BrowserBookmarks bookmarks={state.bookmarks} disabled={navigationDisabled} onClose={() => panels.hide('bookmarks')} onAction={(action, url, options) => (action === 'navigate' ? dispatchNavigation(action, url, options) : onAction(action, url, options))} />}
-        {findOpen && <BrowserFindBar find={state.find ?? null} focusRequest={findFocus} disabled={targetControlsDisabled} onAction={onAction} onClose={closeFind} />}
+        {findTabs.includes(findTab) && <BrowserFindBar key={findTab} find={state.find ?? null} lastQuery={lastFind.current} onQuery={(query) => { lastFind.current = query; }} focusRequest={findFocus} disabled={targetControlsDisabled} onAction={onAction} onClose={closeFind} />}
         {tabMenu !== null && state.tabs.some((tab) => tab.id === tabMenu.tabId) && <BrowserTabMenu anchor={tabMenu} tab={state.tabs.find((tab) => tab.id === tabMenu.tabId)!} openTabs={state.tabs.length} disabled={targetControlsDisabled} navigationDisabled={navigationDisabled} onAction={onAction} onClose={() => setTabMenu(null)} />}
       </div></div>
     {answerSelected && answer && <BrowserAnswerPage answer={answer} progress={state.source_progress?.operation_id === answer.operationId ? state.source_progress : null} onOpenLink={(url) => dispatchNavigation('new_tab', url)} onFollowUp={followUp} followUpDisabled={targetControlsDisabled || onAsk === undefined || activeTarget === undefined} />}

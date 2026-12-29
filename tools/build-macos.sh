@@ -68,6 +68,8 @@ ditto "$framework" "$contents/Frameworks/Chromium Embedded Framework.framework"
 # brand, pings Google and writes Chrome's RLZ store. Removing the brand-file
 # paths leaves the brand empty, which turns RLZ off (tools/cefnobrand).
 go run ./tools/cefnobrand "$contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+# CEF 158.0.7 never scrolls to a find match; its copy here is corrected.
+go run ./tools/ceffindscroll macos-arm64 "$contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework"
 
 . "$repo_root/tools/build-source-identity.sh"
 set_build_source_identity "$repo_root"

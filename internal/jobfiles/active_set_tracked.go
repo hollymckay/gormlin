@@ -21,33 +21,13 @@ func (s *Store) ListTrackedEnvelopes(kind string) ([]Job, error) {
 }
 
 // ListUnfinished returns every unfinished job of kind ("" for all kinds but the
-// DAG replay kind), oldest first, each whole (with its Body): what List(kind)
-// returns, minus the jobs that are done, failed or cancelled. Once the full
-// index exists it is answered from the index, like List. Until then it is
-// answered from the active set: the unfinished envelopes, each read by id, so
+// DAG replay kind), oldest first, each whole (with its Body). It reads only
+// the unfinished envelopes from the active set and opens each by id, so
 // a caller that needs only the unfinished jobs (the boot settle, the command
 // recovery pass, the blocked-goal alerts) never causes the full build. A job
 // that left the active jobs since it was listed is left out; a file that
 // cannot be read is logged and left out, as the index build leaves it out.
 func (s *Store) ListUnfinished(kind string) ([]Job, error) {
-	s.mu.Lock()
-	indexed := s.kindIndexedLocked(kind)
-	s.mu.Unlock()
-	if indexed {
-		// Filter under the index lock and materialise only the entries that
-		// survive it: listing every job first cloned (or decoded) every body
-		// only to throw the finished ones away. Interrupted is not terminal, so
-		// those jobs still come back here, as the active-set path returns them.
-		snapshots, err := s.unfinishedSnapshots(kind)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]Job, 0, len(snapshots))
-		for _, snap := range snapshots {
-			out = append(out, snap.Job())
-		}
-		return out, nil
-	}
 	envelopes, err := s.ListActiveEnvelopes(kind)
 	if err != nil {
 		return nil, err
@@ -61,7 +41,9 @@ func (s *Store) ListUnfinished(kind string) ([]Job, error) {
 			s.log.Error("job file unreadable", "module", "jobs", "file", EnvelopePath(envelope.Kind, envelope.ID, false), "error", err.Error(),
 				"effect", "job skipped; it will not appear in Jobs")
 		default:
-			out = append(out, job)
+			if !isTerminalState(job.State) {
+				out = append(out, job)
+			}
 		}
 	}
 	return out, nil

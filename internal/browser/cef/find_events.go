@@ -18,18 +18,19 @@ import (
 // the shell context-menu kinds.
 const EventFindResult EventKind = 23
 
-// FindInfo is one find result: Count matches, ActiveOrdinal the 1-based
+// FindInfo is one find result: Search the number Find was given for the search
+// it answers, Count matches, ActiveOrdinal the 1-based
 // current match (0 when none is selected), Final true on the last update of a
 // search. The searched text is never carried.
 type FindInfo struct {
-	Identifier    int
+	Search        int
 	Count         int
 	ActiveOrdinal int
 	Final         bool
 }
 
 //export goCefFindResult
-func goCefFindResult(handle C.int, identifier C.int, count C.int, active C.int, final C.int) {
+func goCefFindResult(handle C.int, search C.int, count C.int, active C.int, final C.int) {
 	if handle <= 0 {
 		return
 	}
@@ -39,13 +40,15 @@ func goCefFindResult(handle C.int, identifier C.int, count C.int, active C.int, 
 		return
 	}
 	h.dispatchEvent(Event{Handle: Handle(handle), Kind: EventFindResult,
-		Find: FindInfo{Identifier: int(identifier), Count: int(count),
+		Find: FindInfo{Search: int(search), Count: int(count),
 			ActiveOrdinal: int(active), Final: final != 0}})
 }
 
-// Find searches handle's page for text. findNext false starts a new search;
-// true steps to the next or previous match of the current one.
-func (h *Host) Find(ctx context.Context, handle Handle, text string, forward, findNext bool) error {
+// Find searches handle's page for text. findNext true goes to a match: the
+// first one of a new text, the next or previous one of the same text. false
+// only counts and marks the matches. An empty text ends the search and clears
+// the current match. Its results carry search.
+func (h *Host) Find(ctx context.Context, handle Handle, search int, text string, forward, findNext bool) error {
 	return h.DoContext(ctx, func() error {
 		u := utf16Units(text)
 		fwd, next := C.int(0), C.int(0)
@@ -55,13 +58,14 @@ func (h *Host) Find(ctx context.Context, handle Handle, text string, forward, fi
 		if findNext {
 			next = 1
 		}
-		C.shim_find_start(C.int(handle), u16ptr(u), C.int(len(u)), fwd, next)
+		C.shim_find_start(C.int(handle), C.int(search), u16ptr(u), C.int(len(u)), fwd, next)
 		runtime.KeepAlive(u)
 		return nil
 	})
 }
 
-// StopFinding ends the current search and clears its highlights.
+// StopFinding ends the current search. Its current match becomes the page's
+// selection, as in Chrome, so the next search goes on from there.
 func (h *Host) StopFinding(ctx context.Context, handle Handle) error {
 	return h.DoContext(ctx, func() error { C.shim_find_stop(C.int(handle)); return nil })
 }

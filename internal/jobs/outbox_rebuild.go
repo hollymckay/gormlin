@@ -40,7 +40,7 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 	defer func() {
 		flushMutationNotices(notices)
 	}()
-	all, err := s.all()
+	all, err := s.commandRows()
 	s.mu.Lock()
 	active := 0
 	for _, row := range s.outbox {
@@ -68,11 +68,20 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 		if s.rebuildAt >= len(all) {
 			s.rebuildAt = 0
 		}
-		b := all[s.rebuildAt]
+		row := all[s.rebuildAt]
 		s.rebuildAt = (s.rebuildAt + 1) % len(all)
 		s.rebuildMu.Unlock()
 		examined++
 		st.examined = examined
+		if !row.recovery {
+			continue
+		}
+		b, readErr := s.load(seam.JobTarget{JobID: row.key.id})
+		if readErr != nil {
+			s.skipUnreadable(string(row.key.id), readErr)
+			unreadable++
+			continue
+		}
 		w, r := b.Waiter, b.Record
 		if r.State != seam.JobTerminal || w == nil || w.State != seam.JobWaiterTerminal || w.TransferCommandID == "" {
 			continue

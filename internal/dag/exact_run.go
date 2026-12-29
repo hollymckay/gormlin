@@ -186,27 +186,70 @@ func sameExactEnvelope(observed, expected jobfiles.Job) bool {
 	return reflect.DeepEqual(observed, expected)
 }
 
-// Keep live-only admission and recovery fields when the registry and exact
-// file represent the same document. A divergent file cannot prove how those
-// fields should be carried over.
-func (s *Store) exactRunForWrite(id seam.OpaqueID, cached *runDoc) (*runDoc, jobfiles.Job, error) {
+// Host-only fields do not survive JSON. Carry only those coordinates and
+// content flags across writes, not the pending input or recovery tool call.
+type attemptHost struct {
+	pending *seam.ChildCreateCommand
+	actor   *seam.LiveControlActor
+}
+
+func hostContent(c seam.Content) seam.Content {
+	out := seam.Content{Blocks: make([]seam.ContentBlock, len(c.Blocks))}
+	for i, b := range c.Blocks {
+		out.Blocks[i].HostPromptMetadata = b.HostPromptMetadata
+		out.Blocks[i].HostGoalControlMetadata = b.HostGoalControlMetadata
+		if t := b.ToolResult; t != nil {
+			out.Blocks[i].ToolResult = &seam.ToolResult{EndTurn: t.EndTurn, Content: hostContent(t.Content)}
+		}
+	}
+	return out
+}
+
+func liveRunHeader(run *runDoc) *runRow {
+	row := runHeader(run)
+	for _, task := range run.Tasks {
+		for _, a := range task.Attempts {
+			var host attemptHost
+			if p := a.AdmissionPending; p != nil {
+				host.pending = &seam.ChildCreateCommand{OriginalAttachment: p.OriginalAttachment, Input: hostContent(p.Input)}
+			}
+			if n := a.NativeRetry; n != nil && n.Recovery != nil {
+				actor := n.Recovery.Actor
+				host.actor = &seam.LiveControlActor{DAG: actor.DAG}
+				host.actor.Origin.Endpoint = actor.Origin.Endpoint
+			}
+			if host.pending == nil && host.actor == nil {
+				continue
+			}
+			if row.live == nil {
+				row.live = make(map[seam.OpaqueID]attemptHost)
+			}
+			row.live[a.ID] = host
+		}
+	}
+	return row
+}
+
+func (s *Store) readIndexedRun(id seam.OpaqueID, row *runRow) (*runDoc, jobfiles.Job, error) {
 	run, job, err := s.exactRun(id)
-	if err != nil || cached == nil {
+	if err != nil || row == nil || len(row.live) == 0 {
 		return run, job, err
 	}
-	saved, err := json.Marshal(run)
-	if err != nil {
-		return nil, jobfiles.Job{}, err
-	}
-	projected, err := json.Marshal(cached)
-	if err != nil {
-		return nil, jobfiles.Job{}, err
-	}
-	if string(saved) == string(projected) {
-		return cached, job, nil
-	}
-	if hasUnretainedRunFields(reflect.ValueOf(cached), make(map[uintptr]bool)) {
-		return nil, jobfiles.Job{}, conflict("run_projection_changed", "The active run differs from its live admission record.")
+	for aid, host := range row.live {
+		_, a := run.attempt(aid)
+		if run.Revision != row.Revision || a == nil || host.pending != nil && a.AdmissionPending == nil || host.actor != nil && (a.NativeRetry == nil || a.NativeRetry.Recovery == nil) {
+			return nil, jobfiles.Job{}, conflict("run_projection_changed", "The active run differs from its live admission record.")
+		}
+		if p := host.pending; p != nil {
+			a.AdmissionPending.OriginalAttachment = p.OriginalAttachment
+			if err := copyPendingContentHostFields(p.Input, &a.AdmissionPending.Input); err != nil {
+				return nil, jobfiles.Job{}, err
+			}
+		}
+		if actor := host.actor; actor != nil {
+			a.NativeRetry.Recovery.Actor.DAG = actor.DAG
+			a.NativeRetry.Recovery.Actor.Origin.Endpoint = actor.Origin.Endpoint
+		}
 	}
 	return run, job, nil
 }

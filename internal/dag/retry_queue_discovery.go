@@ -28,7 +28,7 @@ func (s *Store) PublishedRetryKeys(runID seam.OpaqueID) []QueuedRetryKey {
 	if run == nil {
 		return nil
 	}
-	return queuedRetryKeys(run)
+	return append([]QueuedRetryKey(nil), run.retries...)
 }
 
 func queuedRetryKeys(run *runDoc) []QueuedRetryKey {

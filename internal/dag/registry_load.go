@@ -44,7 +44,7 @@ func (s *Store) loadLocked(notices *[]func()) error {
 	return nil
 }
 
-func (s *Store) publishLoadedRunsLocked(staged map[seam.OpaqueID]*runDoc) {
+func (s *Store) publishLoadedRunsLocked(staged map[seam.OpaqueID]*runRow) {
 	for id := range s.reg.dropped {
 		delete(staged, id)
 	}
@@ -56,29 +56,25 @@ func (s *Store) publishLoadedRunsLocked(staged map[seam.OpaqueID]*runDoc) {
 
 func (s *Store) putRunLocked(id seam.OpaqueID, run *runDoc) {
 	if s.reg.runs == nil {
-		s.reg.runs = make(map[seam.OpaqueID]*runDoc)
+		s.reg.runs = make(map[seam.OpaqueID]*runRow)
 	}
 	delete(s.reg.dropped, id)
-	s.reg.runs[id] = run
+	s.reg.runs[id] = liveRunHeader(run)
 	s.reg.catalog++
 }
 
-func (s *Store) loadRuns(notices *[]func()) (staged map[seam.OpaqueID]*runDoc, err error) {
+func (s *Store) loadRuns(notices *[]func()) (staged map[seam.OpaqueID]*runRow, err error) {
 	started := time.Now()
 	var files, runs int
-	var bodyBytes int64
 	var listDuration time.Duration
-	source, via, cause := "index", "index", ""
 	defer func() {
 		if err == nil && staged == nil {
 			return
 		}
 		elapsed := time.Since(started)
 		*notices = append(*notices, func() {
-			// source is fast when the runs were read without waiting for the full jobs index (via names what
-			// named the files); rows is the number of runs now in the registry.
-			fields := []any{"module", "dag", "receipt", true, "source", source, "via", via, "cause", cause, "files", files, "runs", runs,
-				"rows", runs, "body_bytes", bodyBytes, "list_ms", listDuration.Milliseconds(), "elapsed_ms", elapsed.Milliseconds()}
+			fields := []any{"module", "dag", "receipt", true, "files", files, "runs", runs,
+				"rows", runs, "list_ms", listDuration.Milliseconds(), "elapsed_ms", elapsed.Milliseconds()}
 			if err != nil {
 				s.log.Warn("dag runs load failed", append(fields, "error", err)...)
 				return
@@ -90,36 +86,39 @@ func (s *Store) loadRuns(notices *[]func()) (staged map[seam.OpaqueID]*runDoc, e
 	if err != nil {
 		return nil, err
 	}
-	fast, err := jobs.ListKindFast(kindDAG)
+	list, err := jobs.ListSnapshots(kindDAG)
 	listDuration = time.Since(started)
 	if err != nil {
 		return nil, err
 	}
-	list := fast.Jobs
-	via, cause = fast.Source, fast.Cause
-	if fast.Source != "index" {
-		source = "fast"
-	}
 	files = len(list)
-	staged = make(map[seam.OpaqueID]*runDoc, files)
-	for _, job := range list {
-		bodyBytes += int64(len(job.Body))
-		if run, ok := s.stageLoadedRun(job, notices); ok {
-			staged[run.RunID] = run
+	staged = make(map[seam.OpaqueID]*runRow, files)
+	for _, snap := range list {
+		entry := runIndex(snap)
+		id := snap.Envelope().ID
+		if entry.err != nil {
+			*notices = append(*notices, func() {
+				s.log.Error("dag run file unreadable", "module", "dag", "job_id", id, "error", entry.err.Error(), "effect", "run skipped at load")
+			})
+			continue
 		}
+		if entry.repair {
+			job, err := jobs.ReadActiveExact(id)
+			if jobfiles.IsMissing(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			run, ok := s.stageLoadedRun(job, notices)
+			if !ok {
+				continue
+			}
+			entry.row = runHeader(run)
+		}
+		staged[entry.row.RunID] = entry.row
 	}
 	runs = len(staged)
-	if source == "fast" {
-		// What was just loaded is checked against the full index once it exists (boot builds it in the
-		// background). The notice runs after the registry is published and the registry lock is released.
-		served := make(map[string]struct{}, len(staged))
-		for id := range staged {
-			served[string(id)] = struct{}{}
-		}
-		*notices = append(*notices, func() {
-			jobs.AfterIndexBuilt(func() { s.confirmRunsAgainstIndex(served, started) })
-		})
-	}
 	return staged, nil
 }
 

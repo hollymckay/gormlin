@@ -20,22 +20,23 @@ func (s *Store) ReadGoalDAGRuns(ctx context.Context, q seam.GoalDAGRunQuery) ([]
 	}
 	var out []seam.GoalDAGRunObservation
 	var skipped []seam.OpaqueID
-	err := s.readAll(func(all []*runDoc) error {
+	err := s.readAll(func(all []*runRow) error {
 		for _, r := range all {
-			if r.GoalID != q.GoalID && !runningInGoalChat(r, q) || terminalGoalDAGRun(r.State) {
+			if r.goal.GoalID != q.GoalID && !runningInGoalChat(r, q) || terminalGoalDAGRun(r.goal.State) {
 				continue
 			}
-			if goalHeldOnly(r) {
+			if r.heldOnly {
 				// Every unfinished task waits for this goal to be resumed. Counting the run as
 				// running work would make the Resume wait for the run and the run wait for
 				// the Resume.
 				skipped = append(skipped, r.RunID)
 				continue
 			}
-			observed, err := goalRunObservation(r, q.StandingAgentID)
-			if err != nil {
-				return err
+			observed := r.goal
+			if r.goalErr != nil {
+				return r.goalErr
 			}
+			observed.GoalOwnerStandingAgentID = q.StandingAgentID
 			out = append(out, observed)
 		}
 		return nil
@@ -56,8 +57,8 @@ func (s *Store) ReadGoalDAGRuns(ctx context.Context, q seam.GoalDAGRunQuery) ([]
 // chat, and a goal resumed meanwhile would continue turn after turn until then
 // (gormlin_bugs:198). A held run ends by itself only when somebody acts, so it
 // is not waited for. Stop on the Goal leaves such a run alone.
-func runningInGoalChat(r *runDoc, q seam.GoalDAGRunQuery) bool {
-	return r.GoalID == "" && r.CallerOperationID != "" && r.State != "held" &&
+func runningInGoalChat(r *runRow, q seam.GoalDAGRunQuery) bool {
+	return r.goal.GoalID == "" && r.goal.CallerOperationID != "" && r.State != "held" &&
 		r.Parent.StandingAgentID == q.StandingAgentID && slices.Contains(q.TargetConversationIDs, r.Parent.ConversationID)
 }
 
@@ -110,13 +111,13 @@ func (s *Store) ReadGoalDAGRunsForStop(ctx context.Context, q seam.GoalDAGRunQue
 func goalRunObservation(r *runDoc, standing seam.OpaqueID) (seam.GoalDAGRunObservation, error) {
 	stamp, err := time.Parse(time.RFC3339Nano, r.CreatedAt)
 	if err != nil {
-		return seam.GoalDAGRunObservation{}, invalid("goal_runs_created_at", "A Jobs run for this Goal has an invalid creation time.")
+		err = invalid("goal_runs_created_at", "A Jobs run for this Goal has an invalid creation time.")
 	}
 	return seam.GoalDAGRunObservation{RunID: r.RunID, CallerOperationID: seam.OpaqueID(r.CallerOperationID),
 		CallerToolCallID: seam.OpaqueID(r.CallerToolCallID), PrincipalID: seam.OpaqueID(r.Principal),
 		ParentConversationID: r.Parent.ConversationID, CallerStandingAgentID: r.Parent.StandingAgentID,
 		GoalOwnerStandingAgentID: standing, State: r.State, Revision: r.Revision,
-		CreatedAt: stamp.UTC(), GoalID: r.GoalID, GoalRevision: r.GoalRevision}, nil
+		CreatedAt: stamp.UTC(), GoalID: r.GoalID, GoalRevision: r.GoalRevision}, err
 }
 
 func terminalGoalDAGRun(state string) bool {
@@ -137,14 +138,13 @@ func (s *Store) ListGoalRuns(ctx context.Context, goalID seam.OpaqueID, limit in
 		return nil, false, invalid("goal_runs_scope", "The exact selected Goal and a positive limit are required.")
 	}
 	var found []seam.GoalRunRef
-	err := s.readAll(func(all []*runDoc) error {
+	err := s.readAll(func(all []*runRow) error {
 		for i := len(all) - 1; i >= 0; i-- { // readAll sorts oldest first
 			r := all[i]
-			if r.GoalID != goalID {
+			if r.goal.GoalID != goalID {
 				continue
 			}
-			stamp, _ := time.Parse(time.RFC3339Nano, r.CreatedAt)
-			found = append(found, seam.GoalRunRef{RunID: r.RunID, Title: r.Title, State: r.State, CreatedAt: stamp.UTC(), Tagged: r.GoalTagOperationID != ""})
+			found = append(found, seam.GoalRunRef{RunID: r.RunID, Title: r.Title, State: r.goal.State, CreatedAt: r.CreatedAt.UTC(), Tagged: r.tagged})
 		}
 		return nil
 	})

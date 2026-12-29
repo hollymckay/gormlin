@@ -5,10 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"runtime"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
@@ -16,15 +13,11 @@ import (
 
 // The active index is built one kind at a time, on the first listing of that kind, from that kind's folder alone
 // (jobs/<kind>/*.json): a goal listing reads the goal folder, never the thousands of command jobs beside it. A
-// build reads its files with a bounded pool of workers and holds Store.mu only for the final swap. While it runs,
+// build reads its files one at a time and holds Store.mu only for the final swap. While it runs,
 // every other operation (Read, Write, a control action's envelope write) proceeds against the files directly;
 // writes of that kind that land meanwhile are recorded in the build's overlay and applied at the swap. A listing of
 // every kind (kind "") builds each kind in turn (index_kinds.go).
 //
-// Each worker freezes the job it has just read into an immutable *JobSnapshot straight away, with no lock held
-// (index_snapshot.go): a tracked child's large body is compressed exactly once, here, and the index then holds the
-// packed form until a listing asks for the body.
-
 // indexBuild is the one cold build of one kind's index in flight.
 type indexBuild struct {
 	kind    string
@@ -35,22 +28,6 @@ type indexBuild struct {
 	trigger string                  // who asked for this build: boot_background, first_list, active_set_rebuild, rebuild_after_drop
 	caller  string                  // for first_list and rebuild_after_drop: the first function outside this package on the stack
 	err     error                   // set when the build could not list or read the folder
-}
-
-const maxIndexWorkers = 8
-
-func indexWorkerCount(files int) int {
-	workers := runtime.NumCPU()
-	if workers < 2 {
-		workers = 2
-	}
-	if workers > maxIndexWorkers {
-		workers = maxIndexWorkers
-	}
-	if workers > files {
-		workers = files
-	}
-	return workers
 }
 
 // awaitKindLocked returns with mu held and kind's jobs in s.active. It releases mu while the kind's folder is read
@@ -147,87 +124,22 @@ func (s *Store) runBuild(b *indexBuild) (err error) {
 		unreadable++
 		s.log.Error("job file unreadable", "module", "jobs", "file", folder+"/"+failure.name, "error", failure.err.Error(), "effect", "job skipped; it will not appear in Jobs")
 	}
-	s.log.Info("jobs index built", "module", "jobs", "kind", b.kind, "files", built.files, "bytes", built.bytes, "workers", built.workers,
-		"unreadable", unreadable, "overlaid", len(b.overlay), "packed", built.packed, "rebuild_cause", b.cause, "trigger", b.trigger, "caller", b.caller,
+	s.log.Info("jobs index built", "module", "jobs", "kind", b.kind, "files", built.files, "bytes", built.bytes, "workers", 1,
+		"unreadable", unreadable, "overlaid", len(b.overlay), "rebuild_cause", b.cause, "trigger", b.trigger, "caller", b.caller,
 		"elapsed_ms", time.Since(started).Milliseconds(), "lock_held_ms", held.Milliseconds(), "lock_held_us", held.Microseconds())
 	return nil
 }
 
 type builtIndex struct {
-	index    map[string]*JobSnapshot // immutable snapshots; a packed child's job.Body is nil
+	index    map[string]*JobSnapshot // immutable snapshots
 	failures []indexReadFailure
 	files    int
 	bytes    int64
-	packed   int // jobs whose body was compressed into their snapshot
-	workers  int
 }
 
 type indexReadFailure struct {
 	name string
 	err  error
-}
-
-// readKindFolder reads every <id>.json of one kind folder with a bounded pool of workers. It takes no lock: a file
-// replaced meanwhile is read whole (writes are atomic renames) and the build's overlay supersedes it at the swap.
-// Workers freeze each job as they read it, so the codec runs off the lock and only on these fresh bytes.
-func (s *Store) readKindFolder(folder string) (builtIndex, error) {
-	names, err := s.files.List(folder, ".json")
-	if err != nil {
-		return builtIndex{}, err
-	}
-	if hook := s.indexReadHook; hook != nil {
-		hook()
-	}
-	type slot struct {
-		snap *JobSnapshot
-		size int64
-		err  error
-	}
-	slots := make([]slot, len(names))
-	workers := indexWorkerCount(len(names))
-	var next atomic.Int64
-	var wg sync.WaitGroup
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for {
-				i := int(next.Add(1)) - 1
-				if i >= len(names) {
-					return
-				}
-				job, size, err := s.readEnvelopeFile(folder + "/" + names[i])
-				slots[i].size = size
-				if err != nil {
-					slots[i].err = err
-					continue
-				}
-				// Own the fresh bytes here, off the lock: freezeJob packs a
-				// large child body once and drops the raw copy.
-				slots[i].snap = freezeJob(job)
-			}
-		}()
-	}
-	wg.Wait()
-	built := builtIndex{files: len(names), workers: workers}
-	jobs := make([]*JobSnapshot, 0, len(names))
-	for i, sl := range slots {
-		built.bytes += sl.size
-		if sl.err != nil {
-			built.failures = append(built.failures, indexReadFailure{name: names[i], err: sl.err})
-			continue
-		}
-		if sl.snap.packed != nil {
-			built.packed++
-		}
-		jobs = append(jobs, sl.snap)
-	}
-	sortSnapshots(jobs)
-	built.index = make(map[string]*JobSnapshot, len(jobs))
-	for _, snap := range jobs {
-		built.index[snap.job.ID] = snap
-	}
-	return built, nil
 }
 
 // readEnvelopeFile is filestore.ReadJSON for a job file that also reports the file's size, with the same bound and
@@ -260,4 +172,27 @@ func (s *Store) readEnvelopeFile(rel string) (Job, int64, error) {
 		return Job{}, size, fmt.Errorf("decode %s: %w", rel, err)
 	}
 	return job, size, nil
+}
+
+// readKindFolder projects one file at a time. Atomic replacements are read
+// whole; a concurrent write or move wins through the overlay at the swap.
+func (s *Store) readKindFolder(folder string) (builtIndex, error) {
+	names, err := s.files.List(folder, ".json")
+	if err != nil {
+		return builtIndex{}, err
+	}
+	if hook := s.indexReadHook; hook != nil {
+		hook()
+	}
+	built := builtIndex{files: len(names), index: make(map[string]*JobSnapshot, len(names))}
+	for _, name := range names {
+		job, size, err := s.readEnvelopeFile(folder + "/" + name)
+		built.bytes += size
+		if err != nil {
+			built.failures = append(built.failures, indexReadFailure{name: name, err: err})
+			continue
+		}
+		built.index[job.ID] = freezeJob(job)
+	}
+	return built, nil
 }

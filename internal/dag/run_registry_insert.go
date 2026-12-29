@@ -51,7 +51,7 @@ func (s *Store) insert(r *runDoc) (result error) {
 		return err
 	}
 	s.mu.Lock()
-	s.reg.runs[r.RunID] = r
+	s.reg.runs[r.RunID] = liveRunHeader(r)
 	s.reg.catalog++
 	s.mu.Unlock()
 	return nil

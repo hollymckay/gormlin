@@ -16,13 +16,12 @@ var errNoChange = errors.New("dag: no change")
 // kindDAG is the jobs-home kind of every run file this package owns.
 const kindDAG = "dag"
 
-// registry is the in-process copy of every run Body. The Store mutex guards
-// it; nothing outside this file touches the files directly.
+// The Store mutex guards the run list and routing fields.
 type registry struct {
 	loaded  bool
 	loading chan struct{}
 	dropped map[seam.OpaqueID]bool // lifecycle removals while the registry is cold
-	runs    map[seam.OpaqueID]*runDoc
+	runs    map[seam.OpaqueID]*runRow
 	catalog int64 // in-process change counter for snapshots; resets at exit
 	lastSeq int64 // last run sequence handed out by insert, so two inserts at once get distinct ones
 	holdSeq int64 // last worker-hold sequence handed out, so two runs opening holds at once get distinct ones
@@ -111,11 +110,15 @@ func (s *Store) readWithNotices(id seam.OpaqueID, fn func(*runDoc) error, deferr
 	if !ok {
 		return invalid("run_missing", "The DAG run does not exist.")
 	}
-	return fn(r)
+	run, _, err := s.readIndexedRun(id, r)
+	if err != nil {
+		return err
+	}
+	return fn(run)
 }
 
 // readAll gives fn every run in ascending sequence order.
-func (s *Store) readAll(fn func([]*runDoc) error) error {
+func (s *Store) readAll(fn func([]*runRow) error) error {
 	var notices []func()
 	s.mu.Lock()
 	defer func() {
@@ -131,7 +134,7 @@ func (s *Store) readAll(fn func([]*runDoc) error) error {
 	if err := s.loadLocked(&notices); err != nil {
 		return err
 	}
-	all := make([]*runDoc, 0, len(s.reg.runs))
+	all := make([]*runRow, 0, len(s.reg.runs))
 	for _, r := range s.reg.runs {
 		all = append(all, r)
 	}

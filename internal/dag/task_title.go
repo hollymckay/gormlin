@@ -28,9 +28,9 @@ func (s *Store) TaskTitle(_ context.Context, runID, taskID seam.OpaqueID) (strin
 	if !ok {
 		return "", nil
 	}
-	for _, t := range r.Tasks {
-		if t.ID == taskID {
-			return t.Spec.Title, nil
+	for _, t := range r.tasks {
+		if t.id == taskID {
+			return t.title, nil
 		}
 	}
 	return "", nil

@@ -32,6 +32,9 @@ func (b *browserWiring) observeNativeNavigation(ev cef.Event) {
 	if n.Phase == cef.NativeDocumentError && n.Flags&cef.NativeFlagMainFrame != 0 && b.siteGate != nil {
 		b.siteGate.mainPageFailed(int(n.BrowserID), n.URL)
 	}
+	if n.Phase == cef.NativeDocumentCreated {
+		b.endFindOnNewDocument(ev.Handle)
+	}
 	historyReason, historyEntryID, historyRequestID := "", "", uint64(0)
 	var visitor *seam.BrowserActor // read before b.mu, and only for a main-frame address that can record a visit
 	if n.Phase == cef.NativeAddressChange && n.Flags&cef.NativeFlagMainFrame != 0 && n.URL != "" {

@@ -140,13 +140,14 @@ func (s *Store) recordChildPublicationDurable(ctx context.Context, origin seam.O
 // available on the child and this process never delivers them to a parent.
 func (st *childState) adoptChildRecords(rec *childOriginRecord, earlier bool) (results, publications, unread int) {
 	rec.collapseResultRows()
+	rec.Command.Input = seam.Content{}
 	if st.earlier == nil {
 		st.earlier = make(map[seam.OpaqueID]struct{})
 	}
-	incoming := make(map[seam.OpaqueID]seam.ChildResultObservation, len(rec.Results))
+	incoming := make(map[seam.OpaqueID]struct{}, len(rec.Results))
 	for _, obs := range rec.Results {
-		incoming[obs.ResultID] = obs
-		st.setResultLocked(obs)
+		incoming[obs.ResultID] = struct{}{}
+		st.results[obs.ResultID] = resultHeader(obs)
 		if obs.ResultSequence > st.resultSeq {
 			st.resultSeq = obs.ResultSequence
 		}
@@ -160,7 +161,7 @@ func (st *childState) adoptChildRecords(rec *childOriginRecord, earlier bool) (r
 			unread++
 			continue
 		}
-		st.progress[progress.Publication.ResultID] = progress
+		st.progress[progress.Publication.ResultID] = progress.header()
 	}
 	rec.PublicationProgress = nil
 	for _, pub := range rec.Publications {

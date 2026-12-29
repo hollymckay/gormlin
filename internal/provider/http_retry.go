@@ -67,7 +67,7 @@ func retryableHTTPStatus(status int) bool {
 
 func httpProvider(routeType string) (string, bool) {
 	switch {
-	case strings.HasPrefix(routeType, "RT-OPENAI-API-"):
+	case strings.HasPrefix(routeType, "RT-OPENAI-API-"), routeType == "RT-OPENAI-SUBSCRIPTION-RESPONSES":
 		return "OpenAI", true
 	case strings.HasPrefix(routeType, "RT-ANTHROPIC-"):
 		return "Anthropic", true

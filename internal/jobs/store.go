@@ -13,8 +13,6 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
-	"sync/atomic"
-	"weak"
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
 	"github.com/jeffpierce/gormlin/internal/homes"
@@ -60,16 +58,6 @@ type Store struct {
 	queued        resultObservers // told when a result enters the outbox (outbox_signal.go)
 
 	skipped sync.Map // job id to the last decode error logged for it
-
-	confirming atomic.Bool // a background check of a list served without the full index is waiting (fast_list.go)
-
-	// pageKeys maps the published snapshot of the last indexed listing to the sort
-	// keys decoded from it, so paging that listing merges, sorts and scopes by
-	// those keys and decodes only the selected bodies (index_page.go). Guarded by
-	// mu. The key is weak: a snapshot that a later listing generation replaced is
-	// collectable, and the map is rebuilt for each indexed listing and cleared
-	// when listing falls back to the full path. It holds no job records.
-	pageKeys map[weak.Pointer[jobfiles.JobSnapshot]]pageKey
 
 	archived archivedQuiet // archived job list and DAG evidence (outbox_archived.go)
 	runs     runIndex      // command jobs by DAG run (run_index.go)
@@ -211,16 +199,6 @@ func (s *Store) writeBody(b body, onlyAbsent, deferred bool, report *jobfiles.Wr
 		s.runs.add(b.Record)
 	}
 	return storeErr("write job file", err)
-}
-
-// all returns every readable command job, oldest first. Unreadable files are
-// logged by jobfiles or here and skipped.
-func (s *Store) all() ([]body, error) {
-	files, err := s.jobs.List(Kind)
-	if err != nil {
-		return nil, storeErr("list job files", err)
-	}
-	return s.decodeAll(files), nil
 }
 
 // logState records a non-terminal control step (cancel or shutdown admitted,

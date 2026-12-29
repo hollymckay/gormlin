@@ -34,6 +34,16 @@ per-platform build results.
 
 - On each pin change, check Chromium's `extensions/browser/api/management/management_api_constants.h` (`kUninstallCanceledError`) against the exact Cancel reply in `internal/browser/cef/extension_uninstall_test.go`.
 
+## A correction that goes with the next CEF
+
+CEF 158.0.7 finds text but never scrolls to it (CEF issue #4372, repaired by
+upstream commit 32b9e355, which no 158 build has). Every build runs
+`tools/ceffindscroll` on the copy of the engine it ships, after the archive was
+checked against its pin; the SDK in the cache stays as published. It changes one
+argument of one call and stops the build when the engine does not hold that call
+exactly once, or when `pin.json` names another CEF. The update to a CEF with that
+commit removes the command and its three calls.
+
 ## Trusted input
 
 The host-injected click/key path must produce `isTrusted === true` events on a

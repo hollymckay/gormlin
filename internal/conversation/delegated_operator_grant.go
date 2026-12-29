@@ -118,7 +118,7 @@ func (s *Store) legacyChildAssignmentGrant(id seam.OpaqueID) (*seam.OperatorGran
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	for _, records := range []map[seam.OpaqueID]childOriginRecord{st.light, st.origins, st.recoveredOrigins} {
+	for _, records := range []map[seam.OpaqueID]childOriginRecord{st.origins, st.recoveredOrigins} {
 		for _, record := range records {
 			if record.Admission.Child.ConversationID == id {
 				return record.Admission.OperatorGrant.Clone(), true
