@@ -22,7 +22,7 @@ type historyPlan struct {
 // size of the change, plus one hash of each record of the few mutable lists.
 func (e *cachedHistory) plan(h *goalHistory) (historyPlan, error) {
 	e.mu.Lock()
-	counts, hashes := e.counts, e.hashes
+	counts, hashes, memberships := e.counts, e.hashes, e.h.Memberships
 	e.mu.Unlock()
 	p := historyPlan{hashes: map[string][]uint64{}}
 	for _, l := range histLists {
@@ -32,7 +32,7 @@ func (e *cachedHistory) plan(h *goalHistory) (historyPlan, error) {
 			next = append([]uint64(nil), hashes[l.name]...)
 		}
 		for i := 0; i < n; i++ {
-			if i < base && !l.mutable {
+			if i < base && !l.mutable && (!l.fact || h.Memberships[i].OriginID == memberships[i].OriginID) {
 				continue
 			}
 			raw, err := json.Marshal(l.record(h, i))
@@ -155,13 +155,8 @@ func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, er
 	// A detached reader may have raced an append. Never truncate while
 	// reading; only the writer, under this goal's lock, can discard a tail.
 	if e.repair != nil {
-		if err = cutSidecar(path, committed); err != nil {
+		if err = repairSidecar(path, committed, e.repair); err != nil {
 			return out, err
-		}
-		if len(e.repair) > 0 {
-			if err = appendSidecar(path, e.repair, committed, false); err != nil {
-				return out, err
-			}
 		}
 		e.repair = nil
 	}

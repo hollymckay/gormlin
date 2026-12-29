@@ -3,6 +3,7 @@ package storagesweep
 import (
 	"errors"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/conversation"
@@ -89,7 +90,10 @@ func (p *pass) goneByHand(id, kind, step string, cause error) {
 // heldByGoal says whether a retained goal lists the child job as its work; a goal reads its children while it
 // runs and when it is looked at later, so a timer leaves the job alone (a person's own delete does not ask).
 func (p *pass) heldByGoal(t *tally, id string) bool {
-	holds, err := p.holdsFor(true)
+	if p.retainedHolds == nil {
+		p.retainedHolds = sync.OnceValues(func() (Holds, error) { return p.s.cfg.Work.Holds(p.ctx, true) })
+	}
+	holds, err := p.retainedHolds()
 	if err != nil {
 		p.itemFailed(t, "holds", id, err)
 		return true

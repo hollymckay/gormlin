@@ -25,6 +25,10 @@ type attribution struct {
 	childRecoveryMu     sync.Mutex
 	mu                  sync.Mutex // guards everything below; held only for map operations
 	built               bool
+	dirty               bool // reconcile archive/restore against body-free envelopes
+	rows                map[seam.OpaqueID]goalRow
+	loading             map[seam.OpaqueID]*indexRead
+	operations, items   map[seam.OpaqueID][]*seam.GoalControlEvent
 	attempt             map[seam.OpaqueID]attemptOwner
 	origin              map[seam.OpaqueID]seam.OpaqueID
 	conv                map[seam.OpaqueID][]childConversationOwner
@@ -33,60 +37,6 @@ type attribution struct {
 	valid               map[revisionKey]struct{}                  // goal revisions already confirmed to exist
 	pending             map[seam.OpaqueID][]membershipRecord
 	timers              map[seam.OpaqueID]*time.Timer
-}
-
-// ensureAttributionIndex builds the attempt and origin indexes from the goals on first use.
-func (s *Store) ensureAttributionIndex() error {
-	s.attr.mu.Lock()
-	built := s.attr.built
-	s.attr.mu.Unlock()
-	if built {
-		return nil
-	}
-	s.attr.buildMu.Lock()
-	defer s.attr.buildMu.Unlock()
-	s.attr.mu.Lock()
-	built = s.attr.built
-	s.attr.mu.Unlock()
-	if built {
-		return nil
-	}
-	started := time.Now()
-	goals, err := s.withLists("memberships", "children")
-	if err != nil {
-		return err
-	}
-	attempts := map[seam.OpaqueID]attemptOwner{}
-	origins := map[seam.OpaqueID]seam.OpaqueID{}
-	convs := map[seam.OpaqueID][]childConversationOwner{}
-	legacy := map[seam.OpaqueID]seam.OpaqueID{}
-	for _, g := range goals {
-		for _, m := range g.body.Memberships {
-			if _, dup := attempts[m.AttemptID]; !dup {
-				attempts[m.AttemptID] = attemptOwner{goal: g.id(), revision: m.GoalRevision, role: m.WorkRole}
-			}
-		}
-		for _, c := range g.body.Children {
-			if _, dup := origins[c.WorkOriginID]; !dup {
-				origins[c.WorkOriginID] = g.id()
-			}
-			if c.Kind == "" && len(c.ConversationIDs) == 0 {
-				legacy[c.WorkOriginID] = g.id()
-			}
-			for _, conversation := range c.ConversationIDs {
-				convs[conversation] = append(convs[conversation], childConversationOwner{g.id(), c.WorkOriginID})
-			}
-		}
-	}
-	s.attr.mu.Lock()
-	s.attr.attempt, s.attr.origin, s.attr.conv, s.attr.built = attempts, origins, convs, true
-	s.attr.legacyChildren = legacy
-	if s.attr.valid == nil {
-		s.attr.valid = map[revisionKey]struct{}{}
-	}
-	s.attr.mu.Unlock()
-	s.logEvent("goal attribution index built", "goals", len(goals), "attempts", len(attempts), "origins", len(origins), "child_conversations", len(convs), "elapsed_ms", time.Since(started).Milliseconds())
-	return nil
 }
 
 func (s *Store) attemptOwnerOf(attempt seam.OpaqueID) (attemptOwner, bool) {

@@ -39,7 +39,7 @@ func (s *Store) ChildConversationGoals(conversation seam.OpaqueID) ([]seam.Opaqu
 type childConversationOwner struct{ goal, origin seam.OpaqueID }
 
 func (s *Store) childConversationOwners(conversation seam.OpaqueID) ([]childConversationOwner, error) {
-	if err := s.ensureAttributionIndex(); err != nil {
+	if err := s.indexWorking(); err != nil {
 		return nil, err
 	}
 	s.attr.mu.Lock()

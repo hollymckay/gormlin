@@ -57,7 +57,7 @@ type Holds struct {
 
 // Work is what the sweep asks of the owners of child, DAG, goal and command jobs. Nil leaves work jobs alone.
 type Work interface {
-	// Holds reads the jobs an unfinished goal or run still uses. all also reads every retained goal (for deletes).
+	// Holds reads live owners for archive, or all retained goal children for delete.
 	Holds(ctx context.Context, all bool) (Holds, error)
 	// ChildSettled is nil when the child has no turn running and no result still owed to its parent.
 	ChildSettled(ctx context.Context, job jobfiles.Job) error

@@ -62,11 +62,12 @@ type pass struct {
 
 	// What the owners of work jobs said was in use (work_rule.go), when, and how many moves ago; the children whose
 	// delivery to their parent was checked before the placement lease, by the file version checked.
-	holds      Holds
-	holdsAt    time.Time
-	holdsMoves int
-	settled    map[string]time.Time
-	unstamped  int // archived items with no recorded archive time, which age never deletes
+	holds         Holds
+	holdsAt       time.Time
+	holdsMoves    int
+	retainedHolds func() (Holds, error)
+	settled       map[string]time.Time
+	unstamped     int // archived items with no recorded archive time, which age never deletes
 }
 
 func (p *pass) tally(kind string) *tally {

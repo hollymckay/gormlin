@@ -2,72 +2,95 @@ package goals
 
 import (
 	"sort"
-	"strings"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// Only unfinished work belongs on the startup queue. An ended goal can
-// still owe the first accounting of a completion, a cancellation result or
-// a child's outcome. Enqueue the id before publishing that state, dequeue
-// after settlement. A crash on either side can leave an extra id but not
-// hide a pending operation. Only the goal itself says what work is due.
-const pendingFolder = "goal-work"
+// Derive the queue from durable records at boot and after every save. Each
+// recovery visits only the goals owing its particular kind of work.
+type workDue uint8
 
-func (g *goal) pendingWork() bool {
+const (
+	oweCancellation workDue = 1 << iota
+	oweCommand
+	oweChild
+	oweAttribution
+	oweAccounting
+)
+
+func (g *goal) pendingWork() (due workDue) {
+	if !goalEnded(g) {
+		return 0
+	}
 	for _, c := range g.body.Cancellations {
 		if cancellationPending(c.State) {
-			return true
+			due |= oweCancellation
 		}
 	}
+	attributed := settledAttributions(g)
 	for _, c := range g.body.Children {
+		if c.Kind == childKindJob {
+			if c.State == "outstanding" {
+				due |= oweCommand
+			}
+			continue
+		}
 		if c.State == "outstanding" {
-			return true
+			due |= oweChild
+		}
+		if !attributed[c.WorkOriginID] {
+			due |= oweAttribution
 		}
 	}
 	for _, r := range completionReceipts(g) {
-		found := false
-		for _, a := range g.body.Accounting {
-			if a.CompletionReceiptID == r.ReceiptID {
-				found = true
-				break
-			}
+		if !g.settled(r) {
+			due |= oweAccounting
 		}
-		if !found {
+	}
+	return due
+}
+
+func (g *goal) settled(r seam.GoalReceipt) bool {
+	if len(g.body.Unallocated) > 0 {
+		return false
+	}
+	for i := len(g.body.Accounting) - 1; i >= 0; i-- {
+		a := g.body.Accounting[i]
+		if a.CompletionReceiptID != r.ReceiptID {
+			continue
+		}
+		if a.State != "settled" || a.GoalRevision != r.Revision {
+			return false
+		}
+		// A projected header has already been checked on the open sidecar.
+		if g.hist == nil {
 			return true
 		}
+		return membershipsCovered(g.body.Memberships, r.Revision, a.Accounting.Attempts, func(a seam.GoalAttemptAccounting) seam.GoalUsageMembership { return a.Membership })
 	}
 	return false
 }
 
-func (s *Store) pendingGoals() ([]*goal, error) {
-	names, err := s.homes.Files.List(pendingFolder, ".json")
-	if err != nil {
-		return nil, err
+func membershipsCovered[T any](ms []membershipRecord, rev uint64, attempts []T, membership func(T) seam.GoalUsageMembership) bool {
+	seen := make(map[seam.GoalUsageMembership]bool, len(attempts))
+	for _, a := range attempts {
+		seen[membership(a)] = true
 	}
-	var out []*goal
-	for _, name := range names {
-		id := seam.OpaqueID(strings.TrimSuffix(name, ".json"))
-		job, err := s.readJob(id)
-		if isMissingGoal(err) {
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		g, err := decodeGoal(job)
-		if err != nil {
-			return nil, err
-		}
-		if goalEnded(g) {
-			out = append(out, g)
+	for _, m := range ms {
+		if m.GoalRevision <= rev && !seen[seam.GoalUsageMembership{AttemptID: m.AttemptID, WorkRole: m.WorkRole, GoalRevision: m.GoalRevision}] {
+			return false
 		}
 	}
-	sortGoals(out)
-	return out, nil
+	return true
 }
 
-func (s *Store) recovering(lists ...string) ([]*goal, error) {
+func (s *Store) pendingGoals() ([]goalRow, error) {
+	if err := s.ensureAttributionIndex(); err != nil {
+		return nil, err
+	}
+	return s.indexRows(true), nil
+}
+func (s *Store) recovering(want workDue, lists ...string) ([]*goal, error) {
 	goals, err := s.unfinished()
 	if err != nil {
 		return nil, err
@@ -77,7 +100,17 @@ func (s *Store) recovering(lists ...string) ([]*goal, error) {
 		return nil, err
 	}
 	for _, row := range pending {
-		g, err := s.hist.selected(row.job, lists...)
+		if row.owes&want == 0 {
+			continue
+		}
+		job, err := s.readJob(row.id)
+		if isMissingGoal(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		g, err := s.hist.selected(job, lists...)
 		if err != nil {
 			return nil, err
 		}

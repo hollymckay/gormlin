@@ -42,7 +42,7 @@ func (r *Runtime) recoverChildConversation(ctx context.Context, conversation sea
 			return err
 		}
 	}
-	if err := r.store.RecoverRetainedGoalChildren(ctx, chain...); err != nil {
+	if err := r.store.ChildRecoveryError(chain); err != nil {
 		return err
 	}
 	if len(chain) > 1 {

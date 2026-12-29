@@ -18,7 +18,7 @@ func (s *Store) GoalChildAttributionRecoveryPage(ctx context.Context, cursor str
 	if limit == 0 {
 		limit = 25
 	}
-	goals, err := s.recovering("children", "memberships", "specs")
+	goals, err := s.recovering(oweAttribution, "children", "memberships", "specs")
 	if err != nil {
 		return out, err
 	}

@@ -2,6 +2,7 @@ package goals
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
@@ -24,9 +25,16 @@ func ActiveChildHolds(ctx context.Context, files *jobfiles.Store) (ChildHolds, e
 	if err != nil {
 		return nil, fmt.Errorf("read unfinished goals: %w", err)
 	}
-	return childHolds(ctx, goalJobs, func(g *goal) bool {
-		return g.body.State != seam.GoalCompleted && g.body.State != seam.GoalStopped
-	})
+	holds := ChildHolds{}
+	for _, job := range goalJobs {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if err := collectChildHolds(job, holds, true); err != nil {
+			return nil, err
+		}
+	}
+	return holds, nil
 }
 
 // AllChildHolds is the children of every retained goal, hot and archived, finished or not.
@@ -34,29 +42,50 @@ func AllChildHolds(ctx context.Context, files *jobfiles.Store) (ChildHolds, erro
 	if files == nil {
 		return nil, fmt.Errorf("goal work ownership is unavailable")
 	}
-	retained, err := files.ListRetainedStrict(KindGoal)
+	holds := ChildHolds{}
+	_, _, err := files.ScanRetainedKind(ctx, KindGoal, func(e jobfiles.RetainedEntry) error {
+		if e.Problem != "" {
+			return jobfiles.RetainedProblemError(e)
+		}
+		if e.Job.Kind != KindGoal {
+			return nil
+		}
+		return collectChildHolds(e.Job, holds, false)
+	})
 	if err != nil {
 		return nil, fmt.Errorf("read retained goal work: %w", err)
 	}
-	return childHolds(ctx, retained, func(*goal) bool { return true })
+	return holds, nil
 }
 
-func childHolds(ctx context.Context, goalJobs []jobfiles.Job, include func(*goal) bool) (ChildHolds, error) {
-	holds := ChildHolds{}
-	for _, job := range goalJobs {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		g, err := decodeProcessGoal(job)
-		if err != nil {
-			return nil, fmt.Errorf("read goal %s: %w", job.ID, err)
-		}
-		if !include(g) {
-			continue
-		}
-		for _, child := range g.body.Children {
-			holds[string(child.WorkOriginID)] = job.ID
-		}
+// The sweep needs neither the goal's plan nor its usage records. Inline
+// goals have a children array; sidecars have mutable child rows.
+func collectChildHolds(job jobfiles.Job, holds ChildHolds, active bool) error {
+	var head struct {
+		State        seam.GoalState `json:"state"`
+		HistoryBytes int64          `json:"history_bytes"`
+		Children     []childRecord  `json:"children"`
 	}
-	return holds, nil
+	if err := json.Unmarshal(job.Body, &head); err != nil {
+		return fmt.Errorf("read goal %s: %w", job.ID, err)
+	}
+	if active && (head.State == seam.GoalCompleted || head.State == seam.GoalStopped) {
+		return nil
+	}
+	if head.HistoryBytes > 0 {
+		hs := processHistory.Load()
+		if hs == nil {
+			return fmt.Errorf("goals: authority unavailable")
+		}
+		g := &goal{job: job}
+		g.body.HistoryBytes = head.HistoryBytes
+		if err := hs.projectHistory(g, []string{"children"}); err != nil {
+			return err
+		}
+		head.Children = g.body.Children
+	}
+	for _, c := range head.Children {
+		holds[string(c.WorkOriginID)] = job.ID
+	}
+	return nil
 }

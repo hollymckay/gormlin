@@ -77,7 +77,11 @@ func (s *Store) CompletionReceipt(ctx context.Context, principal, goalID, receip
 	if s == nil || s.homes == nil || goalID == "" || receipt == "" {
 		return seam.GoalReceipt{}, fmt.Errorf("goals: goal and completion receipt required")
 	}
-	g, err := s.load(goalID)
+	job, err := s.readJob(goalID)
+	if err != nil {
+		return seam.GoalReceipt{}, err
+	}
+	g, err := s.hist.selected(job, "receipts")
 	if err != nil {
 		return seam.GoalReceipt{}, err
 	}

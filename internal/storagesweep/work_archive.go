@@ -45,7 +45,7 @@ func (p *pass) workBefore(kind string) func(jobfiles.Job) string {
 		if !finished(job.State) {
 			return notFinishedWork(kind, job.State)
 		}
-		holds, err := p.holdsFor(false)
+		holds, err := p.holdsFor()
 		if err != nil {
 			p.itemFailed(t, "holds", kind, err)
 			return "holds_unreadable"

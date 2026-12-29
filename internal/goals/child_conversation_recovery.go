@@ -60,8 +60,17 @@ func (s *Store) recordChildConversation(id, origin, conversation seam.OpaqueID, 
 }
 
 func (s *Store) RecoverGoalChildConversation(conversation seam.OpaqueID, admission seam.ChildAdmission) (bool, error) {
-	if err := s.ensureAttributionIndex(); err != nil {
-		return false, err
+	if !s.indexed() {
+		for _, source := range []seam.OpaqueID{admission.Source.ConversationID, admission.RootConversationID} {
+			if source != "" {
+				if err := s.indexConversation(context.Background(), source); err != nil {
+					return false, err
+				}
+			}
+		}
+		if err := s.indexWorking(); err != nil {
+			return false, err
+		}
 	}
 	id, found := s.originOwnerOf(admission.WorkOriginID)
 	if !found {
@@ -72,7 +81,7 @@ func (s *Store) RecoverGoalChildConversation(conversation seam.OpaqueID, admissi
 
 // Read each older unlinked origin once by exact ID, including archived
 // assignments. Failures retry independently of the chat that triggered this.
-func (s *Store) RecoverRetainedGoalChildren(ctx context.Context, chain ...seam.OpaqueID) error {
+func (s *Store) RecoverRetainedGoalChildren(ctx context.Context) error {
 	if err := s.ensureAttributionIndex(); err != nil {
 		return err
 	}
@@ -90,6 +99,10 @@ func (s *Store) RecoverRetainedGoalChildren(ctx context.Context, chain ...seam.O
 		delete(s.attr.legacyChildren, origin)
 		s.attr.mu.Unlock()
 	}
+	return nil
+}
+
+func (s *Store) ChildRecoveryError(chain []seam.OpaqueID) error {
 	s.attr.mu.Lock()
 	defer s.attr.mu.Unlock()
 	for _, conversation := range chain {

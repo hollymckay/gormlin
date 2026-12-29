@@ -97,6 +97,12 @@ func (s *Store) observeGoalChanges() {
 		return
 	}
 	s.homes.Jobs.ObserveChanges(func(kind string) {
+		if (kind == KindGoal || kind == "") && s.cache.writing.Load() == 0 {
+			s.attr.mu.Lock()
+			s.attr.built = false
+			s.attr.dirty = true
+			s.attr.mu.Unlock()
+		}
 		if s.cache.foreign(kind) {
 			s.logEvent("goal cache dropped", "cause", "a goal job was changed, archived or deleted outside this store", "kind", kind,
 				"effect", "the next read of the goals lists them again")

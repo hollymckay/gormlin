@@ -50,7 +50,7 @@ func (s *Store) GoalExecutionForChildOrigin(_ context.Context, parentResource, o
 
 // childOriginExecution reads the goal file's durable link; it takes no lock.
 func (s *Store) childOriginExecution(parentResource, origin seam.OpaqueID) (seam.GoalExecutionCaptureReply, error) {
-	goals, err := s.recovering("children", "specs")
+	goals, err := s.recovering(oweChild|oweCommand, "children", "specs")
 	if err != nil {
 		return seam.GoalExecutionCaptureReply{}, err
 	}

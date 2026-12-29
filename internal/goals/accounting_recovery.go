@@ -58,7 +58,11 @@ func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, goalID 
 	if s == nil || s.homes == nil || goalID == "" {
 		return nil, fmt.Errorf("goals: goal is required")
 	}
-	g, err := s.load(goalID)
+	job, err := s.readJob(goalID)
+	if err != nil {
+		return nil, err
+	}
+	g, err := s.hist.selected(job, "receipts", "memberships", "children", "unallocated", accountingList)
 	if err != nil {
 		return nil, err
 	}
@@ -66,16 +70,7 @@ func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, goalID 
 	if !missingOnly {
 		return receipts, nil
 	}
-	// Startup repairs only a crash between completion and its first save.
-	return slices.DeleteFunc(receipts, func(r seam.GoalReceipt) bool {
-		for _, saved := range g.body.Accounting {
-			if saved.CompletionReceiptID == r.ReceiptID {
-				s.log.Debug("goal usage already saved at startup", "module", "goals", "goal_id", goalID, "receipt_id", r.ReceiptID)
-				return true
-			}
-		}
-		return false
-	}), nil
+	return slices.DeleteFunc(receipts, g.settled), nil
 }
 
 // CompletedAccountingRecoveryPage walks only queued settlements in stable keyset
@@ -99,16 +94,19 @@ func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor stri
 		return seam.GoalAccountingRecoveryPage{}, err
 	}
 	out := seam.GoalAccountingRecoveryPage{}
-	var last *goal
+	var last goalRow
 	for _, g := range goals {
-		if (g.body.State != seam.GoalCompleted && g.body.State != seam.GoalStopped) || (afterID != "" && !afterGoalCursor(g.job.CreatedAt, string(g.id()), afterTime, afterID)) {
+		if g.owes&oweAccounting == 0 {
+			continue
+		}
+		if afterID != "" && !afterGoalCursor(g.created, string(g.id), afterTime, afterID) {
 			continue
 		}
 		if len(out.Goals) == limit {
-			out.NextCursor = encodeCursor(stamp(last.job.CreatedAt), string(last.id()))
+			out.NextCursor = encodeCursor(stamp(last.created), string(last.id))
 			break
 		}
-		out.Goals = append(out.Goals, seam.GoalAccountingRecoveryTarget{GoalID: g.id(), PrincipalID: g.body.PrincipalID})
+		out.Goals = append(out.Goals, seam.GoalAccountingRecoveryTarget{GoalID: g.id, PrincipalID: g.principal})
 		last = g
 	}
 	return out, nil

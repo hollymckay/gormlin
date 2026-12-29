@@ -89,7 +89,7 @@ func (s *Store) RecordGoalUsageAttributionRepairs(ctx context.Context, repairs [
 	if applied == 0 {
 		return changes, errors.Join(failures...)
 	}
-	if g.hasPendingRepairWrites() {
+	if len(observed) > 0 || g.hasPendingRepairWrites() {
 		if err = s.save(g); err != nil {
 			for i := range changes {
 				changes[i] = false

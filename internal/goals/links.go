@@ -95,7 +95,9 @@ func (s *Store) AttributeUsageAttempt(ctx context.Context, goalID seam.OpaqueID,
 	// Which goal an attempt belongs to is decided across every goal (link lock); the index answers it.
 	s.cross.link.Lock()
 	defer s.cross.link.Unlock()
-	if err := s.ensureAttributionIndex(); err != nil {
+	// The provider boundary just admitted a fresh attempt (message/policy_admission.go).
+	// Recovery of historical attempts checks the complete ownership table instead.
+	if err := s.indexOne(ctx, goalID); err != nil {
 		return err
 	}
 	conflict := false

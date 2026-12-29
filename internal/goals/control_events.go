@@ -3,137 +3,118 @@ package goals
 import (
 	"context"
 	"fmt"
-	"sort"
-
 	"github.com/jeffpierce/gormlin/internal/seam"
+	"slices"
+	"sort"
 )
 
-func (s *Store) GoalControlEventsForInboxItems(ctx context.Context, ids []seam.OpaqueID) ([]seam.GoalControlEvent, error) {
-	ids = uniqueControlIDs(ids)
+func cloneControl(e seam.GoalControlEvent) seam.GoalControlEvent {
+	e.InboxItemIDs = slices.Clone(e.InboxItemIDs)
+	e.Admission = cloneAdmission(e.Admission)
+	if e.CommandReceipt != nil {
+		r := *e.CommandReceipt
+		e.CommandReceipt = &r
+	}
+	return e
+}
+func (s *Store) GoalControlEventsForInboxItems(ctx context.Context, conversation seam.OpaqueID, ids []seam.OpaqueID) ([]seam.GoalControlEvent, error) {
+	events := []seam.GoalControlEvent{}
 	if len(ids) == 0 {
-		return []seam.GoalControlEvent{}, nil
+		return events, nil
 	}
-	requested := make(map[seam.OpaqueID]bool, len(ids))
-	for _, id := range ids {
-		requested[id] = true
-	}
-	events, err := s.controlEventsWhere(func(d seam.GoalContinuationDecision) bool {
-		for _, id := range decisionInboxIDs(d) {
-			if requested[id] {
-				return true
-			}
-		}
-		return false
-	})
-	if err != nil {
+	if err := s.indexConversation(ctx, conversation); err != nil {
 		return nil, err
 	}
-	filtered := events[:0]
-	for _, event := range events {
-		for _, id := range event.InboxItemIDs {
-			if requested[id] {
-				filtered = append(filtered, event)
-				break
+	seen := make(map[*seam.GoalControlEvent]bool)
+	s.attr.mu.Lock()
+	for _, id := range ids {
+		for _, event := range s.attr.items[id] {
+			if !seen[event] {
+				seen[event] = true
+				events = append(events, cloneControl(*event))
 			}
 		}
 	}
-	sortControlEvents(filtered)
-	return filtered, nil
+	s.attr.mu.Unlock()
+	sortControlEvents(events)
+	return events, nil
 }
-
-func (s *Store) GoalControlEventsForOperation(ctx context.Context, operation seam.OpaqueID) ([]seam.GoalControlEvent, error) {
+func (s *Store) GoalControlEventsForOperation(ctx context.Context, conversation, operation seam.OpaqueID) ([]seam.GoalControlEvent, error) {
 	if operation == "" {
 		return nil, fmt.Errorf("goals: exact operation id required")
 	}
-	all, err := s.GoalControlEventsForOperations(ctx, []seam.OpaqueID{operation})
+	all, err := s.GoalControlEventsForOperations(ctx, conversation, []seam.OpaqueID{operation})
 	return all[operation], err
 }
-
-func (s *Store) GoalControlEventsForOperations(ctx context.Context, operations []seam.OpaqueID) (map[seam.OpaqueID][]seam.GoalControlEvent, error) {
-	operations = uniqueControlIDs(operations)
+func (s *Store) GoalControlEventsForOperations(ctx context.Context, conversation seam.OpaqueID, operations []seam.OpaqueID) (map[seam.OpaqueID][]seam.GoalControlEvent, error) {
 	result := make(map[seam.OpaqueID][]seam.GoalControlEvent, len(operations))
-	wanted := make(map[seam.OpaqueID]bool, len(operations))
-	for _, id := range operations {
-		result[id] = []seam.GoalControlEvent{}
-		wanted[id] = true
-	}
 	if len(operations) == 0 {
 		return result, nil
 	}
-	events, err := s.controlEventsWhere(func(d seam.GoalContinuationDecision) bool {
-		return d.Admission != nil && wanted[d.Admission.OperationID]
-	})
-	if err != nil {
+	if err := s.indexConversation(ctx, conversation); err != nil {
 		return nil, err
 	}
-	for _, event := range events {
-		if event.Admission != nil {
-			result[event.Admission.OperationID] = append(result[event.Admission.OperationID], event)
+	s.attr.mu.Lock()
+	for _, id := range operations {
+		if id != "" {
+			result[id] = []seam.GoalControlEvent{}
+			for _, event := range s.attr.operations[id] {
+				result[id] = append(result[id], cloneControl(*event))
+			}
 		}
 	}
-	for _, id := range operations {
-		sortControlEvents(result[id])
+	s.attr.mu.Unlock()
+	for _, events := range result {
+		sortControlEvents(events)
 	}
 	return result, nil
 }
 
-// controlEventsWhere builds control events from every goal's decisions that
-// match, resolving a command-bounded decision's receipt within its own goal.
-func (s *Store) controlEventsWhere(match func(seam.GoalContinuationDecision) bool) ([]seam.GoalControlEvent, error) {
-	goals, err := s.withLists("decisions", "receipts", "children")
-	if err != nil {
-		return nil, err
+func (s *Store) controlEvents(g *goal) (events []seam.GoalControlEvent) {
+	receipts := make(map[seam.OpaqueID]*seam.GoalReceipt, len(g.body.Receipts))
+	for i := range g.body.Receipts {
+		r := &g.body.Receipts[i]
+		receipts[r.CommandID] = r
 	}
-	events := []seam.GoalControlEvent{}
-	for _, g := range goals {
-		for _, d := range g.body.Decisions {
-			if !match(d) {
+	for _, d := range g.body.Decisions {
+		items := decisionInboxIDs(d)
+		if d.BoundaryCommandID != "" {
+			receipt := receipts[d.BoundaryCommandID]
+			if receipt == nil {
+				// A command job's end, a check-in, a provider retry and a boot's restart turn are the
+				// host's own automatic continuations, keyed by a job id or a command id the host made up
+				// (goalruntime check_in.go), never a saved lifecycle command. The event is what the
+				// admitting turn writes its admission from (message retainGoalControlAdmissions).
+				if (childJobBoundary(g, d) || hostTimedContinuation(d)) && len(items) > 0 {
+					events = append(events, seam.GoalControlEvent{Kind: seam.GoalControlAutomaticContinuation, GoalID: d.GoalID,
+						GoalRevision: d.GoalRevision, DecisionID: d.DecisionID, InboxItemIDs: items,
+						BoundaryCommandID: d.BoundaryCommandID, Admission: cloneAdmission(d.Admission)})
+				} else if d.InboxBinding != nil && d.Admission == nil {
+					s.logWarn("goal continuation admission not recordable", "goal_id", d.GoalID, "decision_id", d.DecisionID,
+						"inbox_item_id", d.InboxBinding.InboxItemID, "boundary_command_id", d.BoundaryCommandID, "reason", d.Reason,
+						"cause", "command_boundary_without_receipt", "effect", "the turn that takes this inbox item records no admission on its decision")
+				}
 				continue
 			}
-			items := decisionInboxIDs(d)
-			if d.BoundaryCommandID != "" {
-				var receipt *seam.GoalReceipt
-				for i := range g.body.Receipts {
-					if g.body.Receipts[i].CommandID == d.BoundaryCommandID {
-						receipt = &g.body.Receipts[i]
-					}
-				}
-				if receipt == nil {
-					// A command job's end, a check-in, a provider retry and a boot's restart turn are the
-					// host's own automatic continuations, keyed by a job id or a command id the host made up
-					// (goalruntime check_in.go), never a saved lifecycle command. The event is what the
-					// admitting turn writes its admission from (message retainGoalControlAdmissions).
-					if (childJobBoundary(g, d) || hostTimedContinuation(d)) && len(items) > 0 {
-						events = append(events, seam.GoalControlEvent{Kind: seam.GoalControlAutomaticContinuation, GoalID: d.GoalID,
-							GoalRevision: d.GoalRevision, DecisionID: d.DecisionID, InboxItemIDs: items,
-							BoundaryCommandID: d.BoundaryCommandID, Admission: cloneAdmission(d.Admission)})
-					} else if d.InboxBinding != nil && d.Admission == nil {
-						s.logWarn("goal continuation admission not recordable", "goal_id", d.GoalID, "decision_id", d.DecisionID,
-							"inbox_item_id", d.InboxBinding.InboxItemID, "boundary_command_id", d.BoundaryCommandID, "reason", d.Reason,
-							"cause", "command_boundary_without_receipt", "effect", "the turn that takes this inbox item records no admission on its decision")
-					}
-					continue
-				}
-				kind, eligible := controlCommandKind(*receipt)
-				if !eligible || len(items) == 0 {
-					continue
-				}
-				view := controlReceiptView(*receipt)
-				events = append(events, seam.GoalControlEvent{Kind: kind, GoalID: receipt.GoalID, GoalRevision: d.GoalRevision,
-					DecisionID: d.DecisionID, InboxItemIDs: items, BoundaryCommandID: d.BoundaryCommandID,
-					CommandReceipt: &view, Admission: cloneAdmission(d.Admission)})
+			kind, eligible := controlCommandKind(*receipt)
+			if !eligible || len(items) == 0 {
 				continue
 			}
-			if d.BoundaryOperationID == "" || len(items) == 0 ||
-				(d.Outcome != seam.GoalBoundaryContinueReady && d.Outcome != seam.GoalBoundaryJoinInbox) {
-				continue
-			}
-			events = append(events, seam.GoalControlEvent{Kind: seam.GoalControlAutomaticContinuation, GoalID: d.GoalID,
-				GoalRevision: d.GoalRevision, DecisionID: d.DecisionID, InboxItemIDs: items,
-				BoundaryOperationID: d.BoundaryOperationID, Admission: cloneAdmission(d.Admission)})
+			view := controlReceiptView(*receipt)
+			events = append(events, seam.GoalControlEvent{Kind: kind, GoalID: receipt.GoalID, GoalRevision: d.GoalRevision,
+				DecisionID: d.DecisionID, InboxItemIDs: items, BoundaryCommandID: d.BoundaryCommandID,
+				CommandReceipt: &view, Admission: cloneAdmission(d.Admission)})
+			continue
 		}
+		if d.BoundaryOperationID == "" || len(items) == 0 ||
+			(d.Outcome != seam.GoalBoundaryContinueReady && d.Outcome != seam.GoalBoundaryJoinInbox) {
+			continue
+		}
+		events = append(events, seam.GoalControlEvent{Kind: seam.GoalControlAutomaticContinuation, GoalID: d.GoalID,
+			GoalRevision: d.GoalRevision, DecisionID: d.DecisionID, InboxItemIDs: items,
+			BoundaryOperationID: d.BoundaryOperationID, Admission: cloneAdmission(d.Admission)})
 	}
-	return events, nil
+	return events
 }
 
 func controlCommandKind(r seam.GoalReceipt) (seam.GoalControlEventKind, bool) {

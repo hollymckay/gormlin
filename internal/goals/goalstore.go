@@ -83,17 +83,26 @@ func (s *Store) withLists(lists ...string) ([]*goal, error) {
 	if err != nil {
 		return nil, err
 	}
-	list, err := jobs.List(KindGoal)
+	list, err := jobs.ListEnvelopes(KindGoal)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]*goal, 0, len(list))
-	for _, job := range list {
+	for _, envelope := range list {
+		job, err := s.readJob(seam.OpaqueID(envelope.ID))
+		if isMissingGoal(err) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
 		g, err := s.hist.selected(job, lists...)
 		if err != nil {
 			return nil, err
 		}
 		s.overlay(g)
+		g.job.Body = nil
+		g.read.Body = nil
 		out = append(out, g)
 	}
 	sortGoals(out)
@@ -127,13 +136,6 @@ func (s *Store) save(g *goal) error {
 		return err
 	}
 	ended := goalEnded(g)
-	pending := ended && g.pendingWork()
-	queue := pendingFolder + "/" + string(g.id()) + ".json"
-	if pending {
-		if err = s.homes.Files.WriteJSON(queue, g.id()); err != nil {
-			return err
-		}
-	}
 	s.cache.writing.Add(1)
 	out, err := s.hist.save(jobs, g)
 	s.cache.writing.Add(-1)
@@ -147,11 +149,9 @@ func (s *Store) save(g *goal) error {
 		s.hist.mu.Lock()
 		s.hist.byGoal[string(g.id())] = nil
 		s.hist.mu.Unlock()
-		if !pending {
-			if err = s.homes.Files.Remove(queue); err != nil {
-				s.logWarn("goal work queue removal failed", "goal_id", g.id(), "cause", err.Error())
-			}
-		}
+	}
+	if !out.skipped {
+		s.publishGoal(g, false)
 	}
 	id := g.id()
 	if out.skipped {

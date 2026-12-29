@@ -68,6 +68,7 @@ func NewStore(l *homes.Homes, resolver seam.GoalTargetResolver, log *slog.Logger
 		log = slog.Default()
 	}
 	s := &Store{homes: l, resolver: resolver, log: log, epoch: seam.NewOpaqueID(), ops: newOpMemory()}
+	s.attr.init()
 	if l != nil {
 		s.hist = newHistoryStore(l.Files, log)
 		processHistory.Store(s.hist)

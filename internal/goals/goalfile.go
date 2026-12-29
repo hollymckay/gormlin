@@ -113,8 +113,9 @@ type childJobWakeRecord struct {
 
 // goal is one loaded goal file.
 type goal struct {
-	job  jobfiles.Job
-	body goalBody
+	ownsMemberships bool // cloned before a repair adds provenance to an existing membership
+	job             jobfiles.Job
+	body            goalBody
 	// read is the file as it was read from disk, or as it was last written;
 	// a save that would write the same again is skipped.
 	read jobfiles.Job

@@ -48,11 +48,22 @@ type childLink struct {
 
 // childOf finds the goal a child work origin is linked to.
 func (s *Store) childOf(origin seam.OpaqueID) (childLink, bool) {
-	goals, err := s.withLists("children")
+	if s.ensureAttributionIndex() != nil {
+		return childLink{}, false
+	}
+	id, ok := s.originOwnerOf(origin)
+	if !ok {
+		return childLink{}, false
+	}
+	job, err := s.readJob(id)
 	if err != nil {
 		return childLink{}, false
 	}
-	if g, idx := findChild(goals, origin); g != nil {
+	g, err := s.hist.selected(job, "children")
+	if err != nil {
+		return childLink{}, false
+	}
+	if idx := childIndex(g, origin); idx >= 0 {
 		c := g.body.Children[idx]
 		return childLink{goal: g.id(), parent: c.ParentOperationID, revision: c.GoalRevision}, true
 	}

@@ -16,7 +16,7 @@ func cancellationPending(state string) bool {
 // that process ended before it observed the cancel. A Stop made by this
 // process is still being observed by it and is not listed.
 func (s *Store) PendingGoalCancellations(_ context.Context) ([]seam.GoalCancellationObservation, error) {
-	goals, err := s.recovering("cancellations")
+	goals, err := s.recovering(oweCancellation, "cancellations")
 	if err != nil {
 		return nil, err
 	}
