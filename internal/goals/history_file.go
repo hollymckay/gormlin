@@ -179,5 +179,5 @@ func repairSidecar(path string, committed int64, tail []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(tmp.Name(), path)
+	return replaceHistory(tmp.Name(), path)
 }
