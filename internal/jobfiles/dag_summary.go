@@ -34,8 +34,8 @@ type DAGSummaryPage struct {
 type dagSummaryProjector func(Job) (seam.DAGRunSummary, error)
 
 // The published view is immutable. Writers and the background worker share
-// the rest of the state under the existing root mutex. Kind == "" in changes
-// marks a removal, leaving an invalid DAG body distinguishable from a removal.
+// the rest under the root mutex. A false change is a removal; the worker
+// reads a replacement from disk only when it needs to project that run.
 type dagSummaryState struct {
 	published  atomic.Pointer[dagSummaryView]
 	running    atomic.Bool
@@ -45,7 +45,7 @@ type dagSummaryState struct {
 	generation uint64
 	failedID   string // under mu, empty if the failure cannot be attributed to a particular job
 	base       *dagSummaryView
-	changes    map[string]Job
+	changes    map[string]bool
 }
 
 type dagSummaryView struct {
@@ -139,9 +139,9 @@ func (s *Store) dagSummaryChangedLocked(id string, job Job) {
 	}
 	if d.base != nil {
 		if d.changes == nil {
-			d.changes = make(map[string]Job)
+			d.changes = make(map[string]bool)
 		}
-		d.changes[id] = job
+		d.changes[id] = job.Kind != ""
 	}
 	d.published.Store(&dagSummaryView{state: DAGSummaryLoading, cause: "run_changed"})
 	s.kickDAGSummary(d.project)

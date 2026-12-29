@@ -50,7 +50,7 @@ func readCommittedRollovers() committedRollovers {
 func spawnedChildConversationIDs(_ context.Context) (map[seam.OpaqueID]struct{}, error) {
 	out := map[seam.OpaqueID]struct{}{}
 	seeds := make([]seam.OpaqueID, 0)
-	for _, rec := range allKnownChildAdmissions() {
+	for _, rec := range allLoadedChildOrigins() {
 		id := rec.Admission.Child.ConversationID
 		out[id] = struct{}{}
 		seeds = append(seeds, id)

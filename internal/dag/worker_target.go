@@ -2,6 +2,7 @@ package dag
 
 import (
 	"context"
+	"slices"
 	"strconv"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -33,10 +34,10 @@ func (s *Store) QualifyReviewOrigin(ctx context.Context, id seam.DAGWorkerIdenti
 // runOfOrigin returns a private copy of the run whose attempt owns origin.
 func (s *Store) runOfOrigin(origin seam.OpaqueID) (*runDoc, error) {
 	var found *runDoc
-	err := s.readAll(func(all []*runDoc) error {
+	err := s.readAll(func(all []*runRow) error {
 		for _, r := range all {
-			if _, a := r.attemptByOrigin(origin); a != nil {
-				c, err := cloneRun(r)
+			if slices.Contains(r.origins, origin) {
+				c, _, err := s.readIndexedRun(r.RunID, r)
 				found = c
 				return err
 			}

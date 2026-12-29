@@ -8,12 +8,6 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// readChildSnapshot returns a captured result of this process for the producer
-// that owns it, together with the retained snapshot its run can be read from
-// when an earlier process captured it, after the guards a reader must pass
-// (producer capability, pending captures, association). The observation is
-// captured under st.mu; reading its uncut run (full) happens off the lock, in
-// the caller.
 func readChildSnapshot(_ context.Context, producer *WorkProducer, resultID seam.OpaqueID) (childResultSnapshot, error) {
 	var out childResultSnapshot
 	if producer == nil {
@@ -36,7 +30,7 @@ func readChildSnapshot(_ context.Context, producer *WorkProducer, resultID seam.
 	st.mu.Lock()
 	obs, ok := st.results[resultID]
 	if ok {
-		out = st.snapshotLocked(obs)
+		out = childResultSnapshot{obs: obs}
 	}
 	st.mu.Unlock()
 	if err = checkPendingChildCaptureResult(root, resultID); err != nil {
@@ -51,16 +45,13 @@ func readChildSnapshot(_ context.Context, producer *WorkProducer, resultID seam.
 	return out, nil
 }
 
-// readChildResult returns a captured result of this process for the producer
-// that owns it, with the whole run of an earlier process's row restored from
-// its retained snapshot. An uncut result comes back as held; a cut one whose
-// run cannot be restored is an explicit error, never a projected nil.
+// readChildResult opens only the retained assignment of the selected result.
 func readChildResult(ctx context.Context, producer *WorkProducer, resultID seam.OpaqueID) (seam.ChildResultObservation, error) {
 	v, err := readChildSnapshot(ctx, producer, resultID)
 	if err != nil {
 		return seam.ChildResultObservation{}, err
 	}
-	return v.full()
+	return v.full(producer.store)
 }
 
 func (s *Store) ReadChildResult(ctx context.Context, producer *WorkProducer, resultID seam.OpaqueID) (seam.ChildResultObservation, error) {
@@ -131,6 +122,10 @@ func (s *Store) ReadPendingChildResults(ctx context.Context, producer *WorkProdu
 	out.Results = make([]seam.ChildResultObservation, 0, len(pending))
 	total := 0
 	for _, obs := range pending {
+		obs, err = (childResultSnapshot{obs: obs}).full(s)
+		if err != nil {
+			return out, err
+		}
 		raw, _ := json.Marshal(obs)
 		total += len(raw)
 		if total > 16<<20 {
@@ -150,4 +145,14 @@ func (s *Store) ReadPendingChildResults(ctx context.Context, producer *WorkProdu
 	}
 	s.log.Info("conversation.child.results_pending", "module", "conversation", "after_sequence", afterSequence, "through_sequence", out.ThroughSequence, "count", len(out.Results), "has_more", out.HasMore)
 	return out, nil
+}
+
+// ReadChildResultHeader qualifies a result for task reconciliation without
+// fetching its transcript or its final answer.
+func (s *Store) ReadChildResultHeader(ctx context.Context, producer *WorkProducer, id seam.OpaqueID) (seam.ChildResultObservation, error) {
+	if err := producer.validFor(s); err != nil {
+		return seam.ChildResultObservation{}, err
+	}
+	v, err := readChildSnapshot(ctx, producer, id)
+	return v.obs, err
 }

@@ -11,8 +11,7 @@ import (
 	"github.com/jeffpierce/gormlin/internal/filestore"
 )
 
-// testSnapshotBody is one child's captured output: large and repetitive the way
-// real child output is, so the packed form is genuinely smaller.
+// testSnapshotBody is one child’s captured output.
 func testSnapshotBody(size int, tag string) json.RawMessage {
 	line := "captured result line for " + tag + "; "
 	return json.RawMessage(`{"tag":"` + tag + `","output":"` + strings.Repeat(line, size/len(line)+1) + `"}`)
@@ -66,58 +65,27 @@ func testSingleChildSnapshot(t *testing.T, s *Store) *JobSnapshot {
 	return snaps[0]
 }
 
-// A frozen child body comes back byte for byte from packed storage and from a
-// raw one, and no caller reaches the bytes a snapshot itself holds.
-func TestFreezeJobPacksAChildBodyLosslessly(t *testing.T) {
-	body := testSnapshotBody(30<<10, "packed")
-	snap := freezeJob(Job{ID: "child-packed", Kind: TrackedChildKind, State: StateDone,
-		CreatedAt: testSnapshotClock(), Body: body})
-	if snap.packed == nil || snap.job.Body != nil {
-		t.Fatal("a 30 KiB tracked child body was not packed away at the initial build")
-	}
-	got := snap.Job()
-	if got.ID != "child-packed" || got.Kind != TrackedChildKind || !got.CreatedAt.Equal(testSnapshotClock()) {
-		t.Fatalf("the packed snapshot changed the envelope: %+v", got)
-	}
-	if !bytes.Equal(got.Body, body) {
-		t.Fatalf("the packed child body did not survive: %d bytes, want %d", len(got.Body), len(body))
-	}
-	got.Body[0] = 'x'
-	if !bytes.Equal(snap.Job().Body, body) {
-		t.Fatal("a caller's edit reached the packed snapshot")
-	}
-	// A command body keeps its raw bytes and costs no codec work; a small child
-	// body stays below the packing floor.
-	commandBody := testSnapshotBody(30<<10, "command")
-	command := freezeJob(Job{ID: "cmd-raw", Kind: "command", State: StateDone, Body: commandBody})
-	if command.packed != nil {
-		t.Fatal("a command body was packed")
-	}
-	detached := command.Job()
-	if !bytes.Equal(detached.Body, commandBody) {
-		t.Fatal("a raw snapshot did not return its body")
-	}
-	detached.Body[0] = 'x'
-	if command.job.Body[0] == 'x' {
-		t.Fatal("a raw snapshot handed out its own body bytes")
-	}
-	small := freezeJob(Job{ID: "child-small", Kind: TrackedChildKind, State: StateDone, Body: json.RawMessage(`{"ok":true}`)})
-	if small.packed != nil {
-		t.Fatal("a child body below the floor was packed")
+func TestFreezeJobKeepsOnlyTheEnvelope(t *testing.T) {
+	for _, kind := range []string{TrackedChildKind, "command", TrackedDAGKind} {
+		job := Job{ID: "entry", Kind: kind, State: StateDone, CreatedAt: testSnapshotClock(), Body: testSnapshotBody(30<<10, kind)}
+		got := freezeJob(job).Envelope()
+		if got.Body != nil || got.ID != job.ID || got.Kind != kind || !got.CreatedAt.Equal(job.CreatedAt) {
+			t.Fatalf("indexed envelope: %+v", got)
+		}
 	}
 }
 
 // One published snapshot serves every reader, and each reader gets bytes of its
 // own: no decode is shared, so no caller can reach another's copy.
-func TestAPackedSnapshotServesEveryDetachedReader(t *testing.T) {
+func TestAnIndexedJobServesEveryDetachedReader(t *testing.T) {
 	s := testSnapshotStore(t)
 	job := Job{ID: "child-shared", Kind: TrackedChildKind, State: StateDone, Title: "shared",
 		CreatedAt: testSnapshotClock(), Body: testSnapshotBody(30<<10, "shared")}
 	testWriteJob(t, s, job)
 	disk := testReadJob(t, s, job.ID)
 	snap := testSingleChildSnapshot(t, s)
-	if snap.packed == nil {
-		t.Fatal("the index kept the listed child body raw instead of packing it")
+	if snap.job.Body != nil {
+		t.Fatal("the index kept the child body")
 	}
 	if again, err := s.ListSnapshots(TrackedChildKind); err != nil || len(again) != 1 || again[0] != snap {
 		t.Fatalf("a second listing did not hand back the same published snapshot: %v", err)
@@ -128,7 +96,7 @@ func TestAPackedSnapshotServesEveryDetachedReader(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			bodies[i] = snap.Job().Body
+			bodies[i] = testReadJob(t, s, snap.job.ID).Body
 		}(i)
 	}
 	wg.Wait()
@@ -138,22 +106,20 @@ func TestAPackedSnapshotServesEveryDetachedReader(t *testing.T) {
 		}
 	}
 	bodies[0][0] = 'x'
-	if !bytes.Equal(bodies[1], disk.Body) || !bytes.Equal(snap.Job().Body, disk.Body) {
+	if !bytes.Equal(bodies[1], disk.Body) || !bytes.Equal(testReadJob(t, s, snap.job.ID).Body, disk.Body) {
 		t.Fatal("one reader's edit reached another reader or the snapshot")
 	}
 }
 
-// A replaced or deleted entry keeps serving readers that already hold it, and
-// its body shares no bytes with what replaced it.
+// Readers keep the original header, never an obsolete body.
 func TestAnOldSnapshotSurvivesReplacementAndRemoval(t *testing.T) {
 	s := testSnapshotStore(t)
 	first := Job{ID: "child-versioned", Kind: TrackedChildKind, State: StateDone, Title: "first",
 		CreatedAt: testSnapshotClock(), Body: testSnapshotBody(30<<10, "first")}
 	testWriteJob(t, s, first)
-	disk := testReadJob(t, s, first.ID)
 	old := testSingleChildSnapshot(t, s)
-	if old.packed == nil {
-		t.Fatal("the index did not pack the first child body")
+	if old.job.Body != nil {
+		t.Fatal("the index retained the child body")
 	}
 	replacement := testSnapshotBody(30<<10, "second")
 	testWriteJob(t, s, Job{ID: first.ID, Kind: TrackedChildKind, State: StateDone, Title: "second",
@@ -162,16 +128,8 @@ func TestAnOldSnapshotSurvivesReplacementAndRemoval(t *testing.T) {
 	if current == old {
 		t.Fatal("the replacement did not publish a new snapshot")
 	}
-	if !bytes.Equal(current.Job().Body, replacement) {
+	if !sameJSON(testReadJob(t, s, current.job.ID).Body, replacement) {
 		t.Fatal("the replacement's body did not reach the listing")
-	}
-	kept := old.Job().Body
-	if !bytes.Equal(kept, disk.Body) {
-		t.Fatalf("the replaced snapshot's body changed: %d bytes, want %d", len(kept), len(disk.Body))
-	}
-	kept[0] = 'x'
-	if !bytes.Equal(old.Job().Body, disk.Body) || !bytes.Equal(current.Job().Body, replacement) {
-		t.Fatal("an old snapshot's returned bytes reached the live index")
 	}
 	if err := s.Delete(first.ID, "test snapshot removal"); err != nil {
 		t.Fatal(err)
@@ -179,21 +137,21 @@ func TestAnOldSnapshotSurvivesReplacementAndRemoval(t *testing.T) {
 	if snaps, err := s.ListSnapshots(TrackedChildKind); err != nil || len(snaps) != 0 {
 		t.Fatalf("ListSnapshots after removal: %d snapshots, err %v", len(snaps), err)
 	}
-	if !bytes.Equal(old.Job().Body, disk.Body) {
-		t.Fatal("a deleted entry's old snapshot stopped serving its body")
+	if old.job.Title != "first" || current.job.Title != "second" || current.job.Body != nil {
+		t.Fatal("published headers changed or retained a body")
 	}
 }
 
-// Rewriting a packed child with the same envelope in compact form is not a
+// Rewriting an indexed child with the same envelope in compact form is not a
 // write: no stamp, no change notice, and the published snapshot stays.
-func TestACompactRewriteOfAPackedChildIsNotAWrite(t *testing.T) {
+func TestACompactRewriteOfAnIndexedChildIsNotAWrite(t *testing.T) {
 	s := testSnapshotStore(t)
 	job := Job{ID: "child-rewritten", Kind: TrackedChildKind, State: StateDone, Title: "rewritten",
 		CreatedAt: testSnapshotClock(), Body: testSnapshotBody(30<<10, "rewritten")}
 	testWriteJob(t, s, job)
 	published := testSingleChildSnapshot(t, s)
-	if published.packed == nil {
-		t.Fatal("ListSnapshots did not pack the child body")
+	if published.job.Body != nil {
+		t.Fatal("ListSnapshots retained the child body")
 	}
 	disk := testReadJob(t, s, job.ID)
 	var compact bytes.Buffer
@@ -259,7 +217,7 @@ func TestListUnfinishedKeepsAnInterruptedChild(t *testing.T) {
 }
 
 // A write and a removal that land while a kind is being built are carried in
-// the build's overlay: the swap publishes the stored (raw) snapshot and drops
+// the build's overlay: the swap publishes the stored snapshot and drops
 // the removed id, so the index is what the writer left, not what the folder
 // held when the build began.
 func TestTheIndexBuildOverlayCarriesAWriteAndARemoval(t *testing.T) {
@@ -274,8 +232,8 @@ func TestTheIndexBuildOverlayCarriesAWriteAndARemoval(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	added := &JobSnapshot{job: Job{ID: "child-added", Kind: TrackedChildKind, State: StateDone,
-		Title: "written during the build", CreatedAt: base.Add(2 * time.Second), Body: json.RawMessage(`{"tag":"added"}`)}}
+	added := freezeJob(Job{ID: "child-added", Kind: TrackedChildKind, State: StateDone,
+		Title: "written during the build", CreatedAt: base.Add(2 * time.Second), Body: json.RawMessage(`{"tag":"added"}`)})
 	build := &indexBuild{kind: TrackedChildKind, done: make(chan struct{}), trigger: "test_overlay"}
 	build.overlay = map[string]*JobSnapshot{added.job.ID: added, removed.ID: nil}
 	s.mu.Lock()

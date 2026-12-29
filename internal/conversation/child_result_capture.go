@@ -155,11 +155,8 @@ func (s *Store) captureChildResult(ctx context.Context, root string, producer *W
 	}
 	st.mu.Lock()
 	if saved, ok := st.resultForSourceLocked(command.ChildWorkOriginID, command.Source); ok {
-		// The saved result may be a row an earlier process captured, whose run is
-		// only in the retained snapshot rather than in this process's memory, so
-		// capture that snapshot while the lock is held and read the run after
-		// releasing it: full() decodes the job and takes no lock.
-		raced := st.snapshotLocked(saved)
+		// Keep the identity under the lock; open its file only after releasing it.
+		raced := childResultSnapshot{obs: saved}
 		st.mu.Unlock()
 		childCloseoutMu.Unlock()
 		locked = false
@@ -168,7 +165,7 @@ func (s *Store) captureChildResult(ctx context.Context, root string, producer *W
 			// A concurrent write finished first; the replay no longer sees it, so
 			// answer from the observation captured under the lock and let its own
 			// error stand if the run can no longer be read.
-			return raced.full()
+			return raced.full(s)
 		}
 		return current, replayErr
 	}
@@ -194,7 +191,7 @@ func (s *Store) captureChildResult(ctx context.Context, root string, producer *W
 	}
 	defer lease.release()
 	st.mu.Lock()
-	st.setResultLocked(obs)
+	st.results[obs.ResultID] = resultHeader(obs)
 	st.mu.Unlock()
 	signalWork(WorkChangeCapture)
 	if obs.Producer.Kind == seam.DAGRunWorkProducerKind {
@@ -209,10 +206,7 @@ func (s *Store) captureChildResult(ctx context.Context, root string, producer *W
 	return obs, nil
 }
 
-// resultForSource returns the saved result of this source with the backing its
-// run can be read from, so a caller that needs the whole run can read it
-// without holding st.mu. The observation is captured under the lock and the run
-// is read by full() after it.
+// resultForSource captures the identity to read after releasing st.mu.
 func (st *childState) resultForSource(origin seam.OpaqueID, source seam.ChildResultSource) (childResultSnapshot, bool) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -220,7 +214,7 @@ func (st *childState) resultForSource(origin seam.OpaqueID, source seam.ChildRes
 	if !ok {
 		return childResultSnapshot{}, false
 	}
-	return st.snapshotLocked(saved), true
+	return childResultSnapshot{obs: saved}, true
 }
 
 func (st *childState) resultForSourceLocked(origin seam.OpaqueID, source seam.ChildResultSource) (seam.ChildResultObservation, bool) {

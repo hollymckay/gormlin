@@ -24,7 +24,7 @@ func (st *childState) indexGoalChildAdmission(admission seam.ChildAdmission) {
 // ReadGoalChildAdmissions reads saved assignments for this chat and committed
 // predecessors from the kept index. It does not open a transcript.
 func (s *Store) ReadGoalChildAdmissions(ctx context.Context, conversation seam.OpaqueID) ([]seam.ChildAdmission, []seam.OpaqueID, error) {
-	if err := s.LoadChildAdmissions(); err != nil {
+	if err := s.LoadChildOrigins(); err != nil {
 		return nil, nil, err
 	}
 	st, err := s.childStateEntry()

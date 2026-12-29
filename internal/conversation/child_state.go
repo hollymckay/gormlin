@@ -54,24 +54,17 @@ type childState struct {
 	publishMu   sync.Mutex
 	progress    map[seam.OpaqueID]childPublicationProgress
 	loaded      bool
-	// loadMu serializes the full load of the assignment jobs (loadChildren) without
+	// loadMu serializes the load of the assignment jobs (loadChildren) without
 	// holding mu, which package-level lookups take: they never wait for a load.
 	loadMu              sync.Mutex
-	lightMu             sync.Mutex
-	lightLoaded         bool
 	goalChildAdmissions map[seam.OpaqueID]map[seam.OpaqueID]seam.ChildAdmission
-	// light holds the admitted children read before the full load (child_light.go):
-	// the assignment and the command only, no results. Guarded by mu; dropped when
-	// the full load finishes.
-	light       map[seam.OpaqueID]childOriginRecord
-	bootOrigins map[seam.OpaqueID]struct{}
-	origins     map[seam.OpaqueID]childOriginRecord
+	bootOrigins         map[seam.OpaqueID]struct{}
+	origins             map[seam.OpaqueID]childOriginRecord
 	// recoveredOrigins are archived jobs projected for exact recovery reads only.
 	// They are not active roster entries or candidates for new delivery.
 	recoveredOrigins map[seam.OpaqueID]childOriginRecord
 	results          map[seam.OpaqueID]seam.ChildResultObservation
-	runs             map[seam.OpaqueID]*jobfiles.JobSnapshot // per-result job-file snapshot backing a projection; guarded by mu (child_state_load.go)
-	earlier          map[seam.OpaqueID]struct{}              // results of an earlier process: never delivered by this one
+	earlier          map[seam.OpaqueID]struct{} // results of an earlier process: never delivered by this one
 	resultSeq        int64
 	resultSeqInitMu  sync.Mutex
 	resultSeqReady   bool
@@ -155,9 +148,7 @@ func (s *Store) childStateEntry() (*childState, error) {
 	return st, nil
 }
 
-// LoadChildOrigins reads every child assignment job in full (loadChildren). Boot
-// calls it after the first window is published, off the path to the chat; any
-// reader of the child books that comes first loads them itself.
+// LoadChildOrigins builds the child books from the jobs index.
 func (s *Store) LoadChildOrigins() error {
 	_, err := s.children()
 	return err
@@ -260,7 +251,7 @@ func (s *Store) saveChildOriginContext(ctx context.Context, rec childOriginRecor
 	}
 	registerChildWorkOrigin(rec)
 	st.mu.Lock()
-	st.origins[adm.WorkOriginID] = rec
+	st.origins[adm.WorkOriginID] = rec.originHeader()
 	st.indexGoalChildAdmission(adm)
 	st.mu.Unlock()
 	recordChildWorkOrigin(adm)

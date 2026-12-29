@@ -118,8 +118,7 @@ func (s *Store) setLocked(kind string, finished bool) []Job {
 		}
 		return jobs
 	}
-	// The full index holds immutable snapshots: take the envelope only, never
-	// the packed body, and hand out a copy the caller owns.
+	// Copy the indexed envelopes for the caller.
 	jobs := make([]Job, 0, len(s.active))
 	for _, snap := range s.active {
 		job := snap.job

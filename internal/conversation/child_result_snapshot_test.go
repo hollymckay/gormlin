@@ -13,14 +13,14 @@ import (
 
 // A child result captured by an earlier process is written to its child's job
 // file with the whole run. At load this process keeps only the small
-// observation plus the retained job snapshot (no transcript is involved), and
+// observation with its child job id (no transcript is involved), and
 // the public observation read must still answer with the original uncut run in
 // both modes: IncludeRun=false, where the run is not wanted from a transcript,
 // and IncludeRun=true. It must also survive a duplicate row (collapsed to the
 // last row with the marker any row carried) and return a fresh run on every
 // read, so a reader that mutates what it was given cannot corrupt the next
-// answer. Replacing or dropping the result releases the snapshot backing it.
-func TestReadChildResultObservationRestoresEarlierRunFromSnapshot(t *testing.T) {
+// answer. A later read sees a replacement saved to the same file.
+func TestReadChildResultObservationRestoresEarlierRunFromFile(t *testing.T) {
 	ctx := context.Background()
 	_, h := openTestHomes(t)
 	// No transcript files: the run exists only in the child's job file.
@@ -66,11 +66,7 @@ func TestReadChildResultObservationRestoresEarlierRunFromSnapshot(t *testing.T) 
 	}
 	st.mu.Lock()
 	projected := st.results[resultID]
-	backing := st.runs[resultID]
 	st.mu.Unlock()
-	if backing == nil {
-		t.Fatal("the earlier child's result was not backed by its retained job snapshot")
-	}
 	if projected.Response != nil {
 		t.Fatal("the earlier child's run was held in process instead of projected")
 	}
@@ -99,16 +95,12 @@ func TestReadChildResultObservationRestoresEarlierRunFromSnapshot(t *testing.T) 
 	first.Response.Blocks[0].Text = "mutated by the reader"
 	read(false)
 
-	// Replacing the result drops the snapshot that backed the earlier run.
+	// Replacing the saved result changes the answer without another index load.
 	later := seam.TextContent("a later capture of the same result")
 	replacement := obs
 	replacement.Response = &later
-	st.mu.Lock()
-	st.setResultLocked(replacement)
-	_, stillBacked := st.runs[resultID]
-	st.mu.Unlock()
-	if stillBacked {
-		t.Fatal("replacing the earlier result left its old run snapshot in memory")
+	if err := s.recordChildResultDurable(replacement); err != nil {
+		t.Fatal(err)
 	}
 	replaced, err := s.ReadChildResultObservation(ctx, seam.ChildResultObservationRequest{ResultID: resultID})
 	if err != nil {
@@ -118,15 +110,14 @@ func TestReadChildResultObservationRestoresEarlierRunFromSnapshot(t *testing.T) 
 		t.Fatal("the replaced result did not read back as what replaced it")
 	}
 
-	// Dropping the child drops its result and the snapshot backing it.
+	// Dropping the child drops its result.
 	if err = s.JobDropped(string(origin), false); err != nil {
 		t.Fatalf("drop the earlier child: %v", err)
 	}
 	st.mu.Lock()
-	_, keptBacking := st.runs[resultID]
 	_, keptResult := st.results[resultID]
 	st.mu.Unlock()
-	if keptBacking || keptResult {
+	if keptResult {
 		t.Fatal("dropping the earlier child left its result or run snapshot behind")
 	}
 	if _, err = s.ReadChildResultObservation(ctx, seam.ChildResultObservationRequest{ResultID: resultID}); err == nil {

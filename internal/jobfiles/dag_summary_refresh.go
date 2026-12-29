@@ -26,7 +26,7 @@ type dagSummaryDoc struct {
 type dagSummaryWork struct {
 	generation uint64
 	base       *dagSummaryView
-	changes    map[string]Job
+	changes    map[string]bool
 }
 
 type dagSummaryReads struct {
@@ -52,7 +52,7 @@ func (s *Store) refreshDAGSummary(project dagSummaryProjector) {
 			s.mu.Unlock()
 			return
 		}
-		work := dagSummaryWork{generation: d.generation, base: d.base, changes: make(map[string]Job, len(d.changes))}
+		work := dagSummaryWork{generation: d.generation, base: d.base, changes: make(map[string]bool, len(d.changes))}
 		for id, job := range d.changes {
 			work.changes[id] = job
 		}
@@ -143,7 +143,7 @@ func (s *Store) dagWritesInFlightLocked() bool {
 func (s *Store) buildDAGSummary(work dagSummaryWork, project dagSummaryProjector, inventory string) ([]seam.DAGRunSummary, string, string, dagSummaryReads, error) {
 	cause := "run_changed"
 	if work.base != nil {
-		rows, err := applyDAGSummaryChanges(work.base.rows, work.changes, project)
+		rows, err := s.applyDAGSummaryChanges(work.base.rows, work.changes, project)
 		return rows, "committed_changes", cause, dagSummaryReads{}, err
 	}
 	if work.generation == 0 {
@@ -215,16 +215,20 @@ func (s *Store) backfillDAGSummary(project dagSummaryProjector) ([]seam.DAGRunSu
 	return rows, reads, nil
 }
 
-func applyDAGSummaryChanges(base []seam.DAGRunSummary, changes map[string]Job, project dagSummaryProjector) ([]seam.DAGRunSummary, error) {
+func (s *Store) applyDAGSummaryChanges(base []seam.DAGRunSummary, changes map[string]bool, project dagSummaryProjector) ([]seam.DAGRunSummary, error) {
 	rows := make([]seam.DAGRunSummary, 0, len(base)+len(changes))
 	for _, row := range base {
 		if _, changed := changes[string(row.RunID)]; !changed {
 			rows = append(rows, row)
 		}
 	}
-	for id, job := range changes {
-		if job.Kind == "" {
+	for id, present := range changes {
+		if !present {
 			continue // removal
+		}
+		job, err := s.readActiveExactIn(KindFolder(TrackedDAGKind), id)
+		if err != nil {
+			return nil, &dagSummaryInputError{id: id, cause: err}
 		}
 		row, err := project(job)
 		if err != nil {

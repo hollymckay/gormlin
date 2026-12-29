@@ -4,7 +4,6 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -96,18 +95,14 @@ func (s *Store) mutateRunWait(id seam.OpaqueID, exact bool, wait *fenceWait, fn 
 	defer rl.Unlock()
 
 	s.mu.Lock()
-	r := s.reg.runs[id]
+	row := s.reg.runs[id]
 	s.mu.Unlock()
-	var expected jobfiles.Job
-	if exact {
-		var err error
-		r, expected, err = s.exactRunForWrite(id, r)
-		if err != nil {
-			return err
-		}
-	}
-	if r == nil {
+	if !exact && row == nil {
 		return invalid("run_missing", "The DAG run does not exist.")
+	}
+	r, expected, err := s.readIndexedRun(id, row)
+	if err != nil {
+		return err
 	}
 	c, err := cloneRun(r)
 	if err != nil {
@@ -142,7 +137,7 @@ func (s *Store) mutateRunWait(id seam.OpaqueID, exact bool, wait *fenceWait, fn 
 		})
 		if adopted != nil {
 			s.mu.Lock()
-			s.reg.runs[id] = adopted
+			s.reg.runs[id] = liveRunHeader(adopted)
 			s.reg.catalog++
 			s.mu.Unlock()
 		}

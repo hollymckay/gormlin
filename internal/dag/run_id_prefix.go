@@ -13,7 +13,7 @@ const runIDPrefixMin = 8
 // at least runIDPrefixMin characters that names no run is matched against the
 // loaded run list: one match is used, several are refused, none is returned
 // unchanged so the missing-run answer stays what it was.
-func resolveRunPrefix(all []*runDoc, id seam.OpaqueID) (seam.OpaqueID, error) {
+func resolveRunPrefix(all []*runRow, id seam.OpaqueID) (seam.OpaqueID, error) {
 	if len(id) < runIDPrefixMin {
 		return id, nil
 	}

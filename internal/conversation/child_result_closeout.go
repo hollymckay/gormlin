@@ -55,10 +55,7 @@ func (s *Store) qualifyCapturedCloseout(ctx context.Context, st *childState, obs
 	if marker == "" {
 		return obs, nil
 	}
-	// Stamping a marker changes no bytes of the run, so an earlier process's
-	// result keeps its backing snapshot: the marker goes onto the projection
-	// and the whole run is still read from the retained job when a reader asks
-	// for it. The answer below is the full observation, never the projection.
+	// Only the marker changed. Keep it in the index and return the full replay.
 	st.mu.Lock()
 	current, found := st.results[obs.ResultID]
 	if !found {
@@ -72,15 +69,10 @@ func (s *Store) qualifyCapturedCloseout(ctx context.Context, st *childState, obs
 	}
 	current.CloseoutRolloverCommandID = marker
 	st.results[obs.ResultID] = current
-	v := st.snapshotLocked(current)
 	st.mu.Unlock()
-	filled, fullErr := v.full()
-	if fullErr != nil {
-		return seam.ChildResultObservation{}, fmt.Errorf("read child result %s closeout: %w", obs.ResultID, fullErr)
-	}
-	s.log.Info("conversation.child.closeout_projection_kept", "module", "conversation", "result_id", obs.ResultID,
-		"child_origin_id", obs.ChildWorkOriginID, "command_id", marker, "backing_kept", v.backing != nil)
-	return filled, nil
+	obs.CloseoutRolloverCommandID = marker
+	s.log.Info("conversation.child.closeout_projection_kept", "module", "conversation", "result_id", obs.ResultID, "child_origin_id", obs.ChildWorkOriginID, "command_id", marker)
+	return obs, nil
 }
 
 // markCloseoutRollover stamps the already captured completed results of the
@@ -111,49 +103,8 @@ func (s *Store) markCloseoutRollover(ctx context.Context, operation, command sea
 		}
 		return marked[i].ResultID < marked[j].ResultID
 	})
-	// A completed result of the operation that only this process holds (its job
-	// file write has not landed) is saved now, with its marker, so a later
-	// retry cannot write it unstamped.
-	saved := make(map[seam.OpaqueID]bool, len(marked))
-	for _, r := range marked {
-		saved[r.ResultID] = true
-	}
-	// Each unsaved result is captured with its backing under the lock and read
-	// whole off it before the write: an earlier process's row is saved with
-	// the run the retained snapshot still holds, not with an empty Response.
-	var unsaved []childResultSnapshot
-	st.mu.Lock()
-	for _, r := range st.results {
-		if r.Source.OperationID == operation && r.Outcome == seam.OutcomeCompleted && !saved[r.ResultID] {
-			unsaved = append(unsaved, st.snapshotLocked(r))
-		}
-	}
-	st.mu.Unlock()
-	sort.Slice(unsaved, func(i, j int) bool { return unsaved[i].obs.ResultID < unsaved[j].obs.ResultID })
-	for _, v := range unsaved {
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		r, fullErr := v.full()
-		if fullErr != nil {
-			return fmt.Errorf("read child result %s closeout: %w", v.obs.ResultID, fullErr)
-		}
-		marker, saveErr := s.saveUnsavedCloseout(ctx, r, command)
-		if saveErr != nil {
-			return fmt.Errorf("save child result %s closeout: %w", r.ResultID, saveErr)
-		}
-		if marker == "" {
-			continue
-		}
-		st.mu.Lock()
-		if current, exists := st.results[r.ResultID]; exists {
-			current.CloseoutRolloverCommandID = marker
-			st.results[r.ResultID] = current
-		}
-		st.mu.Unlock()
-		s.log.Info("conversation.child.closeout_marked", "module", "conversation", "result_id", r.ResultID, "child_origin_id", r.ChildWorkOriginID,
-			"operation_id", operation, "command_id", marker, "saved_with_marker", true)
-	}
+	// captureResultInJob commits before publishing a result header. The retained
+	// inventory therefore covers every capture eligible for a marker.
 	var finish []func()
 	defer func() {
 		for i := len(finish) - 1; i >= 0; i-- {

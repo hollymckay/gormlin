@@ -44,7 +44,7 @@ func (s *Store) awaitActiveLocked() error {
 }
 
 // markAllIndexedLocked records that every kind is in the index and runs what waited for that: the active set's
-// adoption of the full index and the AfterIndexBuilt callers. It returns the logs, to run once mu is released.
+// adoption of the full index. It returns the logs, to run once mu is released.
 func (s *Store) markAllIndexedLocked(kinds []string, trigger string, started time.Time) []func() {
 	s.allIndexed = true
 	s.indexDropCause = ""
@@ -54,11 +54,6 @@ func (s *Store) markAllIndexedLocked(kinds []string, trigger string, started tim
 	var logs []func()
 	if after := s.asetAdoptLocked(s.active, s.indexedBytes, started); after != nil {
 		logs = append(logs, after)
-	}
-	afterBuilt := s.afterIndex
-	s.afterIndex = nil
-	for _, fn := range afterBuilt {
-		go fn() // callers that served a listing without the index and asked to be told (AfterIndexBuilt)
 	}
 	jobs, bytes := len(s.active), s.indexedBytes
 	return append(logs, func() {
@@ -75,7 +70,6 @@ func (s *Store) indexPutLocked(job Job) {
 
 func (s *Store) indexPutEnvelopeLocked(job Job, committed bool) {
 	s.asetPutLocked(job)
-	job = cloneJob(job)
 	if committed && job.Kind == TrackedDAGKind {
 		s.dagSummaryChangedLocked(job.ID, job)
 	}
@@ -91,12 +85,9 @@ func (s *Store) indexPutEnvelopeLocked(job Job, committed bool) {
 		if s.active == nil {
 			s.active = make(map[string]*JobSnapshot)
 		}
-		// A write is published raw on purpose: compressing here would either
-		// run the codec under mu or delay the caller's receipt. Large child
-		// bodies this index picks up at boot are frozen then (freezeJob).
-		s.active[job.ID] = &JobSnapshot{job: job}
+		s.active[job.ID] = freezeJob(job)
 	case s.builds[job.Kind] != nil:
-		s.builds[job.Kind].overlay[job.ID] = &JobSnapshot{job: job}
+		s.builds[job.Kind].overlay[job.ID] = freezeJob(job)
 	}
 }
 

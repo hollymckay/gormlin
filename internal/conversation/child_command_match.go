@@ -56,11 +56,6 @@ func childCommandsMatch(a canonicalChildCommand, aKept *childInputKept, b canoni
 	return reflect.DeepEqual(a, b)
 }
 
-// sameChildCommand is childCommandsMatch for two assignment records.
-func sameChildCommand(a, b childOriginRecord) bool {
-	return childCommandsMatch(a.Command, a.InputKept, b.Command, b.InputKept)
-}
-
 // childInputStub is what a slimmed assignment holds in place of its brief.
 func childInputStub(k childInputKept) seam.Content {
 	return seam.TextContent("[The brief of this child (" + strconv.Itoa(k.Bytes) + " bytes, sha256 " + k.SHA256 + ") is kept in its transcript: conversation " +
