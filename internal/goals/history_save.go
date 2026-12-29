@@ -114,7 +114,8 @@ func (e *cachedHistory) commit(p historyPlan, h *goalHistory, wrote bool) {
 
 // saveOutcome says what one save did, for the caller's log line.
 type saveOutcome struct {
-	skipped      bool // nothing had changed: nothing was written
+	skipped      bool // no new records or goal body
+	repaired     bool // the old offsets may no longer match the tail
 	fileWritten  bool
 	fileBytes    int
 	records      int   // history records appended
@@ -161,6 +162,7 @@ func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, er
 			return out, err
 		}
 		e.repair = nil
+		out.repaired = true
 	}
 	if !p.nonFact && !legacy && unchangedOnDisk(g.read, job) {
 		if p.records == 0 {

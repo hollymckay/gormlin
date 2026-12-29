@@ -41,7 +41,7 @@ func (s *Store) CompletionAccountingReceiptsForAttempt(ctx context.Context, atte
 	if err != nil {
 		return nil, err
 	}
-	g, err := s.selected(job, "receipts")
+	g, err := s.selected(ctx, job, "receipts")
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, goalID 
 	if err != nil {
 		return nil, err
 	}
-	g, err := s.selected(job, "receipts", "memberships", "children", "unallocated", accountingList)
+	g, err := s.selected(ctx, job, "receipts", "memberships", "children", "unallocated", accountingList)
 	if err != nil {
 		return nil, err
 	}
@@ -117,14 +117,17 @@ func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor stri
 
 // CompletionInputs excludes past snapshots: only a replay without new
 // evidence needs the actual saved record, and only for this receipt.
-func (s *Store) CompletionInputs(ctx context.Context, id seam.OpaqueID) (seam.GoalView, error) {
+func (s *Store) CompletionInputs(ctx context.Context, principal, id seam.OpaqueID) (seam.GoalView, error) {
 	job, err := s.readJob(id)
 	if err != nil {
 		return seam.GoalView{}, err
 	}
-	g, err := s.selected(job, "specs", "receipts", "memberships", "children", "unallocated")
+	g, err := s.selected(ctx, job, "specs", "receipts", "memberships", "children", "unallocated")
 	if err != nil {
 		return seam.GoalView{}, err
+	}
+	if principal != "" && g.body.PrincipalID != principal {
+		return seam.GoalView{}, fmt.Errorf("goals: completion goal unavailable")
 	}
 	s.overlay(g)
 	return g.detailView(), nil
@@ -134,7 +137,7 @@ func (s *Store) LatestCompletion(ctx context.Context, id, receipt seam.OpaqueID)
 	if err != nil {
 		return seam.GoalAccountingSnapshot{}, err
 	}
-	g, err := s.selected(job, accountingList)
+	g, err := s.selected(ctx, job, accountingList)
 	if err != nil {
 		return seam.GoalAccountingSnapshot{}, err
 	}

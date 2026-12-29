@@ -80,9 +80,9 @@ func (s *Store) GoalExecutionForDAGWorkOrigin(ctx context.Context, runID, origin
 	if err != nil || id == "" {
 		return seam.GoalExecutionCaptureReply{}, err
 	}
-	child, ok := s.childOnGoal(id, origin)
-	if !ok {
-		return seam.GoalExecutionCaptureReply{}, nil
+	child, ok, err := s.childOnGoal(ctx, id, origin)
+	if err != nil || !ok {
+		return seam.GoalExecutionCaptureReply{}, err
 	}
 	// The newest capture wins, by the order the workers' sources were put
 	// (oldest first), never by CapturedAt: the clock can step back.

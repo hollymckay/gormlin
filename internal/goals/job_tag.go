@@ -72,7 +72,7 @@ func (s *Store) ChildJobRuns(ctx context.Context, goalID seam.OpaqueID, limit in
 	if err != nil {
 		return nil, false, err
 	}
-	g, err := s.selected(job, "children")
+	g, err := s.selected(ctx, job, "children")
 	if err != nil {
 		return nil, false, err
 	}

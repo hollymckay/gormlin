@@ -45,7 +45,7 @@ func (s *Store) CaptureGoalExecution(ctx context.Context, request seam.GoalExecu
 	}
 	// A delegated turn records the conversation it runs in (child_conversation.go).
 	if request.InheritedParentOperationID != "" || request.InheritedWorkOriginID != "" {
-		return s.noteChildConversation(s.captureInheritedGoalExecution(request))
+		return s.noteChildConversation(s.captureInheritedGoalExecution(ctx, request))
 	}
 	if request.DAGSource != nil {
 		return s.noteChildConversation(s.captureDAGGoalExecution(ctx, request))

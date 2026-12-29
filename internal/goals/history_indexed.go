@@ -25,7 +25,7 @@ func (s *Store) positions(ctx context.Context, g *goal) error {
 	g.layout = row.layout
 	return nil
 }
-func (s *Store) selected(job jobfiles.Job, lists ...string) (*goal, error) {
+func (s *Store) selected(ctx context.Context, job jobfiles.Job, lists ...string) (*goal, error) {
 	if len(lists) == 0 || job.State != jobfiles.StateDone && job.State != jobfiles.StateCancelled || bytes.Contains(job.Body, []byte(`"specs"`)) {
 		return s.hist.selected(job, lists...)
 	}
@@ -33,7 +33,7 @@ func (s *Store) selected(job jobfiles.Job, lists ...string) (*goal, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = s.positions(context.Background(), g); err != nil {
+	if err = s.positions(ctx, g); err != nil {
 		return nil, err
 	}
 	return g, s.hist.projectHistory(g, lists)
@@ -137,7 +137,7 @@ type appendedPosition struct {
 // Copy only changed position lists. An open page still owns the old ones.
 func (g *goal) advanceLayout(p historyPlan) error {
 	old := g.layout
-	if old == nil || len(p.positions) == 0 {
+	if old == nil || len(p.positions) == 0 && old.committed == g.body.HistoryBytes {
 		return nil
 	}
 	d := newLayout(g.body.HistoryBytes)

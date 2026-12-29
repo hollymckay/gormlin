@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,7 +73,7 @@ func (s *Store) unfinished() ([]*goal, error) {
 
 // A cross-goal query declares the columns it needs from finished goals.
 
-func (s *Store) withLists(lists ...string) ([]*goal, error) {
+func (s *Store) withLists(ctx context.Context, lists ...string) ([]*goal, error) {
 	jobs, err := s.jobs()
 	if err != nil {
 		return nil, err
@@ -90,7 +91,7 @@ func (s *Store) withLists(lists ...string) ([]*goal, error) {
 		if err != nil {
 			return nil, err
 		}
-		g, err := s.selected(job, lists...)
+		g, err := s.selected(ctx, job, lists...)
 		if err != nil {
 			return nil, err
 		}
@@ -144,7 +145,7 @@ func (s *Store) save(g *goal) error {
 		s.hist.byGoal[string(g.id())] = nil
 		s.hist.mu.Unlock()
 	}
-	if !out.skipped {
+	if !out.skipped || out.repaired {
 		s.publishGoal(g, false)
 	}
 	id := g.id()

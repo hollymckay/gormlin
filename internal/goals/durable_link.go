@@ -58,7 +58,7 @@ func (s *Store) childOriginExecution(ctx context.Context, parentResource, origin
 	if err != nil {
 		return seam.GoalExecutionCaptureReply{}, err
 	}
-	g, err := s.selected(job, "children", "specs")
+	g, err := s.selected(ctx, job, "children", "specs")
 	if err != nil {
 		return seam.GoalExecutionCaptureReply{}, err
 	}

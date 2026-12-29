@@ -256,7 +256,7 @@ func (r *Runtime) RecordCompletionAccounting(ctx context.Context, principal, goa
 	if err != nil {
 		return seam.GoalAccountingSnapshot{}, err
 	}
-	view, err := r.store.CompletionInputs(ctx, goal)
+	view, err := r.store.CompletionInputs(ctx, principal, goal)
 	if err != nil {
 		return seam.GoalAccountingSnapshot{}, err
 	}

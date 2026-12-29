@@ -87,7 +87,7 @@ func (s *Store) CompletionReceipt(ctx context.Context, principal, goalID, receip
 	if err != nil {
 		return seam.GoalReceipt{}, err
 	}
-	g, err := s.selected(job, "receipts")
+	g, err := s.selected(ctx, job, "receipts")
 	if err != nil {
 		return seam.GoalReceipt{}, err
 	}

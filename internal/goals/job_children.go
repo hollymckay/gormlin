@@ -216,7 +216,7 @@ func (s *Store) ChildJobOrigins(ctx context.Context, goalID seam.OpaqueID) (map[
 	if err != nil {
 		return nil, err
 	}
-	g, err := s.selected(job, "children")
+	g, err := s.selected(ctx, job, "children")
 	if err != nil {
 		return nil, err
 	}

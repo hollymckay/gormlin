@@ -103,7 +103,7 @@ func (s *Store) recovering(ctx context.Context, want workDue, lists ...string) (
 		if err != nil {
 			return nil, err
 		}
-		g, err := s.selected(job, lists...)
+		g, err := s.selected(ctx, job, lists...)
 		if err != nil {
 			return nil, err
 		}

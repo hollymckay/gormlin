@@ -47,7 +47,7 @@ func (s *Store) GoalChildAttributionRecoveryPage(ctx context.Context, cursor str
 			if err != nil {
 				return out, err
 			}
-			g, err = s.selected(job, "children", "specs")
+			g, err = s.selected(ctx, job, "children", "specs")
 			if err != nil {
 				return out, err
 			}

@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -9,7 +10,7 @@ import (
 
 // captureInheritedGoalExecution gives a child operation its parent's goal
 // attribution. The caller holds the operation's lock (CaptureGoalExecution).
-func (s *Store) captureInheritedGoalExecution(request seam.GoalExecutionCapture) (seam.GoalExecutionCaptureReply, error) {
+func (s *Store) captureInheritedGoalExecution(ctx context.Context, request seam.GoalExecutionCapture) (seam.GoalExecutionCaptureReply, error) {
 	if request.InheritedParentOperationID == "" || request.InheritedWorkOriginID == "" || request.WorkRole != "delegated" {
 		return seam.GoalExecutionCaptureReply{}, fmt.Errorf("goals: inherited child capture needs exact parent, work origin, and delegated role")
 	}
@@ -27,7 +28,9 @@ func (s *Store) captureInheritedGoalExecution(request seam.GoalExecutionCapture)
 		return seam.GoalExecutionCaptureReply{Reason: reason}, nil
 	}
 	// The exact parent is known. Do not wait for unrelated goals at boot.
-	if _, ok := s.childOnGoal(parent.GoalID, request.InheritedWorkOriginID); !ok {
+	if _, ok, err := s.childOnGoal(ctx, parent.GoalID, request.InheritedWorkOriginID); err != nil {
+		return seam.GoalExecutionCaptureReply{}, err
+	} else if !ok {
 		return seam.GoalExecutionCaptureReply{}, fmt.Errorf("goals: child work origin %s is not linked to a goal", request.InheritedWorkOriginID)
 	}
 	// The child runs under its parent's goal snapshot.
@@ -47,18 +50,18 @@ type childLink struct {
 	revision     uint64
 }
 
-func (s *Store) childOnGoal(id, origin seam.OpaqueID) (childLink, bool) {
+func (s *Store) childOnGoal(ctx context.Context, id, origin seam.OpaqueID) (childLink, bool, error) {
 	job, err := s.readJob(id)
 	if err != nil {
-		return childLink{}, false
+		return childLink{}, false, err
 	}
-	g, err := s.selected(job, "children")
+	g, err := s.selected(ctx, job, "children")
 	if err != nil {
-		return childLink{}, false
+		return childLink{}, false, err
 	}
 	if idx := childIndex(g, origin); idx >= 0 {
 		c := g.body.Children[idx]
-		return childLink{goal: g.id(), parent: c.ParentOperationID, revision: c.GoalRevision}, true
+		return childLink{goal: g.id(), parent: c.ParentOperationID, revision: c.GoalRevision}, true, nil
 	}
-	return childLink{}, false
+	return childLink{}, false, nil
 }
