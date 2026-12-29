@@ -29,6 +29,8 @@ type attemptState struct {
 // offsets into append-only month files. A read owns its decoded views.
 type book struct {
 	mu           sync.RWMutex
+	today        dayRequests
+	readings     map[*entry]*seam.Allowance
 	files        *filestore.Store
 	log          *slog.Logger
 	attempts     map[seam.OpaqueID]*attemptState
@@ -44,6 +46,7 @@ type book struct {
 
 func newBook() *book {
 	return &book{
+		today: localDay(), readings: map[*entry]*seam.Allowance{},
 		attempts:     map[seam.OpaqueID]*attemptState{},
 		closed:       map[seam.OpaqueID]*entry{},
 		byOperation:  map[seam.OpaqueID][]seam.OpaqueID{},
@@ -100,7 +103,9 @@ func (b *book) put(st attemptState) {
 			at := o.ObservedAt
 			updated.AllowanceAt = &at
 		}
+		delete(b.today.rows, e)
 		b.closed[e.ID] = &updated
+		b.remember(&updated, &frozen)
 		b.refreshAllowance(updated.lane.Binding.AccountID)
 		return
 	}

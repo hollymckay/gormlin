@@ -38,15 +38,23 @@ func (s *Store) AppendLocated(rel string, v any) (pos LinePosition, err error) {
 
 // ContainsJSONL reports whether rel contains the exact encoded line for v.
 func (s *Store) ContainsJSONL(rel string, v any) (bool, error) {
+	pos, err := s.FindJSONL(rel, v)
+	return pos.Length > 0, err
+}
+
+// FindJSONL returns the exact encoded line's byte range, or a zero length.
+func (s *Store) FindJSONL(rel string, v any) (LinePosition, error) {
 	want, err := encodeJSONLLine(rel, v)
 	if err != nil {
-		return false, err
+		return LinePosition{}, err
 	}
-	found := false
+	var found LinePosition
+	var offset int64
 	err = s.ReadJSONL(rel, func(line []byte) error {
 		if bytes.Equal(line, want) {
-			found = true
+			found = LinePosition{Offset: offset, Length: len(line)}
 		}
+		offset += int64(len(line) + 1)
 		return nil
 	})
 	return found, err

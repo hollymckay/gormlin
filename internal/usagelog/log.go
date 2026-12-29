@@ -41,6 +41,7 @@ type heldLine struct {
 	at        time.Time
 	cause     string
 	uncertain bool
+	publish   func(filestore.LinePosition)
 }
 
 // RequiredAppendError is a refused operator append with its durability state.
@@ -72,35 +73,40 @@ func Path(at time.Time) string { return "usage/" + at.UTC().Format("2006-01") + 
 // recorded once here with its identity. An err means the line could not even be
 // held.
 func (l *Log) Append(line Line) (written bool, err error) {
-	_, written, err = l.AppendLocated(line)
-	return written, err
+	return l.AppendLocated(line, nil)
 }
 
-func (l *Log) AppendLocated(line Line) (pos filestore.LinePosition, written bool, err error) {
+// Publish under the append lock, before any other writer can retry this
+// line. Zero length means held; a later confirmation publishes its address.
+func (l *Log) AppendLocated(line Line, publish func(filestore.LinePosition)) (bool, error) {
 	if line.At.IsZero() {
-		return pos, false, fmt.Errorf("usage line of kind %q has no time", line.Kind)
+		return false, fmt.Errorf("usage line of kind %q has no time", line.Kind)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.held) > 0 {
 		if err := l.flushHeld(); err != nil {
-			l.hold(line, err, false)
-			return pos, false, nil
+			l.hold(line, err, false, publish)
+			return false, nil
 		}
 	}
 	path := Path(line.At)
-	if pos, err = l.files.AppendLocated(path, line); err != nil {
+	pos, err := l.files.AppendLocated(path, line)
+	if err != nil {
 		delete(l.days, path)
 		var uncertain *filestore.AppendUncertainError
-		l.hold(line, err, errors.As(err, &uncertain))
-		return pos, false, nil
+		l.hold(line, err, errors.As(err, &uncertain), publish)
+		return false, nil
+	}
+	if publish != nil {
+		publish(pos)
 	}
 	l.log.Debug("usage: line appended", "module", "usage", "path", path, "kind", line.Kind, "decision", "written")
 	if d, ok := l.days[path]; ok && line.Kind == KindRequest && line.Request != nil {
 		d.Add(line)
 		l.days[path] = d
 	}
-	return pos, true, nil
+	return true, nil
 }
 
 // AppendRequired is for operator-entered evidence: it succeeds only when the
@@ -190,7 +196,10 @@ func (l *Log) RefuseRequired(line Line, cause error, uncertain bool) error {
 // hold keeps a refused line for the next Append and records the loss: which line,
 // whose it was, and that it is lost if the process exits before a later write
 // takes it.
-func (l *Log) hold(line Line, cause error, uncertain bool) {
+func (l *Log) hold(line Line, cause error, uncertain bool, publish func(filestore.LinePosition)) {
+	if publish != nil {
+		publish(filestore.LinePosition{})
+	}
 	a := line.identity()
 	// A definite refusal left nothing in the month file; an uncertain one may have
 	// landed, so it is neither reported as not written nor as lost on exit.
@@ -209,28 +218,36 @@ func (l *Log) hold(line Line, cause error, uncertain bool) {
 		droppedFields := []any{"module", "usage", "path", Path(dropped.line.At), "kind", dropped.line.Kind, "bound", maxHeldLines}
 		droppedFields = append(droppedFields, dropped.line.identity().fields()...)
 		if dropped.uncertain {
-			present, checkErr := l.files.ContainsJSONL(Path(dropped.line.At), dropped.line)
-			if checkErr == nil && present {
-				l.held = l.held[1:]
+			pos, checkErr := l.files.FindJSONL(Path(dropped.line.At), dropped.line)
+			if checkErr == nil && pos.Length > 0 {
+				if dropped.publish != nil {
+					dropped.publish(pos)
+				}
+				l.dropHeld()
 				droppedFields = append(droppedFields, "effect", "this usage line is already in history", "decision", "already_present", "cause", dropped.cause)
 				l.log.Info("usage: uncertain held line reached bound", droppedFields...)
 			} else if checkErr != nil {
-				l.held = l.held[1:]
+				l.dropHeld()
 				droppedFields = append(droppedFields, "effect", "this usage line may or may not be in history", "decision", "uncertain", "cause", dropped.cause, "check_cause", checkErr.Error())
 				l.log.Error("usage: uncertain held line reached bound", droppedFields...)
 			} else {
-				l.held = l.held[1:]
+				l.dropHeld()
 				droppedFields = append(droppedFields, "effect", "this usage line is lost from history", "decision", "lost", "cause", dropped.cause)
 				l.log.Error("usage: append failed and the held lines reached their bound", droppedFields...)
 			}
 		} else {
-			l.held = l.held[1:]
+			l.dropHeld()
 			droppedFields = append(droppedFields, "effect", "this usage line is lost from history", "decision", "lost", "cause", dropped.cause)
 			l.log.Error("usage: append failed and the held lines reached their bound", droppedFields...)
 		}
 	}
-	l.held = append(l.held, heldLine{line: line, at: time.Now(), cause: cause.Error(), uncertain: uncertain})
+	l.held = append(l.held, heldLine{line: line, publish: publish, at: time.Now(), cause: cause.Error(), uncertain: uncertain})
 	l.log.Error("usage: append failed", fields...)
+}
+
+func (l *Log) dropHeld() {
+	l.held[0] = heldLine{}
+	l.held = l.held[1:]
 }
 
 // flushHeld writes the held lines in the order they arrived. The first line that
@@ -243,7 +260,7 @@ func (l *Log) flushHeld() error {
 			l.held[0].uncertain = uncertain
 			return err
 		}
-		l.held = l.held[1:]
+		l.dropHeld()
 	}
 	return nil
 }
@@ -272,19 +289,26 @@ func (l *Log) writeHeld(held heldLine) (uncertain bool, err error) {
 	path := Path(held.line.At)
 	delete(l.days, path)
 	if held.uncertain {
-		found, err := l.files.ContainsJSONL(path, held.line)
+		pos, err := l.files.FindJSONL(path, held.line)
 		if err != nil {
 			return true, err
 		}
-		if found {
+		if pos.Length > 0 {
+			if held.publish != nil {
+				held.publish(pos)
+			}
 			fields := []any{"module", "usage", "path", path, "kind", held.line.Kind, "decision", "already_present", "cause", held.cause}
 			l.log.Info("usage: uncertain held line already present", append(fields, held.line.identity().fields()...)...)
 			return false, nil
 		}
 	}
-	if err := l.files.AppendJSONL(path, held.line); err != nil {
+	pos, err := l.files.AppendLocated(path, held.line)
+	if err != nil {
 		var landed *filestore.AppendUncertainError
 		return errors.As(err, &landed), err
+	}
+	if held.publish != nil {
+		held.publish(pos)
 	}
 	fields := []any{"module", "usage", "path", path, "kind", held.line.Kind, "decision", "written",
 		"outcome", "previously held line written", "held_ms", time.Since(held.at).Milliseconds(), "held_cause", held.cause}

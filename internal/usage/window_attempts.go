@@ -18,7 +18,7 @@ func (s *Store) AttemptsInWindow(ctx context.Context, filter seam.UsageFilter, s
 	if len(refs) > summaryWindowAttemptLimit {
 		return nil, errors.New("usage window exceeds 10000 attempts; narrow filters/window")
 	}
-	rows, err := s.attempts.read(ctx, refs)
+	rows, _, err := s.attempts.readBatch(ctx, refs)
 	if err != nil {
 		return nil, err
 	}

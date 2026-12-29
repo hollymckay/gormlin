@@ -26,3 +26,9 @@ type UsageSummaryCapturer interface {
 type UsageWindowAttemptReader interface {
 	AttemptsInWindow(context.Context, UsageFilter, time.Time, time.Time) ([]UsageAttemptView, error)
 }
+
+// UsagePlanCreditCapturer shares only the frozen valuation inputs for the
+// billing window. Missing detail is a gap, never zero spend.
+type UsagePlanCreditCapturer interface {
+	CapturePlanCredit(context.Context, UsageSummaryRequest) ([]UsageAttemptView, int, error)
+}

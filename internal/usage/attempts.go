@@ -9,7 +9,8 @@ import (
 )
 
 // AttemptsByID reads the already-normalized per-attempt accounting projection.
-// Unrequested and unresolved IDs are simply absent.
+// Unrequested and unresolved IDs are absent. A failed line is logged by ID;
+// goalruntime.makeAccounting marks just that membership unavailable.
 func (s *Store) AttemptsByID(ctx context.Context, ids []seam.OpaqueID) ([]seam.UsageAttemptView, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -18,7 +19,7 @@ func (s *Store) AttemptsByID(ctx context.Context, ids []seam.OpaqueID) ([]seam.U
 	b.mu.RLock()
 	refs := b.references(ids)
 	b.mu.RUnlock()
-	rows, err := b.read(ctx, refs)
+	rows, _, err := b.readBatch(ctx, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +51,7 @@ func (s *Store) AttemptsByOperation(ctx context.Context, operation seam.OpaqueID
 	b.mu.RLock()
 	refs := b.references(b.byOperation[operation])
 	b.mu.RUnlock()
-	rows, err := b.read(ctx, refs)
+	rows, _, err := b.readBatch(ctx, refs)
 	if err != nil {
 		return nil, err
 	}

@@ -50,12 +50,15 @@ func (s *Store) CaptureSummary(ctx context.Context, q seam.UsageSummaryRequest) 
 	}
 	// Pin the selection before reading any line. Only this capture owns the
 	// requested period; valuation and aggregation see the same records.
-	states, err := s.attempts.read(ctx, s.windowRefs(q.Filter, w.start, w.end))
+	states, gaps, err := s.attempts.frozenRows(ctx, s.windowRefs(q.Filter, w.start, w.end))
 	if err != nil {
 		return captured, err
 	}
 	if err := ctx.Err(); err != nil {
 		return captured, err
+	}
+	for _, gap := range gaps {
+		r.UnavailableAttemptIDs = append(r.UnavailableAttemptIDs, gap.entry.ID)
 	}
 	captured.Attempts = views(states)
 	groups := map[string]int{}

@@ -22,7 +22,7 @@ func (s *Store) RetainedOperationModelWindow(ctx context.Context, latest seam.Us
 	refs := b.references(b.byOperation[latest.OperationID])
 	b.mu.RUnlock()
 	orderRefs(refs)
-	rows, err := b.read(ctx, refs)
+	rows, _, err := b.readBatch(ctx, refs)
 	if err != nil {
 		return nil, err
 	}

@@ -48,7 +48,10 @@ func orderContext(refs []reference) {
 	})
 }
 func (s *Store) recent(ctx context.Context, refs []reference, limit int) ([]seam.UsageAttemptView, error) {
-	rows, err := s.attempts.read(ctx, refs[:min(limit, len(refs))])
+	rows, gaps, err := s.attempts.readBatch(ctx, refs[:min(limit, len(refs))])
+	if len(rows) == 0 && len(gaps) > 0 {
+		return nil, gaps[0]
+	}
 	if err != nil {
 		return nil, err
 	}

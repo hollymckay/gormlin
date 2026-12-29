@@ -49,7 +49,7 @@ func Measure(ctx context.Context, reader seam.UsageContextReader, inventory Inve
 	}
 	view, err := reader.LatestConversationAttempt(ctx, target.ConversationID)
 	if err != nil {
-		return Failed(target.ConversationID, "usage_read_failed")
+		return failedAttempt(target.ConversationID, "usage_read_failed", err)
 	}
 	if view == nil {
 		return unavailable("no_request_observed")
@@ -215,4 +215,12 @@ func modelInputLimit(models []seam.ProviderModel, id string) *int64 {
 		}
 	}
 	return nil
+}
+
+func failedAttempt(conversation seam.OpaqueID, reason string, err error) seam.ContextWindowMeasurement {
+	m := Failed(conversation, reason)
+	if gap, ok := err.(interface{ UnavailableAttemptID() seam.OpaqueID }); ok {
+		m.AttemptID = gap.UnavailableAttemptID()
+	}
+	return m
 }

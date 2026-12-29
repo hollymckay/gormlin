@@ -28,23 +28,36 @@ func projectedPlanCredit(ctx context.Context, reader seam.UsageReader, valuator 
 		return out
 	}
 	filter := seam.UsageFilter{AccountID: seam.OpaqueID(account.ID)}
-	captured, coherent, err := captureUsageSummary(ctx, reader, seam.UsageSummaryRequest{WindowStart: out.PeriodStart, WindowEnd: &now, Filter: filter, Limit: 1})
+	q := seam.UsageSummaryRequest{WindowStart: out.PeriodStart, WindowEnd: &now, Filter: filter, Limit: 1}
+	missing := 0
+	var attempts []seam.UsageAttemptView
+	var err error
+	if prices, ok := reader.(seam.UsagePlanCreditCapturer); ok {
+		attempts, missing, err = prices.CapturePlanCredit(ctx, q)
+		out.AttemptCount = len(attempts) + missing
+	} else {
+		captured, coherent, readErr := captureUsageSummary(ctx, reader, q)
+		if readErr == nil && !coherent {
+			out.Reason = "coherent_usage_capture_unavailable"
+			return out
+		}
+		attempts, err = captured.Attempts, readErr
+		out.AttemptCount = captured.Summary.Totals.Attempts
+	}
 	if err != nil {
 		out.Reason = "period_usage_unavailable"
 		return out
 	}
-	if !coherent {
-		out.Reason = "coherent_usage_capture_unavailable"
-		return out
-	}
-	summary := captured.Summary
-	out.AttemptCount = summary.Totals.Attempts
-	if summary.Totals.Attempts == 0 {
+	if out.AttemptCount == 0 {
 		out.EstimatedSpend, out.Coverage, out.Reason = "0", "complete", ""
 		out.State = planCreditState(out.EstimatedSpend, out.CreditAmount)
 		return out
 	}
-	window, reason := buildUsageWindowValuation(ctx, valuator, captured.Attempts)
+	if missing > 0 {
+		out.UnpricedAttempts = missing
+		out.Reason = "period_usage_unavailable"
+	}
+	window, reason := buildUsageWindowValuation(ctx, valuator, attempts)
 	if reason != "" || window == nil || window.EstimatedAPICost == nil {
 		if reason != "" {
 			out.Reason = reason
@@ -52,12 +65,15 @@ func projectedPlanCredit(ctx context.Context, reader seam.UsageReader, valuator 
 		return out
 	}
 	total := window.EstimatedAPICost
-	out.UnpricedAttempts = total.UnpricedAttempts
+	out.UnpricedAttempts = total.UnpricedAttempts + missing
 	out.Coverage = seam.PlanCreditCoverage(total.Coverage)
 	if total.ValuedAttempts > 0 {
 		out.EstimatedSpend = total.ValuedSubtotal
 	}
-	if total.Coverage == "complete" {
+	if missing > 0 {
+		out.Reason = "period_usage_unavailable"
+		out.Coverage = "partial"
+	} else if total.Coverage == "complete" {
 		out.Reason = ""
 	} else if total.AttemptCount == 0 {
 		out.Reason = "no_priced_attempts"

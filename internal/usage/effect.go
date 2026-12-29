@@ -185,7 +185,7 @@ func (s *Store) finish(ctx context.Context, id seam.OpaqueID, result seam.UsageA
 		v.Coverage = "partial"
 	}
 	st.view = v
-	var pos filestore.LinePosition
+
 	written := false
 	recordSettlement(unit, st, providerFinal)
 	effect := seam.EffectNone // a no-effect request writes no usage-log line
@@ -199,7 +199,13 @@ func (s *Store) finish(ctx context.Context, id seam.OpaqueID, result seam.UsageA
 		// A refused line is held by the usage log and retried on a later
 		// write; that is bookkeeping, not the turn's outcome, so it does not
 		// fail here (gormlin_bugs:434).
-		if pos, written, err = s.usageLog.AppendLocated(lineFor(st, cost)); err != nil {
+		if written, err = s.usageLog.AppendLocated(lineFor(st, cost), func(pos filestore.LinePosition) {
+			if pos.Length == 0 {
+				s.attempts.put(st)
+				return
+			}
+			s.attempts.settled(st, pos)
+		}); err != nil {
 			stop()
 			return err
 		}
@@ -211,9 +217,6 @@ func (s *Store) finish(ctx context.Context, id seam.OpaqueID, result seam.UsageA
 			// Append held the line but could not confirm that it reached disk.
 			effect = seam.EffectUnknown
 		}
-	}
-	if written {
-		s.attempts.settled(st, pos)
 	} else {
 		s.attempts.put(st)
 	}

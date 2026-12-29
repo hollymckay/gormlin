@@ -58,7 +58,7 @@ func makeEntry(v seam.UsageAttemptView, pos filestore.LinePosition) entry {
 	a := &v.Attribution
 	l := &lane{Binding: a.SelectedBinding, Metadata: a.Metadata, CredentialSource: a.CredentialSource, Credential: a.CredentialReferenceID, CredentialGeneration: a.CredentialGeneration, Purpose: a.Purpose, Outcome: v.Outcome, Destination: v.ObservedDestination}
 	if m := a.SelectedRouteModel; m != nil {
-		l.Model = &seam.RouteModelCoordinate{RouteModelIntent: seam.RouteModelIntent{AccountID: m.AccountID, VendorModelID: m.VendorModelID, ExecutionMode: m.ExecutionMode, RouteTypeID: m.RouteTypeID, RouteInstanceID: m.RouteInstanceID, BillingLaneID: m.BillingLaneID, ExplicitUnverified: m.ExplicitUnverified}}
+		l.Model = &seam.RouteModelCoordinate{RouteModelIntent: seam.RouteModelIntent{RouteGeneration: m.RouteGeneration, ObservationID: m.ObservationID, AccountID: m.AccountID, VendorModelID: m.VendorModelID, ExecutionMode: m.ExecutionMode, RouteTypeID: m.RouteTypeID, RouteInstanceID: m.RouteInstanceID, BillingLaneID: m.BillingLaneID, ExplicitUnverified: m.ExplicitUnverified}}
 	}
 	if v.ProviderSession != nil {
 		l.Session = v.ProviderSession.ProviderSessionID
@@ -85,10 +85,13 @@ func (s *Store) replay(files *filestore.Store) (int, usagelog.ReplayCoverage) {
 	b.log = s.log
 	lines := 0
 	coverage := s.usageLog.Months(func(path string, c *usagelog.ReplayCoverage) {
-		m := s.month(files, path, c)
+		m := s.month(path, c)
 		for _, row := range m.rows {
 			row.path = path
 			row.lane = m.Lanes[row.Lane]
+			if old := b.closed[row.ID]; old != nil {
+				delete(b.today.rows, old)
+			}
 			b.closed[row.ID] = row
 		}
 		lines += len(m.rows)
@@ -100,14 +103,16 @@ func (s *Store) replay(files *filestore.Store) (int, usagelog.ReplayCoverage) {
 	return lines, coverage
 }
 
-func (s *Store) month(files *filestore.Store, path string, c *usagelog.ReplayCoverage) *month {
-	full, err := files.Path(path)
-	var info os.FileInfo
-	if err == nil {
-		info, err = os.Stat(full)
+func (s *Store) month(path string, c *usagelog.ReplayCoverage) *month {
+	file := s.usageLog.OpenMonth(path, c)
+	if file == nil {
+		return &month{}
 	}
+	defer file.Close()
+	full := file.Name()
+	info, err := file.Stat()
 	cache := strings.TrimSuffix(full, ".jsonl") + ".sums.gz"
-	closed := err == nil && path < usagelog.Path(time.Now())
+	closed := err == nil && path < usagelog.Path(s.attempts.today.start)
 	if closed {
 		m, err := readMonth(cache, info)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -122,12 +127,13 @@ func (s *Store) month(files *filestore.Store, path string, c *usagelog.ReplayCov
 	m := &month{Days: usagelog.NewDaySums()}
 	models := map[seam.RouteModelIntent]*seam.RouteModelCoordinate{}
 	lanes := map[lane]int{}
-	s.usageLog.ReadMonth(path, c, func(line usagelog.Line, pos filestore.LinePosition) {
+	s.usageLog.ReadOpenMonth(path, file, c, func(line usagelog.Line, pos filestore.LinePosition) {
 		if line.Kind != usagelog.KindRequest {
 			return
 		}
 		m.Days.Add(line)
-		v := stateFromLine(line).view
+		st := stateFromLine(line)
+		v := st.view
 		e := makeEntry(v, pos)
 		if r := e.lane.Model; r != nil {
 			if old := models[r.RouteModelIntent]; old != nil {
@@ -146,6 +152,8 @@ func (s *Store) month(files *filestore.Store, path string, c *usagelog.ReplayCov
 		e.lane = nil
 		e.ThreadTotal = line.ThreadTotal != nil && line.Coverage == "complete"
 		e.Budget = deltaFor(v)
+		e.Budget.Money = priceInputs(v)
+		s.attempts.remember(&e, &st)
 		m.rows = append(m.rows, &e)
 	})
 	// An incomplete read is never a reusable month. History has its own

@@ -61,9 +61,33 @@ func (l *Log) Months(each func(string, *ReplayCoverage)) ReplayCoverage {
 }
 
 func (l *Log) ReadMonth(path string, coverage *ReplayCoverage, visit func(Line, filestore.LinePosition)) {
+	f := l.OpenMonth(path, coverage)
+	if f == nil {
+		return
+	}
+	defer f.Close()
+	l.ReadOpenMonth(path, f, coverage, visit)
+}
+
+func (l *Log) OpenMonth(path string, coverage *ReplayCoverage) *os.File {
+	full, err := l.files.Path(path)
+	var file *os.File
+	if err == nil {
+		file, err = os.Open(full)
+	}
+	if err != nil {
+		l.unreadableMonth(path, coverage, err)
+	}
+	return file
+}
+func (l *Log) unreadableMonth(path string, coverage *ReplayCoverage, err error) {
+	coverage.UnreadableFiles++
+	l.log.Error("usage: month file unreadable", "module", "usage", "path", path, "decision", "stopped_file", "cause", err.Error())
+}
+func (l *Log) ReadOpenMonth(path string, file *os.File, coverage *ReplayCoverage, visit func(Line, filestore.LinePosition)) {
 	var offset int64
 	count, bad := 0, 0
-	torn, err := l.readReplayLines(path, func(raw []byte) error {
+	torn, err := replayLines(file, func(raw []byte) error {
 		pos := filestore.LinePosition{Offset: offset, Length: len(raw)}
 		offset += int64(len(raw) + 1)
 		var line Line
@@ -90,8 +114,7 @@ func (l *Log) ReadMonth(path string, coverage *ReplayCoverage, visit func(Line, 
 	}
 	coverage.UnreadableLines += bad
 	if err != nil {
-		coverage.UnreadableFiles++
-		l.log.Error("usage: month file unreadable", "module", "usage", "path", path, "decision", "stopped_file", "cause", err.Error())
+		l.unreadableMonth(path, coverage, err)
 	}
 	l.log.Info("usage: month replayed", "module", "usage", "path", path, "lines", count, "skipped", bad)
 }
@@ -108,6 +131,9 @@ func (l *Log) readReplayLines(rel string, visit func([]byte) error) (bool, error
 		return false, err
 	}
 	defer file.Close()
+	return replayLines(file, visit)
+}
+func replayLines(file *os.File, visit func([]byte) error) (bool, error) {
 	reader := bufio.NewReaderSize(file, 64<<10)
 	for {
 		line, err := historyLine(reader)

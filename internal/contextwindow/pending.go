@@ -19,7 +19,7 @@ func retainPendingMeasurement(ctx context.Context, reader seam.UsageContextReade
 	for ctx.Err() == nil {
 		previous, err := history.PreviousCompletedContextAttempt(ctx, cursor)
 		if err != nil {
-			return Failed(target.ConversationID, "prior_context_read_failed")
+			return failedAttempt(target.ConversationID, "prior_context_read_failed", err)
 		}
 		if previous == nil {
 			return inFlight

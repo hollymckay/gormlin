@@ -10,17 +10,28 @@ import (
 // Keep exact rational subtotals until both sides of a local day split by
 // the UTC file boundary have been added. Round only when serving the graph.
 type daySum struct {
-	Point seam.UsageHistoryDay
-	Sums  map[string]*big.Rat
+	Start, End time.Time
+	Point      seam.UsageHistoryDay
+	Sums       map[string]*big.Rat
 }
 type DaySums struct {
-	Zone        string
 	Days        map[string]*daySum
 	UnknownDate bool
 }
 
-func NewDaySums() DaySums     { return DaySums{Zone: time.Local.String(), Days: map[string]*daySum{}} }
-func (s DaySums) Local() bool { return s.Days != nil && s.Zone == time.Local.String() }
+func NewDaySums() DaySums { return DaySums{Days: map[string]*daySum{}} }
+
+// A zone name (notably "Local" on Windows) identifies neither its offset
+// nor its historical transitions. Compare both instants for every used day.
+func (s DaySums) Local() bool {
+	for date, d := range s.Days {
+		start, err := time.ParseInLocation(time.DateOnly, date, time.Local)
+		if err != nil || d == nil || !d.Start.Equal(start) || !d.End.Equal(start.AddDate(0, 0, 1)) {
+			return false
+		}
+	}
+	return s.Days != nil
+}
 func (s *DaySums) Add(line Line) {
 	if line.At.IsZero() {
 		s.UnknownDate = true
@@ -29,7 +40,9 @@ func (s *DaySums) Add(line Line) {
 	date := line.At.Local().Format(time.DateOnly)
 	d := s.Days[date]
 	if d == nil {
-		d = &daySum{Point: seam.UsageHistoryDay{Date: date, PartialCostByCurrency: map[string]int{}, UnpricedCostByCurrency: map[string]int{}}, Sums: map[string]*big.Rat{}}
+		y, m, day := line.At.Local().Date()
+		start := time.Date(y, m, day, 0, 0, 0, 0, time.Local)
+		d = &daySum{Start: start.UTC(), End: start.AddDate(0, 0, 1).UTC(), Point: seam.UsageHistoryDay{Date: date, PartialCostByCurrency: map[string]int{}, UnpricedCostByCurrency: map[string]int{}}, Sums: map[string]*big.Rat{}}
 		s.Days[date] = d
 	}
 	d.add(line)
@@ -92,7 +105,7 @@ func (l *Log) addDays(path string, index map[string]int, points []seam.UsageHist
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s, ok := l.days[path]
-	if !ok || s.UnknownDate {
+	if !ok || s.UnknownDate || !s.Local() {
 		return false
 	}
 	for date, d := range s.Days {

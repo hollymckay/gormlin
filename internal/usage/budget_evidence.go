@@ -62,12 +62,13 @@ func (b *budgetTotals) addFinalized(v seam.UsageAttemptView) bool {
 }
 
 type budgetDelta struct {
-	Tokens    int64 `json:"t,omitempty"`
-	Estimated bool  `json:"e,omitempty"`
-	Known     bool  `json:"k,omitempty"`
-	InputGap  bool  `json:"i,omitempty"`
-	OutputGap bool  `json:"o,omitempty"`
-	Overflow  bool  `json:"x,omitempty"`
+	Money     *moneyDelta `json:"m,omitempty"`
+	Tokens    int64       `json:"t,omitempty"`
+	Estimated bool        `json:"e,omitempty"`
+	Known     bool        `json:"k,omitempty"`
+	InputGap  bool        `json:"i,omitempty"`
+	OutputGap bool        `json:"o,omitempty"`
+	Overflow  bool        `json:"x,omitempty"`
 }
 
 func deltaFor(v seam.UsageAttemptView) budgetDelta {

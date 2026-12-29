@@ -65,7 +65,7 @@ func (s *Store) captureMoneyPolicy(ctx context.Context, q seam.MoneyPolicyQuery,
 	effectiveEnd := moneyEffectiveEnd(q, asOf)
 	local := 0
 	out.candidates = s.attempts.moneyRefs(q, effectiveEnd)
-	rows, err := s.attempts.read(ctx, out.candidates[:min(len(out.candidates), moneyPolicyCandidateLimit+1)])
+	rows, err := s.attempts.priceViews(ctx, out.candidates[:min(len(out.candidates), moneyPolicyCandidateLimit)])
 	if err != nil {
 		return out, err
 	}
@@ -74,18 +74,16 @@ func (s *Store) captureMoneyPolicy(ctx context.Context, q seam.MoneyPolicyQuery,
 		out.summary.Amount, out.summary.Complete = &zero, true
 		return out, nil
 	}
-	for _, row := range rows {
-		view := row.view
+	for i, view := range rows {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
 		id := string(view.Attribution.AttemptID)
-		if out.summary.ScannedAttempts == moneyPolicyCandidateLimit {
-			out.summary.HasMore = true
-			addMoneyPolicyGap(gaps, "candidate_bound", seam.OpaqueID(id))
-			break
-		}
 		out.summary.ScannedAttempts++
+		if id == "" && out.candidates[i].disk != nil {
+			addMoneyPolicyGap(gaps, "usage_request_unreadable", out.candidates[i].disk.ID)
+			continue
+		}
 		if view.Attribution.AttemptID == "" || view.Attribution.OperationID == "" {
 			addMoneyPolicyGap(gaps, "ambiguous_attempt_identity", seam.OpaqueID(id))
 			continue
@@ -119,6 +117,10 @@ func (s *Store) captureMoneyPolicy(ctx context.Context, q seam.MoneyPolicyQuery,
 	}
 	if err := ctx.Err(); err != nil {
 		return out, err
+	}
+	if len(out.candidates) > moneyPolicyCandidateLimit {
+		out.summary.HasMore = true
+		addMoneyPolicyGap(gaps, "candidate_bound", out.candidates[moneyPolicyCandidateLimit].attribution().AttemptID)
 	}
 	out.summary.Gaps = finishMoneyPolicyGaps(gaps)
 	s.log.Info("usage: money policy capture", "module", "usage", "account_id", q.Scope.AccountID,

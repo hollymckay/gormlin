@@ -39,22 +39,42 @@ func newestAdmission(at time.Time, id seam.OpaqueID, thanAt time.Time, thanID se
 func (s *Store) accountAllowances(ctx context.Context) ([]seam.AccountAllowance, error) {
 	b := s.attempts
 	b.mu.RLock()
+	// Both label and observation winners are known before reading a line.
+	// Keep one allowance per account, never the winning request body.
+	states := make([]*attemptState, 0, len(b.labels)+len(b.allowances)+len(b.attempts))
 	var refs []reference
+	pinned := map[seam.OpaqueID]*entry{}
 	for id, e := range b.labels {
-		refs = append(refs, b.ref(e.ID))
-		if a := b.allowances[id]; a != nil && a.ID != e.ID {
-			refs = append(refs, b.ref(a.ID))
+		states = append(states, &attemptState{view: seam.UsageAttemptView{Attribution: e.attribution()}})
+		if a := b.allowances[id]; a != nil {
+			if reading := b.readings[a]; reading != nil {
+				states = append(states, &attemptState{view: seam.UsageAttemptView{Attribution: a.attribution(), LastObservation: &seam.UsageObservation{ObservedAt: *a.AllowanceAt, Allowance: reading}}})
+			} else {
+				refs = append(refs, reference{disk: a})
+				pinned[id] = a
+			}
 		}
 	}
 	for _, st := range b.attempts {
 		if strings.Contains(st.view.Attribution.Metadata.IntendedClass, "subscription") {
-			refs = append(refs, reference{live: st})
+			states = append(states, st)
 		}
 	}
 	b.mu.RUnlock()
-	states, err := b.read(ctx, refs)
+	rows, gaps, err := b.frozenRows(ctx, refs)
 	if err != nil {
 		return nil, err
+	}
+	if len(rows) > 0 {
+		b.mu.Lock()
+		for _, st := range rows {
+			a := st.view.Attribution
+			if winner := b.allowances[a.SelectedBinding.AccountID]; winner != nil && winner == pinned[a.SelectedBinding.AccountID] && st.view.LastObservation != nil {
+				b.readings[winner] = st.view.LastObservation.Allowance
+			}
+		}
+		b.mu.Unlock()
+		states = append(states, rows...)
 	}
 	byAccount := map[seam.OpaqueID]*allowanceAccount{}
 	for _, st := range states {
@@ -79,6 +99,15 @@ func (s *Store) accountAllowances(ctx context.Context) ([]seam.AccountAllowance,
 			account.allowanceAt, account.allowanceAtBy, account.allowanceBy = observed, a.AdmittedAt, a.AttemptID
 			// The allowance leaves the store in the reply, so copy it.
 			account.row.ObservedAt, account.row.Allowance = &observed, cloneUsageData(o.Allowance)
+		}
+	}
+	for _, gap := range gaps {
+		e := gap.entry
+		a := byAccount[e.lane.Binding.AccountID]
+		if e.AllowanceAt.After(a.allowanceAt) || e.AllowanceAt.Equal(a.allowanceAt) && newestAdmission(e.Admitted, e.ID, a.allowanceAtBy, a.allowanceBy) {
+			a.row.Allowance = nil
+			a.row.ObservedAt = nil
+			a.row.UnavailableAttemptID = e.ID
 		}
 	}
 	out := make([]seam.AccountAllowance, 0, len(byAccount))

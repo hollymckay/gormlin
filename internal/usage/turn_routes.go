@@ -40,7 +40,7 @@ func (s *Store) ReadTurnRoutes(ctx context.Context, conversationID seam.OpaqueID
 		}
 	}
 	b.mu.RUnlock()
-	states, err := b.read(ctx, refs)
+	states, _, err := b.readBatch(ctx, refs)
 	if err != nil {
 		return nil, err
 	}
