@@ -139,7 +139,12 @@ func (o *moneyAdmissionObservation) applicable(ctx context.Context, b *book, sel
 		q := captured.summary.MoneyPolicyQuery
 		end := moneyEffectiveEnd(q, time.Now().UTC())
 		current := b.moneyRefs(q, end)
-		if !slices.Equal(captured.candidates, current) {
+		if !slices.EqualFunc(captured.candidates, current, func(a, b reference) bool {
+			if a.live != nil || b.live != nil {
+				return a.live == b.live
+			}
+			return a.disk.path == b.disk.path && a.disk.Position == b.disk.Position
+		}) {
 			return "money_relevant_usage_changed", errMoneyAdmissionChanged
 		}
 		if err := ctx.Err(); err != nil {

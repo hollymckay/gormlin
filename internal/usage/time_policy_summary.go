@@ -68,8 +68,9 @@ func (s *Store) timePolicySummary(ctx context.Context, q seam.TimePolicyQuery, a
 	intervalView := func(e *entry) seam.UsageAttemptView {
 		return seam.UsageAttemptView{Attribution: e.attribution(), FinishedAt: &e.Finished, DispatchedAt: e.Dispatch}
 	}
-	refs := s.attempts.selectRefs(func(e *entry) bool {
-		return !e.Finished.Before(q.WindowStart.Add(-time.Second)) && timeCandidate(intervalView(e), q, effectiveEnd)
+	refs := s.attempts.selectRefs(func(k segment, r location) bool {
+		e := k.entry(r)
+		return !e.Finished.Before(q.WindowStart.Add(-time.Second)) && timeCandidate(intervalView(&e), q, effectiveEnd)
 	}, func(st *attemptState) bool { return timeCandidate(st.view, q, effectiveEnd) })
 	orderRefs(refs)
 	intervals := make([]timeInterval, 0, 16)
@@ -84,10 +85,16 @@ func (s *Store) timePolicySummary(ctx context.Context, q seam.TimePolicyQuery, a
 		} else {
 			v = intervalView(ref.disk)
 		}
-		id := string(v.Attribution.AttemptID)
+		gap := func(reason string) {
+			var id seam.OpaqueID
+			if g := gaps[reason]; g == nil || len(g.samples) < 5 {
+				id = s.attempts.referenceID(ctx, ref)
+			}
+			addTimeGap(gaps, reason, id)
+		}
 		if out.ScannedAttempts == timePolicyCandidateLimit {
 			out.HasMore = true
-			addTimeGap(gaps, "candidate_bound", seam.OpaqueID(id))
+			gap("candidate_bound")
 			break
 		}
 		out.ScannedAttempts++
@@ -97,17 +104,17 @@ func (s *Store) timePolicySummary(ctx context.Context, q seam.TimePolicyQuery, a
 		if v.DispatchedAt != nil && !v.DispatchedAt.Before(effectiveEnd) {
 			continue
 		}
-		if v.Attribution.AttemptID == "" || v.Attribution.AttemptID != seam.OpaqueID(id) || v.Attribution.OperationID == "" {
-			addTimeGap(gaps, "ambiguous_attempt_identity", seam.OpaqueID(id))
+		if ref.disk != nil && ref.disk.row.size&emptyOperationBit != 0 || ref.live != nil && (v.Attribution.AttemptID == "" || v.Attribution.OperationID == "") {
+			gap("ambiguous_attempt_identity")
 			continue
 		}
 		if !sameScope(v.Attribution, q.Scope) {
-			addTimeGap(gaps, "attempt_scope_unqualified", seam.OpaqueID(id))
+			gap("attempt_scope_unqualified")
 			continue
 		}
 		if v.NoEffectQualified {
 			if v.DispatchedAt != nil {
-				addTimeGap(gaps, "no_effect_attempt_has_dispatch", seam.OpaqueID(id))
+				gap("no_effect_attempt_has_dispatch")
 				continue
 			}
 			if v.FinishedAt != nil && !v.FinishedAt.Before(q.WindowStart) && v.FinishedAt.Before(effectiveEnd) {
@@ -116,7 +123,7 @@ func (s *Store) timePolicySummary(ctx context.Context, q seam.TimePolicyQuery, a
 			continue
 		}
 		if v.DispatchedAt == nil {
-			addTimeGap(gaps, "dispatch_boundary_missing", seam.OpaqueID(id))
+			gap("dispatch_boundary_missing")
 			continue
 		}
 		start := *v.DispatchedAt
@@ -125,7 +132,7 @@ func (s *Store) timePolicySummary(ctx context.Context, q seam.TimePolicyQuery, a
 			return out, err
 		}
 		if reason != "" {
-			addTimeGap(gaps, reason, seam.OpaqueID(id))
+			gap(reason)
 			continue
 		}
 		if end.After(asOf) {

@@ -57,9 +57,8 @@ func (s *Store) CaptureSummary(ctx context.Context, q seam.UsageSummaryRequest) 
 	if err := ctx.Err(); err != nil {
 		return captured, err
 	}
-	for _, gap := range gaps {
-		r.UnavailableAttemptIDs = append(r.UnavailableAttemptIDs, gap.entry.ID)
-	}
+	r.UnavailableAttempts = len(gaps)
+	sortStates(states)
 	captured.Attempts = views(states)
 	groups := map[string]int{}
 	providers, agents, sessions := newGroupProjection(), newGroupProjection(), newGroupProjection()

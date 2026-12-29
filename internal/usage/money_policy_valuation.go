@@ -129,6 +129,23 @@ func (s *Store) valueMoneyPolicyCapture(ctx context.Context, captured moneyPolic
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
+	extra := 0
+	if old := captured.prior; old != nil {
+		out.ScannedAttempts += old.ScannedAttempts
+		out.ValuedAttempts += old.ValuedAttempts
+		out.NoEffectAttempts += old.NoEffectAttempts
+		sum.addSubtotal(old.ValuedSubtotal)
+		refs = append(refs, old.EstimateReferences...)
+		extra = old.EstimateReferenceCount - len(old.EstimateReferences)
+		for _, g := range old.Gaps {
+			if gaps[g.Reason] == nil {
+				gaps[g.Reason] = &moneyPolicyGapCount{}
+			}
+			v := gaps[g.Reason]
+			v.count += g.AttemptCount
+			v.samples = append(v.samples, g.SampleAttemptIDs[:min(5-len(v.samples), len(g.SampleAttemptIDs))]...)
+		}
+	}
 	out.ValuedSubtotal = sum.String()
 	sort.Slice(refs, func(i, j int) bool {
 		if refs[i].AttemptID != refs[j].AttemptID {
@@ -139,10 +156,10 @@ func (s *Store) valueMoneyPolicyCapture(ctx context.Context, captured moneyPolic
 		}
 		return refs[i].SnapshotID < refs[j].SnapshotID
 	})
-	out.EstimateReferenceCount = len(refs)
-	out.EstimateReferencesHasMore = len(refs) > moneyPolicyReferenceLimit
+	out.EstimateReferenceCount = len(refs) + extra
+	out.EstimateReferencesHasMore = out.EstimateReferenceCount > moneyPolicyReferenceLimit
 	if len(refs) > moneyPolicyReferenceLimit {
-		refs = refs[:moneyPolicyReferenceLimit]
+		refs = append([]seam.MoneyPolicyEstimateReference(nil), refs[:moneyPolicyReferenceLimit]...)
 	}
 	out.EstimateReferences = refs
 	out.Gaps = finishMoneyPolicyGaps(gaps)
@@ -186,6 +203,9 @@ func (s *exactMoneySum) Add(value string) bool {
 	if !seam.ValidMoneyAmount(value) {
 		return false
 	}
+	return s.addSubtotal(value)
+}
+func (s *exactMoneySum) addSubtotal(value string) bool {
 	parts := strings.SplitN(value, ".", 2)
 	scale := 0
 	if len(parts) == 2 {

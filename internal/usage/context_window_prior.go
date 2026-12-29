@@ -42,16 +42,26 @@ func (s *Store) PreviousCompletedContextAttempt(ctx context.Context, latest seam
 			b.RouteTypeID == binding.RouteTypeID && b.VendorModelID == binding.VendorModelID &&
 			b.ExecutionMode == binding.ExecutionMode && a.Metadata.BillingLaneID == latest.Metadata.BillingLaneID
 	}
-	refs := s.attempts.selectRefs(func(e *entry) bool {
-		return e.Conversation == latest.ConversationID && e.HasInput && match(e.attribution())
+	refs := s.attempts.selectRefs(func(k segment, r location) bool {
+		return k.conversation == latest.ConversationID && r.size&inputBit != 0
 	}, func(st *attemptState) bool {
 		v := &st.view
 		return v.FinishedAt != nil && completedInputObservation(v.LastObservation) && match(v.Attribution)
 	})
+	refs, err := s.contextRefs(ctx, refs, latest.ConversationID, 1)
+	if err != nil {
+		return nil, err
+	}
+	kept := refs[:0]
+	for _, r := range refs {
+		if match(r.attribution()) {
+			kept = append(kept, r)
+		}
+	}
+	refs = kept
 	if len(refs) == 0 {
 		return nil, nil
 	}
-	orderContext(refs)
 	states, err := s.attempts.read(ctx, refs[:1])
 	if err != nil {
 		return nil, err

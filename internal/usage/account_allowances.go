@@ -38,6 +38,7 @@ func newestAdmission(at time.Time, id seam.OpaqueID, thanAt time.Time, thanID se
 // Only the newest label and observation can contribute, independently.
 func (s *Store) accountAllowances(ctx context.Context) ([]seam.AccountAllowance, error) {
 	b := s.attempts
+	b.rollDay()
 	b.mu.RLock()
 	// Both label and observation winners are known before reading a line.
 	// Keep one allowance per account, never the winning request body.

@@ -58,7 +58,7 @@ func New(files *filestore.Store, log *slog.Logger) *Log {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Log{files: files, log: log}
+	return &Log{files: files, log: log, days: map[string]DaySums{}}
 }
 
 // Path is the data-root-relative file a line at time at belongs to.
@@ -91,9 +91,8 @@ func (l *Log) AppendLocated(line Line, publish func(filestore.LinePosition)) (bo
 		}
 	}
 	path := Path(line.At)
-	pos, err := l.files.AppendLocated(path, line)
+	pos, err := l.appendLine(path, line)
 	if err != nil {
-		delete(l.days, path)
 		var uncertain *filestore.AppendUncertainError
 		l.hold(line, err, errors.As(err, &uncertain), publish)
 		return false, nil
@@ -102,10 +101,6 @@ func (l *Log) AppendLocated(line Line, publish func(filestore.LinePosition)) (bo
 		publish(pos)
 	}
 	l.log.Debug("usage: line appended", "module", "usage", "path", path, "kind", line.Kind, "decision", "written")
-	if d, ok := l.days[path]; ok && line.Kind == KindRequest && line.Request != nil {
-		d.Add(line)
-		l.days[path] = d
-	}
 	return true, nil
 }
 
@@ -123,10 +118,8 @@ func (l *Log) AppendRequired(line Line) error {
 			return l.refuseRequired(line, path, err, false)
 		}
 	}
-	if line.Kind == KindRequest {
-		delete(l.days, path)
-	}
-	if err := l.files.AppendJSONL(path, line); err != nil {
+	_, err := l.appendLine(path, line)
+	if err != nil {
 		delete(l.days, path)
 		var uncertain *filestore.AppendUncertainError
 		if errors.As(err, &uncertain) {
@@ -287,13 +280,13 @@ func (l *Log) WriteHeldAtExit(bound time.Duration) error {
 // says whether a line it could not write may be in the month file anyway.
 func (l *Log) writeHeld(held heldLine) (uncertain bool, err error) {
 	path := Path(held.line.At)
-	delete(l.days, path)
 	if held.uncertain {
 		pos, err := l.files.FindJSONL(path, held.line)
 		if err != nil {
 			return true, err
 		}
 		if pos.Length > 0 {
+			l.appended(path, held.line, pos.Offset)
 			if held.publish != nil {
 				held.publish(pos)
 			}
@@ -302,7 +295,7 @@ func (l *Log) writeHeld(held heldLine) (uncertain bool, err error) {
 			return false, nil
 		}
 	}
-	pos, err := l.files.AppendLocated(path, held.line)
+	pos, err := l.appendLine(path, held.line)
 	if err != nil {
 		var landed *filestore.AppendUncertainError
 		return errors.As(err, &landed), err
@@ -349,4 +342,17 @@ func (l Line) identity() lineIdentity {
 		return lineIdentity{}
 	}
 	return lineIdentity{attempt: string(l.Attempt), operation: string(l.Operation)}
+}
+
+// One write path for settlement, required evidence and retry after a hold.
+func (l *Log) appendLine(path string, line Line) (filestore.LinePosition, error) {
+	if d, ok := l.days[path]; ok && !l.current(path, d.info) {
+		delete(l.days, path)
+		l.log.Warn("usage: invalidating changed month before append", "path", path)
+	}
+	pos, err := l.files.AppendLocated(path, line)
+	if err == nil {
+		l.appended(path, line, pos.Offset)
+	}
+	return pos, err
 }

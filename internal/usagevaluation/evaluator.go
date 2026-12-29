@@ -262,3 +262,11 @@ func validateUsageAttempt(view seam.UsageAttemptView) error {
 func hasNoKnownMoney(e seam.PricingEstimate) bool {
 	return e.Amount == nil && (e.ValuedSubtotal == nil || *e.ValuedSubtotal == "0")
 }
+
+func (e *Evaluator) UsagePriceBasis() (uint64, bool) {
+	p, ok := e.pricing.(interface{ UsagePriceBasis() uint64 })
+	if !ok {
+		return 0, false
+	}
+	return p.UsagePriceBasis(), true
+}

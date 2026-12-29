@@ -20,6 +20,7 @@ func (s *Store) CaptureAccountPeriod(ctx context.Context, q seam.UsageAccountPer
 		WindowStart: q.WindowStart.UTC(), WindowEnd: q.WindowEnd.UTC(), CapturedAt: time.Now().UTC()}
 	// The book is read once; the snapshot is that moment (no revision counter).
 	refs := s.windowRefs(seam.UsageFilter{AccountID: q.AccountID}, q.WindowStart, q.WindowEnd)
+	orderRefs(refs)
 	for start := 0; start < len(refs); start += accountPeriodBatchSize {
 		if err := ctx.Err(); err != nil {
 			return seam.UsageScopeSnapshot{}, err

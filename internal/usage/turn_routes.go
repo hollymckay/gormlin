@@ -28,19 +28,8 @@ func (s *Store) ReadTurnRoutes(ctx context.Context, conversationID seam.OpaqueID
 	if len(unique) == 0 {
 		return []seam.TurnRoute{}, nil
 	}
-	b := s.attempts
-	b.mu.RLock()
-	var refs []reference
-	for _, id := range unique {
-		for _, attempt := range b.byOperation[id] {
-			r := b.ref(attempt)
-			if r.attribution().ConversationID == conversationID {
-				refs = append(refs, r)
-			}
-		}
-	}
-	b.mu.RUnlock()
-	states, _, err := b.readBatch(ctx, refs)
+	refs := s.attempts.find(unique, true)
+	states, _, err := s.attempts.readBatch(ctx, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -59,6 +48,9 @@ func (s *Store) ReadTurnRoutes(ctx context.Context, conversationID seam.OpaqueID
 	order := []string{}
 	for _, st := range states {
 		attribution := st.view.Attribution
+		if attribution.ConversationID != conversationID {
+			continue
+		}
 		operation := string(attribution.OperationID)
 		account := string(attribution.SelectedBinding.AccountID)
 		turn := byOperation[operation]

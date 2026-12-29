@@ -1,13 +1,8 @@
 package usage
 
 import (
-	"compress/gzip"
-	"encoding/json"
-	"errors"
-	"io"
-	"os"
-	"path/filepath"
-	"strings"
+	"hash/maphash"
+	"sort"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
@@ -20,7 +15,7 @@ import (
 type lane struct {
 	Binding                                     seam.BindingCoordinate
 	Metadata                                    seam.UsageBindingMetadata
-	Model                                       *seam.RouteModelCoordinate `json:",omitempty"`
+	Model                                       *seam.RouteModelCoordinate
 	Credential                                  seam.CredentialReferenceID
 	CredentialGeneration                        int64
 	Purpose, Session, Outcome, CredentialSource string
@@ -31,27 +26,14 @@ type entry struct {
 	ID, Operation, Conversation   seam.OpaqueID
 	Generation, Ordinal           int
 	Admitted, Finished            time.Time
-	Dispatch                      *time.Time `json:",omitempty"`
+	Dispatch                      *time.Time
 	Effect, HasInput, ThreadTotal bool
 	Position                      filestore.LinePosition
-	Lane                          int
-	AllowanceAt                   *time.Time `json:",omitempty"`
-	Rate                          float64    `json:",omitempty"`
-	// The index is immutable once published. Only current-process entries have
-	// an overlay, for policy and evidence fields not in the ledger format.
-	lane   *lane
-	path   string
-	local  *localFields
-	late   *lateFields
-	Budget budgetDelta
-}
-
-type month struct {
-	Size     int64
-	Modified time.Time
-	Lanes    []*lane
-	Days     usagelog.DaySums
-	rows     []*entry
+	AllowanceAt                   *time.Time
+	Rate                          float64
+	lane                          *lane
+	path                          string
+	row                           location
 }
 
 func makeEntry(v seam.UsageAttemptView, pos filestore.LinePosition) entry {
@@ -79,159 +61,183 @@ func (e *entry) attribution() seam.UsageAttribution {
 	return seam.UsageAttribution{AttemptID: e.ID, OperationID: e.Operation, ConversationID: e.Conversation, Generation: e.Generation, DispatchOrdinal: e.Ordinal, AdmittedAt: e.Admitted, SelectedBinding: l.Binding, Metadata: l.Metadata, SelectedRouteModel: l.Model, CredentialReferenceID: l.Credential, CredentialGeneration: l.CredentialGeneration, Purpose: l.Purpose}
 }
 
+// A segment shares the coordinates of one conversation on one accounting
+// lane. File offsets are relative to a 4 GiB extent, not a file size limit.
+// 40 bytes, no pointers. The high length bits are free (MaxLineBytes=16 MiB).
+// Both hashes are filters only: lookup checks the ID in the addressed line.
+type location struct {
+	admitted, finished, dispatch     int64
+	offset, size, attempt, operation uint32
+}
+
+const (
+	effectBit uint32 = 1 << (31 - iota)
+	dispatchBit
+	inputBit
+	threadBit
+	emptyOperationBit
+	lengthMask = 1<<25 - 1
+)
+
+type segment struct {
+	path         string
+	base         int64
+	conversation seam.OpaqueID
+	lane         *lane
+}
+
+var seed = maphash.MakeSeed()
+
+func idHash(id seam.OpaqueID) uint32 { return uint32(maphash.String(seed, string(id))) }
+func (k segment) entry(r location) entry {
+	e := entry{Conversation: k.conversation, Admitted: time.Unix(0, r.admitted).UTC(), Finished: time.Unix(0, r.finished).UTC(), Effect: r.size&effectBit != 0, HasInput: r.size&inputBit != 0, ThreadTotal: r.size&threadBit != 0, Position: filestore.LinePosition{Offset: k.base + int64(r.offset), Length: int(r.size & lengthMask)}, lane: k.lane, path: k.path, row: r}
+	if r.size&dispatchBit != 0 {
+		d := time.Unix(0, r.dispatch).UTC()
+		e.Dispatch = &d
+	}
+	return e
+}
+func (b *book) archive(e entry) {
+	if e.Ordinal > 0 && e.Generation > b.lastGeneration[e.Conversation] {
+		b.lastGeneration[e.Conversation] = e.Generation
+	}
+	l := *e.lane
+	// Inventory evidence, route versions and labels are detail, not policy keys.
+	l.Binding.RouteGeneration = 0
+	l.Metadata.AccountLabel = ""
+	l.Credential = ""
+	l.CredentialGeneration = 0
+	l.Destination = ""
+	if !e.ThreadTotal || l.Outcome != "completed" {
+		l.Session = ""
+		l.CredentialSource = ""
+		l.Outcome = ""
+	}
+	if l.Model != nil {
+		m := l.Model.RouteModelIntent
+		m.ObservationID = ""
+		m.RouteGeneration = 0
+		if b.models[m] == nil {
+			b.models[m] = &seam.RouteModelCoordinate{RouteModelIntent: m}
+		}
+		l.Model = b.models[m]
+	}
+	if b.lanes[l] == nil {
+		b.lanes[l] = &l
+	}
+	k := segment{e.path, e.Position.Offset &^ 0xffffffff, e.Conversation, b.lanes[l]}
+	r := location{admitted: e.Admitted.UnixNano(), finished: e.Finished.UnixNano(), offset: uint32(e.Position.Offset), size: uint32(e.Position.Length), attempt: idHash(e.ID), operation: idHash(e.Operation)}
+	if e.Dispatch != nil {
+		r.size |= dispatchBit
+		r.dispatch = e.Dispatch.UnixNano()
+	}
+	if e.Effect {
+		r.size |= effectBit
+	}
+	if e.HasInput {
+		r.size |= inputBit
+	}
+	if e.ThreadTotal {
+		r.size |= threadBit
+	}
+	if e.Operation == "" {
+		r.size |= emptyOperationBit
+	}
+	b.history[k] = append(b.history[k], r)
+}
+func (b *book) compact() {
+	for k, rs := range b.history {
+		sort.Slice(rs, func(i, j int) bool { return rs[i].attempt < rs[j].attempt })
+		b.history[k] = append(make([]location, 0, len(rs)), rs...)
+	}
+}
+
+// Stream the authoritative JSONL once. Only duplicate IDs need another pass:
+// a later record can replace even the winner of a maximum or a rate sample.
 func (s *Store) replay(files *filestore.Store) (int, usagelog.ReplayCoverage) {
-	b := s.attempts
-	b.files = files
-	b.log = s.log
-	lines := 0
-	coverage := s.usageLog.Months(func(path string, c *usagelog.ReplayCoverage) {
-		m := s.month(path, c)
-		for _, row := range m.rows {
-			row.path = path
-			row.lane = m.Lanes[row.Lane]
-			if old := b.closed[row.ID]; old != nil {
-				delete(b.today.rows, old)
+	var skip = map[int]bool{}
+	var keep map[seam.OpaqueID]bool
+	type lastRequest struct {
+		at time.Time
+		id seam.OpaqueID
+	}
+	for pass := 0; pass < 3; pass++ {
+		b := newBook()
+		b.log = s.log
+		b.files = files
+		s.attempts = b
+		s.budget = newBudgetTotals()
+		seen := map[seam.OpaqueID]int{}
+		lines := 0
+		newest := map[seam.OpaqueID]lastRequest{}
+		repeat := false
+		coverage := s.usageLog.Months(func(path string, c *usagelog.ReplayCoverage) {
+			f := s.usageLog.OpenMonth(path, c)
+			if f == nil {
+				return
 			}
-			b.closed[row.ID] = row
-		}
-		lines += len(m.rows)
-	})
-	// Last valid record wins across months too. Never count an overwritten ID.
-	for _, e := range b.closed {
-		b.indexEntry(e)
-	}
-	return lines, coverage
-}
-
-func (s *Store) month(path string, c *usagelog.ReplayCoverage) *month {
-	file := s.usageLog.OpenMonth(path, c)
-	if file == nil {
-		return &month{}
-	}
-	defer file.Close()
-	full := file.Name()
-	info, err := file.Stat()
-	cache := strings.TrimSuffix(full, ".jsonl") + ".sums.gz"
-	closed := err == nil && path < usagelog.Path(s.attempts.today.start)
-	if closed {
-		m, err := readMonth(cache, info)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			s.log.Warn("usage: rebuilding month sums", "path", path, "cause", err)
-		}
-		if m != nil {
-			s.usageLog.IndexDays(path, m.Days)
-			return m
-		}
-	}
-	before := *c
-	m := &month{Days: usagelog.NewDaySums()}
-	models := map[seam.RouteModelIntent]*seam.RouteModelCoordinate{}
-	lanes := map[lane]int{}
-	s.usageLog.ReadOpenMonth(path, file, c, func(line usagelog.Line, pos filestore.LinePosition) {
-		if line.Kind != usagelog.KindRequest {
-			return
-		}
-		m.Days.Add(line)
-		st := stateFromLine(line)
-		v := st.view
-		e := makeEntry(v, pos)
-		if r := e.lane.Model; r != nil {
-			if old := models[r.RouteModelIntent]; old != nil {
-				e.lane.Model = old
-			} else {
-				models[r.RouteModelIntent] = r
+			defer f.Close()
+			info, _ := f.Stat()
+			before := *c
+			days := usagelog.NewDaySums()
+			s.usageLog.ReadOpenMonth(path, f, c, func(line usagelog.Line, pos filestore.LinePosition) {
+				if line.Kind != usagelog.KindRequest {
+					return
+				}
+				days.Add(line)
+				lines++
+				if skip[lines] {
+					return
+				}
+				if old := seen[line.Attempt]; old != 0 {
+					skip[old] = true
+					repeat = true
+				}
+				seen[line.Attempt] = lines
+				st := stateFromLine(line)
+				st.offset = pos.Offset
+				b.publish(&st, path, pos)
+				a := st.view.Attribution
+				if keep != nil && !keep[a.ConversationID] {
+					return
+				}
+				last := newest[a.ConversationID]
+				if newestAdmission(a.AdmittedAt, a.AttemptID, last.at, last.id) {
+					newest[a.ConversationID] = lastRequest{a.AdmittedAt, a.AttemptID}
+				}
+				s.budget.addFinalized(st.view)
+			})
+			if before == *c && info != nil {
+				s.usageLog.IndexDays(path, days, info)
 			}
+		})
+		if repeat && pass < 2 {
+			continue
 		}
-		i, ok := lanes[*e.lane]
-		if !ok {
-			i = len(m.Lanes)
-			lanes[*e.lane] = i
-			m.Lanes = append(m.Lanes, e.lane)
-		}
-		e.Lane = i
-		e.lane = nil
-		e.ThreadTotal = line.ThreadTotal != nil && line.Coverage == "complete"
-		e.Budget = deltaFor(v)
-		e.Budget.Money = priceInputs(v)
-		s.attempts.remember(&e, &st)
-		m.rows = append(m.rows, &e)
-	})
-	// An incomplete read is never a reusable month. History has its own
-	// accounting for damaged records, so it reads those files directly too.
-	if before == *c && info != nil {
-		m.Size, m.Modified = info.Size(), info.ModTime()
-		s.usageLog.IndexDays(path, m.Days)
-		if closed {
-			if err := writeMonth(cache, m); err != nil {
-				s.log.Warn("usage: month sums not saved", "path", path, "cause", err)
+		if len(newest) > maxBudgetConversations && pass < 2 {
+			ids := make([]seam.OpaqueID, 0, len(newest))
+			for id := range newest {
+				ids = append(ids, id)
 			}
+			sort.Slice(ids, func(i, j int) bool {
+				a, b := newest[ids[i]], newest[ids[j]]
+				return newestAdmission(a.at, a.id, b.at, b.id)
+			})
+			keep = map[seam.OpaqueID]bool{}
+			for _, id := range ids[:maxBudgetConversations] {
+				keep[id] = true
+			}
+			continue
 		}
-	}
-	return m
-}
-
-// A compressed JSON stream: one header of day sums and lanes, then the
-// positions and budget increments needed for arbitrary windows and rebasing.
-func readMonth(path string, info os.FileInfo) (*month, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	z, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, err
-	}
-	defer z.Close()
-	dec := json.NewDecoder(z)
-	var m month
-	if err = dec.Decode(&m); err != nil {
-		return nil, err
-	}
-	if m.Size != info.Size() || !m.Modified.Equal(info.ModTime()) || !m.Days.Local() {
-		return nil, nil
-	}
-	for {
-		var r entry
-		err = dec.Decode(&r)
-		if err == io.EOF {
-			return &m, nil
+		if keep != nil {
+			s.budget.replay.ConversationLimitReached = true
 		}
-		if err != nil {
-			return nil, err
+		if repeat {
+			coverage.Complete = false
+			s.log.Error("usage: ledger changed during replay")
 		}
-		if r.Lane < 0 || r.Lane >= len(m.Lanes) || m.Lanes[r.Lane] == nil || r.Position.Length < 1 || r.Position.Length > filestore.MaxLineBytes {
-			return nil, errors.New("invalid month index")
-		}
-		m.rows = append(m.rows, &r)
+		b.compact()
+		return lines, coverage
 	}
-}
-
-func writeMonth(path string, m *month) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".sums-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	defer f.Close()
-	z, err := gzip.NewWriterLevel(f, gzip.BestSpeed)
-	if err != nil {
-		return err
-	}
-	enc := json.NewEncoder(z)
-	if err = enc.Encode(m); err != nil {
-		return err
-	}
-	for _, row := range m.rows {
-		if err = enc.Encode(row); err != nil {
-			return err
-		}
-	}
-	if err = z.Close(); err != nil {
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	panic("usage replay pass bound")
 }

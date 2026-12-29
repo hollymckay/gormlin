@@ -22,6 +22,7 @@ func (s *Store) AttemptsInWindow(ctx context.Context, filter seam.UsageFilter, s
 	if err != nil {
 		return nil, err
 	}
+	sortStates(rows)
 	return views(rows), ctx.Err()
 }
 
@@ -31,13 +32,12 @@ func (s *Store) windowRefs(filter seam.UsageFilter, start, end time.Time) []refe
 	match := func(at time.Time, conversation seam.OpaqueID, b seam.BindingCoordinate, lane string) bool {
 		return !at.Before(start) && at.Before(end) && (filter.AccountID == "" || filter.AccountID == b.AccountID) && (filter.RouteInstanceID == "" || filter.RouteInstanceID == b.RouteInstanceID) && (filter.ModelBindingID == "" || filter.ModelBindingID == b.ModelBindingID) && (filter.BillingLaneID == "" || filter.BillingLaneID == lane) && (filter.ConversationID == "" || filter.ConversationID == conversation)
 	}
-	refs := s.attempts.selectRefs(func(e *entry) bool {
-		return match(e.Admitted, e.Conversation, e.lane.Binding, e.lane.Metadata.BillingLaneID)
+	refs := s.attempts.selectRefs(func(k segment, r location) bool {
+		return match(time.Unix(0, r.admitted), k.conversation, k.lane.Binding, k.lane.Metadata.BillingLaneID)
 	}, func(st *attemptState) bool {
 		a := &st.view.Attribution
 		return match(a.AdmittedAt, a.ConversationID, a.SelectedBinding, a.Metadata.BillingLaneID)
 	})
-	orderRefs(refs)
 	return refs
 }
 

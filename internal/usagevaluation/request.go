@@ -116,7 +116,7 @@ func (e *Evaluator) requestFor(view seam.UsageAttemptView) (seam.PricingEstimate
 			request.IntendedClass, request.ServiceTierBasis = "local", "local_inference"
 		}
 	}
-	request.GeneratedImages = GeneratedImages(view.LastObservation)
+	request.GeneratedImages = generatedImages(view.LastObservation)
 	request.SummedTurn = summedTurn(view.LastObservation)
 	return request, "estimable", ""
 }

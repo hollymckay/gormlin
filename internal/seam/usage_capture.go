@@ -27,8 +27,7 @@ type UsageWindowAttemptReader interface {
 	AttemptsInWindow(context.Context, UsageFilter, time.Time, time.Time) ([]UsageAttemptView, error)
 }
 
-// UsagePlanCreditCapturer shares only the frozen valuation inputs for the
-// billing window. Missing detail is a gap, never zero spend.
+// The plan needs model subtotals, never attempt detail outside this call.
 type UsagePlanCreditCapturer interface {
-	CapturePlanCredit(context.Context, UsageSummaryRequest) ([]UsageAttemptView, int, error)
+	CapturePlanCredit(context.Context, UsageSummaryRequest, UsageValuator, func(context.Context, UsageValuator, []UsageAttemptView) (*UsageWindowValuation, string)) ([]UsageModelValuation, int, int, string)
 }

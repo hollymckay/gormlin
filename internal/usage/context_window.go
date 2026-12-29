@@ -30,13 +30,16 @@ func (s *Store) RecentConversationAttempts(ctx context.Context, conversationID s
 	if limit < 1 {
 		return nil, nil
 	}
-	refs := s.attempts.selectRefs(func(e *entry) bool {
-		return e.Conversation == conversationID && seam.MeasuresConversationContext(e.lane.Purpose)
+	refs := s.attempts.selectRefs(func(k segment, r location) bool {
+		return k.conversation == conversationID && seam.MeasuresConversationContext(k.lane.Purpose)
 	}, func(st *attemptState) bool {
 		a := st.view.Attribution
 		return a.ConversationID == conversationID && seam.MeasuresConversationContext(a.Purpose)
 	})
-	orderContext(refs)
+	refs, err := s.contextRefs(ctx, refs, conversationID, limit)
+	if err != nil {
+		return nil, err
+	}
 	return s.recent(ctx, refs, limit)
 }
 
@@ -77,10 +80,45 @@ func (s *Store) RecentAccountAttempts(ctx context.Context, accountID seam.Opaque
 		}
 		return account == accountID && seam.MeasuresConversationContext(purpose)
 	}
-	refs := s.attempts.selectRefs(func(e *entry) bool { return match(e.lane.Binding, e.lane.Model, e.lane.Purpose) }, func(st *attemptState) bool {
+	refs := s.attempts.selectRefs(func(k segment, r location) bool { return match(k.lane.Binding, k.lane.Model, k.lane.Purpose) }, func(st *attemptState) bool {
 		a := &st.view.Attribution
 		return match(a.SelectedBinding, a.SelectedRouteModel, a.Purpose)
 	})
 	orderRefs(refs)
 	return s.recent(ctx, refs, limit)
+}
+
+// Sequence, not wall time, orders the requests in a conversation. Only rows
+// of the requested conversation can supply a missing sequence.
+func (s *Store) contextRefs(ctx context.Context, refs []reference, id seam.OpaqueID, limit int) ([]reference, error) {
+	b := s.attempts
+	b.mu.RLock()
+	last := b.lastGeneration[id]
+	b.mu.RUnlock()
+	var recent []reference
+	for _, r := range refs {
+		if r.live != nil {
+			a := r.live.view.Attribution
+			if a.DispatchOrdinal > 0 && a.Generation > last {
+				recent = append(recent, r)
+			}
+		}
+	}
+	if len(recent) >= limit {
+		orderContext(recent)
+		return recent, nil
+	}
+	rows, gaps, err := s.attempts.frozenRows(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 && len(gaps) > 0 {
+		return nil, gaps[0]
+	}
+	refs = refs[:0]
+	for _, st := range rows {
+		refs = append(refs, reference{live: st})
+	}
+	orderContext(refs)
+	return refs, nil
 }

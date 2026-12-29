@@ -54,30 +54,14 @@ func newBudgetTotals() *budgetTotals {
 }
 
 func (s *Store) seedBudget(coverage usagelog.ReplayCoverage) {
-	s.budget = newBudgetTotals()
+	bound := s.budget.replay.ConversationLimitReached
 	s.budget.replay = seam.UsageSessionReplayCoverage{Complete: coverage.Complete,
 		ReplayMonths: coverage.ReplayMonths, OmittedMonthFiles: coverage.OmittedMonthFiles,
 		UnreadableFiles: coverage.UnreadableFiles, UnreadableLines: coverage.UnreadableLines, ListingFailed: coverage.ListingFailed}
-	// The book is private during construction. Sort compact keys to keep
-	// the newest conversations if seeding reaches its cap.
-	type attemptOrder struct {
-		id seam.OpaqueID
-		at time.Time
-	}
-	ordered := make([]attemptOrder, 0, len(s.attempts.closed))
-	for id, st := range s.attempts.closed {
-		ordered = append(ordered, attemptOrder{id: id, at: st.Admitted})
-	}
-	sort.Slice(ordered, func(i, j int) bool {
-		a, b := ordered[i], ordered[j]
-		if !a.at.Equal(b.at) {
-			return a.at.After(b.at)
-		}
-		return a.id > b.id
-	})
-	for _, key := range ordered {
-		e := s.attempts.closed[key.id]
-		s.budget.addDelta(e.Conversation, e.ID, e.Finished, e.Budget)
+	s.budget.replay.ConversationLimitReached = bound
+	s.budget.replay.Complete = coverage.Complete && !bound
+	for _, e := range s.budget.conversations {
+		e.chronology = append(make([]budgetContribution, 0, len(e.chronology)), e.chronology...)
 	}
 	s.log.Info("usage: session evidence seeded", "module", "usage", "receipt", true,
 		"conversations", len(s.budget.conversations), "replay_complete", s.budget.replay.Complete,

@@ -120,7 +120,7 @@ type UsageRecordedCost struct {
 }
 
 type UsageSummaryReply struct {
-	UnavailableAttemptIDs []OpaqueID               `json:"unavailable_attempt_ids,omitempty"`
+	UnavailableAttempts   int                      `json:"unavailable_attempts,omitempty"`
 	CalendarDate          string                   `json:"calendar_date"`
 	CalendarTimezone      string                   `json:"calendar_timezone"`
 	Providers             []UsageGroup             `json:"providers"`

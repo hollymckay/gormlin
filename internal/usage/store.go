@@ -34,6 +34,10 @@ type Store struct {
 	policyParkWriter func(context.Context, seam.UsageAttemptView, seam.PolicyParkPreparation) error
 	policyAdmission  *PolicyAdmissionAuthority
 	policyConfig     func(context.Context, uint64) (config.Snapshot, error)
+	priceBasis       func() (uint64, bool)
+	sumsMu           sync.Mutex
+	spend            map[seam.MoneyPolicyQuery]priorSpend
+	plans            map[seam.OpaqueID]priorPlan
 	moneyValuator    func(context.Context, []seam.UsageAttemptView) (seam.UsageValuationReply, error)
 	moneyQuoter      func(context.Context, seam.UsageAttemptView) (seam.PricingEstimate, string)
 	// unpricedWarned: the models and lanes already warned as held without a
@@ -53,7 +57,7 @@ func NewStore(l *homes.Homes, log *slog.Logger) *Store {
 		log = slog.Default()
 	}
 	usageLog := l.Usage
-	s := &Store{usageLog: usageLog, log: log, attempts: newBook()}
+	s := &Store{usageLog: usageLog, log: log}
 	replayStarted := time.Now()
 	lines, coverage := s.replay(l.Files)
 	seedStarted := time.Now()

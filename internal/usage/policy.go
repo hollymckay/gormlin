@@ -186,21 +186,19 @@ func (s *Store) policyDecisionWithAuthorization(ctx context.Context, a seam.Usag
 func (s *Store) countOccupancy(scope seam.RequestLimitScope, start, end time.Time) occupancy {
 	var out occupancy
 	book := s.attempts
+	book.rollDay()
 	book.mu.RLock()
 	defer book.mu.RUnlock()
-	for key, d := range book.days {
-		if !key.day.Before(end) || !key.day.Add(24*time.Hour).After(start) || !sameScope(d.entries[0].attribution(), scope) {
+	for k, rows := range book.history {
+		e := entry{lane: k.lane}
+		if !sameScope(e.attribution(), scope) {
 			continue
 		}
-		if !key.day.Before(start) && !key.day.Add(24*time.Hour).After(end) {
-			out.occupied += int64(len(d.entries))
-			out.possibleEffect += d.effects
-			continue
-		}
-		for _, e := range d.entries {
-			if !e.Admitted.Before(start) && e.Admitted.Before(end) {
+		for _, r := range rows {
+			at := time.Unix(0, r.admitted)
+			if !at.Before(start) && at.Before(end) {
 				out.occupied++
-				if e.Effect {
+				if r.size&effectBit != 0 {
 					out.possibleEffect++
 				}
 			}

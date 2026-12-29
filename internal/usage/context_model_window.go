@@ -17,12 +17,9 @@ func (s *Store) RetainedOperationModelWindow(ctx context.Context, latest seam.Us
 		latest.SelectedRouteModel == nil || latest.AdmittedAt.IsZero() {
 		return nil, errors.New("operation window scope is incomplete")
 	}
-	b := s.attempts
-	b.mu.RLock()
-	refs := b.references(b.byOperation[latest.OperationID])
-	b.mu.RUnlock()
+	refs := s.attempts.find([]seam.OpaqueID{latest.OperationID}, true)
 	orderRefs(refs)
-	rows, _, err := b.readBatch(ctx, refs)
+	rows, _, err := s.attempts.readBatch(ctx, refs)
 	if err != nil {
 		return nil, err
 	}

@@ -16,7 +16,7 @@ import (
 
 func snapshotKeepAll(*attemptState) bool { return true }
 func snapshotLive(b *book, keep func(*attemptState) bool) []*attemptState {
-	refs := b.selectRefs(func(*entry) bool { return false }, keep)
+	refs := b.selectRefs(func(segment, location) bool { return false }, keep)
 	orderRefs(refs)
 	out := make([]*attemptState, len(refs))
 	for i, r := range refs {
@@ -26,7 +26,7 @@ func snapshotLive(b *book, keep func(*attemptState) bool) []*attemptState {
 }
 func snapshotRead(t *testing.T, b *book) []*attemptState {
 	t.Helper()
-	refs := b.selectRefs(func(*entry) bool { return true }, snapshotKeepAll)
+	refs := b.selectRefs(func(segment, location) bool { return true }, snapshotKeepAll)
 	orderRefs(refs)
 	rows, err := b.read(context.Background(), refs)
 	if err != nil {

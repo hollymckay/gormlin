@@ -13,7 +13,7 @@ type crossingKey struct {
 	percent      int
 }
 
-// Rebase on finished time and attempt identity, independently of replay order.
+// Rebase on finished time, independently of replay order.
 // The crossing's evidence is current; At is the first qualifying contribution.
 func (b *budgetTotals) projectCrossings(id seam.OpaqueID, evidence *budgetEvidence, row seam.UsageSessionBudget) {
 	for _, percent := range budgetThresholds {
@@ -24,11 +24,8 @@ func (b *budgetTotals) projectCrossings(id seam.OpaqueID, evidence *budgetEviden
 	}
 	if !evidence.sorted {
 		sort.Slice(evidence.chronology, func(i, j int) bool {
-			a, c := evidence.chronology[i], evidence.chronology[j]
-			if !a.at.Equal(c.at) {
-				return a.at.Before(c.at)
-			}
-			return a.attempt < c.attempt
+			// Equal instants have the same crossing time, in either order.
+			return evidence.chronology[i].at < evidence.chronology[j].at
 		})
 		evidence.sorted = true
 	}
@@ -47,13 +44,16 @@ func (b *budgetTotals) projectCrossings(id seam.OpaqueID, evidence *budgetEviden
 		var total int64
 		var at time.Time
 		for _, contribution := range evidence.chronology {
-			n := contribution.observed
-			if !measured {
-				n, _ = addBudgetTokens(n, contribution.estimated)
+			n := contribution.tokens
+			if n < 0 {
+				if measured {
+					continue
+				}
+				n = -n
 			}
 			total, _ = addBudgetTokens(total, n)
 			if budgetPercent(total, b.budget) >= percent {
-				at = contribution.at
+				at = time.Unix(0, contribution.at).UTC()
 				break
 			}
 		}

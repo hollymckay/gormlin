@@ -30,6 +30,7 @@ type estimateRecord struct {
 
 // memory is every pricing fact the process holds.
 type memory struct {
+	basis     uint64
 	mu        sync.Mutex
 	snapshots map[string][]seam.PricingSnapshot // vendor -> newest first
 	status    map[string]seam.PricingStatus     // vendor -> latest observation
@@ -53,6 +54,7 @@ func (m *memory) addSnapshot(snapshot seam.PricingSnapshot, status seam.PricingS
 	}
 	m.snapshots[snapshot.VendorID] = list
 	m.status[snapshot.VendorID] = status
+	m.basis++
 	return dropped
 }
 
@@ -60,6 +62,7 @@ func (m *memory) addFailure(status seam.PricingStatus) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.status[status.VendorID] = status
+	m.basis++
 }
 
 func (m *memory) latestSnapshot(vendor string) *seam.PricingSnapshot {
@@ -111,6 +114,9 @@ func (m *memory) addEstimate(rec *estimateRecord) (dropped []seam.OpaqueID) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.estimates[rec.result.EstimateID] = rec
+	if rec.original != "" || len(m.order) >= maxEstimates {
+		m.basis++
+	}
 	m.order = append(m.order, rec.result.EstimateID)
 	m.byAttempt[rec.result.AttemptID] = append(m.byAttempt[rec.result.AttemptID], rec.result.EstimateID)
 	for len(m.order) > maxEstimates {
@@ -155,4 +161,12 @@ func (m *memory) forAttempt(attempt seam.OpaqueID) []estimateRecord {
 		out = append(out, *m.estimates[id])
 	}
 	return out
+}
+
+// A previously valued request can change when a source changes, its estimate
+// is recalculated or its retained price is evicted. A new request alone cannot.
+func (s *Store) UsagePriceBasis() uint64 {
+	s.mem.mu.Lock()
+	defer s.mem.mu.Unlock()
+	return s.mem.basis
 }

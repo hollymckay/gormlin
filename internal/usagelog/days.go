@@ -2,6 +2,7 @@ package usagelog
 
 import (
 	"math/big"
+	"os"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -15,6 +16,7 @@ type daySum struct {
 	Sums       map[string]*big.Rat
 }
 type DaySums struct {
+	info        os.FileInfo
 	Days        map[string]*daySum
 	UnknownDate bool
 }
@@ -90,22 +92,21 @@ func (d *daySum) add(line Line) {
 		d.Sums[line.Cost.Currency] = total
 	}
 	total.Add(total, amount)
-
 }
 
-func (l *Log) IndexDays(path string, s DaySums) {
+func (l *Log) IndexDays(path string, s DaySums, info os.FileInfo) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.days == nil {
-		l.days = map[string]DaySums{}
-	}
+	s.info = info
 	l.days[path] = s
 }
 func (l *Log) addDays(path string, index map[string]int, points []seam.UsageHistoryDay, sums []map[string]*big.Rat) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	s, ok := l.days[path]
 	if !ok || s.UnknownDate || !s.Local() {
+		return false
+	}
+	if !l.current(path, s.info) {
+		l.log.Warn("usage: indexed month changed or unavailable", "path", path, "decision", "read_history")
 		return false
 	}
 	for date, d := range s.Days {
@@ -138,4 +139,48 @@ func (l *Log) addDays(path string, index map[string]int, points []seam.UsageHist
 		}
 	}
 	return true
+}
+
+func (l *Log) fileInfo(path string) os.FileInfo {
+	full, err := l.files.Path(path)
+	if err == nil {
+		var f *os.File
+		f, err = os.Open(full)
+		if err == nil {
+			defer f.Close()
+			var info os.FileInfo
+			info, err = f.Stat()
+			if err == nil {
+				return info
+			}
+		}
+	}
+	l.log.Warn("usage: cannot verify month", "path", path, "cause", err)
+	return nil
+}
+func (l *Log) current(path string, old os.FileInfo) bool {
+	now := l.fileInfo(path)
+	return old != nil && now != nil && now.Size() == old.Size() && now.ModTime().Equal(old.ModTime())
+}
+
+// The same append tail updates a new month, a normal write or a held retry.
+// Never attach an old sum to a different prefix. A successful history scan
+// below repopulates an invalidated month, even after an uncertain append.
+func (l *Log) appended(path string, line Line, offset int64) {
+	d, ok := l.days[path]
+	if offset == 0 {
+		d = NewDaySums()
+	} else if !ok || d.info.Size() != offset {
+		delete(l.days, path)
+		return
+	}
+	if line.Kind == KindRequest && line.Request != nil {
+		d.Add(line)
+	}
+	d.info = l.fileInfo(path)
+	if d.info == nil {
+		delete(l.days, path)
+		return
+	}
+	l.days[path] = d
 }

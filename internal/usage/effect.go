@@ -89,7 +89,8 @@ func (s *Store) nativeBaseline(ctx context.Context, v seam.UsageAttemptView) (*s
 	if sourceReceipt == "" || v.ProviderSession == nil {
 		return nil, nil
 	}
-	refs := s.attempts.selectRefs(func(e *entry) bool {
+	refs := s.attempts.selectRefs(func(k segment, r location) bool {
+		e := entry{lane: k.lane, ThreadTotal: r.size&threadBit != 0}
 		return e.ThreadTotal && e.lane.Outcome == "completed" && e.ID != a.AttemptID && e.lane.Session == v.ProviderSession.ProviderSessionID && e.lane.CredentialSource == a.CredentialSource && seam.SameNativeThreadOwner(e.lane.Binding, a.SelectedBinding)
 	}, func(p *attemptState) bool {
 		pv := p.view

@@ -7,11 +7,11 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// GeneratedImages reads the model-produced image usage an adapter recorded in
+// generatedImages reads the model-produced image usage an adapter recorded in
 // the attempt's usage facts, so the estimate prices it apart from the chat
 // tokens (internal/pricing/generated_images.go). Facts are numeric-only; any
 // non-integer value is ignored rather than guessed.
-func GeneratedImages(observation *seam.UsageObservation) *seam.PricingGeneratedImages {
+func generatedImages(observation *seam.UsageObservation) *seam.PricingGeneratedImages {
 	if observation == nil || len(observation.RawFacts) == 0 {
 		return nil
 	}

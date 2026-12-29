@@ -46,7 +46,7 @@ func (r *Router) routeUsageSummary(env Envelope, deps Deps, log *slog.Logger) {
 					reply.WindowValuationReason = "coherent_usage_capture_unavailable"
 				}
 			}
-			if len(reply.UnavailableAttemptIDs) > 0 {
+			if reply.UnavailableAttempts > 0 {
 				reply.WindowValuationReason = "usage_request_unreadable"
 				if w := reply.WindowValuation; w != nil {
 					for _, t := range []*seam.UsageValuationTotal{w.EstimatedAPICost, w.APIEquivalent} {

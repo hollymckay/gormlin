@@ -10,6 +10,7 @@ import (
 
 type moneyPolicyCapture struct {
 	summary seam.MoneyPolicySummary
+	prior   *seam.MoneyPolicySummary
 	views   []seam.UsageAttemptView
 	// Include every compatible candidate, not only priced/qualified rows.
 	// Ambiguous identity, open, no-effect and over-bound evidence all matter
@@ -22,8 +23,12 @@ type moneyPolicyGapCount struct {
 	samples []seam.OpaqueID
 }
 
-func (s *Store) SetMoneyPolicyValuator(value func(context.Context, []seam.UsageAttemptView) (seam.UsageValuationReply, error)) {
-	s.moneyValuator = value
+func (s *Store) SetMoneyPolicyValuator(value interface {
+	seam.UsageCapturedValuator
+	UsagePriceBasis() (uint64, bool)
+}) {
+	s.moneyValuator = value.ValueCapturedAttempts
+	s.priceBasis = value.UsagePriceBasis
 }
 
 func (s *Store) MoneyPolicySummary(ctx context.Context, q seam.MoneyPolicyQuery) (seam.MoneyPolicySummary, error) {
@@ -65,25 +70,39 @@ func (s *Store) captureMoneyPolicy(ctx context.Context, q seam.MoneyPolicyQuery,
 	effectiveEnd := moneyEffectiveEnd(q, asOf)
 	local := 0
 	out.candidates = s.attempts.moneyRefs(q, effectiveEnd)
-	rows, err := s.attempts.priceViews(ctx, out.candidates[:min(len(out.candidates), moneyPolicyCandidateLimit)])
+	selected := out.candidates[:min(len(out.candidates), moneyPolicyCandidateLimit)]
+	live, old := splitRefs(selected)
+	if len(old) > 0 {
+		prior, err := s.priorMoney(ctx, q, asOf, old)
+		if err != nil {
+			return out, err
+		}
+		out.prior = &prior
+	}
+	rows, _, err := s.attempts.frozenRows(ctx, live)
 	if err != nil {
 		return out, err
 	}
-	if !effectiveEnd.After(q.WindowStart) {
-		zero := "0"
-		out.summary.Amount, out.summary.Complete = &zero, true
-		return out, nil
+	if err := qualify(ctx, &out, rows, gaps, &local); err != nil {
+		return out, err
 	}
-	for i, view := range rows {
+	if len(out.candidates) > moneyPolicyCandidateLimit {
+		out.summary.HasMore = true
+		addMoneyPolicyGap(gaps, "candidate_bound", s.attempts.referenceID(ctx, out.candidates[moneyPolicyCandidateLimit]))
+	}
+	out.summary.Gaps = finishMoneyPolicyGaps(gaps)
+	s.log.Debug("usage: money policy capture", "module", "usage", "candidates", len(selected), "local_attempts", local, "capture_duration_ms", time.Since(started).Milliseconds())
+	return out, nil
+}
+func qualify(ctx context.Context, out *moneyPolicyCapture, rows []*attemptState, gaps map[string]*moneyPolicyGapCount, local *int) error {
+	q := out.summary.MoneyPolicyQuery
+	for _, st := range rows {
+		view := st.view
 		if err := ctx.Err(); err != nil {
-			return out, err
+			return err
 		}
 		id := string(view.Attribution.AttemptID)
 		out.summary.ScannedAttempts++
-		if id == "" && out.candidates[i].disk != nil {
-			addMoneyPolicyGap(gaps, "usage_request_unreadable", out.candidates[i].disk.ID)
-			continue
-		}
 		if view.Attribution.AttemptID == "" || view.Attribution.OperationID == "" {
 			addMoneyPolicyGap(gaps, "ambiguous_attempt_identity", seam.OpaqueID(id))
 			continue
@@ -96,7 +115,7 @@ func (s *Store) captureMoneyPolicy(ctx context.Context, q seam.MoneyPolicyQuery,
 			// A request run on this computer costs nothing: a known zero on its
 			// lane (seam.SameLaneClass), not a gap in the measure.
 			if view.Attribution.Metadata.IntendedClass == seam.BillingClassLocal {
-				local++
+				(*local)++
 				continue
 			}
 			addMoneyPolicyGap(gaps, "attempt_not_metered_api", seam.OpaqueID(id))
@@ -115,25 +134,8 @@ func (s *Store) captureMoneyPolicy(ctx context.Context, q seam.MoneyPolicyQuery,
 		}
 		out.views = append(out.views, view)
 	}
-	if err := ctx.Err(); err != nil {
-		return out, err
-	}
-	if len(out.candidates) > moneyPolicyCandidateLimit {
-		out.summary.HasMore = true
-		addMoneyPolicyGap(gaps, "candidate_bound", out.candidates[moneyPolicyCandidateLimit].attribution().AttemptID)
-	}
-	out.summary.Gaps = finishMoneyPolicyGaps(gaps)
-	s.log.Info("usage: money policy capture", "module", "usage", "account_id", q.Scope.AccountID,
-		"route_instance_id", q.Scope.RouteInstanceID, "model_binding_id", q.Scope.ModelBindingID,
-		"vendor_model_id", q.Scope.VendorModelID, "execution_mode", q.Scope.ExecutionMode,
-		"billing_lane_id", q.Scope.BillingLaneID, "intended_class", q.Scope.IntendedClass,
-		"currency", q.Currency, "window_start", q.WindowStart, "window_end", q.WindowEnd, "period", q.Period,
-		"as_of", out.summary.AsOf, "scanned_attempts", out.summary.ScannedAttempts, "candidate_views", len(out.views),
-		"no_effect_attempts", out.summary.NoEffectAttempts, "local_attempts", local, "has_more", out.summary.HasMore,
-		"gap_reasons", moneyPolicyGapReasons(out.summary.Gaps), "capture_duration_ms", time.Since(started).Milliseconds())
-	return out, nil
+	return ctx.Err()
 }
-
 func addMoneyPolicyGap(gaps map[string]*moneyPolicyGapCount, reason string, id seam.OpaqueID) {
 	gap := gaps[reason]
 	if gap == nil {
@@ -157,9 +159,83 @@ var _ seam.MoneyPolicyReader = (*Store)(nil)
 // Frozen pointers identify the exact evidence observed, including candidates
 // beyond the valuation bound. Requalification never rereads or prices them.
 func (b *book) moneyRefs(q seam.MoneyPolicyQuery, end time.Time) []reference {
-	refs := b.selectRefs(func(e *entry) bool {
-		return !e.Admitted.Before(q.WindowStart) && e.Admitted.Before(end) && moneyCandidate(e.attribution(), q, end)
-	}, func(st *attemptState) bool { return moneyCandidate(st.view.Attribution, q, end) })
+	b.rollDay()
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	var refs []reference
+	for k, rows := range b.history {
+		e := entry{lane: k.lane, Admitted: q.WindowStart}
+		if !moneyCandidate(e.attribution(), q, end) {
+			continue
+		}
+		for _, r := range rows {
+			at := time.Unix(0, r.admitted)
+			if !at.Before(q.WindowStart) && at.Before(end) {
+				e := k.entry(r)
+				refs = append(refs, reference{disk: &e})
+			}
+		}
+	}
+	for _, st := range b.attempts {
+		if moneyCandidate(st.view.Attribution, q, end) {
+			refs = append(refs, reference{live: st})
+		}
+	}
 	orderRefs(refs)
 	return refs
+}
+
+// A historical prefix is immutable until another row joins the selection,
+// the candidate bound moves, or published/retained prices change. Keep only
+// its exact subtotal and the same bounded samples that leave the store.
+type priorSpend struct {
+	n           int
+	first, last location
+	basis       uint64
+	sum         seam.MoneyPolicySummary
+}
+
+func (s *Store) priorMoney(ctx context.Context, q seam.MoneyPolicyQuery, asOf time.Time, refs []reference) (seam.MoneyPolicySummary, error) {
+	var basis uint64
+	var cacheable bool
+	if s.priceBasis != nil {
+		basis, cacheable = s.priceBasis()
+	}
+	first, last := refs[0].disk.row, refs[len(refs)-1].disk.row
+	s.sumsMu.Lock()
+	p := s.spend[q]
+	s.sumsMu.Unlock()
+	if cacheable && p.n == len(refs) && p.first == first && p.last == last && p.basis == basis {
+		return p.sum, nil
+	}
+	c := moneyPolicyCapture{summary: seam.MoneyPolicySummary{MoneyPolicyQuery: q, AsOf: asOf, ValuedSubtotal: "0"}}
+	rows, missing, err := s.attempts.frozenRows(ctx, refs)
+	if err != nil {
+		return c.summary, err
+	}
+	sortStates(rows)
+	gaps := map[string]*moneyPolicyGapCount{}
+	if len(missing) > 0 {
+		gaps["usage_request_unreadable"] = &moneyPolicyGapCount{count: len(missing)}
+		c.summary.ScannedAttempts = len(missing)
+	}
+	local := 0
+	if err := qualify(ctx, &c, rows, gaps, &local); err != nil {
+		return c.summary, err
+	}
+	c.summary.Gaps = finishMoneyPolicyGaps(gaps)
+	sum, err := s.valueMoneyPolicyCapture(ctx, c)
+	if err == nil && cacheable && len(missing) == 0 {
+		s.sumsMu.Lock()
+		if s.spend == nil {
+			s.spend = map[seam.MoneyPolicyQuery]priorSpend{}
+		}
+		if len(s.spend) >= 1024 {
+			clear(s.spend)
+			s.log.Warn("usage: 1024 distinct money windows; retiring historical subtotals")
+		}
+		s.spend[q] = priorSpend{len(refs), first, last, basis, sum}
+		s.sumsMu.Unlock()
+	}
+	return sum, err
 }

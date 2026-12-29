@@ -54,10 +54,14 @@ func (l *Log) History(now time.Time, days int, loc *time.Location) (seam.UsageHi
 	}
 	currencies := map[string]bool{}
 	skipped, unknownDate, torn := 0, 0, 0
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	for _, path := range months {
 		if loc == time.Local && l.addDays(path, index, reply.Points, sums) {
 			continue
 		}
+		d := NewDaySums()
+		bad := skipped
 		wasTorn, err := l.readHistoryLines(path, func(raw []byte) error {
 			var line Line
 			if err := json.Unmarshal(raw, &line); err != nil {
@@ -66,6 +70,9 @@ func (l *Log) History(now time.Time, days int, loc *time.Location) (seam.UsageHi
 			}
 			if line.Kind != KindRequest || line.Request == nil {
 				return nil
+			}
+			if loc == time.Local {
+				d.Add(line)
 			}
 			if line.At.IsZero() {
 				unknownDate++
@@ -83,6 +90,13 @@ func (l *Log) History(now time.Time, days int, loc *time.Location) (seam.UsageHi
 			reply.Points[i] = day.Point
 			return nil
 		})
+		if loc == time.Local && !wasTorn && err == nil && skipped == bad && len(d.Days) > 0 {
+
+			if info := l.fileInfo(path); info != nil {
+				d.info = info
+				l.days[path] = d
+			}
+		}
 		if wasTorn {
 			torn++
 		}

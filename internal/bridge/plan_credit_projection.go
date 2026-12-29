@@ -30,22 +30,27 @@ func projectedPlanCredit(ctx context.Context, reader seam.UsageReader, valuator 
 	filter := seam.UsageFilter{AccountID: seam.OpaqueID(account.ID)}
 	q := seam.UsageSummaryRequest{WindowStart: out.PeriodStart, WindowEnd: &now, Filter: filter, Limit: 1}
 	missing := 0
-	var attempts []seam.UsageAttemptView
-	var err error
+	var window *seam.UsageWindowValuation
+	var reason string
 	if prices, ok := reader.(seam.UsagePlanCreditCapturer); ok {
-		attempts, missing, err = prices.CapturePlanCredit(ctx, q)
-		out.AttemptCount = len(attempts) + missing
+		window = &seam.UsageWindowValuation{}
+		window.Models, out.AttemptCount, missing, reason = prices.CapturePlanCredit(ctx, q, valuator, buildUsageWindowValuation)
+		finishUsageTotal(window, seam.PricingEstimatedAPI)
 	} else {
 		captured, coherent, readErr := captureUsageSummary(ctx, reader, q)
 		if readErr == nil && !coherent {
 			out.Reason = "coherent_usage_capture_unavailable"
 			return out
 		}
-		attempts, err = captured.Attempts, readErr
+		if readErr != nil {
+			out.Reason = "period_usage_unavailable"
+			return out
+		}
 		out.AttemptCount = captured.Summary.Totals.Attempts
+		window, reason = buildUsageWindowValuation(ctx, valuator, captured.Attempts)
 	}
-	if err != nil {
-		out.Reason = "period_usage_unavailable"
+	if reason != "" {
+		out.Reason = reason
 		return out
 	}
 	if out.AttemptCount == 0 {
@@ -57,11 +62,7 @@ func projectedPlanCredit(ctx context.Context, reader seam.UsageReader, valuator 
 		out.UnpricedAttempts = missing
 		out.Reason = "period_usage_unavailable"
 	}
-	window, reason := buildUsageWindowValuation(ctx, valuator, attempts)
-	if reason != "" || window == nil || window.EstimatedAPICost == nil {
-		if reason != "" {
-			out.Reason = reason
-		}
+	if window == nil || window.EstimatedAPICost == nil {
 		return out
 	}
 	total := window.EstimatedAPICost
