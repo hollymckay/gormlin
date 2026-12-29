@@ -109,12 +109,11 @@ func (b *browserWiring) switchTab(ctx context.Context, tabID string) error {
 	if err != nil {
 		return err
 	}
-	b.stopFindOnTabChange(old)
 	b.mu.Lock()
 	current, visible, host, handle := b.activeTabID == tabID && b.attached, b.stageVisible, b.adapter.host, b.activeHandle
 	b.mu.Unlock()
 	if current {
-		_ = b.focusNativeTab(ctx, host, handle, tabID, "human_tab_activation", visible)
+		b.focusShownTab(ctx, host, handle, tabID, "human_tab_activation", visible)
 	}
 	b.saveLibrary()
 	return nil

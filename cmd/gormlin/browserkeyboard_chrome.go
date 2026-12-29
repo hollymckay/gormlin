@@ -91,23 +91,23 @@ func uiOnlyShortcut(action string) bool {
 		action == shellSearchAction
 }
 
-// focusShellForSearch moves the keyboard from the page to the shell's view, so
-// the search field the receipt opens can take it. Without that handoff the
-// field would open while typed keys still reached the page, so the receipt is
-// refused instead.
-func (b *browserWiring) focusShellForSearch(ctx context.Context, tabID string) error {
+// focusShellForField moves the keyboard from the page to the shell's view, so
+// the search field or find bar the receipt opens can take it. Without that
+// handoff the field would open while typed keys still reached the page, so the
+// receipt is refused instead.
+func (b *browserWiring) focusShellForField(ctx context.Context, action, tabID string) error {
 	if b.focusAddress == nil {
-		b.log.Warn("browser keyboard shell search refused", "module", "browser", "tab_id", tabID,
-			"cause", "native_focus_unavailable", "effect", "search_not_opened")
+		b.log.Warn("browser keyboard shell field refused", "module", "browser", "action", action, "tab_id", tabID,
+			"cause", "native_focus_unavailable", "effect", "field_not_opened")
 		return fmt.Errorf("native shell focus callback is not configured")
 	}
 	if err := b.focusAddress(ctx); err != nil {
-		b.log.Warn("browser keyboard shell search refused", "module", "browser", "tab_id", tabID,
-			"cause", "native_focus_failed", "effect", "search_not_opened", "error", err.Error())
+		b.log.Warn("browser keyboard shell field refused", "module", "browser", "action", action, "tab_id", tabID,
+			"cause", "native_focus_failed", "effect", "field_not_opened", "error", err.Error())
 		return err
 	}
-	b.log.Debug("browser keyboard shell search", "module", "browser", "tab_id", tabID,
-		"decision", "shell_focused", "effect", "frontend_opens_search")
+	b.log.Debug("browser keyboard shell field", "module", "browser", "action", action, "tab_id", tabID,
+		"decision", "shell_focused", "effect", "frontend_opens_field")
 	return nil
 }
 
@@ -118,15 +118,15 @@ func (b *browserWiring) activeTabLoading() bool {
 }
 
 // runChromeShortcut performs a Chrome shortcut that is not a focus, tab-create,
-// close, move or zoom action. open_find, open_history, open_downloads and open_bookmarks do
+// close, move or zoom action. open_history, open_downloads and open_bookmarks do
 // nothing here: the published keyboard receipt is what asks the frontend to
-// show the find bar, history trail, downloads panel or bookmarks list. The
-// shell's search also needs the keyboard back in the shell first.
+// show the history trail, downloads panel or bookmarks list. The shell's search
+// and the find bar also need the keyboard back in the shell first.
 func (b *browserWiring) runChromeShortcut(ctx context.Context, action, tabID string, binding browserTargetBinding) error {
-	if action == shellSearchAction {
-		return b.focusShellForSearch(ctx, tabID)
+	if action == shellSearchAction || action == "open_find" {
+		return b.focusShellForField(ctx, action, tabID)
 	}
-	if uiOnlyShortcut(action) || action == "open_find" {
+	if uiOnlyShortcut(action) {
 		return nil
 	}
 	if action == "stop_loading" {
