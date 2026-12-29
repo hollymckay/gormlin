@@ -34,6 +34,7 @@ type indexRead struct {
 
 func (a *attribution) init() {
 	a.rows = make(map[seam.OpaqueID]goalRow)
+	a.pending = make(map[seam.OpaqueID][]membershipRecord)
 	a.loading = make(map[seam.OpaqueID]*indexRead)
 	a.operations = make(map[seam.OpaqueID][]*seam.GoalControlEvent)
 	a.items = make(map[seam.OpaqueID][]*seam.GoalControlEvent)
@@ -219,13 +220,6 @@ func (s *Store) publishGoal(g *goal, initial bool) int {
 	if initial && (exists && (!old.needsLayout || row.layout == nil) || a.loading[row.id].stale) {
 		return 0
 	}
-	if !exists {
-		for _, m := range g.body.Memberships {
-			if _, dup := a.attempt[m.AttemptID]; !dup {
-				a.attempt[m.AttemptID] = attemptOwner{row.id, m.GoalRevision, m.WorkRole}
-			}
-		}
-	}
 	for _, c := range g.body.Children {
 		if _, dup := a.origin[c.WorkOriginID]; !dup {
 			a.origin[c.WorkOriginID] = originOwner{row.id, c.Kind == childKindJob}
@@ -240,14 +234,25 @@ func (s *Store) publishGoal(g *goal, initial bool) int {
 		}
 	}
 	a.linkEvents(old.events, false)
-	a.rows[row.id] = row
 	a.linkEvents(row.events, true)
-	// Move the staged tail into the directory under one lock. A reader
-	// must see each membership on disk or in memory, never both.
-	if initial {
-		return 0
+	// Writers hold lockGoal from the overlay through the save, including
+	// staging. A cold read can also find rows left by a failed body write.
+	staged := a.pending[row.id]
+	var rest []membershipRecord
+	if len(staged) != 0 {
+		have := membershipSet(g.body.Memberships, ^uint64(0))
+		for _, m := range staged {
+			if !have[m.membership()] {
+				rest = append(rest, m)
+			}
+		}
 	}
-	return s.settleStagedLocked(row.id, g.body.Memberships)
+	linked := g.body.Memberships
+	if exists {
+		linked = staged
+	}
+	a.publishLocked(row.id, row, rest, linked)
+	return len(staged) - len(rest)
 }
 
 func (a *attribution) linkEvents(events []seam.GoalControlEvent, add bool) {
@@ -315,12 +320,17 @@ func (a *attribution) dropChanged(id seam.OpaqueID) {
 	for key, r := range a.rows {
 		if gone(key) {
 			a.linkEvents(r.events, false)
-			delete(a.rows, key)
+			a.publishLocked(key, goalRow{}, a.pending[key], nil)
 		}
 	}
 	for attempt, o := range a.attempt {
 		if gone(o.goal) {
 			delete(a.attempt, attempt)
+		}
+	}
+	for key, staged := range a.pending {
+		if gone(key) {
+			a.publishLocked(key, a.rows[key], staged, staged)
 		}
 	}
 	for origin, owner := range a.origin {

@@ -48,13 +48,8 @@ func (s *Store) AttributeWokenChildUsage(ctx context.Context, snapshot seam.Goal
 // row reaches the file with the goal's next save or the timer, whichever is first.
 func (s *Store) stageMembership(goalID seam.OpaqueID, rec membershipRecord) {
 	s.attr.mu.Lock()
-	if s.attr.attempt != nil {
-		s.attr.attempt[rec.AttemptID] = attemptOwner{goal: goalID, revision: rec.GoalRevision, role: rec.WorkRole}
-	}
-	if s.attr.pending == nil {
-		s.attr.pending = map[seam.OpaqueID][]membershipRecord{}
-	}
-	s.attr.pending[goalID] = append(s.attr.pending[goalID], rec)
+	a := &s.attr
+	a.publishLocked(goalID, a.rows[goalID], append(a.pending[goalID], rec), []membershipRecord{rec})
 	s.armFlushLocked(goalID)
 	s.attr.mu.Unlock()
 }
@@ -75,12 +70,14 @@ func (s *Store) armFlushLocked(goalID seam.OpaqueID) {
 func (s *Store) overlay(g *goal) {
 	s.attr.mu.Lock()
 	staged := s.attr.pending[g.id()]
+	s.attr.mu.Unlock()
+	g.overlay(staged)
+}
+
+func (g *goal) overlay(staged []membershipRecord) {
 	if len(staged) == 0 {
-		s.attr.mu.Unlock()
 		return
 	}
-	staged = append([]membershipRecord(nil), staged...)
-	s.attr.mu.Unlock()
 	have := make(map[seam.OpaqueID]struct{}, len(g.body.Memberships))
 	for _, m := range g.body.Memberships {
 		have[m.AttemptID] = struct{}{}
@@ -92,47 +89,43 @@ func (s *Store) overlay(g *goal) {
 	}
 }
 
-// settleStagedLocked drops the goal's staged rows that the saved body now holds and reports how many it dropped. When
-// rows remain (staged during the save) the timer is kept or re-armed; when none do it is stopped.
-func (s *Store) settleStagedLocked(goalID seam.OpaqueID, saved []membershipRecord) int {
-	staged := s.attr.pending[goalID]
-	if len(staged) == 0 {
-		return 0
-	}
-	have := make(map[seam.OpaqueID]struct{}, len(saved))
-	for _, m := range saved {
-		have[m.AttemptID] = struct{}{}
-	}
-	rest := staged[:0:0]
-	for _, m := range staged {
-		if _, ok := have[m.AttemptID]; !ok {
-			rest = append(rest, m)
-		}
-	}
-	done := len(staged) - len(rest)
-	if len(rest) == 0 {
-		delete(s.attr.pending, goalID)
-		if t := s.attr.timers[goalID]; t != nil {
-			t.Stop()
-			delete(s.attr.timers, goalID)
-		}
+// publishLocked is the only writer of the directory, staged tail and request
+// owners. The caller holds attr.mu. A zero row evicts the disk projection,
+// not the tail; linked contains the memberships entering this projection.
+func (a *attribution) publishLocked(id seam.OpaqueID, row goalRow, staged, linked []membershipRecord) {
+	if row.id == "" {
+		delete(a.rows, id)
 	} else {
-		s.attr.pending[goalID] = rest
-		s.armFlushLocked(goalID)
+		a.rows[id] = row
 	}
-	return done
+	for _, m := range linked {
+		if o, ok := a.attempt[m.AttemptID]; !ok || o.goal == id {
+			a.attempt[m.AttemptID] = attemptOwner{id, m.GoalRevision, m.WorkRole}
+		}
+	}
+	if len(staged) > 0 {
+		a.pending[id] = staged
+		return
+	}
+	delete(a.pending, id)
+	if t := a.timers[id]; t != nil {
+		t.Stop()
+		delete(a.timers, id)
+	}
 }
 
-func (s *Store) dropStaged(goalID seam.OpaqueID) int {
-	s.attr.mu.Lock()
-	defer s.attr.mu.Unlock()
-	n := len(s.attr.pending[goalID])
-	delete(s.attr.pending, goalID)
-	if t := s.attr.timers[goalID]; t != nil {
-		t.Stop()
-		delete(s.attr.timers, goalID)
+func (s *Store) dropStaged(id seam.OpaqueID) int {
+	a := &s.attr
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	staged := a.pending[id]
+	for _, m := range staged {
+		if a.attempt[m.AttemptID].goal == id {
+			delete(a.attempt, m.AttemptID)
+		}
 	}
-	return n
+	a.publishLocked(id, a.rows[id], nil, nil)
+	return len(staged)
 }
 
 // flushGoalAttribution writes one goal's staged memberships now. trigger says why ("interval", "shutdown").

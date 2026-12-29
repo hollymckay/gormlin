@@ -60,11 +60,15 @@ func (g *goal) settled(r seam.GoalReceipt) bool {
 	return false
 }
 
+func (m membershipRecord) membership() seam.GoalUsageMembership {
+	return seam.GoalUsageMembership{AttemptID: m.AttemptID, GoalRevision: m.GoalRevision, WorkRole: m.WorkRole}
+}
+
 func membershipSet(ms []membershipRecord, rev uint64) map[seam.GoalUsageMembership]bool {
 	missing := make(map[seam.GoalUsageMembership]bool, len(ms))
 	for _, m := range ms {
 		if m.GoalRevision <= rev {
-			missing[seam.GoalUsageMembership{AttemptID: m.AttemptID, GoalRevision: m.GoalRevision, WorkRole: m.WorkRole}] = true
+			missing[m.membership()] = true
 		}
 	}
 	return missing

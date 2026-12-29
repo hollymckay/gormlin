@@ -114,11 +114,11 @@ func (s *Store) AttributeUsageAttempt(ctx context.Context, goalID seam.OpaqueID,
 			}
 		}
 	}
+	defer s.lockGoal(goalID, "attribute_usage_attempt")()
 	if !conflict && s.revisionConfirmed(goalID, revision) {
 		s.stageMembership(goalID, membershipRecord{AttemptID: attempt, GoalRevision: revision, WorkRole: role, LinkedAt: time.Now().UTC()})
 		return nil
 	}
-	defer s.lockGoal(goalID, "attribute_usage_attempt")()
 	target, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return err

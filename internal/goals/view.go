@@ -126,7 +126,7 @@ func (g *goal) detailView() seam.GoalView {
 	sort.SliceStable(members, func(i, j int) bool { return members[i].AttemptID < members[j].AttemptID })
 	for _, m := range members {
 		view.UsageAttemptIDs = append(view.UsageAttemptIDs, m.AttemptID)
-		view.UsageMemberships = append(view.UsageMemberships, seam.GoalUsageMembership{AttemptID: m.AttemptID, GoalRevision: m.GoalRevision, WorkRole: m.WorkRole})
+		view.UsageMemberships = append(view.UsageMemberships, m.membership())
 	}
 	for _, u := range g.body.Unallocated {
 		view.UnallocatedUsageAttemptIDs = append(view.UnallocatedUsageAttemptIDs, u.AttemptID)

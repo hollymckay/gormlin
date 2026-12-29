@@ -146,14 +146,7 @@ func (s *Store) save(g *goal) error {
 		s.hist.mu.Unlock()
 	}
 	id := g.id()
-	var n int
-	if !out.skipped || out.repaired {
-		n = s.publishGoal(g, false)
-	} else {
-		s.attr.mu.Lock()
-		s.settleStagedLocked(id, g.body.Memberships)
-		s.attr.mu.Unlock()
-	}
+	n := s.publishGoal(g, false)
 	if out.skipped {
 		s.noteUnchangedSave(string(id))
 		return nil
