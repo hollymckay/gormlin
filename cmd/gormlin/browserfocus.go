@@ -9,6 +9,21 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
+// focusShownTab gives the keyboard to the tab that shows now: to its find bar
+// when it has a search, which then shows again, else to its page. A failure is
+// logged where it happens.
+func (b *browserWiring) focusShownTab(ctx context.Context, host *cef.Host, handle cef.Handle, tabID, reason string, visible bool) {
+	b.mu.Lock()
+	tab := b.tabs[handle]
+	searching := tab != nil && tab.find != nil
+	b.mu.Unlock()
+	if searching {
+		_ = b.focusShellForField(ctx, "open_find", tabID)
+		return
+	}
+	_ = b.focusNativeTab(ctx, host, handle, tabID, reason, visible)
+}
+
 // focusNativeTab transfers keyboard ownership only to a visible child while
 // the operator owns input. The current ownership revision is checked again on
 // the native thread immediately before the focus effect.

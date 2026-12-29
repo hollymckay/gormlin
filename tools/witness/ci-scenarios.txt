@@ -16,6 +16,7 @@ agent-typing
 web-popups
 web-downloads
 quit-after-fetch
+find-in-page
 image-read
 goal-move
 phone-topbar

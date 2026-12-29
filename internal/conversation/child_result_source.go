@@ -43,7 +43,7 @@ func (s *Store) readChildOriginEvidence(ctx context.Context, producer *WorkProdu
 		if found {
 			adm := rec.Admission
 			return childOriginEvidence{Origin: dispatchOrigin{kind: "child", operationID: adm.OperationID, target: adm.Child,
-				binding: adm.Binding, routeModel: adm.RouteModel, input: rec.Command.Input, traceID: adm.TraceID, parentUnitID: adm.ParentUnitID}, Receipt: adm}, nil
+				binding: adm.Binding, routeModel: adm.RouteModel, traceID: adm.TraceID, parentUnitID: adm.ParentUnitID}, Receipt: adm}, nil
 		}
 	}
 	return childOriginEvidence{}, conversationMissing("work_origin_missing")

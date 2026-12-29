@@ -109,13 +109,13 @@ static int pre_key_event(cef_browser_t* browser, const cef_key_event_t* event,
     goCefEvent(h, SHIM_EV_KEYBOARD, NULL, 0, packed);
     return 1;
   }
-  /* Tab, PageUp/PageDown, R: Ctrl and Ctrl+Shift. 1-9, F, D, H, J: Ctrl only.
+  /* Tab, PageUp/PageDown, R: Ctrl and Ctrl+Shift. 1-9, D, H, J: Ctrl only.
    * O (the bookmarks list) and N (a new secure tab, never Chrome's incognito
    * window): Ctrl+Shift only. */
   if (shim_kind_is_page(shim_slot_get(h)->context_kind) &&
       (key == 0x09 || key == 0x21 || key == 0x22 || key == 0x52 ||
        (shift && (key == 0x4f || key == 0x4e)) ||
-       (!shift && ((key >= 0x31 && key <= 0x39) || key == 0x46 || key == 0x44 ||
+       (!shift && ((key >= 0x31 && key <= 0x39) || key == 0x44 ||
                    key == 0x48 || key == 0x4a)))) {
     if (is_keyboard_shortcut != NULL) *is_keyboard_shortcut = 1;
     goCefEvent(h, SHIM_EV_KEYBOARD, NULL, 0, key | ((event->modifiers & 0xffff) << 16));
@@ -165,15 +165,17 @@ static int view_source_chord(const cef_key_event_t* event) {
          (event->windows_key_code & 0xffff) == 0x55 && mods == chord;
 }
 
-/* The shell's search: Ctrl+K on Windows and Linux, Command+K on macOS. Like
- * view source it is taken only after the page left the key unhandled, so a
- * site with its own Ctrl+K (a command palette, a search box) keeps it. */
-static int search_chord(const cef_key_event_t* event) {
+/* The shell's search and Find in page: Ctrl+K and Ctrl+F on Windows and Linux,
+ * Command+K and Command+F on macOS. Like view source they are taken only after
+ * the page left the key unhandled, so a site with its own Ctrl+K (a command
+ * palette) or its own find (Google Docs, a code editor) keeps it. */
+static int search_or_find_chord(const cef_key_event_t* event) {
   int mods = event->modifiers & (EVENTFLAG_SHIFT_DOWN | EVENTFLAG_CONTROL_DOWN |
                                  EVENTFLAG_ALT_DOWN | EVENTFLAG_COMMAND_DOWN |
                                  EVENTFLAG_ALTGR_DOWN);
+  int key = event->windows_key_code & 0xffff;
   return event->type == KEYEVENT_RAWKEYDOWN &&
-         (event->windows_key_code & 0xffff) == 0x4b && mods == GORMLIN_PRIMARY_MOD;
+         (key == 0x4b || key == 0x46) && mods == GORMLIN_PRIMARY_MOD;
 }
 
 static int CEF_CALLBACK on_key_event(cef_keyboard_handler_t* self,
@@ -189,7 +191,7 @@ static int CEF_CALLBACK on_key_event(cef_keyboard_handler_t* self,
 #if defined(__linux__)
   if (h != 0) shim_native_input_observe(h, NATIVE_INPUT_BROWSER_KEY_POST);
 #endif
-  if (h != 0 && (view_source_chord(event) || search_chord(event)) && shim_slot_get(h) != NULL &&
+  if (h != 0 && (view_source_chord(event) || search_or_find_chord(event)) && shim_slot_get(h) != NULL &&
       shim_kind_is_page(shim_slot_get(h)->context_kind)) {
     goCefEvent(h, SHIM_EV_KEYBOARD, NULL, 0,
                (event->windows_key_code & 0xffff) | ((event->modifiers & 0xffff) << 16));

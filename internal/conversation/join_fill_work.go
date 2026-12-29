@@ -30,7 +30,7 @@ func registerWorkOrigin(id seam.OpaqueID, identity seam.WorkProducerIdentity, re
 func registerChildWorkOrigin(rec childOriginRecord) {
 	adm := rec.Admission
 	registerWorkOrigin(adm.WorkOriginID, adm.Producer, adm.ProducerRevision, dispatchOrigin{kind: "child",
-		operationID: adm.OperationID, target: adm.Child, binding: adm.Binding, routeModel: adm.RouteModel, input: rec.Command.Input,
+		operationID: adm.OperationID, target: adm.Child, binding: adm.Binding, routeModel: adm.RouteModel,
 		traceID: adm.TraceID, parentUnitID: adm.ParentUnitID, operatorGrant: adm.OperatorGrant.Clone()})
 }
 

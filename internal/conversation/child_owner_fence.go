@@ -96,7 +96,7 @@ func (s *Store) validateRetainedParentChild(id seam.OpaqueID, parent seam.Conver
 	// The projection keeps the assignment only: the child's captured rows live
 	// in the job file and in st.results, and a copy of them here would hold a
 	// second whole run in memory for the life of this process.
-	rec.Results = nil
+	rec = rec.originHeader()
 	if _, ok := st.origins[id]; ok {
 		st.origins[id] = rec
 	} else if _, ok := st.recoveredOrigins[id]; ok {
@@ -165,8 +165,7 @@ func (s *Store) validateRetainedChildCapture(command seam.ChildResultCaptureComm
 	// The rows read here are for this call's selection; what is kept as the
 	// process projection is the assignment without them, since a result's run
 	// belongs to its job file and to st.results, not to the origin book.
-	projection := retained
-	projection.Results = nil
+	projection := retained.originHeader()
 	st.mu.Lock()
 	if _, ok := st.origins[origin]; ok {
 		st.origins[origin] = projection
@@ -185,34 +184,17 @@ func (s *Store) validateRetainedChildCapture(command seam.ChildResultCaptureComm
 			if id != saved.ResultID && current.ChildWorkOriginID == origin &&
 				current.Source.Kind == saved.Source.Kind && current.Source.ReceiptID == saved.Source.ReceiptID {
 				delete(st.results, id)
-				delete(st.runs, id)
 				*projectionChanged = true
 			}
 		}
 		if _, ok := st.results[saved.ResultID]; !ok {
 			*projectionChanged = true
 		}
-		// The saved row is now what this process holds: any earlier snapshot
-		// backing that ID no longer describes it.
-		st.setResultLocked(*saved)
+		st.results[saved.ResultID] = resultHeader(*saved)
 		if saved.ResultSequence > st.resultSeq {
 			st.resultSeq = saved.ResultSequence
 		}
 	}
-	current, inMemory := st.resultForSourceLocked(origin, command.Source)
-	unsaved := st.snapshotLocked(current)
 	st.mu.Unlock()
-	if inMemory && saved == nil {
-		// Captured, but its job file write failed earlier. The result stays in
-		// memory and is written again in the background; capture carries on.
-		// That write carries the whole run, reconstructed from its retained
-		// snapshot when the row is one an earlier process captured, so a slim
-		// projection is never what reaches the file.
-		full, fullErr := unsaved.full()
-		if fullErr != nil {
-			return fmt.Errorf("read child result %s for its background write: %w", current.ResultID, fullErr)
-		}
-		s.persistChildResultLater(full)
-	}
 	return nil
 }

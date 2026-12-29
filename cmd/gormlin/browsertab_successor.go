@@ -39,7 +39,7 @@ func (b *browserWiring) presentClosedSuccessor(ctx context.Context, s *browserTa
 			"source", source, "tab_id", s.activeID, "browser_key", key.String(), "effect", "survivor_not_shown_no_native_close_replay")
 	} else if selected {
 		ctx = cef.WithAdditionalInputGuard(ctx, b.successorSelectionGuard(s, key))
-		_ = b.focusNativeTab(ctx, s.host, key.Handle(), s.activeID, source+".active_close_successor", visible)
+		b.focusShownTab(ctx, s.host, key.Handle(), s.activeID, source+".active_close_successor", visible)
 	} else {
 		b.log.Info("browser successor focus yielded", "module", "browser", "receipt", true,
 			"source", source, "tab_id", s.activeID, "browser_key", key.String(), "cause", skipCause)

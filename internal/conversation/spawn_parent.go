@@ -16,7 +16,7 @@ func (s *Store) ReadSpawnParent(_ context.Context, child seam.OpaqueID) (parent 
 	if s == nil || child == "" {
 		return seam.ConversationCoordinate{}, false, nil
 	}
-	for _, rec := range allKnownChildAdmissions() {
+	for _, rec := range allLoadedChildOrigins() {
 		if rec.Admission.Child.ConversationID == child {
 			return rec.Admission.Destination, true, nil
 		}

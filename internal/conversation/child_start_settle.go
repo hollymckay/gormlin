@@ -58,12 +58,26 @@ func (s *Store) SettleChildrenAtStart(ctx context.Context) (StartChildSettlement
 		}
 	}
 	st.mu.Unlock()
+	snapshots, err := s.homes.Jobs.ListSnapshots(childJobKind)
+	if err != nil {
+		return out, err
+	}
+	settled := make(map[seam.OpaqueID]string, len(snapshots))
+	for _, snap := range snapshots {
+		if row := indexedChild(snap); row != nil && row.settled != "" {
+			settled[row.record.Admission.WorkOriginID] = row.settled
+		}
+	}
 	sort.Slice(boot, func(i, j int) bool { return boot[i] < boot[j] })
 	for _, origin := range boot {
 		if ctx.Err() != nil {
 			break
 		}
 		out.Examined++
+		if evidence := settled[origin]; evidence != "" {
+			out.AlreadySettled[evidence]++
+			continue
+		}
 		s.settleChildAtStart(ctx, st, origin, &out)
 	}
 	childLog(s).Info("conversation.child.start_settlement", "module", "conversation", "receipt", true,

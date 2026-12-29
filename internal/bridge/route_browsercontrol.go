@@ -83,10 +83,6 @@ func (r *Router) routeBrowserControl(env Envelope, deps Deps, log *slog.Logger) 
 		r.replyError(env, seam.CodeProtocolUnqualified, "browser tab id is required", log)
 		return
 	}
-	if cmd.Action == BrowserActionFind && cmd.Query == "" {
-		r.replyError(env, seam.CodeProtocolUnqualified, "browser find query is required", log)
-		return
-	}
 	if (cmd.Action == BrowserActionDownloadOpen || cmd.Action == BrowserActionDownloadShow || cmd.Action == BrowserActionDownloadCancel || cmd.Action == BrowserActionDownloadPause || cmd.Action == BrowserActionDownloadResume) && cmd.DownloadID == nil {
 		r.replyError(env, seam.CodeProtocolUnqualified, "browser download id is required", log)
 		return

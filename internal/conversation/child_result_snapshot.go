@@ -4,82 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
-
-// A result captured by an earlier process used to be projected at load with
-// its whole run (hundreds of KB) held in memory for the life of this process,
-// a second copy of what the child's job file already keeps. Such a result is
-// now held as a childResultSnapshot: the small observation this process uses
-// for identity and delivery, plus the retained immutable job snapshot that
-// still holds the run. The run is reconstructed from that snapshot only when a
-// reader asks for the uncut result, and never under st.mu.
-//
-// A result captured by THIS process is held whole in st.results, as before, and
-// has no backing snapshot: the earlier store is for earlier process rows only.
-// Nothing here reads files: the backing is a snapshot the loader already read.
-
-// childResultSnapshot is one in-process result observation with, for a row an
-// earlier process captured, the retained job snapshot its run can be read from.
-type childResultSnapshot struct {
-	obs     seam.ChildResultObservation
-	backing *jobfiles.JobSnapshot
-}
-
-// snapshotLocked captures obs and its backing snapshot under st.mu. The caller
-// holds st.mu. It copies nothing: the observation is a value, and the backing
-// is an immutable snapshot.
-func (st *childState) snapshotLocked(obs seam.ChildResultObservation) childResultSnapshot {
-	return childResultSnapshot{obs: obs, backing: st.runs[obs.ResultID]}
-}
-
-// full returns the result as a reader uses it. A result that was never cut
-// comes back as it is. An earlier process row comes back with its whole run in
-// Response, read from its retained snapshot: the snapshot's job is decoded into
-// a child record, collapsed, and the SAME row is located by its identity
-// fields. Only Response is taken from the row; the observation's own closeout
-// marker (which a later write may have stamped) is kept.
-//
-// It takes no lock and does no I/O. A row that no longer matches the captured
-// identity, lost its run, or no longer decodes is an explicit error pointing at
-// the cause: the reader is never handed a projected nil in place of an uncut
-// run.
-func (v childResultSnapshot) full() (seam.ChildResultObservation, error) {
-	if v.backing == nil {
-		return v.obs, nil
-	}
-	job := v.backing.Job()
-	var rec childOriginRecord
-	if err := json.Unmarshal(job.Body, &rec); err != nil {
-		return seam.ChildResultObservation{}, fmt.Errorf(
-			"conversation: decoding the earlier child result %s of job %s: %w", v.obs.ResultID, v.obs.ChildWorkOriginID, err)
-	}
-	rec.collapseResultRows()
-	for _, row := range rec.Results {
-		if !sameChildResultIdentity(row, v.obs) {
-			continue
-		}
-		if row.Response == nil || row.ResponseKept != nil {
-			return seam.ChildResultObservation{}, admissionProtocol("child_result_earlier_run_gone",
-				"The earlier process's copy of this result no longer holds its run; it was not substituted.")
-		}
-		out := v.obs
-		out.Response = row.Response
-		return out, nil
-	}
-	return seam.ChildResultObservation{}, admissionProtocol("child_result_earlier_missing",
-		"The earlier process's copy of this result is no longer in its job; it was not substituted.")
-}
-
-// setResultLocked makes obs the in-process result and drops any earlier
-// snapshot backing it, which no longer describes the result now held. The
-// caller holds st.mu. st.earlier is not touched: a result of an earlier process
-// stays one.
-func (st *childState) setResultLocked(obs seam.ChildResultObservation) {
-	delete(st.runs, obs.ResultID)
-	st.results[obs.ResultID] = obs
-}
 
 // sameChildResultIdentity reports whether two observations are the same
 // captured result of the same child: the identity a durable write or a replay
@@ -123,4 +49,37 @@ func sameAssistantReport(a, b *seam.AssistantReportReference) bool {
 		}
 	}
 	return true
+}
+
+// A result header is captured under st.mu. Read the corresponding retained
+// assignment only when the caller needs the actual answer, after unlocking.
+type childResultSnapshot struct{ obs seam.ChildResultObservation }
+
+func (v childResultSnapshot) full(s *Store) (seam.ChildResultObservation, error) {
+	rec, err := s.readChildRecord(v.obs.ChildWorkOriginID)
+	if err != nil {
+		return seam.ChildResultObservation{}, err
+	}
+	for _, row := range rec.Results {
+		if sameChildResultIdentity(row, v.obs) {
+			if v.obs.CloseoutRolloverCommandID != "" {
+				row.CloseoutRolloverCommandID = v.obs.CloseoutRolloverCommandID
+			}
+			return row, nil
+		}
+	}
+	return seam.ChildResultObservation{}, admissionProtocol("child_result_earlier_missing", "The result is no longer in its job; it was not substituted.")
+}
+
+func (s *Store) readChildRecord(origin seam.OpaqueID) (childOriginRecord, error) {
+	job, _, err := s.homes.Jobs.ReadRetained(string(origin))
+	if err != nil {
+		return childOriginRecord{}, err
+	}
+	var rec childOriginRecord
+	if err = json.Unmarshal(job.Body, &rec); err != nil {
+		return rec, fmt.Errorf("conversation: decoding child job %s: %w", origin, err)
+	}
+	rec.collapseResultRows()
+	return rec, nil
 }

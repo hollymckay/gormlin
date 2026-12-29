@@ -3,16 +3,14 @@ package jobs
 import (
 	"context"
 	"time"
-
-	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// archivedRecords returns the record of every archived command job, reading each one this process has not read yet
+// archivedRecords returns the key of every archived command job, reading each one this process has not read yet
 // (outbox_archived.go keeps what it found). It is for callers that may wait: the one fill of the jobs-by-run index
 // (buildRunIndex) and the background warm-up (WarmArchived). The job list never calls it (archivedCached). It takes no Store lock while
 // it reads: callers merge it with the hot jobs they already hold, and a job that moved between the two reads
 // appears in both, never in neither (the hot list is read first), so callers drop duplicates by job id.
-func (s *Store) archivedRecords(ctx context.Context) (records []seam.JobRecord, read int, err error) {
+func (s *Store) archivedRecords(ctx context.Context) (records []commandRow, read int, err error) {
 	ids, err := s.jobs.ArchivedIDs(ctx, Kind)
 	if err != nil {
 		return nil, 0, storeErr("list archived job files", err)
@@ -26,7 +24,7 @@ func (s *Store) archivedRecords(ctx context.Context) (records []seam.JobRecord, 
 	s.archived.fill.Lock()
 	defer s.archived.fill.Unlock()
 	present := make(map[string]struct{}, len(ids))
-	out := make([]seam.JobRecord, 0, len(ids))
+	out := make([]commandRow, 0, len(ids))
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return nil, read, err
@@ -54,9 +52,9 @@ func (s *Store) archivedRecords(ctx context.Context) (records []seam.JobRecord, 
 	return out, read, nil
 }
 
-// archivedKnown is what is remembered of one archived id: its record if it is a command job already read, and skip
+// archivedKnown is what is remembered of one archived id: its key if it is a command job already read, and skip
 // if it is known to be another kind or recently unreadable (so there is nothing to read for it).
-func (s *Store) archivedKnown(id string) (record seam.JobRecord, known, skip bool) {
+func (s *Store) archivedKnown(id string) (record commandRow, known, skip bool) {
 	s.archived.mu.Lock()
 	defer s.archived.mu.Unlock()
 	if _, foreign := s.archived.foreign[id]; foreign {
@@ -73,12 +71,12 @@ func (s *Store) archivedKnown(id string) (record seam.JobRecord, known, skip boo
 // lists the archive by name and opens no file and takes no lock a reader could wait on, so a click on the Jobs
 // panel never pays for the archive. unread counts archived jobs not read yet; a caller that sees any starts the
 // background warm-up, and the list is complete once it finishes.
-func (s *Store) archivedCached(ctx context.Context) (records []seam.JobRecord, unread int, err error) {
+func (s *Store) archivedCached(ctx context.Context) (records []commandRow, unread int, err error) {
 	ids, err := s.jobs.ArchivedIDs(ctx, Kind)
 	if err != nil {
 		return nil, 0, storeErr("list archived job files", err)
 	}
-	records = make([]seam.JobRecord, 0, len(ids))
+	records = make([]commandRow, 0, len(ids))
 	for _, id := range ids {
 		record, known, skip := s.archivedKnown(id)
 		switch {
@@ -136,7 +134,7 @@ func (s *Store) warmArchivedOnce(ctx context.Context) int {
 // pageArchive is the archived command jobs the job list pages over. It returns them as their own list, for the
 // caller to dedup against the hot jobs before scoping, and never waits for a read; if some archived jobs are unread
 // it starts the warm-up in the background.
-func (s *Store) pageArchive(ctx context.Context) ([]seam.JobRecord, error) {
+func (s *Store) pageArchive(ctx context.Context) ([]commandRow, error) {
 	archived, unread, err := s.archivedCached(ctx)
 	if err != nil {
 		return nil, err

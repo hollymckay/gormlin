@@ -14,13 +14,18 @@ static void CEF_CALLBACK on_find_result(cef_find_handler_t* self,
                                         int active_ordinal, int final_update) {
   (void)self;
   (void)rect;
+  (void)identifier;
   if (browser == NULL) return;
   int handle = shim_table_find_by_browser_id(browser->get_identifier(browser));
   /* CEF handed this callback its own browser reference (find_handler cpptoc);
    * the lookup above was its last use (gormlin_bugs:591). */
   browser->base.release(&browser->base);
   if (handle == 0) return;
-  goCefFindResult(handle, identifier, count, active_ordinal, final_update);
+  /* From the moment a search starts, Chromium drops the answers to the ones
+   * before it (FindTabHelper::DidReceiveFindReply), so what arrives here
+   * answers the last search started. Go may have an older answer in its queue. */
+  goCefFindResult(handle, shim_slot_get(handle)->find_search, count,
+                  active_ordinal, final_update);
 }
 
 static cef_find_handler_t* CEF_CALLBACK get_find_handler(cef_client_t* self) {
@@ -38,14 +43,15 @@ void shim_find_install(cef_client_t* client) {
   client->get_find_handler = get_find_handler;
 }
 
-void shim_find_start(int handle, const unsigned short* text, int len,
-                     int forward, int find_next) {
+void shim_find_start(int handle, int search, const unsigned short* text,
+                     int len, int forward, int find_next) {
   cef_browser_t* br = shim_table_get(handle);
   if (br == NULL) return;
   cef_browser_host_t* host = br->get_host(br);
   if (host == NULL) return;
   cef_string_t query = {0};
   shim_set_str(&query, text, len);
+  shim_slot_get(handle)->find_search = search;
   host->find(host, &query, forward, 0, find_next);
   host->base.release(&host->base);
 }
@@ -55,7 +61,7 @@ void shim_find_stop(int handle) {
   if (br == NULL) return;
   cef_browser_host_t* host = br->get_host(br);
   if (host == NULL) return;
-  host->stop_finding(host, 1);
+  host->stop_finding(host, 0);
   host->base.release(&host->base);
 }
 
