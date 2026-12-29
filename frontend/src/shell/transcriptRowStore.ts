@@ -22,7 +22,7 @@ interface Entry { identity: string; latest: string; hasValue: boolean; value: un
 
 export const MAX_CACHED_ROW_VALUES = 50_000;
 /** Pictures of rows that are not drawn are kept up to this size together, and read again when their row comes back. */
-export const MAX_HELD_BYTES = 48 * 1024 * 1024;
+export const MAX_HELD_BYTES = 16 * 1024 * 1024;
 
 function runCleanup(slot: string, cleanup: (() => void) | undefined, cause: string): void {
   if (cleanup === undefined) return;
@@ -86,7 +86,14 @@ export function createRowStateStore(maxEntries = MAX_CACHED_ROW_VALUES): RowStat
       const set = listeners.get(slot) ?? new Set<RowStateListener>();
       set.add(listener); listeners.set(slot, set);
       const entry = entries.get(slot); if (entry !== undefined) touch(slot, entry);
-      return () => { set.delete(listener); if (set.size === 0 && listeners.get(slot) === set) listeners.delete(slot); };
+      return () => {
+        set.delete(listener);
+        if (set.size > 0 || listeners.get(slot) !== set) return;
+        listeners.delete(slot);
+        // A row that is gone and left nothing in its slot leaves no slot either: a long chat had fifty thousand empty ones.
+        const left = entries.get(slot);
+        if (left !== undefined && !left.hasValue && left.cleanup === undefined) entries.delete(slot);
+      };
     },
     trackCleanup(slot, identity, cleanup, bytes) {
       const entry = claim(slot, identity);
