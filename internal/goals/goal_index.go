@@ -205,7 +205,7 @@ func rowOf(g *goal) goalRow {
 
 // Publish only after the durable save. If a save beat a boot read it has
 // already published the newer row, including ownership of the old records.
-func (s *Store) publishGoal(g *goal, initial bool) {
+func (s *Store) publishGoal(g *goal, initial bool) int {
 	row := rowOf(g)
 	row.layout = g.layout
 	row.needsLayout = goalEnded(g) && g.layout == nil && !bytes.Contains(g.read.Body, []byte(`"specs"`))
@@ -217,7 +217,7 @@ func (s *Store) publishGoal(g *goal, initial bool) {
 	defer a.mu.Unlock()
 	old, exists := a.rows[row.id]
 	if initial && (exists && (!old.needsLayout || row.layout == nil) || a.loading[row.id].stale) {
-		return
+		return 0
 	}
 	if !exists {
 		for _, m := range g.body.Memberships {
@@ -242,6 +242,12 @@ func (s *Store) publishGoal(g *goal, initial bool) {
 	a.linkEvents(old.events, false)
 	a.rows[row.id] = row
 	a.linkEvents(row.events, true)
+	// Move the staged tail into the directory under one lock. A reader
+	// must see each membership on disk or in memory, never both.
+	if initial {
+		return 0
+	}
+	return s.settleStagedLocked(row.id, g.body.Memberships)
 }
 
 func (a *attribution) linkEvents(events []seam.GoalControlEvent, add bool) {
@@ -286,7 +292,7 @@ func (s *Store) indexRows(owed bool) []goalRow {
 // Before the boot pass reaches the working set a direct turn still needs
 // the parents that can own new work. Finished parents of a delegated chat
 // are located through its admission's source, not a global history walk.
-func (s *Store) indexWorking() error {
+func (s *Store) indexWorking(ctx context.Context) error {
 	if s.indexed() {
 		return nil
 	}
@@ -295,7 +301,7 @@ func (s *Store) indexWorking() error {
 		return err
 	}
 	for _, job := range jobs {
-		if err := s.indexOne(context.Background(), seam.OpaqueID(job.ID)); err != nil {
+		if err := s.indexOne(ctx, seam.OpaqueID(job.ID)); err != nil {
 			return err
 		}
 	}
@@ -342,7 +348,7 @@ func (s *Store) childOwner(ctx context.Context, origin seam.OpaqueID) (seam.Opaq
 	if id, ok := s.originOwnerOf(origin); ok {
 		return id, nil
 	}
-	if err := s.indexWorking(); err != nil {
+	if err := s.indexWorking(ctx); err != nil {
 		return "", err
 	}
 	if id, ok := s.originOwnerOf(origin); ok {

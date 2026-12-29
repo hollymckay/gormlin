@@ -131,7 +131,11 @@ type goalHistoryRow struct {
 // historyWatermark is the number of records a section has right now.
 func historyWatermark(g *goal, source goalHistorySource) int64 {
 	if g.disk != nil {
-		return int64(len(g.disk.rows[source.list]))
+		n := len(g.disk.rows[source.list])
+		if source.section == seam.GoalHistoryMemberships {
+			n += len(g.disk.staged)
+		}
+		return int64(n)
 	}
 	return int64(len(source.entries(g)))
 }

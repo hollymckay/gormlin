@@ -92,11 +92,9 @@ func (s *Store) overlay(g *goal) {
 	}
 }
 
-// settleStaged drops the goal's staged rows that the saved body now holds and reports how many it dropped. When
+// settleStagedLocked drops the goal's staged rows that the saved body now holds and reports how many it dropped. When
 // rows remain (staged during the save) the timer is kept or re-armed; when none do it is stopped.
-func (s *Store) settleStaged(goalID seam.OpaqueID, saved []membershipRecord) int {
-	s.attr.mu.Lock()
-	defer s.attr.mu.Unlock()
+func (s *Store) settleStagedLocked(goalID seam.OpaqueID, saved []membershipRecord) int {
 	staged := s.attr.pending[goalID]
 	if len(staged) == 0 {
 		return 0

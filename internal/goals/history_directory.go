@@ -33,7 +33,8 @@ type historyLayout struct {
 }
 type historyDirectory struct {
 	*historyLayout
-	file *os.File
+	file   *os.File
+	staged []membershipRecord
 }
 
 func newLayout(committed int64) *historyLayout {
@@ -327,10 +328,17 @@ func (d *historyDirectory) scan(g *goal, lists []string) error {
 // Use the same typed projection as live history, with the original row
 // number for the two sections whose identifiers include their position.
 func (d *historyDirectory) entry(source goalHistorySource, pos int64) (historyEntry, error) {
+	if n := int64(len(d.rows[source.list])); source.section == seam.GoalHistoryMemberships && pos > n {
+		m := d.staged[pos-n-1]
+		return historyEntry{string(m.AttemptID), stamp(m.LinkedAt), m.GoalRevision, m}, nil
+	}
 	p := d.rows[source.list][pos-1]
 	ln, err := p.read(d.file)
 	if err != nil {
 		return historyEntry{}, err
+	}
+	if ln.List != source.list || ln.Index != int(pos-1) {
+		return historyEntry{}, fmt.Errorf("goals: history position changed for %s %d", source.list, pos-1)
 	}
 	var one goal
 	ln.Index = 0

@@ -12,18 +12,19 @@ import (
 
 // Finished sidecars have immutable offsets. A just-completed working goal
 // gets its first directory on demand, through the same per-goal flight.
-func (s *Store) positions(ctx context.Context, g *goal) error {
+func (s *Store) positions(ctx context.Context, g *goal) ([]membershipRecord, error) {
 	if err := s.indexOne(ctx, g.id()); err != nil {
-		return err
+		return nil, err
 	}
 	s.attr.mu.Lock()
 	row := s.attr.rows[g.id()]
+	tail := s.attr.pending[g.id()] // append-only; a flush replaces the slice
 	s.attr.mu.Unlock()
 	if row.layout == nil || row.layout.committed != g.body.HistoryBytes {
-		return fmt.Errorf("goals: goal %s changed while reading its history", g.id())
+		return nil, fmt.Errorf("goals: goal %s changed while reading its history", g.id())
 	}
 	g.layout = row.layout
-	return nil
+	return tail, nil
 }
 func (s *Store) selected(ctx context.Context, job jobfiles.Job, lists ...string) (*goal, error) {
 	if len(lists) == 0 || job.State != jobfiles.StateDone && job.State != jobfiles.StateCancelled || bytes.Contains(job.Body, []byte(`"specs"`)) {
@@ -33,7 +34,7 @@ func (s *Store) selected(ctx context.Context, job jobfiles.Job, lists ...string)
 	if err != nil {
 		return nil, err
 	}
-	if err = s.positions(ctx, g); err != nil {
+	if _, err = s.positions(ctx, g); err != nil {
 		return nil, err
 	}
 	return g, s.hist.projectHistory(g, lists)
@@ -46,7 +47,7 @@ func (s *Store) current(ctx context.Context, job jobfiles.Job) (*goal, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = s.positions(ctx, g); err != nil {
+	if _, err = s.positions(ctx, g); err != nil {
 		return nil, err
 	}
 	d, err := s.hist.openDirectory(g)
@@ -89,7 +90,7 @@ func (s *Store) loadForUpdate(id seam.OpaqueID) (*goal, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err = s.positions(context.Background(), g); err != nil {
+		if _, err = s.positions(context.Background(), g); err != nil {
 			return nil, err
 		}
 		if !g.layout.repair {

@@ -190,7 +190,7 @@ func (s *Store) OutstandingChildJobs(ctx context.Context) ([]seam.JobTarget, err
 // WorkingChildJobs is the restart path before continuations are admitted.
 // The independent wake watcher also reconciles terminal parents.
 func (s *Store) WorkingChildJobs(ctx context.Context) ([]seam.JobTarget, error) {
-	if err := s.indexWorking(); err != nil {
+	if err := s.indexWorking(ctx); err != nil {
 		return nil, err
 	}
 	return outstandingTargets(s.unfinished())

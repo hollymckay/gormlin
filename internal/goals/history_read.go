@@ -75,11 +75,9 @@ func (s *Store) readGoalHistory(ctx context.Context, q seam.GoalReadQuery) (repl
 			return unavailableGoalHistory(q), nil
 		}
 	}
-	s.attr.mu.Lock()
-	staged := len(s.attr.pending[g.id()]) != 0
-	s.attr.mu.Unlock()
-	if goalEnded(g) && !staged && !bytes.Contains(job.Body, []byte(`"specs"`)) {
-		if err = s.positions(ctx, g); err != nil {
+	if goalEnded(g) && !bytes.Contains(job.Body, []byte(`"specs"`)) {
+		tail, err := s.positions(ctx, g)
+		if err != nil {
 			return reply, err
 		}
 		g.disk, err = s.hist.openDirectory(g)
@@ -87,6 +85,7 @@ func (s *Store) readGoalHistory(ctx context.Context, q seam.GoalReadQuery) (repl
 			return reply, err
 		}
 		defer g.disk.close()
+		g.disk.staged = tail
 	} else {
 		g, err = s.decode(job, true)
 		if err != nil {

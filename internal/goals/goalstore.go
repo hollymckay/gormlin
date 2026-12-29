@@ -145,13 +145,17 @@ func (s *Store) save(g *goal) error {
 		s.hist.byGoal[string(g.id())] = nil
 		s.hist.mu.Unlock()
 	}
-	if !out.skipped || out.repaired {
-		s.publishGoal(g, false)
-	}
 	id := g.id()
+	var n int
+	if !out.skipped || out.repaired {
+		n = s.publishGoal(g, false)
+	} else {
+		s.attr.mu.Lock()
+		s.settleStagedLocked(id, g.body.Memberships)
+		s.attr.mu.Unlock()
+	}
 	if out.skipped {
 		s.noteUnchangedSave(string(id))
-		s.settleStaged(id, g.body.Memberships)
 		return nil
 	}
 	if out.fileWritten {
@@ -162,7 +166,6 @@ func (s *Store) save(g *goal) error {
 	if trigger == "" {
 		trigger = "goal_write"
 	}
-	n := s.settleStaged(id, g.body.Memberships)
 	if n > 0 {
 		s.logEvent("goal usage attribution flushed", "goal_id", string(id), "attempts", n, "bytes", out.fileBytes, "history_bytes_appended", out.appended,
 			"elapsed_ms", time.Since(started).Milliseconds(), "trigger", trigger)

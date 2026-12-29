@@ -68,7 +68,7 @@ func (s *Store) RecoverGoalChildConversation(conversation seam.OpaqueID, admissi
 				}
 			}
 		}
-		if err := s.indexWorking(); err != nil {
+		if err := s.indexWorking(context.Background()); err != nil {
 			return false, err
 		}
 	}
