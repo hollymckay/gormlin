@@ -45,7 +45,7 @@ type Store struct {
 // explicitly ungoverned until the host opts in.
 func (s *Store) RequirePolicy() { s.requirePolicy = true }
 
-// NewStore loads the usage log into memory. A missing or unreadable file is
+// NewStore loads usage sums and line positions. A missing or unreadable file is
 // logged with its cause and skipped; the store always starts. l
 // supplies the data root's usage log.
 func NewStore(l *homes.Homes, log *slog.Logger) *Store {
@@ -55,7 +55,7 @@ func NewStore(l *homes.Homes, log *slog.Logger) *Store {
 	usageLog := l.Usage
 	s := &Store{usageLog: usageLog, log: log, attempts: newBook()}
 	replayStarted := time.Now()
-	lines, coverage := s.attempts.replay(usageLog)
+	lines, coverage := s.replay(l.Files)
 	seedStarted := time.Now()
 	s.seedBudget(coverage)
 	log.Info("usage: log loaded", "module", "usage", "path", "usage", "requests", lines,
@@ -195,7 +195,10 @@ func (s *Store) admitCapturedAttempt(ctx context.Context, a seam.UsageAttributio
 
 // load returns the attempt or an error naming it.
 func (s *Store) load(id seam.OpaqueID) (attemptState, error) {
-	st, ok := s.attempts.get(id)
+	st, ok, err := s.attempts.lookup(id)
+	if err != nil {
+		return attemptState{}, err
+	}
 	if !ok {
 		return attemptState{}, fmt.Errorf("usage attempt %s is not known to this process", id)
 	}

@@ -28,14 +28,22 @@ func (s *Store) ReadTurnRoutes(ctx context.Context, conversationID seam.OpaqueID
 	if len(unique) == 0 {
 		return []seam.TurnRoute{}, nil
 	}
-	wanted := make(map[seam.OpaqueID]bool, len(unique))
+	b := s.attempts
+	b.mu.RLock()
+	var refs []reference
 	for _, id := range unique {
-		wanted[id] = true
+		for _, attempt := range b.byOperation[id] {
+			r := b.ref(attempt)
+			if r.attribution().ConversationID == conversationID {
+				refs = append(refs, r)
+			}
+		}
 	}
-	states := s.attempts.matching(func(st *attemptState) bool {
-		a := st.view.Attribution
-		return a.ConversationID == conversationID && wanted[a.OperationID]
-	})
+	b.mu.RUnlock()
+	states, err := b.read(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
 	// Oldest first within an operation, operations in id order.
 	sort.Slice(states, func(i, j int) bool {
 		a, b := states[i].view.Attribution, states[j].view.Attribution

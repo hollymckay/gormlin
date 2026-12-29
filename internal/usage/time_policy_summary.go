@@ -65,14 +65,25 @@ func (s *Store) timePolicySummary(ctx context.Context, q seam.TimePolicyQuery, a
 	if asOf.Before(effectiveEnd) {
 		effectiveEnd = asOf
 	}
-	states := s.attempts.matching(func(st *attemptState) bool { return timeCandidate(st.view, q, effectiveEnd) })
+	intervalView := func(e *entry) seam.UsageAttemptView {
+		return seam.UsageAttemptView{Attribution: e.attribution(), FinishedAt: &e.Finished, DispatchedAt: e.Dispatch}
+	}
+	refs := s.attempts.selectRefs(func(e *entry) bool {
+		return !e.Finished.Before(q.WindowStart.Add(-time.Second)) && timeCandidate(intervalView(e), q, effectiveEnd)
+	}, func(st *attemptState) bool { return timeCandidate(st.view, q, effectiveEnd) })
+	orderRefs(refs)
 	intervals := make([]timeInterval, 0, 16)
 	gaps := map[string]*timeGapAccumulator{}
-	for _, st := range states {
+	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		v := st.view
+		var v seam.UsageAttemptView
+		if ref.live != nil {
+			v = ref.live.view
+		} else {
+			v = intervalView(ref.disk)
+		}
 		id := string(v.Attribution.AttemptID)
 		if out.ScannedAttempts == timePolicyCandidateLimit {
 			out.HasMore = true

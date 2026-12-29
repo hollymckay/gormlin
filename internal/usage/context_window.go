@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"errors"
+	"sort"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -22,12 +23,6 @@ func (s *Store) LatestConversationAttempt(ctx context.Context, conversationID se
 // requests, newest first by sequence (conversation generation, then dispatch
 // ordinal; a clock step back cannot reorder them), with the same filter as
 // LatestConversationAttempt.
-//
-// Selection reads the book's frozen states and detaches only the rows the limit
-// keeps: a conversation's whole history was deep-copied per read, which the
-// 2026-12-27 alloc_space profile charged to routeUsageSummary through
-// LatestConversationAttempt. Filter, sequence order, limit and the detached
-// result are unchanged.
 func (s *Store) RecentConversationAttempts(ctx context.Context, conversationID seam.OpaqueID, limit int) ([]seam.UsageAttemptView, error) {
 	if conversationID == "" {
 		return nil, errors.New("context conversation is required")
@@ -35,19 +30,29 @@ func (s *Store) RecentConversationAttempts(ctx context.Context, conversationID s
 	if limit < 1 {
 		return nil, nil
 	}
-	states := s.attempts.matchingShared(func(st *attemptState) bool {
+	refs := s.attempts.selectRefs(func(e *entry) bool {
+		return e.Conversation == conversationID && seam.MeasuresConversationContext(e.lane.Purpose)
+	}, func(st *attemptState) bool {
 		a := st.view.Attribution
 		return a.ConversationID == conversationID && seam.MeasuresConversationContext(a.Purpose)
 	})
-	// Frozen states are read-only, and the sort only reorders this read's own
-	// slice. Stable sequence order is kept: same-generation, different
-	// operations are still ordered by clock (ContextAttemptBefore), never by a
-	// newest-only scan.
-	newestContextFirst(states)
-	if len(states) > limit {
-		states = states[:limit]
+	orderContext(refs)
+	return s.recent(ctx, refs, limit)
+}
+
+func orderContext(refs []reference) {
+	orderRefs(refs)
+	sort.SliceStable(refs, func(i, j int) bool {
+		newer, _ := seam.ContextAttemptBefore(refs[j].attribution(), refs[i].attribution())
+		return newer
+	})
+}
+func (s *Store) recent(ctx context.Context, refs []reference, limit int) ([]seam.UsageAttemptView, error) {
+	rows, err := s.attempts.read(ctx, refs[:min(limit, len(refs))])
+	if err != nil {
+		return nil, err
 	}
-	return detachedViews(states), nil
+	return views(rows), nil
 }
 
 // RecentAccountAttempts returns up to limit newest admitted requests on one
@@ -62,16 +67,17 @@ func (s *Store) RecentAccountAttempts(ctx context.Context, accountID seam.Opaque
 	if limit < 1 {
 		return nil, nil
 	}
-	states := s.attempts.matchingShared(func(st *attemptState) bool {
-		a := st.view.Attribution
-		account := a.SelectedBinding.AccountID
-		if a.SelectedRouteModel != nil {
-			account = a.SelectedRouteModel.AccountID
+	match := func(b seam.BindingCoordinate, r *seam.RouteModelCoordinate, purpose string) bool {
+		account := b.AccountID
+		if r != nil {
+			account = r.AccountID
 		}
-		return account == accountID && seam.MeasuresConversationContext(a.Purpose)
-	})
-	if len(states) > limit {
-		states = states[:limit]
+		return account == accountID && seam.MeasuresConversationContext(purpose)
 	}
-	return detachedViews(states), nil
+	refs := s.attempts.selectRefs(func(e *entry) bool { return match(e.lane.Binding, e.lane.Model, e.lane.Purpose) }, func(st *attemptState) bool {
+		a := &st.view.Attribution
+		return match(a.SelectedBinding, a.SelectedRouteModel, a.Purpose)
+	})
+	orderRefs(refs)
+	return s.recent(ctx, refs, limit)
 }

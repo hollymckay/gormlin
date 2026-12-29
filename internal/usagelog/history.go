@@ -55,6 +55,9 @@ func (l *Log) History(now time.Time, days int, loc *time.Location) (seam.UsageHi
 	currencies := map[string]bool{}
 	skipped, unknownDate, torn := 0, 0, 0
 	for _, path := range months {
+		if loc == time.Local && l.addDays(path, index, reply.Points, sums) {
+			continue
+		}
 		wasTorn, err := l.readHistoryLines(path, func(raw []byte) error {
 			var line Line
 			if err := json.Unmarshal(raw, &line); err != nil {
@@ -75,58 +78,9 @@ func (l *Log) History(now time.Time, days int, loc *time.Location) (seam.UsageHi
 			if !ok {
 				return nil
 			}
-			p := &reply.Points[i]
-			p.Requests++
-			reply.Requests++
-			if line.InputTokens != nil {
-				p.InputTokens += *line.InputTokens
-			} else {
-				p.MissingInput++
-				reply.MissingInput++
-			}
-			if line.OutputTokens != nil {
-				p.OutputTokens += *line.OutputTokens
-			} else {
-				p.MissingOutput++
-				reply.MissingOutput++
-			}
-			if line.Cost == nil && nonApplicableLocalCost(line) {
-				p.CostNotApplicable++
-				reply.CostNotApplicable++
-				return nil
-			}
-			if line.Cost == nil || line.Cost.Currency == "" {
-				reply.Unpriced++
-				p.UnpricedCost++
-				p.UnknownCurrencyCost++
-				reply.UnknownCurrencyCost++
-				return nil
-			}
-			currencies[line.Cost.Currency] = true
-			if line.Cost.Coverage == "unavailable" {
-				reply.Unpriced++
-				p.UnpricedCost++
-				p.UnpricedCostByCurrency[line.Cost.Currency]++
-				return nil
-			}
-			amount, ok := new(big.Rat).SetString(line.Cost.Amount)
-			if !ok {
-				reply.Unpriced++
-				p.UnpricedCost++
-				p.UnpricedCostByCurrency[line.Cost.Currency]++
-				return nil
-			}
-			if line.Cost.Coverage != "complete" {
-				reply.PartialCost++
-				p.PartialCost++
-				p.PartialCostByCurrency[line.Cost.Currency]++
-			}
-			total := sums[i][line.Cost.Currency]
-			if total == nil {
-				total = new(big.Rat)
-				sums[i][line.Cost.Currency] = total
-			}
-			total.Add(total, amount)
+			day := daySum{Point: reply.Points[i], Sums: sums[i]}
+			day.add(line)
+			reply.Points[i] = day.Point
 			return nil
 		})
 		if wasTorn {
@@ -134,6 +88,21 @@ func (l *Log) History(now time.Time, days int, loc *time.Location) (seam.UsageHi
 		}
 		if err != nil {
 			reply.UnreadableFiles++
+		}
+	}
+	for i, p := range reply.Points {
+		reply.Requests += p.Requests
+		reply.MissingInput += p.MissingInput
+		reply.MissingOutput += p.MissingOutput
+		reply.CostNotApplicable += p.CostNotApplicable
+		reply.Unpriced += p.UnpricedCost
+		reply.UnknownCurrencyCost += p.UnknownCurrencyCost
+		reply.PartialCost += p.PartialCost
+		for currency := range sums[i] {
+			currencies[currency] = true
+		}
+		for currency := range p.UnpricedCostByCurrency {
+			currencies[currency] = true
 		}
 	}
 	reply.UnknownDateLines = unknownDate

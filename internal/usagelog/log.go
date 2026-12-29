@@ -31,6 +31,7 @@ type Log struct {
 	// arrival order, before writing its own line; WriteHeldAtExit is their
 	// last chance.
 	held []heldLine
+	days map[string]DaySums
 }
 
 // heldLine is a line the month file would not take, when it started waiting and
@@ -71,25 +72,35 @@ func Path(at time.Time) string { return "usage/" + at.UTC().Format("2006-01") + 
 // recorded once here with its identity. An err means the line could not even be
 // held.
 func (l *Log) Append(line Line) (written bool, err error) {
+	_, written, err = l.AppendLocated(line)
+	return written, err
+}
+
+func (l *Log) AppendLocated(line Line) (pos filestore.LinePosition, written bool, err error) {
 	if line.At.IsZero() {
-		return false, fmt.Errorf("usage line of kind %q has no time", line.Kind)
+		return pos, false, fmt.Errorf("usage line of kind %q has no time", line.Kind)
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if len(l.held) > 0 {
 		if err := l.flushHeld(); err != nil {
 			l.hold(line, err, false)
-			return false, nil
+			return pos, false, nil
 		}
 	}
 	path := Path(line.At)
-	if err := l.files.AppendJSONL(path, line); err != nil {
+	if pos, err = l.files.AppendLocated(path, line); err != nil {
+		delete(l.days, path)
 		var uncertain *filestore.AppendUncertainError
 		l.hold(line, err, errors.As(err, &uncertain))
-		return false, nil
+		return pos, false, nil
 	}
 	l.log.Debug("usage: line appended", "module", "usage", "path", path, "kind", line.Kind, "decision", "written")
-	return true, nil
+	if d, ok := l.days[path]; ok && line.Kind == KindRequest && line.Request != nil {
+		d.Add(line)
+		l.days[path] = d
+	}
+	return pos, true, nil
 }
 
 // AppendRequired is for operator-entered evidence: it succeeds only when the
@@ -106,7 +117,11 @@ func (l *Log) AppendRequired(line Line) error {
 			return l.refuseRequired(line, path, err, false)
 		}
 	}
+	if line.Kind == KindRequest {
+		delete(l.days, path)
+	}
 	if err := l.files.AppendJSONL(path, line); err != nil {
+		delete(l.days, path)
 		var uncertain *filestore.AppendUncertainError
 		if errors.As(err, &uncertain) {
 			found, checkErr := l.files.ContainsJSONL(path, line)
@@ -255,6 +270,7 @@ func (l *Log) WriteHeldAtExit(bound time.Duration) error {
 // says whether a line it could not write may be in the month file anyway.
 func (l *Log) writeHeld(held heldLine) (uncertain bool, err error) {
 	path := Path(held.line.At)
+	delete(l.days, path)
 	if held.uncertain {
 		found, err := l.files.ContainsJSONL(path, held.line)
 		if err != nil {

@@ -17,7 +17,16 @@ func (s *Store) RetainedOperationModelWindow(ctx context.Context, latest seam.Us
 		latest.SelectedRouteModel == nil || latest.AdmittedAt.IsZero() {
 		return nil, errors.New("operation window scope is incomplete")
 	}
-	states := s.attempts.matching(func(st *attemptState) bool {
+	b := s.attempts
+	b.mu.RLock()
+	refs := b.references(b.byOperation[latest.OperationID])
+	b.mu.RUnlock()
+	orderRefs(refs)
+	rows, err := b.read(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
+	keep := func(st *attemptState) bool {
 		a := st.view.Attribution
 		if a.OperationID != latest.OperationID || a.ConversationID != latest.ConversationID || a.AttemptID == latest.AttemptID ||
 			!seam.MeasuresConversationContext(a.Purpose) || a.ModelWindow == nil || a.ModelWindow.InputTokenLimit <= 0 {
@@ -25,7 +34,13 @@ func (s *Store) RetainedOperationModelWindow(ctx context.Context, latest seam.Us
 		}
 		before, _ := seam.ContextAttemptBefore(a, latest)
 		return before
-	})
+	}
+	states := rows[:0]
+	for _, st := range rows {
+		if keep(st) {
+			states = append(states, st)
+		}
+	}
 	newestContextFirst(states)
 	for _, st := range states {
 		view := st.view

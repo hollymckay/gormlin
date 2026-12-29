@@ -14,7 +14,7 @@ type moneyPolicyCapture struct {
 	// Include every compatible candidate, not only priced/qualified rows.
 	// Ambiguous identity, open, no-effect and over-bound evidence all matter
 	// when the admission writer requalifies this measurement.
-	candidates []seam.UsageAttemptView
+	candidates []reference
 }
 
 type moneyPolicyGapCount struct {
@@ -64,15 +64,18 @@ func (s *Store) captureMoneyPolicy(ctx context.Context, q seam.MoneyPolicyQuery,
 	}
 	effectiveEnd := moneyEffectiveEnd(q, asOf)
 	local := 0
-	out.candidates = views(s.attempts.matching(func(st *attemptState) bool {
-		return moneyCandidate(st.view.Attribution, q, effectiveEnd)
-	}))
+	out.candidates = s.attempts.moneyRefs(q, effectiveEnd)
+	rows, err := s.attempts.read(ctx, out.candidates[:min(len(out.candidates), moneyPolicyCandidateLimit+1)])
+	if err != nil {
+		return out, err
+	}
 	if !effectiveEnd.After(q.WindowStart) {
 		zero := "0"
 		out.summary.Amount, out.summary.Complete = &zero, true
 		return out, nil
 	}
-	for _, view := range out.candidates {
+	for _, row := range rows {
+		view := row.view
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
@@ -148,3 +151,13 @@ func finishMoneyPolicyGaps(gaps map[string]*moneyPolicyGapCount) []seam.MoneyPol
 }
 
 var _ seam.MoneyPolicyReader = (*Store)(nil)
+
+// Frozen pointers identify the exact evidence observed, including candidates
+// beyond the valuation bound. Requalification never rereads or prices them.
+func (b *book) moneyRefs(q seam.MoneyPolicyQuery, end time.Time) []reference {
+	refs := b.selectRefs(func(e *entry) bool {
+		return !e.Admitted.Before(q.WindowStart) && e.Admitted.Before(end) && moneyCandidate(e.attribution(), q, end)
+	}, func(st *attemptState) bool { return moneyCandidate(st.view.Attribution, q, end) })
+	orderRefs(refs)
+	return refs
+}

@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"strings"
+
+	"github.com/jeffpierce/gormlin/internal/filestore"
 )
 
 // ReplayCoverage describes the bounded all-time startup replay, not a graph's
@@ -27,6 +29,13 @@ func (l *Log) Replay(visit func(Line)) { l.ReplayWithCoverage(visit) }
 // Missing counters are valid unavailable evidence; an unidentifiable or
 // unfinished request cannot reconstruct finalized accounting and is a gap.
 func (l *Log) ReplayWithCoverage(visit func(Line)) ReplayCoverage {
+	return l.Months(func(path string, c *ReplayCoverage) {
+		l.ReadMonth(path, c, func(line Line, _ filestore.LinePosition) { visit(line) })
+	})
+}
+
+// Months keeps one replay horizon and one coverage calculation for all readers.
+func (l *Log) Months(each func(string, *ReplayCoverage)) ReplayCoverage {
 	coverage := ReplayCoverage{Complete: true, ReplayMonths: ReplayMonths}
 	names, err := l.files.List("usage", ".jsonl")
 	if err != nil {
@@ -45,40 +54,46 @@ func (l *Log) ReplayWithCoverage(visit func(Line)) ReplayCoverage {
 		if !strings.HasSuffix(name, ".jsonl") {
 			continue
 		}
-		path := "usage/" + name
-		count, bad := 0, 0
-		torn, err := l.readReplayLines(path, func(raw []byte) error {
-			var line Line
-			cause := ""
-			if err := json.Unmarshal(raw, &line); err != nil {
-				cause = err.Error()
-			} else if line.Kind == "" {
-				cause = "line kind is missing"
-			} else if line.Kind == KindRequest && (line.Request == nil || line.Attempt == "" || line.Conversation == "" || line.Finished == nil || line.Finished.IsZero()) {
-				cause = "request lacks finalized accounting identity or time"
-			}
-			if cause != "" {
-				bad++
-				l.log.Warn("usage: line unreadable", "module", "usage", "path", path, "decision", "skipped", "cause", cause)
-				return nil
-			}
-			count++
-			visit(line)
-			return nil
-		})
-		if torn {
-			bad++
-			l.log.Warn("usage: torn replay line skipped", "module", "usage", "path", path, "effect", "session history is incomplete")
-		}
-		coverage.UnreadableLines += bad
-		if err != nil {
-			coverage.UnreadableFiles++
-			l.log.Error("usage: month file unreadable", "module", "usage", "path", path, "decision", "stopped_file", "cause", err.Error())
-		}
-		l.log.Info("usage: month replayed", "module", "usage", "path", path, "lines", count, "skipped", bad)
+		each("usage/"+name, &coverage)
 	}
 	coverage.Complete = coverage.Complete && coverage.UnreadableFiles == 0 && coverage.UnreadableLines == 0
 	return coverage
+}
+
+func (l *Log) ReadMonth(path string, coverage *ReplayCoverage, visit func(Line, filestore.LinePosition)) {
+	var offset int64
+	count, bad := 0, 0
+	torn, err := l.readReplayLines(path, func(raw []byte) error {
+		pos := filestore.LinePosition{Offset: offset, Length: len(raw)}
+		offset += int64(len(raw) + 1)
+		var line Line
+		cause := ""
+		if err := json.Unmarshal(raw, &line); err != nil {
+			cause = err.Error()
+		} else if line.Kind == "" {
+			cause = "line kind is missing"
+		} else if line.Kind == KindRequest && (line.Request == nil || line.Attempt == "" || line.Conversation == "" || line.Finished == nil || line.Finished.IsZero()) {
+			cause = "request lacks finalized accounting identity or time"
+		}
+		if cause != "" {
+			bad++
+			l.log.Warn("usage: line unreadable", "module", "usage", "path", path, "decision", "skipped", "cause", cause)
+			return nil
+		}
+		count++
+		visit(line, pos)
+		return nil
+	})
+	if torn {
+		bad++
+		l.log.Warn("usage: torn replay line skipped", "module", "usage", "path", path, "effect", "session history is incomplete")
+	}
+	coverage.UnreadableLines += bad
+	if err != nil {
+		coverage.UnreadableFiles++
+		l.log.Error("usage: month file unreadable", "module", "usage", "path", path, "decision", "stopped_file", "cause", err.Error())
+	}
+	l.log.Info("usage: month replayed", "module", "usage", "path", path, "lines", count, "skipped", bad)
 }
 
 // Unlike a missing graph month, a listed replay file disappearing is a read

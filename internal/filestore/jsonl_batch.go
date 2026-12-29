@@ -23,7 +23,7 @@ func AppendJSONLBatch[T any](s *Store, rel string, rows []T) (uncertain bool, er
 		batch = append(batch, data...)
 		batch = append(batch, '\n')
 	}
-	return s.appendJSONL(rel, batch)
+	return s.appendJSONL(rel, batch, new(int64))
 }
 
 func encodeJSONLLine(rel string, v any) ([]byte, error) {

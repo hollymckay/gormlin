@@ -135,6 +135,10 @@ func (b *book) lastDestination(a seam.UsageAttribution) seam.ObservedDestination
 			latest = st
 		}
 	}
+	newest := b.destinations[rateKey{account, route, model}]
+	if newest != nil && (latest == nil || newest.Admitted.After(latest.view.Attribution.AdmittedAt)) {
+		return newest.lane.Destination
+	}
 	if latest == nil {
 		return ""
 	}

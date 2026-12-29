@@ -12,15 +12,28 @@ import (
 // left by a crash is cut off first and logged, so the new line never glues
 // onto half of an old one.
 func (s *Store) AppendJSONL(rel string, v any) error {
+	_, err := s.AppendLocated(rel, v)
+	return err
+}
+
+// LinePosition is the byte range of a JSON value, excluding its newline.
+type LinePosition struct {
+	Offset int64
+	Length int
+}
+
+// AppendLocated returns the position used by the append itself, after tail repair.
+func (s *Store) AppendLocated(rel string, v any) (pos LinePosition, err error) {
 	data, err := encodeJSONLLine(rel, v)
 	if err != nil {
-		return err
+		return pos, err
 	}
-	uncertain, err := s.appendJSONL(rel, append(data, '\n'))
+	pos.Length = len(data)
+	uncertain, err := s.appendJSONL(rel, append(data, '\n'), &pos.Offset)
 	if uncertain && err != nil {
-		return &AppendUncertainError{Path: rel, Cause: err}
+		return pos, &AppendUncertainError{Path: rel, Cause: err}
 	}
-	return err
+	return pos, err
 }
 
 // ContainsJSONL reports whether rel contains the exact encoded line for v.
@@ -46,7 +59,7 @@ func (s *Store) SetAppendAfterWriteHook(hook func(string) error) { s.appendAfter
 // SetReadJSONLHook injects a JSONL read failure for reconciliation tests.
 func (s *Store) SetReadJSONLHook(hook func(string) error) { s.readJSONLHook = hook }
 
-func (s *Store) appendJSONL(rel string, data []byte) (uncertain bool, err error) {
+func (s *Store) appendJSONL(rel string, data []byte, offset *int64) (uncertain bool, err error) {
 	path, err := s.Path(rel)
 	if err != nil {
 		return false, err
@@ -62,9 +75,11 @@ func (s *Store) appendJSONL(rel string, data []byte) (uncertain bool, err error)
 	if err := s.cutTornTail(rel, file); err != nil {
 		return false, err
 	}
-	if _, err := file.Seek(0, io.SeekEnd); err != nil {
+	at, err := file.Seek(0, io.SeekEnd)
+	if err != nil {
 		return false, fmt.Errorf("seek %s: %w", rel, err)
 	}
+	*offset = at
 	if n, err := file.Write(data); err != nil {
 		return n > 0, fmt.Errorf("append %s: %w", rel, err)
 	} else if n != len(data) {

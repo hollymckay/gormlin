@@ -64,9 +64,9 @@ func (s *Store) seedBudget(coverage usagelog.ReplayCoverage) {
 		id seam.OpaqueID
 		at time.Time
 	}
-	ordered := make([]attemptOrder, 0, len(s.attempts.attempts))
-	for id, st := range s.attempts.attempts {
-		ordered = append(ordered, attemptOrder{id: id, at: st.view.Attribution.AdmittedAt})
+	ordered := make([]attemptOrder, 0, len(s.attempts.closed))
+	for id, st := range s.attempts.closed {
+		ordered = append(ordered, attemptOrder{id: id, at: st.Admitted})
 	}
 	sort.Slice(ordered, func(i, j int) bool {
 		a, b := ordered[i], ordered[j]
@@ -76,7 +76,8 @@ func (s *Store) seedBudget(coverage usagelog.ReplayCoverage) {
 		return a.id > b.id
 	})
 	for _, key := range ordered {
-		s.budget.addFinalized(s.attempts.attempts[key.id].view)
+		e := s.attempts.closed[key.id]
+		s.budget.addDelta(e.Conversation, e.ID, e.Finished, e.Budget)
 	}
 	s.log.Info("usage: session evidence seeded", "module", "usage", "receipt", true,
 		"conversations", len(s.budget.conversations), "replay_complete", s.budget.replay.Complete,

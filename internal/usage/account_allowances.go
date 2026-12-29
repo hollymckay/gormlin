@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"time"
@@ -34,19 +35,29 @@ func newestAdmission(at time.Time, id seam.OpaqueID, thanAt time.Time, thanID se
 	return id > thanID
 }
 
-// accountAllowances is the newest subscription allowance each subscription
-// account's providers have reported, across all recorded attempts. A
-// subscription account whose attempts carried no allowance headers is listed
-// with none, so the reader says "not reported" instead of leaving the account
-// out. This is a fold over the book's frozen states under its read lock, not a
-// list of them: deep-cloning every matching attempt is what made
-// this read cost the account's whole history (2026-11-29 cpu-high profile, 85%
-// of the capture).
-func (s *Store) accountAllowances() []seam.AccountAllowance {
+// Only the newest label and observation can contribute, independently.
+func (s *Store) accountAllowances(ctx context.Context) ([]seam.AccountAllowance, error) {
+	b := s.attempts
+	b.mu.RLock()
+	var refs []reference
+	for id, e := range b.labels {
+		refs = append(refs, b.ref(e.ID))
+		if a := b.allowances[id]; a != nil && a.ID != e.ID {
+			refs = append(refs, b.ref(a.ID))
+		}
+	}
+	for _, st := range b.attempts {
+		if strings.Contains(st.view.Attribution.Metadata.IntendedClass, "subscription") {
+			refs = append(refs, reference{live: st})
+		}
+	}
+	b.mu.RUnlock()
+	states, err := b.read(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
 	byAccount := map[seam.OpaqueID]*allowanceAccount{}
-	s.attempts.scan(func(st *attemptState) bool {
-		return strings.Contains(st.view.Attribution.Metadata.IntendedClass, "subscription")
-	}, func(st *attemptState) {
+	for _, st := range states {
 		a := st.view.Attribution
 		id := a.SelectedBinding.AccountID
 		account := byAccount[id]
@@ -60,7 +71,7 @@ func (s *Store) accountAllowances() []seam.AccountAllowance {
 		}
 		o := st.view.LastObservation
 		if o == nil || o.Allowance == nil {
-			return
+			continue
 		}
 		if o.ObservedAt.After(account.allowanceAt) ||
 			(o.ObservedAt.Equal(account.allowanceAt) && newestAdmission(a.AdmittedAt, a.AttemptID, account.allowanceAtBy, account.allowanceBy)) {
@@ -69,7 +80,7 @@ func (s *Store) accountAllowances() []seam.AccountAllowance {
 			// The allowance leaves the store in the reply, so copy it.
 			account.row.ObservedAt, account.row.Allowance = &observed, cloneUsageData(o.Allowance)
 		}
-	})
+	}
 	out := make([]seam.AccountAllowance, 0, len(byAccount))
 	for _, account := range byAccount {
 		out = append(out, *account.row)
@@ -80,5 +91,5 @@ func (s *Store) accountAllowances() []seam.AccountAllowance {
 		}
 		return out[i].AccountID < out[j].AccountID
 	})
-	return out
+	return out, nil
 }

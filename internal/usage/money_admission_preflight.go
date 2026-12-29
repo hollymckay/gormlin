@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -137,10 +138,8 @@ func (o *moneyAdmissionObservation) applicable(ctx context.Context, b *book, sel
 	for _, captured := range o.captures {
 		q := captured.summary.MoneyPolicyQuery
 		end := moneyEffectiveEnd(q, time.Now().UTC())
-		current := views(b.matching(func(st *attemptState) bool {
-			return moneyCandidate(st.view.Attribution, q, end)
-		}))
-		if !reflect.DeepEqual(captured.candidates, current) {
+		current := b.moneyRefs(q, end)
+		if !slices.Equal(captured.candidates, current) {
 			return "money_relevant_usage_changed", errMoneyAdmissionChanged
 		}
 		if err := ctx.Err(); err != nil {
