@@ -228,6 +228,9 @@ func (b *book) referenceID(ctx context.Context, r reference) seam.OpaqueID {
 	if r.live != nil {
 		return r.live.view.Attribution.AttemptID
 	}
+	if r.disk.ID != "" {
+		return r.disk.ID
+	}
 	rows, _, _ := b.frozenRows(ctx, []reference{r})
 	if len(rows) == 0 {
 		return ""

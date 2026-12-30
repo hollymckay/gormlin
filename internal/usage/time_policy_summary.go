@@ -73,6 +73,10 @@ func (s *Store) timePolicySummary(ctx context.Context, q seam.TimePolicyQuery, a
 		return !e.Finished.Before(q.WindowStart.Add(-time.Second)) && timeCandidate(intervalView(&e), q, effectiveEnd)
 	}, func(st *attemptState) bool { return timeCandidate(st.view, q, effectiveEnd) })
 	orderRefs(refs)
+	refs, headErr := s.policyHead(ctx, refs, timePolicyCandidateLimit, &priorSpend{}, nil)
+	if headErr != nil {
+		return out, headErr
+	}
 	intervals := make([]timeInterval, 0, 16)
 	gaps := map[string]*timeGapAccumulator{}
 	for _, ref := range refs {

@@ -26,19 +26,19 @@ type moneyTerm struct {
 }
 
 type priorSpend struct {
-	basis      uint64
-	boundary   moneyAddress
-	boundaryID seam.OpaqueID
-	terms      map[moneyAddress]*moneyTerm
-	total      exactMoneySum
+	basis    uint64
+	boundary map[moneyAddress]seam.OpaqueID
+
+	terms map[moneyAddress]*moneyTerm
+	total exactMoneySum
 }
 
 // A position orders a frozen selection deterministically for requalification,
 // but never breaks a tie in the money measure. Include the entire time tie
 // at 10,001 and order by full ID before applying either cut. Usually even
 // the first excluded ID is already in the preceding window.
-func (s *Store) moneyHead(ctx context.Context, candidates []reference, prior priorSpend) ([]reference, error) {
-	n := min(len(candidates), moneyPolicyCandidateLimit+1)
+func (s *Store) policyHead(ctx context.Context, candidates []reference, limit int, prior, next *priorSpend) ([]reference, error) {
+	n := min(len(candidates), limit+1)
 	if n == 0 {
 		return nil, nil
 	}
@@ -60,8 +60,8 @@ func (s *Store) moneyHead(ctx context.Context, candidates []reference, prior pri
 		if r.disk == nil {
 			continue
 		}
-		if prior.boundaryID != "" && prior.boundary == r.disk.address() {
-			r.disk.ID = prior.boundaryID
+		if id := prior.boundary[r.disk.address()]; id != "" {
+			r.disk.ID = id
 			continue
 		}
 		if old := prior.terms[r.disk.address()]; old != nil {
@@ -69,7 +69,7 @@ func (s *Store) moneyHead(ctx context.Context, candidates []reference, prior pri
 			continue
 		}
 		// Untied rows inside the bound will be decoded in the valuation pass.
-		if i < moneyPolicyCandidateLimit && (i == 0 || !at(head[i-1]).Equal(at(r))) && (i+1 == len(head) || !at(head[i+1]).Equal(at(r))) {
+		if i < limit && (i == 0 || !at(head[i-1]).Equal(at(r))) && (i+1 == len(head) || !at(head[i+1]).Equal(at(r))) {
 			continue
 		}
 		need = append(need, r)
@@ -93,6 +93,14 @@ func (s *Store) moneyHead(ctx context.Context, candidates []reference, prior pri
 		}
 		return a.attribution().AttemptID > b.attribution().AttemptID
 	})
+	if n > limit && next != nil {
+		next.boundary = map[moneyAddress]seam.OpaqueID{}
+		for _, r := range head[limit:min(len(head), 2*limit)] {
+			if r.disk != nil {
+				next.boundary[r.disk.address()] = r.disk.ID
+			}
+		}
+	}
 	return head[:n], ctx.Err()
 }
 
@@ -115,15 +123,12 @@ func (s *Store) rollingMoney(ctx context.Context, c moneyPolicyCapture, gaps map
 	if old.total.units != nil {
 		sum.units.Set(old.total.units)
 	}
-	head, err := s.moneyHead(ctx, c.candidates, old)
+	next := priorSpend{basis: basis, terms: make(map[moneyAddress]*moneyTerm)}
+	head, err := s.policyHead(ctx, c.candidates, moneyPolicyCandidateLimit, &old, &next)
 	if err != nil {
 		return nil, sum, err
 	}
-	next := priorSpend{basis: basis, terms: make(map[moneyAddress]*moneyTerm)}
 	if len(head) > moneyPolicyCandidateLimit {
-		if disk := head[moneyPolicyCandidateLimit].disk; disk != nil {
-			next.boundary, next.boundaryID = disk.address(), disk.ID
-		}
 		addMoneyPolicyGap(gaps, "candidate_bound", head[moneyPolicyCandidateLimit].attribution().AttemptID)
 		head = head[:moneyPolicyCandidateLimit]
 	}
@@ -198,9 +203,9 @@ func (s *Store) keepSpend(q seam.MoneyPolicyQuery, next priorSpend) {
 		s.spend = map[seam.MoneyPolicyQuery]priorSpend{}
 	}
 	delete(s.spend, q)
-	n := len(next.terms)
+	n := len(next.terms) + len(next.boundary)
 	for _, p := range s.spend {
-		n += len(p.terms)
+		n += len(p.terms) + len(p.boundary)
 	}
 	if n > maxTerms || len(s.spend) >= 1024 {
 		clear(s.spend)
