@@ -13,8 +13,10 @@ import (
 // finishes; until then, and for requests that never left (held, refused), it
 // is in-process state that ends with the process.
 type attemptState struct {
+	late   bool // in-memory observation not represented by the saved line
 	path   string
 	offset int64
+	length int
 	view   seam.UsageAttemptView
 	// baseline and cumulative are a native thread's lifetime counters before
 	// this request and as of its latest observation.
@@ -30,22 +32,22 @@ type attemptState struct {
 // open requests and unlogged outcomes live here, finalized requests are
 // offsets into append-only month files. A read owns its decoded views.
 type book struct {
-	mu             sync.RWMutex
-	today          dayRequests
-	readings       map[*entry]*seam.Allowance
-	files          *filestore.Store
-	log            *slog.Logger
-	attempts       map[seam.OpaqueID]*attemptState
-	history        map[segment][]location
-	lastGeneration map[seam.OpaqueID]int
-	lanes          map[lane]*lane
-	models         map[seam.RouteModelIntent]*seam.RouteModelCoordinate
-	byOperation    map[seam.OpaqueID][]seam.OpaqueID
-	latestRoute    map[ProviderRouteAttemptCoordinate]ProviderRouteAttempt
-	destinations   map[rateKey]*entry
-	samples        map[rateKey][]sample
-	allowances     map[seam.OpaqueID]*entry
-	labels         map[seam.OpaqueID]*entry
+	mu           sync.RWMutex
+	today        dayRequests
+	readings     map[*entry]*seam.Allowance
+	files        *filestore.Store
+	log          *slog.Logger
+	attempts     map[seam.OpaqueID]*attemptState
+	history      map[segment][]location
+	contextTail  map[seam.OpaqueID][]contextPosition
+	lanes        map[lane]*lane
+	models       map[seam.RouteModelIntent]*seam.RouteModelCoordinate
+	byOperation  map[seam.OpaqueID][]seam.OpaqueID
+	latestRoute  map[ProviderRouteAttemptCoordinate]ProviderRouteAttempt
+	destinations map[rateKey]*entry
+	samples      map[rateKey][]sample
+	allowances   map[seam.OpaqueID]*entry
+	labels       map[seam.OpaqueID]*entry
 }
 
 func newBook() *book {
@@ -53,13 +55,13 @@ func newBook() *book {
 		today: localDay(), readings: map[*entry]*seam.Allowance{},
 		attempts: map[seam.OpaqueID]*attemptState{},
 		history:  map[segment][]location{}, lanes: map[lane]*lane{}, models: map[seam.RouteModelIntent]*seam.RouteModelCoordinate{},
-		lastGeneration: map[seam.OpaqueID]int{},
-		byOperation:    map[seam.OpaqueID][]seam.OpaqueID{},
-		latestRoute:    map[ProviderRouteAttemptCoordinate]ProviderRouteAttempt{},
-		destinations:   map[rateKey]*entry{},
-		samples:        map[rateKey][]sample{},
-		allowances:     map[seam.OpaqueID]*entry{},
-		labels:         map[seam.OpaqueID]*entry{},
+		contextTail:  map[seam.OpaqueID][]contextPosition{},
+		byOperation:  map[seam.OpaqueID][]seam.OpaqueID{},
+		latestRoute:  map[ProviderRouteAttemptCoordinate]ProviderRouteAttempt{},
+		destinations: map[rateKey]*entry{},
+		samples:      map[rateKey][]sample{},
+		allowances:   map[seam.OpaqueID]*entry{},
+		labels:       map[seam.OpaqueID]*entry{},
 	}
 }
 
@@ -90,6 +92,9 @@ func (b *book) put(st attemptState) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	a := &frozen.view.Attribution
+	if frozen.late {
+		delete(b.today.rows, a.AttemptID)
+	}
 	if _, exists := b.attempts[a.AttemptID]; !exists {
 		if st.path != "" {
 			b.replaceHistorical(st)

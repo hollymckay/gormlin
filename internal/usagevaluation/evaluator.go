@@ -128,9 +128,13 @@ func (e *Evaluator) valueOne(ctx context.Context, view seam.UsageAttemptView, pr
 			RouteTypeID: b.RouteTypeID, RouteGeneration: b.RouteGeneration, ExecutionMode: b.ExecutionMode,
 			BillingLaneID: request.BillingLaneID, VendorID: request.VendorID, VendorModelID: request.VendorModelID,
 			ServiceTier: request.ServiceTier, ServiceTierBasis: request.ServiceTierBasis, Kind: request.Kind,
-			Amount: &amount, Currency: &currency, Coverage: rc.Coverage, Components: []seam.PricingComponent{}, MissingCategories: []string{},
+			Amount: &amount, Currency: &currency, Coverage: rc.Coverage, Components: []seam.PricingComponent{}, MissingCategories: append([]string{}, rc.MissingCategories...), ModelDisplayName: rc.ModelDisplayName,
 			CalculationVersion: "recorded", CalculatedAt: rc.At, RateSource: "recorded_usage_line",
 			ContextBand: rc.ContextBand, ContextThresholdTokens: rc.ContextThresholdTokens}
+		if rc.Coverage == "partial" {
+			item.Estimate.Amount = nil
+			item.Estimate.ValuedSubtotal = &amount
+		}
 		if rc.ContextBand != "" {
 			est := item.Estimate
 			est.ContextBandBasis, est.ContextBandRequestInputTokens, est.ContextAboveThreshold = recordedBand(rc, view)
@@ -269,4 +273,18 @@ func (e *Evaluator) UsagePriceBasis() (uint64, bool) {
 		return 0, false
 	}
 	return p.UsagePriceBasis(), true
+}
+
+func (e *Evaluator) UsagePriceChanged(since uint64, meta seam.UsageBindingMetadata, account, id seam.OpaqueID) bool {
+	p, ok := e.pricing.(interface {
+		UsagePriceChanged(uint64, string, seam.OpaqueID) bool
+	})
+	if !ok {
+		return true
+	}
+	vendor, _ := seam.PricingSourceVendorID(meta.VendorID)
+	if meta.VendorID == seam.ProviderVendorOpenAICompat {
+		vendor = seam.PricingVendorForCompatAccount(string(account))
+	}
+	return p.UsagePriceChanged(since, vendor, id)
 }

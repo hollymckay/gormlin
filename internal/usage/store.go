@@ -24,7 +24,7 @@ type Store struct {
 	usageLog *usagelog.Log
 	log      *slog.Logger
 	// opMu serializes every mutation, so there is one writer.
-	opMu             sync.Mutex
+	opMu             *sync.Mutex
 	attempts         *book
 	budget           *budgetTotals
 	requirePolicy    bool
@@ -35,6 +35,7 @@ type Store struct {
 	policyAdmission  *PolicyAdmissionAuthority
 	policyConfig     func(context.Context, uint64) (config.Snapshot, error)
 	priceBasis       func() (uint64, bool)
+	priceChanged     func(uint64, seam.UsageBindingMetadata, seam.OpaqueID, seam.OpaqueID) bool
 	sumsMu           sync.Mutex
 	spend            map[seam.MoneyPolicyQuery]priorSpend
 	plans            map[seam.OpaqueID]priorPlan
@@ -57,7 +58,7 @@ func NewStore(l *homes.Homes, log *slog.Logger) *Store {
 		log = slog.Default()
 	}
 	usageLog := l.Usage
-	s := &Store{usageLog: usageLog, log: log}
+	s := &Store{usageLog: usageLog, opMu: &usageLog.RequestMu, log: log}
 	replayStarted := time.Now()
 	lines, coverage := s.replay(l.Files)
 	seedStarted := time.Now()

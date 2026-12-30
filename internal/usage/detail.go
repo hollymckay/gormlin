@@ -101,6 +101,11 @@ func (b *book) lookup(id seam.OpaqueID) (attemptState, bool, error) {
 // Singular lookups and exhaustive exports must surface missing evidence.
 func (b *book) read(ctx context.Context, refs []reference) ([]*attemptState, error) {
 	rows, gaps, err := b.readBatch(ctx, refs)
+	// Attempt IDs are unique. An exact hit rules out any unreadable
+	// candidates with the same hash. Without a hit, the lookup is uncertain.
+	if len(rows) == 1 && len(refs) > 0 && refs[0].want != "" && !refs[0].operation {
+		return rows, err
+	}
 	if err == nil && len(gaps) != 0 {
 		err = gaps[0]
 	}
@@ -200,6 +205,7 @@ func (e *entry) decode(f *os.File, buf []byte) (attemptState, error) {
 	st := stateFromLine(line)
 	st.path = e.path
 	st.offset = e.Position.Offset
+	st.length = e.Position.Length
 	return st, nil
 }
 func sortStates(rows []*attemptState) {

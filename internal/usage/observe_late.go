@@ -54,6 +54,7 @@ func (s *Store) retainLate(st attemptState, o seam.UsageObservation) error {
 		}
 	}
 	v.Reason = "late_native_usage_retained"
+	st.late = true
 	st.view = v
 	s.attempts.put(st)
 	s.log.Info("usage: late native evidence retained", "module", "usage", "operation_id", v.Attribution.OperationID, "attempt_id", v.Attribution.AttemptID, "event_id", event, "source", o.Source, "scope", o.Scope, "coverage", v.Coverage, "reason", v.Reason,

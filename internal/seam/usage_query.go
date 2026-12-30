@@ -109,10 +109,12 @@ type UsageAttemptView struct {
 
 // UsageRecordedCost is the estimated money a finished request was valued at.
 type UsageRecordedCost struct {
-	Amount   string    `json:"amount"`
-	Currency string    `json:"currency"`
-	Coverage string    `json:"coverage"`
-	At       time.Time `json:"at"`
+	MissingCategories []string  `json:"missing_categories,omitempty"`
+	ModelDisplayName  string    `json:"model_display_name,omitempty"`
+	Amount            string    `json:"amount"`
+	Currency          string    `json:"currency"`
+	Coverage          string    `json:"coverage"`
+	At                time.Time `json:"at"`
 	// ContextBand and ContextThresholdTokens are the input-size band the
 	// request was priced in; empty for models with no band.
 	ContextBand            string `json:"context_band,omitempty"`

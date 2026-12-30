@@ -22,6 +22,7 @@ const (
 var ErrNotRetained = errors.New("pricing: not retained in this process")
 
 type estimateRecord struct {
+	changed  uint64
 	request  seam.PricingEstimateRequest
 	result   seam.PricingEstimate
 	key      string // measurement fingerprint, or the refresh-recalculation key
@@ -30,17 +31,18 @@ type estimateRecord struct {
 
 // memory is every pricing fact the process holds.
 type memory struct {
-	basis     uint64
-	mu        sync.Mutex
-	snapshots map[string][]seam.PricingSnapshot // vendor -> newest first
-	status    map[string]seam.PricingStatus     // vendor -> latest observation
-	estimates map[seam.OpaqueID]*estimateRecord
-	order     []seam.OpaqueID
-	byAttempt map[seam.OpaqueID][]seam.OpaqueID
+	sourceChange map[string]uint64
+	basis        uint64
+	mu           sync.Mutex
+	snapshots    map[string][]seam.PricingSnapshot // vendor -> newest first
+	status       map[string]seam.PricingStatus     // vendor -> latest observation
+	estimates    map[seam.OpaqueID]*estimateRecord
+	order        []seam.OpaqueID
+	byAttempt    map[seam.OpaqueID][]seam.OpaqueID
 }
 
 func newMemory() *memory {
-	return &memory{snapshots: map[string][]seam.PricingSnapshot{}, status: map[string]seam.PricingStatus{},
+	return &memory{sourceChange: map[string]uint64{}, snapshots: map[string][]seam.PricingSnapshot{}, status: map[string]seam.PricingStatus{},
 		estimates: map[seam.OpaqueID]*estimateRecord{}, byAttempt: map[seam.OpaqueID][]seam.OpaqueID{}}
 }
 
@@ -55,6 +57,7 @@ func (m *memory) addSnapshot(snapshot seam.PricingSnapshot, status seam.PricingS
 	m.snapshots[snapshot.VendorID] = list
 	m.status[snapshot.VendorID] = status
 	m.basis++
+	m.sourceChange[status.VendorID] = m.basis
 	return dropped
 }
 
@@ -63,6 +66,7 @@ func (m *memory) addFailure(status seam.PricingStatus) {
 	defer m.mu.Unlock()
 	m.status[status.VendorID] = status
 	m.basis++
+	m.sourceChange[status.VendorID] = m.basis
 }
 
 func (m *memory) latestSnapshot(vendor string) *seam.PricingSnapshot {
@@ -114,8 +118,9 @@ func (m *memory) addEstimate(rec *estimateRecord) (dropped []seam.OpaqueID) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.estimates[rec.result.EstimateID] = rec
-	if rec.original != "" || len(m.order) >= maxEstimates {
+	if rec.original != "" {
 		m.basis++
+		rec.changed = m.basis
 	}
 	m.order = append(m.order, rec.result.EstimateID)
 	m.byAttempt[rec.result.AttemptID] = append(m.byAttempt[rec.result.AttemptID], rec.result.EstimateID)
@@ -164,9 +169,27 @@ func (m *memory) forAttempt(attempt seam.OpaqueID) []estimateRecord {
 }
 
 // A previously valued request can change when a source changes, its estimate
-// is recalculated or its retained price is evicted. A new request alone cannot.
+// is recalculated. Dropping a cached estimate does not publish a price.
 func (s *Store) UsagePriceBasis() uint64 {
 	s.mem.mu.Lock()
 	defer s.mem.mu.Unlock()
 	return s.mem.basis
+}
+
+// UsagePriceChanged excludes unrelated sources and recalculations. A
+// recorded line needs neither lookup: its price is part of the evidence.
+func (s *Store) UsagePriceChanged(since uint64, vendor string, id seam.OpaqueID) bool {
+	source, _ := s.CompatSource(vendor)
+	m := s.mem
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sourceChange[vendor] > since || m.sourceChange[source] > since {
+		return true
+	}
+	for _, key := range m.byAttempt[id] {
+		if m.estimates[key].changed > since {
+			return true
+		}
+	}
+	return false
 }

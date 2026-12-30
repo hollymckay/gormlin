@@ -76,6 +76,7 @@ const (
 	inputBit
 	threadBit
 	emptyOperationBit
+	allowanceBit
 	lengthMask = 1<<25 - 1
 )
 
@@ -98,9 +99,7 @@ func (k segment) entry(r location) entry {
 	return e
 }
 func (b *book) archive(e entry) {
-	if e.Ordinal > 0 && e.Generation > b.lastGeneration[e.Conversation] {
-		b.lastGeneration[e.Conversation] = e.Generation
-	}
+
 	l := *e.lane
 	// Inventory evidence, route versions and labels are detail, not policy keys.
 	l.Binding.RouteGeneration = 0
@@ -131,6 +130,9 @@ func (b *book) archive(e entry) {
 		r.size |= dispatchBit
 		r.dispatch = e.Dispatch.UnixNano()
 	}
+	if e.AllowanceAt != nil {
+		r.size |= allowanceBit
+	}
 	if e.Effect {
 		r.size |= effectBit
 	}
@@ -144,6 +146,7 @@ func (b *book) archive(e entry) {
 		r.size |= emptyOperationBit
 	}
 	b.history[k] = append(b.history[k], r)
+	b.indexContext(contextPosition{k, r, e.ID, e.Operation, e.Generation, e.Ordinal})
 }
 func (b *book) compact() {
 	for k, rs := range b.history {

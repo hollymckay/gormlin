@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -30,13 +31,16 @@ func (s *Store) RecentConversationAttempts(ctx context.Context, conversationID s
 	if limit < 1 {
 		return nil, nil
 	}
+	if limit <= seam.ContextEstimateLookback {
+		return s.recent(ctx, s.attempts.contextHead(conversationID), limit)
+	}
 	refs := s.attempts.selectRefs(func(k segment, r location) bool {
 		return k.conversation == conversationID && seam.MeasuresConversationContext(k.lane.Purpose)
 	}, func(st *attemptState) bool {
 		a := st.view.Attribution
 		return a.ConversationID == conversationID && seam.MeasuresConversationContext(a.Purpose)
 	})
-	refs, err := s.contextRefs(ctx, refs, conversationID, limit)
+	refs, err := s.contextRefs(ctx, refs)
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +84,9 @@ func (s *Store) RecentAccountAttempts(ctx context.Context, accountID seam.Opaque
 		}
 		return account == accountID && seam.MeasuresConversationContext(purpose)
 	}
+	if limit <= seam.ContextEstimateLookback {
+		return s.recent(ctx, s.attempts.contextHead(conversationID), limit)
+	}
 	refs := s.attempts.selectRefs(func(k segment, r location) bool { return match(k.lane.Binding, k.lane.Model, k.lane.Purpose) }, func(st *attemptState) bool {
 		a := &st.view.Attribution
 		return match(a.SelectedBinding, a.SelectedRouteModel, a.Purpose)
@@ -88,26 +95,69 @@ func (s *Store) RecentAccountAttempts(ctx context.Context, accountID seam.Opaque
 	return s.recent(ctx, refs, limit)
 }
 
-// Sequence, not wall time, orders the requests in a conversation. Only rows
-// of the requested conversation can supply a missing sequence.
-func (s *Store) contextRefs(ctx context.Context, refs []reference, id seam.OpaqueID, limit int) ([]reference, error) {
-	b := s.attempts
+// Keep only positions and order keys for the meter's lookback, not
+// decoded requests. A late replacement keeps its sequence and is live.
+type contextPosition struct {
+	segment
+	row                 location
+	id, op              seam.OpaqueID
+	generation, ordinal int
+}
+
+func (p contextPosition) entry() entry {
+	e := p.segment.entry(p.row)
+	e.ID, e.Operation, e.Generation, e.Ordinal = p.id, p.op, p.generation, p.ordinal
+	return e
+}
+func (p contextPosition) order() seam.UsageAttribution {
+	return seam.UsageAttribution{AttemptID: p.id, OperationID: p.op, Generation: p.generation, DispatchOrdinal: p.ordinal, AdmittedAt: time.Unix(0, p.row.admitted)}
+}
+func (b *book) indexContext(e contextPosition) {
+	if !seam.MeasuresConversationContext(e.lane.Purpose) {
+		return
+	}
+	tail := b.contextTail[e.conversation]
+	i := len(tail)
+	for i > 0 {
+		before, _ := seam.ContextAttemptBefore(tail[i-1].order(), e.order())
+		if !before {
+			break
+		}
+		i--
+	}
+	if i == seam.ContextEstimateLookback {
+		return
+	}
+	if len(tail) < seam.ContextEstimateLookback {
+		tail = append(tail, contextPosition{})
+	}
+	copy(tail[i+1:], tail[i:])
+	tail[i] = e
+	b.contextTail[e.conversation] = tail
+}
+func (b *book) contextHead(id seam.OpaqueID) []reference {
+	b.rollDay()
 	b.mu.RLock()
-	last := b.lastGeneration[id]
-	b.mu.RUnlock()
-	var recent []reference
-	for _, r := range refs {
-		if r.live != nil {
-			a := r.live.view.Attribution
-			if a.DispatchOrdinal > 0 && a.Generation > last {
-				recent = append(recent, r)
-			}
+	defer b.mu.RUnlock()
+	var refs []reference
+	for _, pos := range b.contextTail[id] {
+		e := pos.entry()
+		if b.attempts[e.ID] == nil {
+			refs = append(refs, reference{disk: &e})
 		}
 	}
-	if len(recent) >= limit {
-		orderContext(recent)
-		return recent, nil
+	for _, st := range b.attempts {
+		a := &st.view.Attribution
+		if a.ConversationID == id && seam.MeasuresConversationContext(a.Purpose) {
+			refs = append(refs, reference{live: st})
+		}
 	}
+	orderContext(refs)
+	return refs
+}
+
+// Larger history requests need the sequences outside the meter's tail.
+func (s *Store) contextRefs(ctx context.Context, refs []reference) ([]reference, error) {
 	rows, gaps, err := s.attempts.frozenRows(ctx, refs)
 	if err != nil {
 		return nil, err

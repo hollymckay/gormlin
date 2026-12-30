@@ -68,7 +68,13 @@ func (s *Store) PublishCompatSource(accountID, vendor string) {
 		return
 	}
 	s.compatMu.Lock()
-	s.compatSources[key] = vendor
+	if s.compatSources[key] != vendor {
+		s.compatSources[key] = vendor
+		s.mem.mu.Lock()
+		s.mem.basis++
+		s.mem.sourceChange[key] = s.mem.basis
+		s.mem.mu.Unlock()
+	}
 	s.compatMu.Unlock()
 	s.log.Info("pricing: account priced by published source", "module", "pricing", "vendor", key, "source_vendor", vendor,
 		"effect", "account_requests_valued_from_published_snapshot")

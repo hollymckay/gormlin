@@ -8,7 +8,7 @@ import (
 
 // estimateLookback bounds how many recent attempts are searched for a
 // complete input count when the latest attempt cannot be measured exactly.
-const estimateLookback = 6
+const estimateLookback = seam.ContextEstimateLookback
 
 // estimateAcrossModels turns three specific gaps into a labelled estimate:
 // the latest attempt used a different route/model, reported no complete input

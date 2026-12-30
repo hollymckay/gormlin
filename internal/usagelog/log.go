@@ -23,9 +23,12 @@ const maxHeldLines = 64
 
 // Log appends lines to the month file of their time and replays them at boot.
 type Log struct {
-	files *filestore.Store
-	log   *slog.Logger
-	mu    sync.Mutex
+	// RequestMu serializes changes to the request book, including the
+	// publication of a held request by a different writer. Take before mu.
+	RequestMu sync.Mutex
+	files     *filestore.Store
+	log       *slog.Logger
+	mu        sync.Mutex
 	// held are lines whose month file refused the append even after
 	// filestore's bounded sharing retry. Every later Append retries them, in
 	// arrival order, before writing its own line; WriteHeldAtExit is their
@@ -73,10 +76,12 @@ func Path(at time.Time) string { return "usage/" + at.UTC().Format("2006-01") + 
 // recorded once here with its identity. An err means the line could not even be
 // held.
 func (l *Log) Append(line Line) (written bool, err error) {
+	l.RequestMu.Lock()
+	defer l.RequestMu.Unlock()
 	return l.AppendLocated(line, nil)
 }
 
-// Publish under the append lock, before any other writer can retry this
+// AppendLocated requires RequestMu. Publish under the append lock, before any other writer can retry this
 // line. Zero length means held; a later confirmation publishes its address.
 func (l *Log) AppendLocated(line Line, publish func(filestore.LinePosition)) (bool, error) {
 	if line.At.IsZero() {
@@ -107,6 +112,8 @@ func (l *Log) AppendLocated(line Line, publish func(filestore.LinePosition)) (bo
 // AppendRequired is for operator-entered evidence: it succeeds only when the
 // exact line is present and never puts a refused line in the held queue.
 func (l *Log) AppendRequired(line Line) error {
+	l.RequestMu.Lock()
+	defer l.RequestMu.Unlock()
 	if line.At.IsZero() {
 		return fmt.Errorf("usage line of kind %q has no time", line.Kind)
 	}
@@ -264,6 +271,8 @@ func (l *Log) flushHeld() error {
 func (l *Log) WriteHeldAtExit(bound time.Duration) error {
 	done := make(chan error, 1)
 	go func() {
+		l.RequestMu.Lock()
+		defer l.RequestMu.Unlock()
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		done <- l.flushHeld()

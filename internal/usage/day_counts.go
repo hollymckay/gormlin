@@ -11,6 +11,7 @@ type rateKey struct {
 	model          string
 }
 type sample struct {
+	id   seam.OpaqueID
 	at   int64
 	rate float64
 }
@@ -34,6 +35,6 @@ func (b *book) indexLimits(e *entry, a seam.UsageAttribution) {
 		recent = append(recent, sample{})
 	}
 	copy(recent[i+1:], recent[i:])
-	recent[i] = sample{at, e.Rate}
+	recent[i] = sample{e.ID, at, e.Rate}
 	b.samples[k] = recent
 }

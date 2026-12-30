@@ -1,5 +1,8 @@
 package seam
 
+// ContextEstimateLookback bounds the context meter's recent request search.
+const ContextEstimateLookback = 6
+
 // ContextAttemptBefore reports whether request a was sent before request b in
 // one conversation. Order comes from sequences, not the wall clock (a clock
 // step back must not make a newer request look older):

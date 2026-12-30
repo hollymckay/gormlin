@@ -41,7 +41,7 @@ func (s *Store) AttemptsByOperation(ctx context.Context, operation seam.OpaqueID
 	return result, nil
 }
 
-// One scan for a batch of operations. A single attempt uses binary search
+// An operation scans once. A single attempt uses binary search
 // within each frozen segment; the full ID is always checked after ReadAt.
 func (b *book) find(ids []seam.OpaqueID, operation bool) []reference {
 	b.rollDay()

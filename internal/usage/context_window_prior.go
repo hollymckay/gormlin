@@ -42,13 +42,30 @@ func (s *Store) PreviousCompletedContextAttempt(ctx context.Context, latest seam
 			b.RouteTypeID == binding.RouteTypeID && b.VendorModelID == binding.VendorModelID &&
 			b.ExecutionMode == binding.ExecutionMode && a.Metadata.BillingLaneID == latest.Metadata.BillingLaneID
 	}
+	head := s.attempts.contextHead(latest.ConversationID)
+	for _, r := range head[:min(len(head), seam.ContextEstimateLookback)] {
+		if !match(r.attribution()) {
+			continue
+		}
+		if r.live != nil && (r.live.view.FinishedAt == nil || !completedInputObservation(r.live.view.LastObservation)) || r.disk != nil && !r.disk.HasInput {
+			continue
+		}
+		states, err := s.attempts.read(ctx, []reference{r})
+		if err != nil {
+			return nil, err
+		}
+		return &states[0].view, nil
+	}
+	if len(head) < seam.ContextEstimateLookback {
+		return nil, nil
+	}
 	refs := s.attempts.selectRefs(func(k segment, r location) bool {
 		return k.conversation == latest.ConversationID && r.size&inputBit != 0
 	}, func(st *attemptState) bool {
 		v := &st.view
 		return v.FinishedAt != nil && completedInputObservation(v.LastObservation) && match(v.Attribution)
 	})
-	refs, err := s.contextRefs(ctx, refs, latest.ConversationID, 1)
+	refs, err := s.contextRefs(ctx, refs)
 	if err != nil {
 		return nil, err
 	}

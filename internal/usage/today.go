@@ -1,6 +1,8 @@
 package usage
 
 import (
+	"context"
+	"slices"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
@@ -55,6 +57,9 @@ func (b *book) settled(st attemptState, pos filestore.LinePosition) {
 	defer b.mu.Unlock()
 	a := st.view.Attribution
 	if held := b.attempts[a.AttemptID]; held != nil && held.view.FinishedAt != nil {
+		if held.late {
+			return
+		}
 		st = *held
 	}
 	b.remove(a)
@@ -109,13 +114,50 @@ func (b *book) replaceHistorical(st attemptState) {
 		}
 		for i, r := range rs {
 			if k.base+int64(r.offset) == st.offset {
-				if a := b.allowances[st.view.Attribution.SelectedBinding.AccountID]; a != nil && a.ID == st.view.Attribution.AttemptID {
-					delete(b.readings, a)
-					delete(b.allowances, st.view.Attribution.SelectedBinding.AccountID)
-				}
 				b.history[k] = append(rs[:i], rs[i+1:]...)
+				key := rateKey{a.SelectedBinding.AccountID, a.SelectedBinding.RouteInstanceID, requestModel(a)}
+				b.samples[key] = slices.DeleteFunc(b.samples[key], func(s sample) bool { return s.id == a.AttemptID })
+				account := a.SelectedBinding.AccountID
+				if winner := b.allowances[account]; winner != nil && winner.ID == a.AttemptID {
+					delete(b.readings, winner)
+					delete(b.allowances, account)
+					b.restoreAllowance(account)
+				}
 				return
 			}
 		}
 	}
+}
+
+// Only replacing the winning historical observation can expose an older
+// one. Re-fold just that account's allowance lines before publishing the
+// replacement. The caller holds the book lock, so no reader sees a gap.
+func (b *book) restoreAllowance(account seam.OpaqueID) {
+	const batch = 128
+	refs := make([]reference, 0, batch)
+	fold := func() {
+		rows, _, _ := b.frozenRows(context.Background(), refs)
+		for _, st := range rows {
+			e := makeEntry(st.view, filestore.LinePosition{Offset: st.offset, Length: st.length})
+			e.path = st.path
+			b.indexAllowance(&e)
+		}
+		refs = refs[:0]
+	}
+	for k, rs := range b.history {
+		if k.lane.Binding.AccountID != account {
+			continue
+		}
+		for _, r := range rs {
+			if r.size&allowanceBit == 0 {
+				continue
+			}
+			e := k.entry(r)
+			refs = append(refs, reference{disk: &e})
+			if len(refs) == batch {
+				fold()
+			}
+		}
+	}
+	fold()
 }
