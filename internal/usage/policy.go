@@ -27,7 +27,10 @@ type occupancy struct {
 // existingAttempt refuses a second admission of an attempt id this process
 // already holds: provider dispatch must never repeat.
 func (s *Store) existingAttempt(ctx context.Context, a seam.UsageAttribution, preparation *seam.PolicyParkPreparation) (bool, error) {
-	st, ok := s.attempts.get(a.AttemptID)
+	st, ok, readErr := s.attempts.lookup(a.AttemptID)
+	if readErr != nil {
+		return true, readErr
+	}
 	if !ok {
 		return false, nil
 	}
@@ -182,14 +185,30 @@ func (s *Store) policyDecisionWithAuthorization(ctx context.Context, a seam.Usag
 // model, for a legacy binding scope) occupy the policy window.
 func (s *Store) countOccupancy(scope seam.RequestLimitScope, start, end time.Time) occupancy {
 	var out occupancy
-	states := s.attempts.matching(func(st *attemptState) bool {
-		a := st.view.Attribution
-		b := a.SelectedBinding
-		return !a.AdmittedAt.Before(start) && a.AdmittedAt.Before(end) &&
-			string(b.AccountID) == scope.AccountID && string(b.RouteInstanceID) == scope.RouteInstanceID &&
-			(scope.ModelBindingID == "" || string(b.ModelBindingID) == scope.ModelBindingID)
-	})
-	for _, st := range states {
+	book := s.attempts
+	book.rollDay()
+	book.mu.RLock()
+	defer book.mu.RUnlock()
+	for k, rows := range book.history {
+		e := entry{lane: k.lane}
+		if !sameScope(e.attribution(), scope) {
+			continue
+		}
+		for _, r := range rows {
+			at := time.Unix(0, r.admitted)
+			if !at.Before(start) && at.Before(end) {
+				out.occupied++
+				if r.size&effectBit != 0 {
+					out.possibleEffect++
+				}
+			}
+		}
+	}
+	for _, st := range book.attempts {
+		a := &st.view.Attribution
+		if a.AdmittedAt.Before(start) || !a.AdmittedAt.Before(end) {
+			continue
+		}
 		v := st.view
 		if !sameScope(v.Attribution, scope) {
 			continue

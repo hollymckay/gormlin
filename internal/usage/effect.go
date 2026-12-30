@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/diag"
+	"github.com/jeffpierce/gormlin/internal/filestore"
 	"github.com/jeffpierce/gormlin/internal/seam"
 	"github.com/jeffpierce/gormlin/internal/usagelog"
 )
@@ -57,7 +58,11 @@ func (s *Store) MarkEffect(ctx context.Context, id seam.OpaqueID, e seam.UsageEf
 		decision := *e.NativeContinuation
 		v.NativeContinuation = &decision
 	}
-	if baseline := s.nativeBaseline(v); baseline != nil {
+	baseline, err := s.nativeBaseline(ctx, v)
+	if err != nil {
+		return err
+	}
+	if baseline != nil {
 		st.baseline = baseline
 	}
 	st.view = v
@@ -69,22 +74,25 @@ func (s *Store) MarkEffect(ctx context.Context, id seam.OpaqueID, e seam.UsageEf
 // for a new or imported thread, and for a resumed one the end counters of the
 // latest completed request of the same thread, account, route and credential,
 // whatever model it ran (a model change continues the same thread).
-func (s *Store) nativeBaseline(v seam.UsageAttemptView) *seam.UsageCounters {
+func (s *Store) nativeBaseline(ctx context.Context, v seam.UsageAttemptView) (*seam.UsageCounters, error) {
 	a := v.Attribution
 	mode, sourceReceipt := a.NativeContextMode, a.SourceReceiptID
 	if v.NativeContinuation != nil {
 		mode, sourceReceipt = v.NativeContinuation.Mode, v.NativeContinuation.SourceReceipt
 	}
 	if mode == "" {
-		return nil
+		return nil, nil
 	}
 	if mode == seam.ContinuationEmpty || mode == seam.ContinuationImport {
-		return zeroCounters()
+		return zeroCounters(), nil
 	}
 	if sourceReceipt == "" || v.ProviderSession == nil {
-		return nil
+		return nil, nil
 	}
-	prior := s.attempts.matching(func(p *attemptState) bool {
+	refs := s.attempts.selectRefs(func(k segment, r location) bool {
+		e := entry{lane: k.lane, ThreadTotal: r.size&threadBit != 0}
+		return e.ThreadTotal && e.lane.Outcome == "completed" && e.ID != a.AttemptID && e.lane.Session == v.ProviderSession.ProviderSessionID && e.lane.CredentialSource == a.CredentialSource && seam.SameNativeThreadOwner(e.lane.Binding, a.SelectedBinding)
+	}, func(p *attemptState) bool {
 		pv := p.view
 		return p.cumulative != nil && pv.Attribution.AttemptID != a.AttemptID && pv.Coverage == "complete" &&
 			pv.Outcome == "completed" && pv.FinishedAt != nil && pv.ProviderSession != nil &&
@@ -92,11 +100,16 @@ func (s *Store) nativeBaseline(v seam.UsageAttemptView) *seam.UsageCounters {
 			pv.Attribution.CredentialSource == a.CredentialSource &&
 			seam.SameNativeThreadOwner(pv.Attribution.SelectedBinding, a.SelectedBinding)
 	})
-	if len(prior) == 0 {
-		return nil
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	orderRefs(refs)
+	prior, err := s.attempts.read(ctx, refs[:1])
+	if err != nil {
+		return nil, err
 	}
 	total := *prior[0].cumulative
-	return &total
+	return &total, nil
 }
 
 // FinishAttempt settles the attempt and writes its usage.settle event
@@ -173,6 +186,7 @@ func (s *Store) finish(ctx context.Context, id seam.OpaqueID, result seam.UsageA
 		v.Coverage = "partial"
 	}
 	st.view = v
+
 	written := false
 	recordSettlement(unit, st, providerFinal)
 	effect := seam.EffectNone // a no-effect request writes no usage-log line
@@ -186,7 +200,13 @@ func (s *Store) finish(ctx context.Context, id seam.OpaqueID, result seam.UsageA
 		// A refused line is held by the usage log and retried on a later
 		// write; that is bookkeeping, not the turn's outcome, so it does not
 		// fail here (gormlin_bugs:434).
-		if written, err = s.usageLog.Append(lineFor(st, cost)); err != nil {
+		if written, err = s.usageLog.AppendLocated(lineFor(st, cost), func(pos filestore.LinePosition) {
+			if pos.Length == 0 {
+				s.attempts.put(st)
+				return
+			}
+			s.attempts.settled(st, pos)
+		}); err != nil {
 			stop()
 			return err
 		}
@@ -198,8 +218,9 @@ func (s *Store) finish(ctx context.Context, id seam.OpaqueID, result seam.UsageA
 			// Append held the line but could not confirm that it reached disk.
 			effect = seam.EffectUnknown
 		}
+	} else {
+		s.attempts.put(st)
 	}
-	s.attempts.put(st)
 	unit.Set("line_written", written)
 	unit.SetEffect(effect)
 	unit.SetOutcome(seam.UnitOutcomeCompleted)

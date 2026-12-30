@@ -26,3 +26,8 @@ type UsageSummaryCapturer interface {
 type UsageWindowAttemptReader interface {
 	AttemptsInWindow(context.Context, UsageFilter, time.Time, time.Time) ([]UsageAttemptView, error)
 }
+
+// The plan needs model subtotals, never attempt detail outside this call.
+type UsagePlanCreditCapturer interface {
+	CapturePlanCredit(context.Context, UsageSummaryRequest, UsageValuator, func(context.Context, UsageValuator, []UsageAttemptView) (*UsageWindowValuation, string)) ([]UsageModelValuation, int, int, string)
+}

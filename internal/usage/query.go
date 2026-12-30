@@ -29,7 +29,10 @@ func (s *Store) CaptureSummary(ctx context.Context, q seam.UsageSummaryRequest) 
 	r.WindowStart, r.WindowEnd, r.Timezone = w.start, w.end, w.label
 	r.CalendarDate, r.CalendarTimezone = w.date, w.zone
 	r.Lanes = []seam.UsageGroup{}
-	r.Allowances = s.accountAllowances()
+	r.Allowances, err = s.accountAllowances(ctx)
+	if err != nil {
+		return captured, err
+	}
 	limit := q.Limit
 	if limit == 0 {
 		limit = 25
@@ -45,16 +48,17 @@ func (s *Store) CaptureSummary(ctx context.Context, q seam.UsageSummaryRequest) 
 	if after != nil && (after.AdmittedAt.Before(w.start) || !after.AdmittedAt.Before(w.end)) {
 		return captured, errors.New("usage cursor key is outside its window; refresh first page")
 	}
-	// One frozen read under the book's read lock feeds every counter, bucket,
-	// detail row and valuation: the window and its totals must include every
-	// matching attempt, even on a high-volume day. States are shared, not
-	// deep-cloned, so the read costs the answer and not a copy of the history;
-	// nothing below writes to a state or to anything its view points at. The
-	// detail page leaves the store, so those rows are copied.
-	states := s.windowAttempts(q.Filter, w.start, w.end)
+	// Pin the selection before reading any line. Only this capture owns the
+	// requested period; valuation and aggregation see the same records.
+	states, gaps, err := s.attempts.frozenRows(ctx, s.windowRefs(q.Filter, w.start, w.end))
+	if err != nil {
+		return captured, err
+	}
 	if err := ctx.Err(); err != nil {
 		return captured, err
 	}
+	r.UnavailableAttempts = len(gaps)
+	sortStates(states)
 	captured.Attempts = views(states)
 	groups := map[string]int{}
 	providers, agents, sessions := newGroupProjection(), newGroupProjection(), newGroupProjection()

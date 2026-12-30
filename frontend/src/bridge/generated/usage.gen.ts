@@ -13,6 +13,7 @@ export const SchemaSubscriptionChargeHistory = "gormlin.subscription.charge.hist
 export const SchemaSubscriptionPeriodCompare = "gormlin.subscription.period.compare.v1";
 
 export interface AccountAllowance {
+  readonly unavailable_attempt_id?: string;
   readonly account_id: string;
   readonly account_label: string;
   readonly vendor_id: string;
@@ -556,6 +557,7 @@ export interface UsageSessionReplayCoverage {
 }
 
 export interface UsageSummaryReply {
+  readonly unavailable_attempts?: number;
   readonly calendar_date: string;
   readonly calendar_timezone: string;
   readonly providers: readonly UsageGroup[];

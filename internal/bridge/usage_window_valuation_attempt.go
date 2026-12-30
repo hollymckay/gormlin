@@ -128,7 +128,7 @@ func (g *usageModelSum) apply(v usageAttemptValue) {
 
 // onlyHostEstimateMarker reports that the estimate is incomplete for no reason
 // but its counters being the host's estimate (pricing marks that as
-// usage_coverage_estimated; a recorded usage line keeps only the coverage).
+// usage_coverage_estimated; older lines keep only the coverage).
 func onlyHostEstimateMarker(e *seam.PricingEstimate) bool {
 	for _, missing := range e.MissingCategories {
 		if missing != "usage_coverage_estimated" {

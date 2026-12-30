@@ -19,17 +19,19 @@ func (s *Store) CaptureAccountPeriod(ctx context.Context, q seam.UsageAccountPer
 	snapshot := seam.UsageScopeSnapshot{AccountID: q.AccountID, VendorID: q.VendorID,
 		WindowStart: q.WindowStart.UTC(), WindowEnd: q.WindowEnd.UTC(), CapturedAt: time.Now().UTC()}
 	// The book is read once; the snapshot is that moment (no revision counter).
-	states := s.attempts.matching(func(st *attemptState) bool {
-		at := st.view.Attribution.AdmittedAt
-		return !at.Before(q.WindowStart) && at.Before(q.WindowEnd) && st.view.Attribution.SelectedBinding.AccountID == q.AccountID
-	})
-	for start := 0; start < len(states); start += accountPeriodBatchSize {
+	refs := s.windowRefs(seam.UsageFilter{AccountID: q.AccountID}, q.WindowStart, q.WindowEnd)
+	orderRefs(refs)
+	for start := 0; start < len(refs); start += accountPeriodBatchSize {
 		if err := ctx.Err(); err != nil {
 			return seam.UsageScopeSnapshot{}, err
 		}
-		end := min(start+accountPeriodBatchSize, len(states))
+		end := min(start+accountPeriodBatchSize, len(refs))
+		states, err := s.attempts.read(ctx, refs[start:end])
+		if err != nil {
+			return seam.UsageScopeSnapshot{}, err
+		}
 		batch := make([]seam.UsageAttemptView, 0, end-start)
-		for _, st := range states[start:end] {
+		for _, st := range states {
 			view := st.view
 			accountID := view.Attribution.SelectedBinding.AccountID
 			if route := view.Attribution.SelectedRouteModel; route != nil {

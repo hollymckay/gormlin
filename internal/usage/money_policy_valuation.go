@@ -27,107 +27,31 @@ func (s *Store) valueMoneyPolicyCapture(ctx context.Context, captured moneyPolic
 	for _, gap := range out.Gaps {
 		gaps[gap.Reason] = &moneyPolicyGapCount{count: gap.AttemptCount, samples: append([]seam.OpaqueID(nil), gap.SampleAttemptIDs...)}
 	}
-	valuations := make([]seam.UsageAttemptValuation, 0, len(captured.views))
-	if len(captured.views) > 0 && s.moneyValuator == nil {
-		for _, view := range captured.views {
-			addMoneyPolicyGap(gaps, "valuation_authority_unavailable", view.Attribution.AttemptID)
-		}
-	} else {
-		for start := 0; start < len(captured.views); start += moneyPolicyValuationBatch {
-			if err := ctx.Err(); err != nil {
-				return out, err
-			}
-			end := start + moneyPolicyValuationBatch
-			if end > len(captured.views) {
-				end = len(captured.views)
-			}
-			reply, err := s.moneyValuator(ctx, captured.views[start:end])
-			if err != nil {
-				return out, err
-			}
-			valuations = append(valuations, reply.Attempts...)
-		}
-	}
-	viewIDs := make(map[seam.OpaqueID]struct{}, len(captured.views))
-	for _, view := range captured.views {
-		viewIDs[view.Attribution.AttemptID] = struct{}{}
-	}
-	byID := make(map[seam.OpaqueID]seam.UsageAttemptValuation, len(valuations))
-	duplicates := make(map[seam.OpaqueID]bool)
-	for _, valuation := range valuations {
-		if _, expected := viewIDs[valuation.AttemptID]; !expected || valuation.AttemptID == "" {
-			continue
-		}
-		if _, exists := byID[valuation.AttemptID]; exists {
-			duplicates[valuation.AttemptID] = true
-		}
-		byID[valuation.AttemptID] = valuation
-	}
-	sum := exactMoneySum{units: new(big.Int)}
-	refs := make([]seam.MoneyPolicyEstimateReference, 0, len(captured.views))
-	for _, view := range captured.views {
-		id := view.Attribution.AttemptID
-		if s.moneyValuator == nil {
-			continue
-		}
-		if duplicates[id] {
-			addMoneyPolicyGap(gaps, "duplicate_valuation", id)
-			continue
-		}
-		item, ok := byID[id]
-		if !ok || item.State != seam.UsageValuationEstimated || item.Estimate == nil {
-			addMoneyPolicyGap(gaps, moneyValuationGapReason(item), id)
-			continue
-		}
-		estimate := item.Estimate
-		// A computed estimate names the price snapshot it used. One read back
-		// from the cost its usage line recorded names none: that line is the
-		// record of the price applied, so spend recorded before a restart counts.
-		snapshotKnown := estimate.SnapshotID != "" || estimate.RateSource == recordedRateSource
-		if item.AttemptID != id || estimate.AttemptID != id || estimate.Kind != seam.PricingEstimatedAPI ||
-			item.Kind != seam.PricingEstimatedAPI || item.MeasurementFingerprint == "" ||
-			estimate.MeasurementFingerprint != item.MeasurementFingerprint || estimate.EstimateID == "" || !snapshotKnown {
-			addMoneyPolicyGap(gaps, "estimate_identity_unqualified", id)
-			continue
-		}
-		refs = append(refs, seam.MoneyPolicyEstimateReference{AttemptID: id, EstimateID: estimate.EstimateID,
-			SnapshotID: estimate.SnapshotID, MeasurementFingerprint: item.MeasurementFingerprint})
-		if estimate.Currency == nil || *estimate.Currency != captured.summary.Currency {
-			addMoneyPolicyGap(gaps, "estimate_currency_mismatch", id)
-			continue
-		}
-		var amount string
-		switch estimate.Coverage {
-		case "complete":
-			if estimate.Amount == nil || !seam.ValidMoneyAmount(*estimate.Amount) {
-				addMoneyPolicyGap(gaps, "estimate_amount_unavailable", id)
-				continue
-			}
-			amount = *estimate.Amount
-		case "partial":
-			subtotal := estimate.ValuedSubtotal
-			if subtotal == nil && estimate.RateSource == recordedRateSource {
-				// A usage line records a partly priced request's valued subtotal as its amount (costOf).
-				subtotal = estimate.Amount
-			}
-			if subtotal == nil || !seam.ValidMoneyAmount(*subtotal) {
-				addMoneyPolicyGap(gaps, "partial_valuation_unavailable", id)
-				continue
-			}
-			amount = *subtotal
-			addMoneyPolicyGap(gaps, "valuation_partial", id)
-		default:
-			addMoneyPolicyGap(gaps, "valuation_coverage_unavailable", id)
-			continue
-		}
-		if !sum.Add(amount) {
-			addMoneyPolicyGap(gaps, "estimate_amount_invalid", id)
-			continue
-		}
-		out.ValuedAttempts++
-	}
-	if err := ctx.Err(); err != nil {
+	terms, sum, err := s.rollingMoney(ctx, captured, gaps)
+	if err != nil {
 		return out, err
+	}
+	out.HasMore = len(captured.candidates) > moneyPolicyCandidateLimit
+	out.ScannedAttempts = len(terms)
+	refs := make([]seam.MoneyPolicyEstimateReference, 0, min(len(terms), moneyPolicyReferenceLimit))
+	for _, t := range terms {
+		if t.gap == "usage_request_unreadable" {
+			if gaps[t.gap] == nil {
+				gaps[t.gap] = &moneyPolicyGapCount{}
+			}
+			gaps[t.gap].count++
+		} else if t.gap != "" {
+			addMoneyPolicyGap(gaps, t.gap, t.id)
+		}
+		if t.noEffect {
+			out.NoEffectAttempts++
+		}
+		if t.ref.EstimateID != "" {
+			refs = append(refs, t.ref)
+		}
+		if t.amount != "" {
+			out.ValuedAttempts++
+		}
 	}
 	out.ValuedSubtotal = sum.String()
 	sort.Slice(refs, func(i, j int) bool {
@@ -140,9 +64,9 @@ func (s *Store) valueMoneyPolicyCapture(ctx context.Context, captured moneyPolic
 		return refs[i].SnapshotID < refs[j].SnapshotID
 	})
 	out.EstimateReferenceCount = len(refs)
-	out.EstimateReferencesHasMore = len(refs) > moneyPolicyReferenceLimit
+	out.EstimateReferencesHasMore = out.EstimateReferenceCount > moneyPolicyReferenceLimit
 	if len(refs) > moneyPolicyReferenceLimit {
-		refs = refs[:moneyPolicyReferenceLimit]
+		refs = append([]seam.MoneyPolicyEstimateReference(nil), refs[:moneyPolicyReferenceLimit]...)
 	}
 	out.EstimateReferences = refs
 	out.Gaps = finishMoneyPolicyGaps(gaps)
@@ -182,10 +106,7 @@ func moneyValuationGapReason(item seam.UsageAttemptValuation) string {
 	}
 }
 
-func (s *exactMoneySum) Add(value string) bool {
-	if !seam.ValidMoneyAmount(value) {
-		return false
-	}
+func (s *exactMoneySum) addSubtotal(value string) bool {
 	parts := strings.SplitN(value, ".", 2)
 	scale := 0
 	if len(parts) == 2 {
@@ -250,4 +171,102 @@ func finishMoneyPolicyGapsSorted(gaps map[string]*moneyPolicyGapCount) []seam.Mo
 			SampleAttemptIDs: samples})
 	}
 	return result
+}
+
+// Qualification and valuation happen after the admission price probe.
+// Nil states are already accounted for by immutable terms or read gaps.
+func (s *Store) priceBatch(ctx context.Context, q seam.MoneyPolicyQuery, states []*attemptState, terms []*moneyTerm, gaps map[string]*moneyPolicyGapCount) error {
+	var views []seam.UsageAttemptView
+	var pending []*moneyTerm
+	for i, st := range states {
+		if st == nil {
+			continue
+		}
+		v := &st.view
+		a := v.Attribution
+		t := &moneyTerm{id: a.AttemptID}
+		terms[i] = t
+		switch {
+		case a.AttemptID == "" || a.OperationID == "":
+			t.gap = "ambiguous_attempt_identity"
+		case !sameScope(a, q.Scope):
+			t.gap = "attempt_scope_unqualified"
+		case !seam.PricedPerToken(a.Metadata.VendorID, a.Metadata.IntendedClass):
+			if a.Metadata.IntendedClass != seam.BillingClassLocal {
+				t.gap = "attempt_not_metered_api"
+			}
+		case v.NoEffectQualified:
+			if v.EffectAt != nil {
+				t.gap = "no_effect_attempt_has_possible_effect"
+			} else {
+				t.noEffect = true
+			}
+		default:
+			if v.FinishedAt == nil {
+				addMoneyPolicyGap(gaps, "possible_effect_attempt_open", t.id)
+			}
+			if s.moneyValuator == nil {
+				t.gap = "valuation_authority_unavailable"
+				continue
+			}
+			views = append(views, *v)
+			pending = append(pending, t)
+		}
+	}
+	if len(views) == 0 {
+		return ctx.Err()
+	}
+	reply, err := s.moneyValuator(ctx, views)
+	if err != nil {
+		return err
+	}
+	byID := make(map[seam.OpaqueID]seam.UsageAttemptValuation, len(views))
+	duplicates := map[seam.OpaqueID]bool{}
+	for _, v := range reply.Attempts {
+		if _, ok := byID[v.AttemptID]; ok {
+			duplicates[v.AttemptID] = true
+		}
+		byID[v.AttemptID] = v
+	}
+	for _, t := range pending {
+		if duplicates[t.id] {
+			t.gap = "duplicate_valuation"
+			continue
+		}
+		t.amount, t.gap = t.value(q.Currency, byID[t.id])
+	}
+	return ctx.Err()
+}
+
+func (t *moneyTerm) value(currency string, item seam.UsageAttemptValuation) (string, string) {
+	id := t.id
+	estimate := item.Estimate
+	t.variable = estimate == nil || estimate.RateSource != recordedRateSource
+	if item.State != seam.UsageValuationEstimated || estimate == nil {
+		return "", moneyValuationGapReason(item)
+	}
+	// A recorded price has no snapshot: the line itself records what applied.
+	snapshotKnown := estimate.SnapshotID != "" || estimate.RateSource == recordedRateSource
+	if item.AttemptID != id || estimate.AttemptID != id || estimate.Kind != seam.PricingEstimatedAPI || item.Kind != seam.PricingEstimatedAPI || item.MeasurementFingerprint == "" || estimate.MeasurementFingerprint != item.MeasurementFingerprint || estimate.EstimateID == "" || !snapshotKnown {
+		return "", "estimate_identity_unqualified"
+	}
+	t.ref = seam.MoneyPolicyEstimateReference{AttemptID: id, EstimateID: estimate.EstimateID, SnapshotID: estimate.SnapshotID, MeasurementFingerprint: item.MeasurementFingerprint}
+	if estimate.Currency == nil || *estimate.Currency != currency {
+		return "", "estimate_currency_mismatch"
+	}
+	switch estimate.Coverage {
+	case "complete":
+		if estimate.Amount == nil || !seam.ValidMoneyAmount(*estimate.Amount) {
+			return "", "estimate_amount_unavailable"
+		}
+		return *estimate.Amount, ""
+	case "partial":
+		subtotal := estimate.ValuedSubtotal
+		if subtotal == nil || !seam.ValidMoneyAmount(*subtotal) {
+			return "", "partial_valuation_unavailable"
+		}
+		return *subtotal, "valuation_partial"
+	default:
+		return "", "valuation_coverage_unavailable"
+	}
 }

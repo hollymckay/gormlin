@@ -10,32 +10,37 @@ import (
 
 // ReadTurnRoutes answers which account, payer lane and model answered each
 // named turn of one conversation, from the attribution recorded when each
-// attempt was admitted. The operation index serves the lookup; rows of another
+// attempt was admitted. One pass selects all operation hashes; rows of another
 // conversation are never returned. An operation with no admitted attempt is
 // simply absent: the reader shows "not recorded", never a guess.
 func (s *Store) ReadTurnRoutes(ctx context.Context, conversationID seam.OpaqueID, operationIDs []seam.OpaqueID) ([]seam.TurnRoute, error) {
 	if conversationID == "" {
 		return nil, fmt.Errorf("usage: exact conversation id required")
 	}
-	unique := make([]seam.OpaqueID, 0, len(operationIDs))
-	seen := make(map[seam.OpaqueID]bool, len(operationIDs))
+	hashes := make(map[uint32]bool)
+	seen := make(map[seam.OpaqueID]bool)
 	for _, id := range operationIDs {
-		if id != "" && !seen[id] && len(unique) < seam.MaxTurnRouteOperations {
+		if id != "" {
 			seen[id] = true
-			unique = append(unique, id)
+			hashes[idHash(id)] = true
+		}
+		if len(seen) == seam.MaxTurnRouteOperations {
+			break
 		}
 	}
-	if len(unique) == 0 {
+	if len(seen) == 0 {
 		return []seam.TurnRoute{}, nil
 	}
-	wanted := make(map[seam.OpaqueID]bool, len(unique))
-	for _, id := range unique {
-		wanted[id] = true
-	}
-	states := s.attempts.matching(func(st *attemptState) bool {
+	refs := s.attempts.selectRefs(func(k segment, r location) bool {
+		return k.conversation == conversationID && hashes[r.operation]
+	}, func(st *attemptState) bool {
 		a := st.view.Attribution
-		return a.ConversationID == conversationID && wanted[a.OperationID]
+		return a.ConversationID == conversationID && seen[a.OperationID]
 	})
+	states, _, err := s.attempts.readBatch(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
 	// Oldest first within an operation, operations in id order.
 	sort.Slice(states, func(i, j int) bool {
 		a, b := states[i].view.Attribution, states[j].view.Attribution
@@ -51,6 +56,9 @@ func (s *Store) ReadTurnRoutes(ctx context.Context, conversationID seam.OpaqueID
 	order := []string{}
 	for _, st := range states {
 		attribution := st.view.Attribution
+		if attribution.ConversationID != conversationID || !seen[attribution.OperationID] {
+			continue
+		}
 		operation := string(attribution.OperationID)
 		account := string(attribution.SelectedBinding.AccountID)
 		turn := byOperation[operation]

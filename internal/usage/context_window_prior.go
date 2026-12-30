@@ -20,16 +20,14 @@ func (s *Store) PreviousCompletedContextAttempt(ctx context.Context, latest seam
 	if selected == nil && (binding.AccountID == "" || binding.RouteInstanceID == "" || binding.RouteTypeID == "" || binding.VendorModelID == "" || latest.Metadata.BillingLaneID == "") {
 		return nil, errors.New("context fallback selection is incomplete")
 	}
-	states := s.attempts.matching(func(st *attemptState) bool {
-		v := st.view
-		a := v.Attribution
-		if a.ConversationID != latest.ConversationID || a.AttemptID == latest.AttemptID || v.FinishedAt == nil {
+	match := func(a seam.UsageAttribution) bool {
+		if a.ConversationID != latest.ConversationID || a.AttemptID == latest.AttemptID {
 			return false
 		}
 		if before, _ := seam.ContextAttemptBefore(a, latest); !before {
 			return false
 		}
-		if !seam.MeasuresConversationContext(a.Purpose) || !completedInputObservation(v.LastObservation) {
+		if !seam.MeasuresConversationContext(a.Purpose) {
 			return false
 		}
 		if selected != nil {
@@ -43,17 +41,54 @@ func (s *Store) PreviousCompletedContextAttempt(ctx context.Context, latest seam
 		return a.SelectedRouteModel == nil && b.AccountID == binding.AccountID && b.RouteInstanceID == binding.RouteInstanceID &&
 			b.RouteTypeID == binding.RouteTypeID && b.VendorModelID == binding.VendorModelID &&
 			b.ExecutionMode == binding.ExecutionMode && a.Metadata.BillingLaneID == latest.Metadata.BillingLaneID
-	})
-	if len(states) == 0 {
+	}
+	head := s.attempts.contextHead(latest.ConversationID)
+	for _, r := range head[:min(len(head), seam.ContextEstimateLookback)] {
+		if !match(r.attribution()) {
+			continue
+		}
+		if r.live != nil && (r.live.view.FinishedAt == nil || !completedInputObservation(r.live.view.LastObservation)) || r.disk != nil && !r.disk.HasInput {
+			continue
+		}
+		states, err := s.attempts.read(ctx, []reference{r})
+		if err != nil {
+			return nil, err
+		}
+		return &states[0].view, nil
+	}
+	if len(head) < seam.ContextEstimateLookback {
 		return nil, nil
 	}
-	newestContextFirst(states)
+	refs := s.attempts.selectRefs(func(k segment, r location) bool {
+		return k.conversation == latest.ConversationID && r.size&inputBit != 0
+	}, func(st *attemptState) bool {
+		v := &st.view
+		return v.FinishedAt != nil && completedInputObservation(v.LastObservation) && match(v.Attribution)
+	})
+	refs, err := s.contextRefs(ctx, refs)
+	if err != nil {
+		return nil, err
+	}
+	kept := refs[:0]
+	for _, r := range refs {
+		if match(r.attribution()) {
+			kept = append(kept, r)
+		}
+	}
+	refs = kept
+	if len(refs) == 0 {
+		return nil, nil
+	}
+	states, err := s.attempts.read(ctx, refs[:1])
+	if err != nil {
+		return nil, err
+	}
 	view := states[0].view
 	_, basis := seam.ContextAttemptBefore(view.Attribution, latest)
 	s.log.Debug("usage: prior context request chosen", "module", "usage", "conversation_id", latest.ConversationID,
 		"attempt_id", latest.AttemptID, "generation", latest.Generation, "dispatch_ordinal", latest.DispatchOrdinal,
 		"prior_attempt_id", view.Attribution.AttemptID, "prior_generation", view.Attribution.Generation,
-		"prior_dispatch_ordinal", view.Attribution.DispatchOrdinal, "order_basis", basis, "candidates", len(states))
+		"prior_dispatch_ordinal", view.Attribution.DispatchOrdinal, "order_basis", basis, "candidates", len(refs))
 	return &view, nil
 }
 

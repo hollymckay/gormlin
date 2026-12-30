@@ -1,6 +1,10 @@
 package usage
 
-import "github.com/jeffpierce/gormlin/internal/seam"
+import (
+	"context"
+
+	"github.com/jeffpierce/gormlin/internal/seam"
+)
 
 // reasonInFlight is the decision reason for a request a reached ceiling
 // admitted because its operation was already running.
@@ -70,10 +74,15 @@ func (b *book) operationAdmitted(operation seam.OpaqueID) bool {
 	if operation == "" {
 		return false
 	}
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	for _, id := range b.byOperation[operation] {
-		if b.attempts[id].view.Outcome != "held" {
+	refs := b.find([]seam.OpaqueID{operation}, true)
+	for _, r := range refs {
+		if r.live != nil && r.live.view.Outcome != "held" {
+			return true
+		}
+	}
+	rows, _, _ := b.frozenRows(context.Background(), refs)
+	for _, st := range rows {
+		if st.view.Outcome != "held" {
 			return true
 		}
 	}

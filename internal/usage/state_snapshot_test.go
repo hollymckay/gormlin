@@ -15,6 +15,25 @@ import (
 // detaches it, nested pointers included. Nothing here waits on a clock.
 
 func snapshotKeepAll(*attemptState) bool { return true }
+func snapshotLive(b *book, keep func(*attemptState) bool) []*attemptState {
+	refs := b.selectRefs(func(segment, location) bool { return false }, keep)
+	orderRefs(refs)
+	out := make([]*attemptState, len(refs))
+	for i, r := range refs {
+		out[i] = r.live
+	}
+	return out
+}
+func snapshotRead(t *testing.T, b *book) []*attemptState {
+	t.Helper()
+	refs := b.selectRefs(func(segment, location) bool { return true }, snapshotKeepAll)
+	orderRefs(refs)
+	rows, err := b.read(context.Background(), refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
 
 // snapshotAttempt builds one stored state. context window tokens and the
 // observation's nested input count are the pointers a reader might touch.
@@ -42,7 +61,7 @@ func TestFrozenSharedStateSurvivesReplacementUnderSameID(t *testing.T) {
 	b := newBook()
 	clock := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
 	b.put(snapshotAttempt("att-shared", "conv-1", clock, 1024))
-	shared := b.matchingShared(snapshotKeepAll)
+	shared := snapshotLive(b, snapshotKeepAll)
 	if len(shared) != 1 {
 		t.Fatalf("want one shared state, got %d", len(shared))
 	}
@@ -63,7 +82,7 @@ func TestFrozenSharedStateSurvivesReplacementUnderSameID(t *testing.T) {
 		t.Fatalf("replacing a state re-indexed its operation: %v", ops)
 	}
 
-	after := b.matchingShared(snapshotKeepAll)
+	after := snapshotLive(b, snapshotKeepAll)
 	if len(after) != 1 {
 		t.Fatalf("a replacement left %d rows under one id", len(after))
 	}
@@ -83,14 +102,14 @@ func TestReaderCopiesIsolateNestedPointerChanges(t *testing.T) {
 	b := newBook()
 	clock := time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
 	b.put(snapshotAttempt("att-isolate", "conv-1", clock, 1024))
-	shared := b.matchingShared(snapshotKeepAll)
+	shared := snapshotLive(b, snapshotKeepAll)
 	if len(shared) != 1 {
 		t.Fatalf("want one shared state, got %d", len(shared))
 	}
 
 	// matching detaches: writing through its nested pointers must not reach
 	// the frozen state the shared list still holds.
-	matching := b.matching(snapshotKeepAll)
+	matching := snapshotRead(t, b)
 	if len(matching) != 1 {
 		t.Fatalf("want one detached state, got %d", len(matching))
 	}
@@ -103,8 +122,8 @@ func TestReaderCopiesIsolateNestedPointerChanges(t *testing.T) {
 		t.Fatalf("matching aliased the stored nested input count: %d", got)
 	}
 
-	// detachedViews deep-clones the same way, at both pointer depths.
-	detached := detachedViews(shared)
+	// Reading views detaches the same way, at both pointer depths.
+	detached := views(snapshotRead(t, b))
 	*detached[0].Attribution.ContextWindowTokens = 4321
 	*detached[0].LastObservation.Last.InputTokens = 55
 	detached[0].Attribution.AttemptID = "att-rewritten"
@@ -129,7 +148,7 @@ func TestReaderCopiesIsolateNestedPointerChanges(t *testing.T) {
 		t.Fatalf("a get copy changed the store: %+v", again.view)
 	}
 
-	fresh := detachedViews(shared)
+	fresh := views(snapshotRead(t, b))
 	if *fresh[0].Attribution.ContextWindowTokens != 1024 || *fresh[0].LastObservation.Last.InputTokens != 9 {
 		t.Fatalf("a later detached view saw an earlier reader's writes: %d/%d",
 			*fresh[0].Attribution.ContextWindowTokens, *fresh[0].LastObservation.Last.InputTokens)
@@ -172,8 +191,8 @@ func TestEqualAdmissionTimesTieByDescendingAttemptID(t *testing.T) {
 		name string
 		list []*attemptState
 	}{
-		{"matchingShared", b.matchingShared(snapshotKeepAll)},
-		{"matching", b.matching(snapshotKeepAll)},
+		{"selectRefs", snapshotLive(b, snapshotKeepAll)},
+		{"read", snapshotRead(t, b)},
 	} {
 		if len(read.list) != len(want) {
 			t.Fatalf("%s returned %d states, want %d", read.name, len(read.list), len(want))
@@ -195,7 +214,7 @@ func TestNewestContextFirstKeepsDescendingAttemptIDOnAClockTie(t *testing.T) {
 	b.put(snapshotAttempt("att-tie-a", "conv-1", clock, 1))
 	b.put(snapshotAttempt("att-tie-b", "conv-1", clock, 2))
 
-	states := b.matchingShared(snapshotKeepAll)
+	states := snapshotLive(b, snapshotKeepAll)
 	newestContextFirst(states)
 	if len(states) != 2 || states[0].view.Attribution.AttemptID != "att-tie-b" || states[1].view.Attribution.AttemptID != "att-tie-a" {
 		t.Fatalf("clock tie order = %v, want att-tie-b then att-tie-a", attributedIDs(states))
@@ -258,7 +277,7 @@ func TestContextReadOrdersBySequenceAndLimitsDetachedDetail(t *testing.T) {
 		t.Fatalf("the limited read aliased its store: %d/%d",
 			*kept.view.Attribution.ContextWindowTokens, *kept.view.LastObservation.Last.InputTokens)
 	}
-	dropped := b.matchingShared(func(st *attemptState) bool {
+	dropped := snapshotLive(b, func(st *attemptState) bool {
 		return st.view.Attribution.AttemptID == "att-gen1-ord1"
 	})
 	if len(dropped) != 1 {

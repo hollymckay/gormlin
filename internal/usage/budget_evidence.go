@@ -11,9 +11,7 @@ import (
 // Only the positive finalized subtotals and ordering identity are retained for
 // rebasing. Payloads, observations and credentials are never duplicated here.
 type budgetContribution struct {
-	attempt             seam.OpaqueID
-	at                  time.Time
-	observed, estimated int64
+	at, tokens int64 // UTC nanoseconds; negative denotes an estimate
 }
 
 type budgetEvidence struct {
@@ -58,7 +56,37 @@ func (b *budgetTotals) addFinalized(v seam.UsageAttemptView) bool {
 	if v.FinishedAt == nil || v.NoEffectQualified && v.EffectAt == nil {
 		return false
 	}
-	id := v.Attribution.ConversationID
+	return b.addDelta(v.Attribution.ConversationID, *v.FinishedAt, deltaFor(v))
+}
+
+type budgetDelta struct {
+	Tokens    int64
+	Estimated bool
+	Known     bool
+	InputGap  bool
+	OutputGap bool
+	Overflow  bool
+}
+
+func deltaFor(v seam.UsageAttemptView) budgetDelta {
+	var d budgetDelta
+	d.InputGap, d.OutputGap = tokenCounterGaps(v)
+	gaps := []*bool{&d.InputGap, &d.OutputGap}
+	d.Estimated = v.HostEstimate != nil
+	for i, counter := range []*int64{v.Counters.InputTokens, v.Counters.OutputTokens} {
+		if counter == nil || *counter < 0 {
+			*gaps[i] = true // absent/invalid is never measured zero, including legacy lines
+			continue
+		}
+		var overflow bool
+		d.Known = true
+
+		d.Tokens, overflow = addBudgetTokens(d.Tokens, *counter)
+		d.Overflow = d.Overflow || overflow
+	}
+	return d
+}
+func (b *budgetTotals) addDelta(id seam.OpaqueID, finished time.Time, d budgetDelta) bool {
 	e := b.conversations[id]
 	if e == nil {
 		if len(b.conversations) >= maxBudgetConversations {
@@ -68,41 +96,31 @@ func (b *budgetTotals) addFinalized(v seam.UsageAttemptView) bool {
 		e = &budgetEvidence{sorted: true}
 		b.conversations[id] = e
 	}
-	inputGap, outputGap := tokenCounterGaps(v)
-	gaps := []*bool{&inputGap, &outputGap}
-	contribution := budgetContribution{attempt: v.Attribution.AttemptID, at: v.FinishedAt.UTC()}
-	for i, counter := range []*int64{v.Counters.InputTokens, v.Counters.OutputTokens} {
-		if counter == nil || *counter < 0 {
-			*gaps[i] = true // absent/invalid is never measured zero, including legacy lines
-			continue
-		}
-		var overflow bool
-		if v.HostEstimate != nil {
-			e.estimatedKnown = true
-			contribution.estimated, overflow = addBudgetTokens(contribution.estimated, *counter)
-		} else {
-			e.observedKnown = true
-			contribution.observed, overflow = addBudgetTokens(contribution.observed, *counter)
-		}
-		e.overflow = e.overflow || overflow
+	contribution := budgetContribution{finished.UTC().UnixNano(), d.Tokens}
+	if d.Estimated {
+		e.estimatedKnown = e.estimatedKnown || d.Known
+		contribution.tokens = -d.Tokens
+	} else {
+		e.observedKnown = e.observedKnown || d.Known
 	}
-	var observedOverflow, estimatedOverflow bool
-	e.observed, observedOverflow = addBudgetTokens(e.observed, contribution.observed)
-	e.estimated, estimatedOverflow = addBudgetTokens(e.estimated, contribution.estimated)
-	e.overflow = e.overflow || observedOverflow || estimatedOverflow
+	e.overflow = e.overflow || d.Overflow
+	var overflow bool
+	if d.Estimated {
+		e.estimated, overflow = addBudgetTokens(e.estimated, d.Tokens)
+	} else {
+		e.observed, overflow = addBudgetTokens(e.observed, d.Tokens)
+	}
+	e.overflow = e.overflow || overflow
 	e.requests++
-	if inputGap {
+	if d.InputGap {
 		e.inputGaps++
 	}
-	if outputGap {
+	if d.OutputGap {
 		e.outputGaps++
 	}
-	if contribution.observed > 0 || contribution.estimated > 0 {
-		if len(e.chronology) > 0 {
-			last := e.chronology[len(e.chronology)-1]
-			if contribution.at.Before(last.at) || contribution.at.Equal(last.at) && contribution.attempt < last.attempt {
-				e.sorted = false
-			}
+	if d.Tokens > 0 {
+		if n := len(e.chronology); n > 0 && contribution.at < e.chronology[n-1].at {
+			e.sorted = false
 		}
 		e.chronology = append(e.chronology, contribution)
 	}

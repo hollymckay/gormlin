@@ -24,7 +24,7 @@ type Store struct {
 	usageLog *usagelog.Log
 	log      *slog.Logger
 	// opMu serializes every mutation, so there is one writer.
-	opMu             sync.Mutex
+	opMu             *sync.Mutex
 	attempts         *book
 	budget           *budgetTotals
 	requirePolicy    bool
@@ -34,6 +34,11 @@ type Store struct {
 	policyParkWriter func(context.Context, seam.UsageAttemptView, seam.PolicyParkPreparation) error
 	policyAdmission  *PolicyAdmissionAuthority
 	policyConfig     func(context.Context, uint64) (config.Snapshot, error)
+	priceBasis       func() (uint64, bool)
+	priceChanged     func(uint64, seam.UsageBindingMetadata, seam.OpaqueID, seam.OpaqueID) bool
+	sumsMu           sync.Mutex
+	spend            map[seam.MoneyPolicyQuery]priorSpend
+	plans            map[seam.OpaqueID]priorPlan
 	moneyValuator    func(context.Context, []seam.UsageAttemptView) (seam.UsageValuationReply, error)
 	moneyQuoter      func(context.Context, seam.UsageAttemptView) (seam.PricingEstimate, string)
 	// unpricedWarned: the models and lanes already warned as held without a
@@ -45,7 +50,7 @@ type Store struct {
 // explicitly ungoverned until the host opts in.
 func (s *Store) RequirePolicy() { s.requirePolicy = true }
 
-// NewStore loads the usage log into memory. A missing or unreadable file is
+// NewStore loads usage sums and line positions. A missing or unreadable file is
 // logged with its cause and skipped; the store always starts. l
 // supplies the data root's usage log.
 func NewStore(l *homes.Homes, log *slog.Logger) *Store {
@@ -53,9 +58,9 @@ func NewStore(l *homes.Homes, log *slog.Logger) *Store {
 		log = slog.Default()
 	}
 	usageLog := l.Usage
-	s := &Store{usageLog: usageLog, log: log, attempts: newBook()}
+	s := &Store{usageLog: usageLog, opMu: &usageLog.RequestMu, log: log}
 	replayStarted := time.Now()
-	lines, coverage := s.attempts.replay(usageLog)
+	lines, coverage := s.replay(l.Files)
 	seedStarted := time.Now()
 	s.seedBudget(coverage)
 	log.Info("usage: log loaded", "module", "usage", "path", "usage", "requests", lines,
@@ -195,7 +200,10 @@ func (s *Store) admitCapturedAttempt(ctx context.Context, a seam.UsageAttributio
 
 // load returns the attempt or an error naming it.
 func (s *Store) load(id seam.OpaqueID) (attemptState, error) {
-	st, ok := s.attempts.get(id)
+	st, ok, err := s.attempts.lookup(id)
+	if err != nil {
+		return attemptState{}, err
+	}
 	if !ok {
 		return attemptState{}, fmt.Errorf("usage attempt %s is not known to this process", id)
 	}

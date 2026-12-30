@@ -38,11 +38,12 @@ type AllowanceWindow struct {
 // Allowance is nil, and ObservedAt absent, when no response of the account has
 // carried one.
 type AccountAllowance struct {
-	AccountID    OpaqueID   `json:"account_id"`
-	AccountLabel string     `json:"account_label"`
-	VendorID     string     `json:"vendor_id"`
-	ObservedAt   *time.Time `json:"observed_at,omitempty"`
-	Allowance    *Allowance `json:"allowance,omitempty"`
+	UnavailableAttemptID OpaqueID   `json:"unavailable_attempt_id,omitempty"`
+	AccountID            OpaqueID   `json:"account_id"`
+	AccountLabel         string     `json:"account_label"`
+	VendorID             string     `json:"vendor_id"`
+	ObservedAt           *time.Time `json:"observed_at,omitempty"`
+	Allowance            *Allowance `json:"allowance,omitempty"`
 }
 
 // AllowanceOverage is the paid extra-usage pool.

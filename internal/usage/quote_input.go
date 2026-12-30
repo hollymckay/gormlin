@@ -38,12 +38,8 @@ func (s *Store) RequestRate(a seam.UsageAttribution) (float64, int) {
 
 func (b *book) requestRate(a seam.UsageAttribution) (float64, int) {
 	model, account, route := requestModel(a), a.SelectedBinding.AccountID, a.SelectedBinding.RouteInstanceID
-	type sample struct {
-		at   int64
-		rate float64
-	}
-	var samples []sample
 	b.mu.RLock()
+	samples := append([]sample(nil), b.samples[rateKey{account, route, model}]...)
 	for id := range b.attempts {
 		v := b.attempts[id].view
 		at := v.Attribution

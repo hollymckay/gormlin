@@ -91,6 +91,7 @@ export function UsageDashboard({ reply, selectedDateLabel, billingReportClient }
   const contextText = contextMeasurementText(reply.context_window);
   const contextMeasured = reply.context_window.status === 'observed' || reply.context_window.status === 'estimated';
   return <div className="usageDashboard" aria-label="Usage details">
+    {reply.unavailable_attempts ? <p role="status">All usage totals below are lower bounds (at least the amounts shown): {reply.unavailable_attempts} request record(s) could not be read.</p> : null}
     <div className="usageDashboard__cards">
       <article className="usageDashboard__card"><h3>Tokens {selectedDateLabel.toLowerCase()}</h3><strong aria-label={`Known token total: ${tokenCountLabel(totals.counters.total_tokens, tokenLowerBound(totals, 'total'))}; ${totalsLabel(totals)}`}>{compactText(totals.counters.total_tokens, tokenLowerBound(totals, 'total'))}</strong></article>
       <article className="usageDashboard__card usageDashboard__card--cost"><h3>Cost {selectedDateLabel.toLowerCase()}</h3><strong className={costText.length > 16 ? 'usageDashboard__costStatus' : undefined} aria-label={`Estimated API cost ${costText}${ollamaSpend ? `; ${OLLAMA_RATE_PROVENANCE}` : ''}`}>{costText}</strong><span>Estimate, not a provider charge.</span>{ollamaSpend && <span>{OLLAMA_RATE_PROVENANCE}</span>}</article>

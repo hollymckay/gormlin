@@ -107,9 +107,11 @@ type Request struct {
 
 // Cost is the estimated money for a request when pricing could value it.
 type Cost struct {
-	Amount   string `json:"amount"`
-	Currency string `json:"currency"`
-	Coverage string `json:"coverage"`
+	MissingCategories []string `json:"missing_categories,omitempty"`
+	ModelDisplayName  string   `json:"model_display_name,omitempty"`
+	Amount            string   `json:"amount"`
+	Currency          string   `json:"currency"`
+	Coverage          string   `json:"coverage"`
 	// ContextBand and ContextThresholdTokens say which input-size price band
 	// the request paid. Omitted for models with no band. ContextBandBasis
 	// says what decided it ("request_input_tokens", or for a native turn

@@ -89,7 +89,7 @@ func (c *normalComposition) goals(ctx context.Context) error {
 	sub.mark("pricing_host")
 	contextbudget.SetPriceLineSource(c.normal.pricing, w.log)
 	c.valuator = usagevaluation.New(c.d.usage, c.normal.pricing, usagevaluation.DefaultComparisonTier)
-	c.d.usage.SetMoneyPolicyValuator(c.valuator.ValueCapturedAttempts)
+	c.d.usage.SetMoneyPolicyValuator(c.valuator)
 	// Admission asks whether a request's model has a price, under a money
 	// ceiling only and outside the usage lock; a quote keeps no estimate, and
 	// the prices are brought up to date before one is reported missing.
