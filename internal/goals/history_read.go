@@ -87,11 +87,10 @@ func (s *Store) readGoalHistory(ctx context.Context, q seam.GoalReadQuery) (repl
 		defer g.disk.close()
 		g.disk.staged = tail
 	} else {
-		g, err = s.decode(job, true)
+		g, err = s.decodeWithStaged(ctx, job)
 		if err != nil {
 			return reply, err
 		}
-		s.overlay(g)
 	}
 	reply = seam.GoalReadReply{Projection: seam.GoalReadDetail, Goals: []seam.GoalView{},
 		History: &seam.GoalHistoryPage{Mode: seam.GoalHistoryRecordsMode, GoalID: q.GoalID, GoalRevision: g.revision(), GoalState: g.body.State,

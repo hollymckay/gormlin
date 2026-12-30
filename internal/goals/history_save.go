@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -115,7 +116,6 @@ func (e *cachedHistory) commit(p historyPlan, h *goalHistory, wrote bool) {
 // saveOutcome says what one save did, for the caller's log line.
 type saveOutcome struct {
 	skipped      bool // no new records or goal body
-	repaired     bool // the old offsets may no longer match the tail
 	fileWritten  bool
 	fileBytes    int
 	records      int   // history records appended
@@ -123,17 +123,18 @@ type saveOutcome struct {
 	historyBytes int64 // the sidecar's length after the save
 }
 
-// save writes one goal: the records that changed go to the end of its sidecar, then the small goal file is
+// saveHistory writes one goal: the records that changed go to the end of its sidecar, then the small goal file is
 // replaced. The caller holds the goal's lock. A save whose only change is usage memberships appends them and
 // leaves the goal file alone (nothing else changed, so there is nothing to commit); a crash then loses nothing,
 // because a membership past the file's recorded length is kept at load (history_entry.go). When the goal file
 // write fails the appended lines are left; the next save cuts them back before it appends (appendSidecar).
-func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, err error) {
+func (s *Store) saveHistory(jobs *jobfiles.Store, g *goal) (out saveOutcome, err error) {
+	hs := s.hist
 	e := g.hist
 	if e == nil {
 		// A goal created in this process: no file and no sidecar yet.
 		e = hs.entry(string(g.id()))
-		if err = e.ensure(hs, g); err != nil {
+		if err = e.ensure(context.Background(), hs, g); err != nil {
 			return out, err
 		}
 		g.hist = e
@@ -158,11 +159,10 @@ func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, er
 	// A detached reader may have raced an append. Never truncate while
 	// reading; only the writer, under this goal's lock, can discard a tail.
 	if e.repair != nil {
-		if err = repairSidecar(path, committed, e.repair); err != nil {
+		if err = s.repairSidecar(g, path, committed, e.repair); err != nil {
 			return out, err
 		}
 		e.repair = nil
-		out.repaired = true
 	}
 	if !p.nonFact && !legacy && unchangedOnDisk(g.read, job) {
 		if p.records == 0 {

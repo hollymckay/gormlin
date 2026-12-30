@@ -54,7 +54,7 @@ func (s *Store) EfficiencyAcceptances(ctx context.Context, principal, goalID, st
 		if err == nil {
 			for _, job := range retained {
 				var g *goal
-				g, err = s.hist.selected(job, "efficiency_acceptances")
+				g, err = s.hist.selected(ctx, job, "efficiency_acceptances")
 				if err != nil {
 					break
 				}

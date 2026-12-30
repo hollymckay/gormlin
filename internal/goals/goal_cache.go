@@ -110,6 +110,6 @@ func (s *Store) observeGoalChanges() {
 				r.stale = true
 			}
 		}
-		a.dropChanged(seam.OpaqueID(id))
+		a.dropChanged(seam.OpaqueID(id), a.pending[seam.OpaqueID(id)])
 	})
 }

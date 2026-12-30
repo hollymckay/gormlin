@@ -25,11 +25,8 @@ func (s *Store) load(id seam.OpaqueID) (*goal, error) {
 	if err != nil {
 		return nil, err
 	}
-	g, err := s.decode(job, true)
+	g, err := s.decodeWithStaged(context.Background(), job)
 	s.noteSlow("load", id, len(job.Body), time.Since(started))
-	if err == nil {
-		s.overlay(g)
-	}
 	return g, err
 }
 
@@ -60,11 +57,10 @@ func (s *Store) unfinished() ([]*goal, error) {
 	}
 	out := make([]*goal, 0, len(list))
 	for _, job := range list {
-		g, err := s.decode(job, true)
+		g, err := s.decodeWithStaged(context.Background(), job)
 		if err != nil {
 			return nil, err
 		}
-		s.overlay(g)
 		out = append(out, g)
 	}
 	sortGoals(out)
@@ -95,7 +91,6 @@ func (s *Store) withLists(ctx context.Context, lists ...string) ([]*goal, error)
 		if err != nil {
 			return nil, err
 		}
-		s.overlay(g)
 		g.job.Body = nil
 		g.read.Body = nil
 		out = append(out, g)
@@ -106,13 +101,13 @@ func (s *Store) withLists(ctx context.Context, lists ...string) ([]*goal, error)
 
 // decode reads a goal file's body and lays the goal's history over it (history_entry.go). keep says whether the
 // process remembers that history; a goal read from the archive is read and let go.
-func (s *Store) decode(job jobfiles.Job, keep bool) (*goal, error) {
+func (s *Store) decode(ctx context.Context, job jobfiles.Job, keep bool) (*goal, error) {
 	g, err := decodeGoal(job)
 	if err != nil {
 		return nil, err
 	}
 	keep = keep && !goalEnded(g)
-	if err = s.hist.attach(g, keep); err != nil {
+	if err = s.hist.attach(ctx, g, keep); err != nil {
 		return nil, err
 	}
 	if keep && g.hist.isLegacy() {
@@ -132,7 +127,7 @@ func (s *Store) save(g *goal) error {
 	}
 	ended := goalEnded(g)
 	s.cache.writing.Store(g.job.ID, true)
-	out, err := s.hist.save(jobs, g)
+	out, err := s.saveHistory(jobs, g)
 	s.cache.writing.Delete(g.job.ID)
 	if err != nil {
 		return err

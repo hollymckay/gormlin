@@ -162,6 +162,9 @@ func (s *Store) indexGoals(ctx context.Context, chain []seam.OpaqueID) error {
 	return nil
 }
 func (s *Store) indexOne(ctx context.Context, id seam.OpaqueID) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	a := &s.attr
 	a.mu.Lock()
 	if row, ok := a.rows[id]; ok && !row.needsLayout {
@@ -179,9 +182,12 @@ func (s *Store) indexOne(ctx context.Context, id seam.OpaqueID) error {
 	if err == nil {
 		var g *goal
 		if job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled {
-			g, err = s.hist.selected(job, "receipts", "budgets", "decisions", "memberships", "children", "cancellations", "unallocated", accountingList)
+			g, err = s.hist.selected(ctx, job, "receipts", "budgets", "decisions", "memberships", "children", "cancellations", "unallocated", accountingList)
 		} else {
-			g, err = s.decode(job, true)
+			g, err = s.decode(ctx, job, true)
+		}
+		if err == nil {
+			err = ctx.Err()
 		}
 		if err == nil {
 			s.publishGoal(g, true)
@@ -217,6 +223,9 @@ func (s *Store) publishGoal(g *goal, initial bool) int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	old, exists := a.rows[row.id]
+	if flight := a.loading[row.id]; !initial && flight != nil {
+		flight.stale = true
+	}
 	if initial && (exists && (!old.needsLayout || row.layout == nil) || a.loading[row.id].stale) {
 		return 0
 	}
@@ -315,23 +324,20 @@ func (s *Store) indexWorking(ctx context.Context) error {
 
 // Invalidate the row and its reverse links together, even on a restore
 // with the same ID and modification time. The caller holds a.mu.
-func (a *attribution) dropChanged(id seam.OpaqueID) {
+func (a *attribution) dropChanged(id seam.OpaqueID, staged []membershipRecord) {
 	gone := func(key seam.OpaqueID) bool { return id == "" || key == id }
-	for key, r := range a.rows {
-		if gone(key) {
-			a.linkEvents(r.events, false)
-			a.publishLocked(key, goalRow{}, a.pending[key], nil)
+	if id == "" {
+		// A store-wide invalidation can release all disk links at once.
+		clear(a.rows)
+		clear(a.operations)
+		clear(a.items)
+		clear(a.attempt)
+		for key, tail := range a.pending {
+			a.publishLocked(key, goalRow{}, tail, tail)
 		}
-	}
-	for attempt, o := range a.attempt {
-		if gone(o.goal) {
-			delete(a.attempt, attempt)
-		}
-	}
-	for key, staged := range a.pending {
-		if gone(key) {
-			a.publishLocked(key, a.rows[key], staged, staged)
-		}
+	} else {
+		a.linkEvents(a.rows[id].events, false)
+		a.publishLocked(id, goalRow{}, staged, staged)
 	}
 	for origin, owner := range a.origin {
 		if gone(owner.goal) {

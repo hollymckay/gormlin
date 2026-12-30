@@ -129,7 +129,6 @@ func (s *Store) CompletionInputs(ctx context.Context, principal, id seam.OpaqueI
 	if principal != "" && g.body.PrincipalID != principal {
 		return seam.GoalView{}, fmt.Errorf("goals: completion goal unavailable")
 	}
-	s.overlay(g)
 	return g.detailView(), nil
 }
 func (s *Store) LatestCompletion(ctx context.Context, id, receipt seam.OpaqueID) (seam.GoalAccountingSnapshot, error) {

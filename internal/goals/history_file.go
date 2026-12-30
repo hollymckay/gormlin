@@ -3,6 +3,7 @@ package goals
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,7 +53,7 @@ func historyPath(files *filestore.Store, id string) (string, error) {
 // length. It holds one line at a time: line.Rec is only valid during the call. A missing sidecar has no lines. Bytes
 // after the last newline are a write that never finished; they are not given as a line, and the length still counts
 // them so the caller can cut them.
-func readSidecar(path string, each func(line histLine, end int64) error) (size int64, err error) {
+func readSidecar(ctx context.Context, path string, each func(line histLine, end int64) error) (size int64, err error) {
 	f, err := openHistory(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
@@ -61,7 +62,7 @@ func readSidecar(path string, each func(line histLine, end int64) error) (size i
 		return 0, err
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 64<<10)
+	r := bufio.NewReaderSize(scanReader{ctx, f}, 64<<10)
 	var raw []byte
 	var line histLine
 	var offset int64
@@ -155,7 +156,7 @@ func applyLine(h *goalHistory, line histLine) error {
 
 // A page keeps its open handle, so a reader sees either the old sidecar or
 // the complete repair. Never remove a durable membership from the live file.
-func repairSidecar(path string, committed int64, tail []byte) error {
+func (s *Store) repairSidecar(g *goal, path string, committed int64, tail []byte) error {
 	src, err := openHistory(path)
 	if err != nil {
 		return err
@@ -179,5 +180,21 @@ func repairSidecar(path string, committed int64, tail []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return replaceHistory(tmp.Name(), path)
+	// Only the final rename and publication share the lock. The replacement
+	// is real even if a subsequent append or goal body write fails.
+	a, id := &s.attr, g.id()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err = replaceHistory(tmp.Name(), path); err != nil {
+		return err
+	}
+	if r := a.loading[id]; r != nil {
+		r.stale = true
+	}
+	if row := a.rows[id]; row.layout != nil {
+		row.layout, row.needsLayout = nil, true
+		a.publishLocked(id, row, a.pending[id], nil)
+	}
+	g.layout = nil
+	return nil
 }

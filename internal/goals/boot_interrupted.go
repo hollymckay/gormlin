@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"time"
@@ -92,7 +93,7 @@ func (s *Store) settleGoalAtBoot(job jobfiles.Job, previous PreviousExit, now ti
 	log := s.log
 	g, err := decodeGoal(job)
 	if err == nil {
-		err = s.hist.attach(g, false)
+		err = s.hist.attach(context.Background(), g, false)
 	}
 	if err != nil {
 		log.Error("goal file unreadable at boot", "module", "goals", "goal_id", job.ID, "error", err.Error(), "effect", "goal skipped")

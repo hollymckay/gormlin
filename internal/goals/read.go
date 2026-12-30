@@ -42,31 +42,49 @@ func (s *Store) projectGoalTarget(ctx context.Context, target seam.GoalTarget) s
 	return target
 }
 
-// Only the selected page needs a body. Even the lookahead row needs
-// just its owner, creation key and (for a chat filter) original target.
+// Only the selected page needs history. A work list starts from sorted job
+// envelopes, not the history index: the body supplies principal and target.
 func (s *Store) readGoalCandidates(ctx context.Context, q seam.GoalReadQuery, after time.Time, afterID string) ([]goalRow, error) {
 	var rows []goalRow
-	switch {
-	case q.GoalID != "":
-		job, err := s.readJob(q.GoalID)
+	read := func(id seam.OpaqueID) error {
+		job, err := s.readJob(id)
 		if isMissingGoal(err) {
-			return nil, nil
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		g, err := decodeGoal(job)
-		if err != nil {
-			return nil, err
-		}
-		rows = []goalRow{rowOf(g)}
-	case q.UnfinishedOnly:
-		goals, err := s.unfinished()
-		if err != nil {
-			return nil, err
-		}
-		for _, g := range goals {
+		if err == nil && (!q.UnfinishedOnly || !goalEnded(g)) {
 			rows = append(rows, rowOf(g))
+		}
+		return err
+	}
+	switch {
+	case q.GoalID != "":
+		if err := read(q.GoalID); err != nil {
+			return nil, err
+		}
+	case q.UnfinishedOnly || q.ExcludeCompleted:
+		list := s.homes.Jobs.ListEnvelopes
+		if q.UnfinishedOnly {
+			list = s.homes.Jobs.ListActiveEnvelopes
+		}
+		jobs, err := list(KindGoal)
+		if err != nil {
+			return nil, err
+		}
+		for _, j := range jobs {
+			if j.State == jobfiles.StateDone ||
+				j.Owner.StandingAgentID != "" && j.Owner.StandingAgentID != string(q.StandingAgentID) {
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err := read(seam.OpaqueID(j.ID)); err != nil {
+				return nil, err
+			}
 		}
 	default:
 		var err error
@@ -169,10 +187,7 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 		if (job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled) && (coreOnly || q.Projection == seam.GoalReadCurrent) {
 			g, err = s.current(ctx, job)
 		} else {
-			g, err = s.decode(job, true)
-			if err == nil {
-				s.overlay(g)
-			}
+			g, err = s.decodeWithStaged(ctx, job)
 		}
 		if err != nil {
 			return reply, err

@@ -53,7 +53,13 @@ func (g *goal) settled(r seam.GoalReceipt) bool {
 		}
 		// A projected header has already been checked on the open sidecar.
 		if g.layout != nil && i < len(g.layout.completions) && a.SnapshotID == "" {
-			return g.layout.rows[accountingList][i].start >= g.layout.lastMembership
+			checked := g.layout.completions[i].checked
+			for _, m := range g.body.Memberships[checked:] {
+				if m.GoalRevision <= r.Revision {
+					return false
+				}
+			}
+			return true
 		}
 		return membershipsCovered(g.body.Memberships, r.Revision, a.Accounting.Attempts)
 	}
@@ -111,7 +117,6 @@ func (s *Store) recovering(ctx context.Context, want workDue, lists ...string) (
 		if err != nil {
 			return nil, err
 		}
-		s.overlay(g)
 		goals = append(goals, g)
 	}
 	sortGoals(goals)

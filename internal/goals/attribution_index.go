@@ -28,7 +28,7 @@ type revisionKey struct {
 type attribution struct {
 	building            *indexRead
 	childRecoveryMu     sync.Mutex
-	mu                  sync.Mutex // guards everything below; held only for map operations
+	mu                  sync.Mutex // guards the index, including the final rename of a repaired history
 	built               bool
 	dirty               bool // a foreign change raced the walk
 	rows                map[seam.OpaqueID]goalRow
@@ -49,12 +49,6 @@ func (s *Store) attemptOwnerOf(attempt seam.OpaqueID) (attemptOwner, bool) {
 	defer s.attr.mu.Unlock()
 	o, ok := s.attr.attempt[attempt]
 	return o, ok
-}
-
-func (s *Store) forgetAttempt(attempt seam.OpaqueID) {
-	s.attr.mu.Lock()
-	delete(s.attr.attempt, attempt)
-	s.attr.mu.Unlock()
 }
 
 func (s *Store) originOwnerOf(origin seam.OpaqueID) (seam.OpaqueID, bool) {

@@ -3,6 +3,7 @@ package goals
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,15 +22,17 @@ type completionKey struct {
 	ID       seam.OpaqueID `json:"completion_receipt_id"`
 	Revision uint64        `json:"goal_revision"`
 	State    string        `json:"state"`
+	checked  int           // membership prefix verified against this snapshot
 }
 type historyLayout struct {
-	rows                            map[string][]historyPosition
-	completions                     []completionKey
-	newest                          map[seam.OpaqueID]int
-	budgets                         []int
-	creator                         int
-	size, committed, lastMembership int64
-	repair                          bool
+	identity        os.FileInfo // from the handle that supplied these offsets
+	rows            map[string][]historyPosition
+	completions     []completionKey
+	newest          map[seam.OpaqueID]int
+	budgets         []int
+	creator         int
+	size, committed int64
+	repair          bool
 }
 type historyDirectory struct {
 	*historyLayout
@@ -47,9 +50,6 @@ func (d *historyLayout) put(name string, i int, p historyPosition) error {
 	}
 	if i == len(rows) {
 		rows = append(rows, p)
-		if name == "memberships" {
-			d.lastMembership = p.start + p.size
-		}
 	} else {
 		rows[i] = p
 	}
@@ -102,11 +102,24 @@ func (hs *historyStore) openDirectory(g *goal) (*historyDirectory, error) {
 	}
 	d := &historyDirectory{historyLayout: g.layout}
 	d.file, err = openHistory(path)
-	if errors.Is(err, os.ErrNotExist) {
+	if errors.Is(err, os.ErrNotExist) && g.body.HistoryBytes == 0 && (g.layout == nil || g.layout.identity == nil) {
+		d.historyLayout = newLayout(0)
 		return d, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	info, err := d.file.Stat()
+	if err != nil {
+		d.close()
+		return nil, err
+	}
+	if g.layout == nil {
+		d.historyLayout = newLayout(g.body.HistoryBytes)
+		d.identity = info
+	} else if !os.SameFile(g.layout.identity, info) {
+		d.close()
+		return nil, fmt.Errorf("goals: history of goal %s was replaced", g.id())
 	}
 	return d, nil
 }
@@ -134,9 +147,9 @@ func (l *historyLine) Read(b []byte) (int, error) {
 }
 
 // Decode a single attempt at a time, never a snapshot or the attempts array.
-func (l *historyLine) covers(ms []membershipRecord, rev uint64) (bool, error) {
+func covers(r io.Reader, ms []membershipRecord, rev uint64) (bool, error) {
 	missing := membershipSet(ms, rev)
-	dec := json.NewDecoder(l)
+	dec := json.NewDecoder(r)
 	depth := 0
 	for len(missing) > 0 {
 		t, err := dec.Token()
@@ -176,23 +189,38 @@ func (l *historyLine) covers(ms []membershipRecord, rev uint64) (bool, error) {
 	return len(missing) == 0, nil
 }
 
-func (hs *historyStore) projectHistory(g *goal, lists []string) error {
+func (hs *historyStore) projectHistory(ctx context.Context, g *goal, lists []string) error {
 	d, err := hs.openDirectory(g)
 	if err != nil {
 		return err
 	}
 	defer d.close()
-	if d.file == nil && g.body.HistoryBytes > 0 {
-		return fmt.Errorf("goals: missing history of goal %s", g.id())
-	}
-	if d.historyLayout == nil {
-		d.historyLayout = newLayout(g.body.HistoryBytes)
+	if g.layout == nil {
 		if d.file != nil {
-			if err = d.scan(g, lists); err != nil {
+			if err = d.scan(ctx, g, lists); err != nil {
 				return fmt.Errorf("goals: history of goal %s: %w", g.id(), err)
 			}
 		}
 		d.finish(g)
+		// Only the newest snapshot can settle a receipt. Check it against
+		// the final membership list, including facts past the commit point.
+		if slices.Contains(lists, accountingList) {
+			for _, i := range d.newest {
+				key := &d.completions[i]
+				if key.State != "settled" {
+					continue
+				}
+				p := d.rows[accountingList][i]
+				covered, err := covers(scanReader{ctx, io.NewSectionReader(d.file, p.start, p.size)}, g.body.Memberships, key.Revision)
+				if err != nil {
+					return err
+				}
+				key.checked = len(g.body.Memberships)
+				if !covered {
+					key.State = ""
+				}
+			}
+		}
 		g.layout = d.historyLayout
 	} else {
 		for _, name := range lists {
@@ -200,6 +228,9 @@ func (hs *historyStore) projectHistory(g *goal, lists []string) error {
 				continue
 			}
 			for i, p := range d.rows[name] {
+				if err = ctx.Err(); err != nil {
+					return err
+				}
 				if err = d.apply(g, name, i, p); err != nil {
 					return err
 				}
@@ -225,8 +256,22 @@ func (d *historyDirectory) apply(g *goal, name string, i int, p historyPosition)
 	ln.Index = list.count(&g.body.goalHistory)
 	return applyLine(&g.body.goalHistory, ln)
 }
-func (d *historyDirectory) scan(g *goal, lists []string) error {
-	r := bufio.NewReaderSize(d.file, 64<<10)
+
+// Check each buffer fill, even when skipping one very large snapshot.
+type scanReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (r scanReader) Read(b []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.r.Read(b)
+}
+
+func (d *historyDirectory) scan(ctx context.Context, g *goal, lists []string) error {
+	r := bufio.NewReaderSize(scanReader{ctx, d.file}, 64<<10)
 	for {
 		l := historyLine{r: r}
 		l.next()
@@ -269,13 +314,6 @@ func (d *historyDirectory) scan(g *goal, lists []string) error {
 				parseErr = json.Unmarshal(bytes.TrimSuffix(bytes.TrimSpace(rec), []byte("}")), &key)
 			} else {
 				parseErr = fmt.Errorf("accounting header exceeds %d bytes", r.Size())
-			}
-			if need && key.State == "settled" && len(g.body.Children) > 0 && parseErr == nil {
-				var covered bool
-				covered, parseErr = l.covers(g.body.Memberships, key.Revision)
-				if !covered {
-					key.State = ""
-				}
 			}
 		} else if need {
 			if l.err == nil {
@@ -362,13 +400,13 @@ func (d *historyDirectory) entry(source goalHistorySource, pos int64) (historyEn
 
 // Cross-goal lookups ask only for the lists they use. In particular,
 // looking up a child or a receipt never decodes an accounting snapshot.
-func (hs *historyStore) selected(job jobfiles.Job, lists ...string) (*goal, error) {
+func (hs *historyStore) selected(ctx context.Context, job jobfiles.Job, lists ...string) (*goal, error) {
 	g, err := decodeGoal(job)
 	if err != nil {
 		return nil, err
 	}
 	if !goalEnded(g) || bytes.Contains(job.Body, []byte(`"specs"`)) {
-		if err = hs.attach(g, false); err != nil {
+		if err = hs.attach(ctx, g, false); err != nil {
 			return nil, err
 		}
 		return g, nil
@@ -376,5 +414,5 @@ func (hs *historyStore) selected(job jobfiles.Job, lists ...string) (*goal, erro
 	if len(lists) == 0 {
 		return g, nil
 	}
-	return g, hs.projectHistory(g, lists)
+	return g, hs.projectHistory(ctx, g, lists)
 }

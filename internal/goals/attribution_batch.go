@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -27,7 +28,7 @@ import (
 //
 // The same index answers "which goal owns this attempt / child origin" without decoding every goal. It is
 // built once, lazily, from the goals the store holds; after that it follows the writes made here. Lock order:
-// attr.mu is a leaf (attr.mu is never held across file I/O).
+// attr.mu is a leaf. Only the final rename of a repaired sidecar needs it, never the copy or sync.
 
 // attributionFlushEvery is the longest a staged membership waits before it is written.
 var attributionFlushEvery = 30 * time.Second
@@ -65,13 +66,21 @@ func (s *Store) armFlushLocked(goalID seam.OpaqueID) {
 	s.attr.timers[goalID] = time.AfterFunc(attributionFlushEvery, func() { s.flushGoalAttribution(goalID, "interval") })
 }
 
-// overlay lays the goal's staged memberships over the body just read, so every reader sees them. A row already
+// decodeWithStaged lays the goal's staged memberships over the body just read, so every reader sees them. A row already
 // in the body (written by a save that has not yet settled) is not added twice.
-func (s *Store) overlay(g *goal) {
+func (s *Store) decodeWithStaged(ctx context.Context, job jobfiles.Job) (*goal, error) {
+	staged := s.staged(seam.OpaqueID(job.ID))
+	g, err := s.decode(ctx, job, true)
+	if err == nil {
+		g.overlay(staged)
+	}
+	return g, err
+}
+
+func (s *Store) staged(id seam.OpaqueID) []membershipRecord {
 	s.attr.mu.Lock()
-	staged := s.attr.pending[g.id()]
-	s.attr.mu.Unlock()
-	g.overlay(staged)
+	defer s.attr.mu.Unlock()
+	return s.attr.pending[id]
 }
 
 func (g *goal) overlay(staged []membershipRecord) {
@@ -94,8 +103,21 @@ func (g *goal) overlay(staged []membershipRecord) {
 // not the tail; linked contains the memberships entering this projection.
 func (a *attribution) publishLocked(id seam.OpaqueID, row goalRow, staged, linked []membershipRecord) {
 	if row.id == "" {
+		// Invalidate only the disk projection. All staged links below
+		// survive a move; only a confirmed deletion passes an empty tail.
+		if _, exists := a.rows[id]; exists || len(staged) == 0 {
+			for attempt, owner := range a.attempt {
+				if owner.goal == id {
+					delete(a.attempt, attempt)
+				}
+			}
+		}
 		delete(a.rows, id)
+		linked = staged
 	} else {
+		if len(staged) != 0 && row.state == seam.GoalCompleted {
+			row.owes |= oweAccounting
+		}
 		a.rows[id] = row
 	}
 	for _, m := range linked {
@@ -114,18 +136,20 @@ func (a *attribution) publishLocked(id seam.OpaqueID, row goalRow, staged, linke
 	}
 }
 
-func (s *Store) dropStaged(id seam.OpaqueID) int {
+// An active lookup also reports an archived goal as missing. Its staged
+// requests are still owned, even if the timer fires before restore.
+func (s *Store) deleted(id seam.OpaqueID) bool {
+	_, _, err := s.homes.Jobs.ReadRetainedKindExact(KindGoal, string(id))
+	return errors.Is(err, jobfiles.ErrRetainedEnvelopeMissing)
+}
+
+func (s *Store) dropDeleted(id seam.OpaqueID) int {
 	a := &s.attr
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	staged := a.pending[id]
-	for _, m := range staged {
-		if a.attempt[m.AttemptID].goal == id {
-			delete(a.attempt, m.AttemptID)
-		}
-	}
-	a.publishLocked(id, a.rows[id], nil, nil)
-	return len(staged)
+	n := len(a.pending[id])
+	a.dropChanged(id, nil)
+	return n
 }
 
 // flushGoalAttribution writes one goal's staged memberships now. trigger says why ("interval", "shutdown").
@@ -152,9 +176,8 @@ func (s *Store) flushGoalAttribution(goalID seam.OpaqueID, trigger string) error
 	if err == nil {
 		return nil
 	}
-	var typed seam.TypedError
-	if errors.As(err, &typed) && typed.Code == seam.CodeJobMissing {
-		s.log.Warn("goal usage attribution dropped", "module", "goals", "goal_id", goalID, "attempts", s.dropStaged(goalID), "trigger", trigger,
+	if isMissingGoal(err) && s.deleted(goalID) {
+		s.log.Warn("goal usage attribution dropped", "module", "goals", "goal_id", goalID, "attempts", s.dropDeleted(goalID), "trigger", trigger,
 			"cause", err.Error(), "effect", "the goal no longer exists, so its staged usage rows have nowhere to go")
 		return err
 	}

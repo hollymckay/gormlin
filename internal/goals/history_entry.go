@@ -2,6 +2,7 @@ package goals
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -39,7 +40,7 @@ func decodeProcessGoal(job jobfiles.Job) (*goal, error) {
 	if hs == nil {
 		return nil, fmt.Errorf("goals: authority unavailable")
 	}
-	return hs.selected(job, "children")
+	return hs.selected(context.Background(), job, "children")
 }
 
 // cachedHistory is one goal's history as last read from or written to the sidecar.
@@ -81,7 +82,7 @@ func (hs *historyStore) entry(id string) *cachedHistory {
 
 // attach lays the goal's history over the body just read from its file. keep says whether the process
 // remembers it (the goals this store works with); a goal read only from the archive is read and let go.
-func (hs *historyStore) attach(g *goal, keep bool) error {
+func (hs *historyStore) attach(ctx context.Context, g *goal, keep bool) error {
 	if hs == nil {
 		return fmt.Errorf("goals: authority unavailable")
 	}
@@ -95,7 +96,7 @@ func (hs *historyStore) attach(g *goal, keep bool) error {
 		}
 		hs.mu.Unlock()
 	}
-	if err := e.ensure(hs, g); err != nil {
+	if err := e.ensure(ctx, hs, g); err != nil {
 		return err
 	}
 	e.mu.Lock()
@@ -106,7 +107,7 @@ func (hs *historyStore) attach(g *goal, keep bool) error {
 }
 
 // ensure reads the goal's history once: from the older inline layout of the goal file, or from the sidecar.
-func (e *cachedHistory) ensure(hs *historyStore, g *goal) error {
+func (e *cachedHistory) ensure(ctx context.Context, hs *historyStore, g *goal) error {
 	e.loadMu.Lock()
 	defer e.loadMu.Unlock()
 	if e.ready {
@@ -119,7 +120,7 @@ func (e *cachedHistory) ensure(hs *historyStore, g *goal) error {
 		e.install(inline, 0, 0, true)
 		return nil
 	}
-	return e.loadSidecar(hs, g.body.HistoryBytes)
+	return e.scanSidecar(ctx, hs, g.body.HistoryBytes)
 }
 
 // legacyHistory reads the history out of a goal file that still holds it inline.
@@ -161,6 +162,10 @@ func (e *cachedHistory) install(h goalHistory, size, committed int64, legacy boo
 // (the process died between the two writes); it is ignored and the next writer cuts it back before it can
 // make it count.
 func (e *cachedHistory) loadSidecar(hs *historyStore, committed int64) error {
+	return e.scanSidecar(context.Background(), hs, committed)
+}
+
+func (e *cachedHistory) scanSidecar(ctx context.Context, hs *historyStore, committed int64) error {
 	path, err := historyPath(hs.files, e.id)
 	if err != nil {
 		return err
@@ -168,7 +173,7 @@ func (e *cachedHistory) loadSidecar(hs *historyStore, committed int64) error {
 	var h goalHistory
 	var tail []byte
 	end, lastEnd, dropped, kept := int64(0), int64(0), 0, 0
-	size, err := readSidecar(path, func(ln histLine, at int64) error {
+	size, err := readSidecar(ctx, path, func(ln histLine, at int64) error {
 		lastEnd = at
 		l, ok := histListNamed(ln.List)
 		if !ok {
@@ -196,7 +201,7 @@ func (e *cachedHistory) loadSidecar(hs *historyStore, committed int64) error {
 	if err != nil {
 		return err
 	}
-	restored, without, err := h.restoreNewestRequests(path, committed)
+	restored, without, err := h.restoreNewestRequests(ctx, path, committed)
 	if err != nil {
 		return fmt.Errorf("goals: history of goal %s: %w", e.id, err)
 	}

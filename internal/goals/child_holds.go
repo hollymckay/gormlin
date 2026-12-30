@@ -30,7 +30,7 @@ func ActiveChildHolds(ctx context.Context, files *jobfiles.Store) (ChildHolds, e
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if err := collectChildHolds(job, holds, true); err != nil {
+		if err := collectChildHolds(ctx, job, holds, true); err != nil {
 			return nil, err
 		}
 	}
@@ -50,7 +50,7 @@ func AllChildHolds(ctx context.Context, files *jobfiles.Store) (ChildHolds, erro
 		if e.Job.Kind != KindGoal {
 			return nil
 		}
-		return collectChildHolds(e.Job, holds, false)
+		return collectChildHolds(ctx, e.Job, holds, false)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("read retained goal work: %w", err)
@@ -60,7 +60,7 @@ func AllChildHolds(ctx context.Context, files *jobfiles.Store) (ChildHolds, erro
 
 // The sweep needs neither the goal's plan nor its usage records. Inline
 // goals have a children array; sidecars have mutable child rows.
-func collectChildHolds(job jobfiles.Job, holds ChildHolds, active bool) error {
+func collectChildHolds(ctx context.Context, job jobfiles.Job, holds ChildHolds, active bool) error {
 	var head struct {
 		State        seam.GoalState `json:"state"`
 		HistoryBytes int64          `json:"history_bytes"`
@@ -79,7 +79,7 @@ func collectChildHolds(job jobfiles.Job, holds ChildHolds, active bool) error {
 		}
 		g := &goal{job: job}
 		g.body.HistoryBytes = head.HistoryBytes
-		if err := hs.projectHistory(g, []string{"children"}); err != nil {
+		if err := hs.projectHistory(ctx, g, []string{"children"}); err != nil {
 			return err
 		}
 		head.Children = g.body.Children

@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 
@@ -33,7 +34,7 @@ func (s *Store) existingPlanGoal(command seam.GoalCommand, caller seam.GoalComma
 	if err != nil {
 		return seam.GoalReceipt{}, false, err
 	}
-	g, err := s.decode(job, true)
+	g, err := s.decode(context.Background(), job, true)
 	if err != nil {
 		return seam.GoalReceipt{}, false, err
 	}

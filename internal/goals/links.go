@@ -108,8 +108,8 @@ func (s *Store) AttributeUsageAttempt(ctx context.Context, goalID seam.OpaqueID,
 		conflict = true
 		if owner.goal != goalID {
 			// The holder may have been deleted since the index saw it; only then is there no conflict.
-			if _, err := s.readJob(owner.goal); err != nil && isMissingGoal(err) {
-				s.forgetAttempt(attempt)
+			if s.deleted(owner.goal) {
+				s.dropDeleted(owner.goal)
 				conflict = false
 			}
 		}

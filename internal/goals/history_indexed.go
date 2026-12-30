@@ -28,20 +28,30 @@ func (s *Store) positions(ctx context.Context, g *goal) ([]membershipRecord, err
 }
 func (s *Store) selected(ctx context.Context, job jobfiles.Job, lists ...string) (*goal, error) {
 	if len(lists) == 0 || job.State != jobfiles.StateDone && job.State != jobfiles.StateCancelled || bytes.Contains(job.Body, []byte(`"specs"`)) {
-		return s.hist.selected(job, lists...)
+		if slices.Contains(lists, "memberships") {
+			return s.decodeWithStaged(ctx, job)
+		}
+		return s.hist.selected(ctx, job, lists...)
 	}
 	g, err := decodeGoal(job)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = s.positions(ctx, g); err != nil {
+	staged, err := s.positions(ctx, g)
+	if err != nil {
 		return nil, err
 	}
-	return g, s.hist.projectHistory(g, lists)
+	if err = s.hist.projectHistory(ctx, g, lists); err != nil {
+		return nil, err
+	}
+	if slices.Contains(lists, "memberships") {
+		g.overlay(staged)
+	}
+	return g, nil
 }
 func (s *Store) current(ctx context.Context, job jobfiles.Job) (*goal, error) {
 	if bytes.Contains(job.Body, []byte(`"specs"`)) {
-		return s.decode(job, false)
+		return s.decode(ctx, job, false)
 	}
 	g, err := decodeGoal(job)
 	if err != nil {
@@ -90,7 +100,8 @@ func (s *Store) loadForUpdate(id seam.OpaqueID) (*goal, error) {
 		if err != nil {
 			return nil, err
 		}
-		if _, err = s.positions(context.Background(), g); err != nil {
+		staged, err := s.positions(context.Background(), g)
+		if err != nil {
 			return nil, err
 		}
 		if !g.layout.repair {
@@ -98,20 +109,16 @@ func (s *Store) loadForUpdate(id seam.OpaqueID) (*goal, error) {
 			for _, l := range histLists {
 				lists = append(lists, l.name)
 			}
-			if err = s.hist.projectHistory(g, lists); err != nil {
+			if err = s.hist.projectHistory(context.Background(), g, lists); err != nil {
 				return nil, err
 			}
 			g.hist = &cachedHistory{id: job.ID}
 			g.hist.install(g.body.goalHistory.share(), g.layout.size, g.layout.committed, false)
-			s.overlay(g)
+			g.overlay(staged)
 			return g, nil
 		}
 	}
-	g, err = s.decode(job, true)
-	if err == nil {
-		s.overlay(g)
-	}
-	return g, err
+	return s.decodeWithStaged(context.Background(), job)
 }
 func (s *Store) snapshotAt(g *goal, i int) (seam.GoalAccountingSnapshot, error) {
 	if g.layout == nil {
@@ -138,11 +145,15 @@ type appendedPosition struct {
 // Copy only changed position lists. An open page still owns the old ones.
 func (g *goal) advanceLayout(p historyPlan) error {
 	old := g.layout
-	if old == nil || len(p.positions) == 0 && old.committed == g.body.HistoryBytes {
+	if old == nil || old.identity == nil {
+		g.layout = nil
+		return nil
+	}
+	if len(p.positions) == 0 && old.committed == g.body.HistoryBytes {
 		return nil
 	}
 	d := newLayout(g.body.HistoryBytes)
-	d.lastMembership = old.lastMembership
+	d.identity = old.identity
 	d.size = old.size + int64(len(p.lines))
 	for k, rows := range old.rows {
 		d.rows[k] = rows
@@ -164,7 +175,7 @@ func (g *goal) advanceLayout(p historyPlan) error {
 			if state == "settled" && !membershipsCovered(g.body.Memberships, r.GoalRevision, r.Accounting.Attempts) {
 				state = ""
 			}
-			d.completions = append(slices.Clip(d.completions), completionKey{r.CompletionReceiptID, r.GoalRevision, state})
+			d.completions = append(slices.Clip(d.completions), completionKey{r.CompletionReceiptID, r.GoalRevision, state, len(g.body.Memberships)})
 		}
 	}
 	d.finish(g)
