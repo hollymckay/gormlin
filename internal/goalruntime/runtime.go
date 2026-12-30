@@ -236,14 +236,14 @@ func (r *Runtime) AdoptDeliveredGoal(goal, operation, conversation seam.OpaqueID
 func (r *Runtime) RecordGoalContinuationAdmission(ctx context.Context, a seam.GoalContinuationAdmission) error {
 	return r.store.RecordGoalContinuationAdmission(ctx, a)
 }
-func (r *Runtime) GoalControlEventsForInboxItems(ctx context.Context, ids []seam.OpaqueID) ([]seam.GoalControlEvent, error) {
-	return r.store.GoalControlEventsForInboxItems(ctx, ids)
+func (r *Runtime) GoalControlEventsForInboxItems(ctx context.Context, conversation seam.OpaqueID, ids []seam.OpaqueID) ([]seam.GoalControlEvent, error) {
+	return r.store.GoalControlEventsForInboxItems(ctx, conversation, ids)
 }
-func (r *Runtime) GoalControlEventsForOperation(ctx context.Context, id seam.OpaqueID) ([]seam.GoalControlEvent, error) {
-	return r.store.GoalControlEventsForOperation(ctx, id)
+func (r *Runtime) GoalControlEventsForOperation(ctx context.Context, conversation seam.OpaqueID, id seam.OpaqueID) ([]seam.GoalControlEvent, error) {
+	return r.store.GoalControlEventsForOperation(ctx, conversation, id)
 }
-func (r *Runtime) GoalControlEventsForOperations(ctx context.Context, ids []seam.OpaqueID) (map[seam.OpaqueID][]seam.GoalControlEvent, error) {
-	return r.store.GoalControlEventsForOperations(ctx, ids)
+func (r *Runtime) GoalControlEventsForOperations(ctx context.Context, conversation seam.OpaqueID, ids []seam.OpaqueID) (map[seam.OpaqueID][]seam.GoalControlEvent, error) {
+	return r.store.GoalControlEventsForOperations(ctx, conversation, ids)
 }
 func (r *Runtime) CaptureGoalExecution(ctx context.Context, c seam.GoalExecutionCapture) (seam.GoalExecutionCaptureReply, error) {
 	if c.WorkRole == "primary" {

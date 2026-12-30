@@ -40,7 +40,13 @@ func (r *Runtime) ReconcileUsageAttributionPage(ctx context.Context, cursor stri
 // repaired parent during this startup. Repeated incomplete observations do not
 // keep the loop alive. Completion recovery follows; do not queue live refreshes here.
 func (r *Runtime) ReconcileUsageAttribution(ctx context.Context, limit int) error {
+	if r == nil || r.store == nil {
+		return fmt.Errorf("goal attribution recovery requires an available store")
+	}
 	r.tally.reset()
+	if err := r.store.RecoverRetainedGoalChildren(ctx); err != nil {
+		return err
+	}
 	var failures []error
 	for pass := 1; ctx.Err() == nil; pass++ {
 		productivePass := false

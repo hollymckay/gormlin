@@ -3,6 +3,7 @@ package goals
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -139,9 +140,6 @@ func (s *Store) repairGoalUsageMembership(g *goal, repair seam.GoalUsageAttribut
 	if sel, selected := s.ops.selection(source.OperationID); selected && sel.Reason != "no_active_goal" {
 		return true, false, nil
 	}
-	if err = s.ensureAttributionIndex(); err != nil {
-		return false, false, err
-	}
 	if owner, held := s.attemptOwnerOf(repair.AttemptID); held && (owner.goal != c.GoalID || owner.revision != c.GoalRevision || owner.role != "delegated") {
 		return true, false, nil
 	}
@@ -151,8 +149,23 @@ func (s *Store) repairGoalUsageMembership(g *goal, repair seam.GoalUsageAttribut
 			ParentOperationID: c.ParentOperationID, WorkOriginID: c.WorkOriginID, Spec: parent.Spec, CapturedAt: repair.ObservedAt.UTC()})
 		changed = true
 	}
-	for _, m := range g.body.Memberships {
+	for i, m := range g.body.Memberships {
 		if m.AttemptID == repair.AttemptID {
+			if m.OriginID != "" && m.OriginID != c.WorkOriginID {
+				return true, false, nil
+			}
+			if m.OriginID == "" {
+				// A live admission already linked this attempt. Record the verified origin
+				// at its existing position so the next boot can prove child attribution.
+				if !g.ownsMemberships {
+					g.body.Memberships = slices.Clone(g.body.Memberships)
+					g.ownsMemberships = true
+				}
+				m.OriginID = c.WorkOriginID
+				m.SourceOperationID = source.OperationID
+				g.body.Memberships[i] = m
+				return false, true, nil
+			}
 			return false, changed, nil
 		}
 	}

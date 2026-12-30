@@ -13,7 +13,7 @@ func (s *Store) RecordGoalContinuationAdmission(ctx context.Context, admission s
 		return fmt.Errorf("goals: continuation admission needs exact inbox, operation, and receipt references")
 	}
 	defer s.lockGoal(admission.GoalID, "record_continuation_admission")()
-	g, err := s.load(admission.GoalID)
+	g, err := s.loadForUpdate(admission.GoalID)
 	if err != nil {
 		return err
 	}
@@ -95,7 +95,9 @@ func (s *Store) AttributeUsageAttempt(ctx context.Context, goalID seam.OpaqueID,
 	// Which goal an attempt belongs to is decided across every goal (link lock); the index answers it.
 	s.cross.link.Lock()
 	defer s.cross.link.Unlock()
-	if err := s.ensureAttributionIndex(); err != nil {
+	// The provider boundary just admitted a fresh attempt (message/policy_admission.go).
+	// Recovery of historical attempts checks the complete ownership table instead.
+	if err := s.indexOne(ctx, goalID); err != nil {
 		return err
 	}
 	conflict := false
@@ -106,18 +108,19 @@ func (s *Store) AttributeUsageAttempt(ctx context.Context, goalID seam.OpaqueID,
 		conflict = true
 		if owner.goal != goalID {
 			// The holder may have been deleted since the index saw it; only then is there no conflict.
-			if _, err := s.readJob(owner.goal); err != nil && isMissingGoal(err) {
-				s.forgetAttempt(attempt)
+			if s.deleted(owner.goal) {
+				s.dropDeleted(owner.goal)
 				conflict = false
 			}
 		}
 	}
+	// Staging waits for no file write: this holds the link lock every goal's requests need.
 	if !conflict && s.revisionConfirmed(goalID, revision) {
 		s.stageMembership(goalID, membershipRecord{AttemptID: attempt, GoalRevision: revision, WorkRole: role, LinkedAt: time.Now().UTC()})
 		return nil
 	}
 	defer s.lockGoal(goalID, "attribute_usage_attempt")()
-	target, err := s.load(goalID)
+	target, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return err
 	}

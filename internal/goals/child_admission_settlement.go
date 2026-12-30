@@ -19,7 +19,7 @@ func (s *Store) SettleUnenrolledGoalChild(ctx context.Context, expected seam.Goa
 		return fmt.Errorf("goals: exact parent snapshot and non-enrolled child required")
 	}
 	defer s.lockGoal(expected.GoalID, "settle_unenrolled_child")()
-	g, err := s.load(expected.GoalID)
+	g, err := s.loadForUpdate(expected.GoalID)
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,7 @@ func (s *Store) ActivateGoalChild(ctx context.Context, expected seam.GoalExecuti
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	g, err := s.load(expected.GoalID)
+	g, err := s.loadForUpdate(expected.GoalID)
 	if err != nil {
 		return err
 	}

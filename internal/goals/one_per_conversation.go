@@ -12,7 +12,7 @@ import (
 // existing goal instead. The caller holds the create lock (s.cross.create), so two creates for one
 // conversation cannot both pass this check.
 func (s *Store) refuseSecondGoal(ctx context.Context, spec seam.GoalSpec, principal seam.OpaqueID) error {
-	all, err := s.all()
+	all, err := s.unfinished()
 	if err != nil {
 		return err
 	}

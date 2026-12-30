@@ -47,7 +47,7 @@ export async function readBoardGoals(client: HostClient, catalog: readonly Conve
   for (let at = 0; at < all.length; at += GOAL_READS_AT_ONCE) {
     await Promise.all(all.slice(at, at + GOAL_READS_AT_ONCE).map(async ([standingAgentId, conversationId]) => {
       const scope = { conversation_id: conversationId, standing_agent_id: standingAgentId };
-      const reply = await client.readGoals(scope, { allPages: true, excludeCompleted: true, projection: 'current' });
+      const reply = await client.readGoals(scope, { allPages: true, unfinishedOnly: true, projection: 'current' });
       for (const goal of reply.goals) {
         if (!goalIsLive(goal) || seen.has(goal.goal_id)) continue;
         seen.add(goal.goal_id);

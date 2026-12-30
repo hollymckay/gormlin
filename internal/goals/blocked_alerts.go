@@ -42,7 +42,7 @@ func (s *Store) BlockedGoalAlerts(ctx context.Context) []seam.AlertEvent {
 		if job.State != jobfiles.StateHeld {
 			continue
 		}
-		g, err := s.decode(job, true)
+		g, err := s.decode(ctx, job, true)
 		if err != nil {
 			s.log.Debug("blocked goal alert skipped", "module", "goals", "goal_id", job.ID, "cause", err.Error(),
 				"effect", "this goal is missing from the waiting count and alerts")

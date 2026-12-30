@@ -18,33 +18,46 @@ func (s *Store) GoalChildAttributionRecoveryPage(ctx context.Context, cursor str
 	if limit == 0 {
 		limit = 25
 	}
-	goals, err := s.all()
-	if err != nil {
+	// A membership proves one request, not that the usage log has no others.
+	// Page the origin keys before opening any parent records.
+	if err := s.ensureAttributionIndex(ctx); err != nil {
 		return out, err
 	}
-	type linked struct {
-		g *goal
-		c childRecord
-	}
-	var children []linked
-	for _, g := range goals {
-		settled := settledAttributions(g)
-		for _, c := range g.body.Children {
-			// A command job runs no model and has no usage to attribute.
-			if c.Kind != childKindJob && string(c.WorkOriginID) > cursor && !settled[c.WorkOriginID] {
-				children = append(children, linked{g, c})
-			}
+	var children []childConversationOwner
+	s.attr.mu.Lock()
+	for origin, owner := range s.attr.origin {
+		if !owner.command && string(origin) > cursor {
+			children = append(children, childConversationOwner{owner.goal, origin})
 		}
 	}
-	sort.Slice(children, func(i, j int) bool { return children[i].c.WorkOriginID < children[j].c.WorkOriginID })
-	// Only this page's children get a candidate built: every page used to build one for every child after the
-	// cursor and then cut the list, so recovery of N children did N*N/limit snapshot checks.
+	s.attr.mu.Unlock()
+	sort.Slice(children, func(i, j int) bool { return children[i].origin < children[j].origin })
 	if len(children) > limit {
 		children = children[:limit]
-		out.NextCursor = string(children[limit-1].c.WorkOriginID)
+		out.NextCursor = string(children[limit-1].origin)
 	}
+	parents := map[seam.OpaqueID]*goal{}
 	for _, item := range children {
-		g, child := item.g, item.c
+		g := parents[item.goal]
+		if g == nil {
+			job, err := s.readJob(item.goal)
+			if isMissingGoal(err) {
+				continue
+			}
+			if err != nil {
+				return out, err
+			}
+			g, err = s.selected(ctx, job, "children", "specs")
+			if err != nil {
+				return out, err
+			}
+			parents[item.goal] = g
+		}
+		i := childIndex(g, item.origin)
+		if i < 0 {
+			continue
+		}
+		child := g.body.Children[i]
 		c := seam.GoalChildAttributionCandidate{GoalID: g.id(), GoalRevision: child.GoalRevision, PrincipalID: g.body.PrincipalID,
 			StandingAgentID: g.body.StandingAgentID, WorkOriginID: child.WorkOriginID, ParentOperationID: child.ParentOperationID}
 		// The parent operation may have run in an earlier process; its

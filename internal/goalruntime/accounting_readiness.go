@@ -35,6 +35,34 @@ func (r *Runtime) completionAccountingReady(ctx context.Context, principal seam.
 			return false, "an attributed canonical usage attempt lacks complete evidence"
 		}
 	}
+	if len(view.ChildOriginRefs) > 0 {
+		commands, err := r.store.ChildJobOrigins(ctx, view.GoalID)
+		if err != nil {
+			return false, "child job links could not be read"
+		}
+		for _, child := range view.ChildOriginRefs {
+			if commands[child.WorkOriginID] {
+				continue
+			}
+			if r.childAttributionReader == nil || r.usageOperations == nil {
+				return false, "child usage evidence is unavailable"
+			}
+			source, err := r.childAttributionReader.ReadGoalChildAttributionSource(ctx, child.ParentOperationID, child.WorkOriginID)
+			if err != nil {
+				return false, "child operation could not be verified"
+			}
+			attempts, err := r.usageOperations.AttemptsByOperation(ctx, source.OperationID)
+			if err != nil {
+				return false, "child usage attempts could not be read"
+			}
+			for _, attempt := range attempts {
+				linked, ok := byAttempt[attempt.Attribution.AttemptID]
+				if !ok || linked.OperationID != source.OperationID || linked.Membership.WorkRole != "delegated" {
+					return false, "child usage remains unattributed"
+				}
+			}
+		}
+	}
 	operations := make(map[seam.OpaqueID]bool)
 	if receipt.SourceOperation != "" {
 		operations[receipt.SourceOperation] = true

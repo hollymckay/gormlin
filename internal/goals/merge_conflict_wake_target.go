@@ -13,7 +13,7 @@ func (s *Store) ReadMergeConflictWakeTarget(ctx context.Context, principal, goal
 	if principal == "" || goalID == "" {
 		return seam.GoalTarget{}, mergeWakeTargetRefusal("merge_wake_goal_identity_missing")
 	}
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return seam.GoalTarget{}, err
 	}
@@ -33,7 +33,7 @@ func (s *Store) ReadMergeConflictWakeTarget(ctx context.Context, principal, goal
 		return seam.GoalTarget{}, mergeWakeTargetRefusal("merge_wake_goal_principal_mismatch")
 	}
 	if requireActive {
-		latest, err := s.load(goalID)
+		latest, err := s.loadForUpdate(goalID)
 		if err != nil {
 			return seam.GoalTarget{}, err
 		}

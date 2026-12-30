@@ -1,10 +1,10 @@
 package goals
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
@@ -18,24 +18,15 @@ func (s *Store) jobs() (*jobfiles.Store, error) {
 	return s.homes.Jobs, nil
 }
 
-// load reads one goal file. A missing goal is reported with its id. It takes no
-// lock: jobfiles replaces the file whole and serializes that against its own
-// reads, so a reader sees the goal before or after a write, never half of one
-// (goal_locks.go). A writer calls it under the goal's lock (lockGoal, mutate),
-// which is what keeps its load-change-save from interleaving with another
-// writer of the same goal. Decoding works on the copy just read and touches no
-// store state.
+// load explicitly requests the full history, including accounting evidence.
 func (s *Store) load(id seam.OpaqueID) (*goal, error) {
 	started := time.Now()
 	job, err := s.readJob(id)
 	if err != nil {
 		return nil, err
 	}
-	g, err := s.decode(job, true)
+	g, err := s.decodeWithStaged(context.Background(), job)
 	s.noteSlow("load", id, len(job.Body), time.Since(started))
-	if err == nil {
-		s.overlay(g)
-	}
 	return g, err
 }
 
@@ -58,55 +49,65 @@ func (s *Store) readJob(id seam.OpaqueID) (jobfiles.Job, error) {
 	return job, nil
 }
 
-// all returns every goal, oldest first. It takes no lock: it is the goal files as the
-// jobs index holds them now, each goal whole.
-func (s *Store) all() ([]*goal, error) { return s.allExcept(nil) }
-
-// allExcept returns every goal whose file the skip rule does not leave out,
-// oldest first. A skipped file is not decoded.
-func (s *Store) allExcept(skip func(jobfiles.Job) bool) ([]*goal, error) {
-	started := time.Now()
+// unfinished is the working set for check-ins, execution and restart.
+func (s *Store) unfinished() ([]*goal, error) {
 	list, err := s.goalJobs()
 	if err != nil {
 		return nil, err
 	}
-	listed := time.Now()
 	out := make([]*goal, 0, len(list))
-	defer func() {
-		bytes := 0
-		for _, job := range list {
-			bytes += len(job.Body)
-		}
-		s.noteSlow("list", "", bytes, time.Since(started), "goals", len(out), "list_ms", listed.Sub(started).Milliseconds())
-	}()
 	for _, job := range list {
-		if skip != nil && skip(job) {
-			continue
-		}
-		g, err := s.decode(job, true)
+		g, err := s.decodeWithStaged(context.Background(), job)
 		if err != nil {
 			return nil, err
 		}
-		s.overlay(g)
 		out = append(out, g)
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		if !out[i].job.CreatedAt.Equal(out[j].job.CreatedAt) {
-			return out[i].job.CreatedAt.Before(out[j].job.CreatedAt)
+	sortGoals(out)
+	return out, nil
+}
+
+// A cross-goal query declares the columns it needs from finished goals.
+
+func (s *Store) withLists(ctx context.Context, lists ...string) ([]*goal, error) {
+	jobs, err := s.jobs()
+	if err != nil {
+		return nil, err
+	}
+	list, err := jobs.ListEnvelopes(KindGoal)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*goal, 0, len(list))
+	for _, envelope := range list {
+		job, err := s.readJob(seam.OpaqueID(envelope.ID))
+		if isMissingGoal(err) {
+			continue
 		}
-		return out[i].job.ID < out[j].job.ID
-	})
+		if err != nil {
+			return nil, err
+		}
+		g, err := s.selected(ctx, job, lists...)
+		if err != nil {
+			return nil, err
+		}
+		g.job.Body = nil
+		g.read.Body = nil
+		out = append(out, g)
+	}
+	sortGoals(out)
 	return out, nil
 }
 
 // decode reads a goal file's body and lays the goal's history over it (history_entry.go). keep says whether the
 // process remembers that history; a goal read from the archive is read and let go.
-func (s *Store) decode(job jobfiles.Job, keep bool) (*goal, error) {
+func (s *Store) decode(ctx context.Context, job jobfiles.Job, keep bool) (*goal, error) {
 	g, err := decodeGoal(job)
 	if err != nil {
 		return nil, err
 	}
-	if err = s.hist.attach(g, keep); err != nil {
+	keep = keep && !goalEnded(g)
+	if err = s.hist.attach(ctx, g, keep); err != nil {
 		return nil, err
 	}
 	if keep && g.hist.isLegacy() {
@@ -124,19 +125,25 @@ func (s *Store) save(g *goal) error {
 	if err != nil {
 		return err
 	}
-	s.cache.writing.Add(1)
-	out, err := s.hist.save(jobs, g)
-	s.cache.writing.Add(-1)
+	ended := goalEnded(g)
+	s.cache.writing.Store(g.job.ID, true)
+	out, err := s.saveHistory(jobs, g)
+	s.cache.writing.Delete(g.job.ID)
 	if err != nil {
 		return err
 	}
 	if out.fileWritten {
 		s.cache.put(g.read)
 	}
+	if ended {
+		s.hist.mu.Lock()
+		s.hist.byGoal[string(g.id())] = nil
+		s.hist.mu.Unlock()
+	}
 	id := g.id()
+	n := s.publishGoal(g, false)
 	if out.skipped {
 		s.noteUnchangedSave(string(id))
-		s.settleStaged(id, g.body.Memberships)
 		return nil
 	}
 	if out.fileWritten {
@@ -147,7 +154,6 @@ func (s *Store) save(g *goal) error {
 	if trigger == "" {
 		trigger = "goal_write"
 	}
-	n := s.settleStaged(id, g.body.Memberships)
 	if n > 0 {
 		s.logEvent("goal usage attribution flushed", "goal_id", string(id), "attempts", n, "bytes", out.fileBytes, "history_bytes_appended", out.appended,
 			"elapsed_ms", time.Since(started).Milliseconds(), "trigger", trigger)
@@ -164,7 +170,7 @@ func (s *Store) save(g *goal) error {
 // no other goal waits for it. site names the caller in the slow-lock line.
 func (s *Store) mutate(id seam.OpaqueID, change func(*goal) error) error {
 	defer s.lockGoal(id, savingCaller())()
-	g, err := s.load(id)
+	g, err := s.loadForUpdate(id)
 	if err != nil {
 		return err
 	}
@@ -172,24 +178,6 @@ func (s *Store) mutate(id seam.OpaqueID, change func(*goal) error) error {
 		return err
 	}
 	return s.save(g)
-}
-
-// findDecision locates a continuation decision by id across all goals. It is a
-// lock-free scan: a caller that changes the goal it finds locks that goal and
-// loads it again (decisions are only ever added, so the one found stays).
-func (s *Store) findDecision(id seam.OpaqueID) (*goal, int, error) {
-	goals, err := s.all()
-	if err != nil {
-		return nil, 0, err
-	}
-	for _, g := range goals {
-		for i := range g.body.Decisions {
-			if g.body.Decisions[i].DecisionID == id {
-				return g, i, nil
-			}
-		}
-	}
-	return nil, 0, fmt.Errorf("goals: continuation decision %s does not exist", id)
 }
 
 // errNothingToSave is returned by a mutate callback that found the change

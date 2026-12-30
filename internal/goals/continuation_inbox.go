@@ -17,7 +17,7 @@ func (s *Store) BindGoalContinuationInbox(ctx context.Context, binding seam.Goal
 		return fmt.Errorf("goals: exact goal continuation and inbox item are required")
 	}
 	defer s.lockGoal(binding.GoalID, "bind_continuation_inbox")()
-	g, err := s.load(binding.GoalID)
+	g, err := s.loadForUpdate(binding.GoalID)
 	if err != nil {
 		return err
 	}
@@ -83,7 +83,7 @@ func (s *Store) ListPendingGoalContinuationInboxes(ctx context.Context, principa
 	bindings := s.ops.allBindings()
 	pending := make([]inboxBinding, 0, len(bindings))
 	for _, b := range bindings {
-		g, err := s.load(b.GoalID)
+		g, err := s.loadForUpdate(b.GoalID)
 		if err != nil || g.body.StandingAgentID != standing {
 			continue
 		}

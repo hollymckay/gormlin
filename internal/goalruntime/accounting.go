@@ -256,14 +256,10 @@ func (r *Runtime) RecordCompletionAccounting(ctx context.Context, principal, goa
 	if err != nil {
 		return seam.GoalAccountingSnapshot{}, err
 	}
-	page, err := r.store.ReadGoal(ctx, seam.GoalReadQuery{GoalID: goal, PrincipalID: principal, Limit: 1})
+	view, err := r.store.CompletionInputs(ctx, principal, goal)
 	if err != nil {
 		return seam.GoalAccountingSnapshot{}, err
 	}
-	if len(page.Goals) != 1 {
-		return seam.GoalAccountingSnapshot{}, fmt.Errorf("exact goal is unavailable")
-	}
-	view := page.Goals[0]
 	view.Revision = receiptView.Revision
 	kept := view.UsageMemberships[:0]
 	ids := make([]seam.OpaqueID, 0, len(view.UsageMemberships))
@@ -274,6 +270,15 @@ func (r *Runtime) RecordCompletionAccounting(ctx context.Context, principal, goa
 		}
 	}
 	view.UsageMemberships = kept
+	// Without a usage reader or a membership there is no new evidence to
+	// replace an existing snapshot. Keep the completion queued: the next
+	// observation with actual usage can still settle it.
+	if settlementObserved && (r.usage == nil || len(kept) == 0) {
+		saved, err := r.store.LatestCompletion(ctx, goal, receipt)
+		if err != nil || saved.CompletionReceiptID != "" {
+			return saved, err
+		}
+	}
 	view.UsageAttemptIDs = ids
 	state := "provisional"
 	accounting := r.accountingView(ctx, view, time.Now().UTC())

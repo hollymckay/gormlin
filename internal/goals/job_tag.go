@@ -27,16 +27,20 @@ func (s *Store) TagGoalChildJob(ctx context.Context, goalID seam.OpaqueID, job s
 		return 0, false, err
 	}
 	defer finish()
-	// The plain refusal for a job of another goal is a lock-free scan; linkChildRecordRev decides the owner again
+	// The plain refusal for a job of another goal uses the ownership table; linkChildRecordRev decides the owner again
 	// under the link lock and records the tag at the goal's revision as it is under the goal's own lock.
-	goals, err := s.all()
-	if err != nil {
+	if err := s.ensureAttributionIndex(ctx); err != nil {
 		return 0, false, err
 	}
-	if owner, _ := findChild(goals, job.JobID); owner != nil && owner.id() != goalID {
-		return 0, false, refuse(seam.CodeJobConflict, "goals: command job %s already belongs to goal %s; a job belongs to one goal", job.JobID, owner.id())
+	if owner, ok := s.originOwnerOf(job.JobID); ok && owner != goalID {
+		if _, err := s.readJob(owner); !isMissingGoal(err) {
+			if err != nil {
+				return 0, false, err
+			}
+			return 0, false, refuse(seam.CodeJobConflict, "goals: command job %s already belongs to goal %s; a job belongs to one goal", job.JobID, owner)
+		}
 	}
-	added, revision, err := s.linkChildRecordRev(goalID, childRecord{WorkOriginID: job.JobID, Kind: childKindJob, JobAttemptID: job.JobAttemptID,
+	added, revision, err := s.linkChildRecordRev(ctx, goalID, childRecord{WorkOriginID: job.JobID, Kind: childKindJob, JobAttemptID: job.JobAttemptID,
 		TagOperationID: operation}, true)
 	return revision, added, err
 }
@@ -58,7 +62,17 @@ func (s *Store) ChildJobRuns(ctx context.Context, goalID seam.OpaqueID, limit in
 		return nil, false, fmt.Errorf("goals: child job list needs a positive limit")
 	}
 	started := time.Now()
-	g, err := s.load(goalID)
+	s.attr.mu.Lock()
+	row, known := s.attr.rows[goalID]
+	s.attr.mu.Unlock()
+	if known && !row.commands {
+		return nil, false, nil
+	}
+	job, err := s.readJob(goalID)
+	if err != nil {
+		return nil, false, err
+	}
+	g, err := s.selected(ctx, job, "children")
 	if err != nil {
 		return nil, false, err
 	}
@@ -135,7 +149,7 @@ func childJobViewState(state string) string {
 // ActiveGoalChoices lists the principal's active goals, newest first, for the
 // operator's add-to-goal picker.
 func (s *Store) ActiveGoalChoices(ctx context.Context, principal seam.OpaqueID) ([]seam.JobGoalChoice, error) {
-	goals, err := s.all()
+	goals, err := s.unfinished()
 	if err != nil {
 		return nil, err
 	}

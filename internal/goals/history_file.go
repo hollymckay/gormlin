@@ -3,6 +3,7 @@ package goals
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,8 +53,8 @@ func historyPath(files *filestore.Store, id string) (string, error) {
 // length. It holds one line at a time: line.Rec is only valid during the call. A missing sidecar has no lines. Bytes
 // after the last newline are a write that never finished; they are not given as a line, and the length still counts
 // them so the caller can cut them.
-func readSidecar(path string, each func(line histLine, end int64) error) (size int64, err error) {
-	f, err := os.Open(path)
+func readSidecar(ctx context.Context, path string, each func(line histLine, end int64) error) (size int64, err error) {
+	f, err := openHistory(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return 0, nil
 	}
@@ -61,7 +62,7 @@ func readSidecar(path string, each func(line histLine, end int64) error) (size i
 		return 0, err
 	}
 	defer f.Close()
-	r := bufio.NewReaderSize(f, 64<<10)
+	r := bufio.NewReaderSize(scanReader{ctx, f}, 64<<10)
 	var raw []byte
 	var line histLine
 	var offset int64
@@ -132,14 +133,6 @@ func appendSidecar(path string, lines []byte, want int64, overwrite bool) error 
 	return nil
 }
 
-// cutSidecar shortens the sidecar to size bytes.
-func cutSidecar(path string, size int64) error {
-	if err := os.Truncate(path, size); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
-}
-
 // lineOf is one record's JSON as a sidecar line, newline included.
 func lineOf(list string, index int, raw []byte) ([]byte, error) {
 	line, err := json.Marshal(histLine{List: list, Index: index, Rec: raw})
@@ -158,5 +151,50 @@ func applyLine(h *goalHistory, line histLine) error {
 	if err := l.put(h, line.Index, line.Rec); err != nil {
 		return fmt.Errorf("goals: history %s: %w", line.List, err)
 	}
+	return nil
+}
+
+// A page keeps its open handle, so a reader sees either the old sidecar or
+// the complete repair. Never remove a durable membership from the live file.
+func (s *Store) repairSidecar(g *goal, path string, committed int64, tail []byte) error {
+	src, err := openHistory(path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".goal-repair-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err = io.CopyN(tmp, src, committed); err == nil {
+		_, err = tmp.Write(tail)
+	}
+	if err == nil {
+		err = tmp.Sync()
+	}
+	closeErr := tmp.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	// Only the final rename and publication share the lock. The replacement
+	// is real even if a subsequent append or goal body write fails.
+	a, id := &s.attr, g.id()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err = replaceHistory(tmp.Name(), path); err != nil {
+		return err
+	}
+	if r := a.loading[id]; r != nil {
+		r.stale = true
+	}
+	if row := a.rows[id]; row.layout != nil {
+		row.layout, row.needsLayout = nil, true
+		a.publishLocked(id, row, a.pending[id], nil)
+	}
+	g.layout = nil
 	return nil
 }

@@ -24,26 +24,35 @@ func (s *Store) CompletionAccountingReceiptsForAttempt(ctx context.Context, atte
 	if s == nil || s.homes == nil || attempt == "" {
 		return nil, fmt.Errorf("goals: exact usage attempt is required")
 	}
-	goals, err := s.all()
+	owner, ok := s.attemptOwnerOf(attempt)
+	if !ok {
+		if err := s.ensureAttributionIndex(ctx); err != nil {
+			return nil, err
+		}
+		owner, ok = s.attemptOwnerOf(attempt)
+	}
+	if !ok {
+		return nil, nil
+	}
+	job, err := s.readJob(owner.goal)
+	if isMissingGoal(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	g, err := s.selected(ctx, job, "receipts")
 	if err != nil {
 		return nil, err
 	}
 	refs := make([]seam.GoalCompletionAccountingRef, 0)
 	seen := make(map[seam.OpaqueID]bool)
-	for _, g := range goals {
-		for _, m := range g.body.Memberships {
-			if m.AttemptID != attempt {
-				continue
-			}
-			for _, receipt := range completionReceipts(g) {
-				if receipt.Revision < m.GoalRevision || seen[receipt.ReceiptID] {
-					continue
-				}
-				seen[receipt.ReceiptID] = true
-				refs = append(refs, seam.GoalCompletionAccountingRef{PrincipalID: g.body.PrincipalID, GoalID: g.id(), ReceiptID: receipt.ReceiptID,
-					CompletionRevision: receipt.Revision, MembershipRevision: m.GoalRevision})
-			}
+	for _, receipt := range completionReceipts(g) {
+		if receipt.Revision < owner.revision || seen[receipt.ReceiptID] {
+			continue
 		}
+		seen[receipt.ReceiptID] = true
+		refs = append(refs, seam.GoalCompletionAccountingRef{PrincipalID: g.body.PrincipalID, GoalID: g.id(), ReceiptID: receipt.ReceiptID, CompletionRevision: receipt.Revision, MembershipRevision: owner.revision})
 	}
 	return refs, nil
 }
@@ -52,7 +61,11 @@ func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, goalID 
 	if s == nil || s.homes == nil || goalID == "" {
 		return nil, fmt.Errorf("goals: goal is required")
 	}
-	g, err := s.load(goalID)
+	job, err := s.readJob(goalID)
+	if err != nil {
+		return nil, err
+	}
+	g, err := s.selected(ctx, job, "receipts", "memberships", "children", "unallocated", accountingList)
 	if err != nil {
 		return nil, err
 	}
@@ -60,19 +73,10 @@ func (s *Store) CompletionAccountingReceiptsForGoal(ctx context.Context, goalID 
 	if !missingOnly {
 		return receipts, nil
 	}
-	// Startup repairs only a crash between completion and its first save.
-	return slices.DeleteFunc(receipts, func(r seam.GoalReceipt) bool {
-		for _, saved := range g.body.Accounting {
-			if saved.CompletionReceiptID == r.ReceiptID {
-				s.log.Debug("goal usage already saved at startup", "module", "goals", "goal_id", goalID, "receipt_id", r.ReceiptID)
-				return true
-			}
-		}
-		return false
-	}), nil
+	return slices.DeleteFunc(receipts, g.settled), nil
 }
 
-// CompletedAccountingRecoveryPage walks finished goals in stable keyset
+// CompletedAccountingRecoveryPage walks only queued settlements in stable keyset
 // order. The caller owns the background lifetime and repeats until cursor empty.
 func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor string, limit int) (seam.GoalAccountingRecoveryPage, error) {
 	if s == nil || s.homes == nil {
@@ -88,22 +92,58 @@ func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor stri
 	if err != nil {
 		return seam.GoalAccountingRecoveryPage{}, err
 	}
-	goals, err := s.all()
+	goals, err := s.pendingGoals(ctx)
 	if err != nil {
 		return seam.GoalAccountingRecoveryPage{}, err
 	}
 	out := seam.GoalAccountingRecoveryPage{}
-	var last *goal
+	var last goalRow
 	for _, g := range goals {
-		if (g.body.State != seam.GoalCompleted && g.body.State != seam.GoalStopped) || (afterID != "" && !afterGoalCursor(g.job.CreatedAt, string(g.id()), afterTime, afterID)) {
+		if g.owes&oweAccounting == 0 {
+			continue
+		}
+		if afterID != "" && !afterGoalCursor(g.created, string(g.id), afterTime, afterID) {
 			continue
 		}
 		if len(out.Goals) == limit {
-			out.NextCursor = encodeCursor(stamp(last.job.CreatedAt), string(last.id()))
+			out.NextCursor = encodeCursor(stamp(last.created), string(last.id))
 			break
 		}
-		out.Goals = append(out.Goals, seam.GoalAccountingRecoveryTarget{GoalID: g.id(), PrincipalID: g.body.PrincipalID})
+		out.Goals = append(out.Goals, seam.GoalAccountingRecoveryTarget{GoalID: g.id, PrincipalID: g.principal})
 		last = g
 	}
 	return out, nil
+}
+
+// CompletionInputs excludes past snapshots: only a replay without new
+// evidence needs the actual saved record, and only for this receipt.
+func (s *Store) CompletionInputs(ctx context.Context, principal, id seam.OpaqueID) (seam.GoalView, error) {
+	job, err := s.readJob(id)
+	if err != nil {
+		return seam.GoalView{}, err
+	}
+	g, err := s.selected(ctx, job, "specs", "receipts", "memberships", "children", "unallocated")
+	if err != nil {
+		return seam.GoalView{}, err
+	}
+	if principal != "" && g.body.PrincipalID != principal {
+		return seam.GoalView{}, fmt.Errorf("goals: completion goal unavailable")
+	}
+	return g.detailView(), nil
+}
+func (s *Store) LatestCompletion(ctx context.Context, id, receipt seam.OpaqueID) (seam.GoalAccountingSnapshot, error) {
+	job, err := s.readJob(id)
+	if err != nil {
+		return seam.GoalAccountingSnapshot{}, err
+	}
+	g, err := s.selected(ctx, job, accountingList)
+	if err != nil {
+		return seam.GoalAccountingSnapshot{}, err
+	}
+	for i := len(g.body.Accounting) - 1; i >= 0; i-- {
+		if g.body.Accounting[i].CompletionReceiptID == receipt {
+			return s.snapshotAt(g, i)
+		}
+	}
+	return seam.GoalAccountingSnapshot{}, nil
 }

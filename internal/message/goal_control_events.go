@@ -19,14 +19,14 @@ func (a *Authority) goalInboxControlEvents(ctx context.Context, job *dispatchJob
 	}
 	// A replay uses the exact saved admission, even after another lifecycle
 	// action. The current state/last activation is not this turn's cause.
-	if saved, err := reader.GoalControlEventsForOperation(ctx, job.op.operationID); err != nil || len(saved) > 0 {
+	if saved, err := reader.GoalControlEventsForOperation(ctx, job.cmd.ConversationID, job.op.operationID); err != nil || len(saved) > 0 {
 		return saved, err
 	}
 	ids := make([]seam.OpaqueID, 0, len(job.cmd.InboxBatch))
 	for _, item := range job.cmd.InboxBatch {
 		ids = append(ids, item.ItemID)
 	}
-	return reader.GoalControlEventsForInboxItems(ctx, ids)
+	return reader.GoalControlEventsForInboxItems(ctx, job.cmd.ConversationID, ids)
 }
 
 // mergeToolRoundGoalControlEvents carries saved control facts for items that
@@ -94,7 +94,7 @@ func (a *Authority) adoptDeliveredGoals(ctx context.Context, conversation, opera
 	if reader == nil {
 		return nil, nil
 	}
-	events, err := reader.GoalControlEventsForInboxItems(ctx, ids)
+	events, err := reader.GoalControlEventsForInboxItems(ctx, conversation, ids)
 	if err != nil {
 		a.log.Warn("message: goal of a delivered item unreadable", "module", "message", "decision_point", "goal_adoption", "operation_id", operation,
 			"cause", err.Error(), "effect", "a goal this item woke is not continued by this turn's end")
@@ -150,7 +150,7 @@ func (a *Authority) retainGoalControlAdmissions(ctx context.Context, job *dispat
 	}
 	// Keep only the owner-reconstructed, persisted per-operation view. The
 	// same list is reused on all redispatches, never inferred from prose.
-	events, err := a.goalControlReader().GoalControlEventsForOperation(ctx, job.op.operationID)
+	events, err := a.goalControlReader().GoalControlEventsForOperation(ctx, job.cmd.ConversationID, job.op.operationID)
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (a *Authority) goalControlHistory(ctx context.Context, history seam.Transcr
 			ids = append(ids, entry.OperationID)
 		}
 	}
-	byOperation, err := reader.GoalControlEventsForOperations(ctx, ids)
+	byOperation, err := reader.GoalControlEventsForOperations(ctx, cmd.ConversationID, ids)
 	if err != nil {
 		return nil, fmt.Errorf("read goal control events for prior operations: %w", err)
 	}

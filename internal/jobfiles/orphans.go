@@ -149,7 +149,7 @@ func (s *Store) DeleteOrphanSidecarsDeferred(id, by string, notify *func()) erro
 	}
 	*notify = func() {
 		defer finish()
-		s.changed("")
+		s.changed("", id)
 		for _, rel := range removedPaths {
 			s.log.Info("orphan job sidecar removed by explicit action", "module", "jobs", "job_id", id, "path", rel, "by", by, "kind_known", false)
 		}

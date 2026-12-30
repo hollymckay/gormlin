@@ -59,7 +59,7 @@ func (a *Authority) mergeDeliveredToolRoundHistory(ctx context.Context, history 
 	if len(toolRoundIDs) == 0 {
 		return byOperation
 	}
-	events, err := reader.GoalControlEventsForInboxItems(ctx, toolRoundIDs)
+	events, err := reader.GoalControlEventsForInboxItems(ctx, cmd.ConversationID, toolRoundIDs)
 	if err != nil {
 		cause, _ := diag.RedactOperatorSummary(err.Error())
 		a.logWith(cmd.OperationID, cmd.TraceID).Warn("message: goal control decision history unavailable", "effect", "goal control decision history is omitted from this turn's context",

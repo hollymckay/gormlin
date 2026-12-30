@@ -130,7 +130,7 @@ func (p *pass) considerCommand(t *tally, c *commandCounts, job jobfiles.Job, cut
 // as its work, or a person restored it from the archive within the age. It returns the reason to keep it, or "".
 func (p *pass) commandKept(t *tally, c *commandCounts, job jobfiles.Job, cutoff time.Time, inArchive bool) string {
 	if p.s.cfg.Work != nil {
-		holds, err := p.holdsFor(false)
+		holds, err := p.holdsFor()
 		if err != nil {
 			c.failed++
 			p.itemFailed(t, "holds", job.ID, err)

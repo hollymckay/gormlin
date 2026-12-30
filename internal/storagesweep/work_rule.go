@@ -37,14 +37,14 @@ func notFinishedWork(kind, state string) string {
 // holdsFor returns what the owners say is in use. It reads them at the pass's first need and again every few
 // seconds or every few dozen moves: a goal can start using a job after the read, so the answer is a view of one
 // moment (the rule under the placement lease checks the same view, and the job's own state, again).
-func (p *pass) holdsFor(all bool) (Holds, error) {
+func (p *pass) holdsFor() (Holds, error) {
 	const reuse, moves = 5 * time.Second, 25
 	h := p.holds
-	stale := p.holdsAt.IsZero() || p.s.cfg.Now().Sub(p.holdsAt) > reuse || p.holdsMoves >= moves || (all && h.AnyGoalChildren == nil)
+	stale := p.holdsAt.IsZero() || p.s.cfg.Now().Sub(p.holdsAt) > reuse || p.holdsMoves >= moves
 	if !stale {
 		return h, nil
 	}
-	h, err := p.s.cfg.Work.Holds(p.ctx, all)
+	h, err := p.s.cfg.Work.Holds(p.ctx, false)
 	if err != nil {
 		return Holds{}, err
 	}

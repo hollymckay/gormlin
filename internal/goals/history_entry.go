@@ -2,6 +2,7 @@ package goals
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -13,10 +14,7 @@ import (
 	"github.com/jeffpierce/gormlin/internal/filestore"
 )
 
-// historyStore is the process's memory of every goal's history. The goal file is small (current state only);
-// the history is read from the sidecar once per goal and then kept here, so a goal read or write never reads the
-// sidecar again: this process is the only writer of its goal files and knows what it wrote. A write appends the
-// records that are new or changed (history_save.go); it never rewrites an earlier one.
+// historyStore caches only working goals; finished reads own their data.
 type historyStore struct {
 	files  *filestore.Store
 	log    *slog.Logger
@@ -38,14 +36,11 @@ var processHistory atomic.Pointer[historyStore]
 
 // decodeProcessGoal decodes a retained goal's file and its history for a caller with no Store.
 func decodeProcessGoal(job jobfiles.Job) (*goal, error) {
-	g, err := decodeGoal(job)
-	if err != nil {
-		return nil, err
+	hs := processHistory.Load()
+	if hs == nil {
+		return nil, fmt.Errorf("goals: authority unavailable")
 	}
-	if err = processHistory.Load().attach(g, false); err != nil {
-		return nil, err
-	}
-	return g, nil
+	return hs.selected(context.Background(), job, "children")
 }
 
 // cachedHistory is one goal's history as last read from or written to the sidecar.
@@ -68,22 +63,26 @@ type cachedHistory struct {
 	size, committed int64
 	// What the move of a legacy file dropped or folded, for its log line.
 	migration migrationInfo
+	// repair is the membership tail to restore under the writer lock before the next append.
+	repair []byte
 }
 
 func (hs *historyStore) entry(id string) *cachedHistory {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
-	e := hs.byGoal[id]
+	e, known := hs.byGoal[id]
 	if e == nil {
 		e = &cachedHistory{id: id}
-		hs.byGoal[id] = e
+		if !known {
+			hs.byGoal[id] = e
+		} // a stale reader cannot repopulate a finished goal
 	}
 	return e
 }
 
 // attach lays the goal's history over the body just read from its file. keep says whether the process
 // remembers it (the goals this store works with); a goal read only from the archive is read and let go.
-func (hs *historyStore) attach(g *goal, keep bool) error {
+func (hs *historyStore) attach(ctx context.Context, g *goal, keep bool) error {
 	if hs == nil {
 		return fmt.Errorf("goals: authority unavailable")
 	}
@@ -97,7 +96,7 @@ func (hs *historyStore) attach(g *goal, keep bool) error {
 		}
 		hs.mu.Unlock()
 	}
-	if err := e.ensure(hs, g); err != nil {
+	if err := e.ensure(ctx, hs, g); err != nil {
 		return err
 	}
 	e.mu.Lock()
@@ -108,7 +107,7 @@ func (hs *historyStore) attach(g *goal, keep bool) error {
 }
 
 // ensure reads the goal's history once: from the older inline layout of the goal file, or from the sidecar.
-func (e *cachedHistory) ensure(hs *historyStore, g *goal) error {
+func (e *cachedHistory) ensure(ctx context.Context, hs *historyStore, g *goal) error {
 	e.loadMu.Lock()
 	defer e.loadMu.Unlock()
 	if e.ready {
@@ -121,7 +120,7 @@ func (e *cachedHistory) ensure(hs *historyStore, g *goal) error {
 		e.install(inline, 0, 0, true)
 		return nil
 	}
-	return e.loadSidecar(hs, g.body.HistoryBytes)
+	return e.scanSidecar(ctx, hs, g.body.HistoryBytes)
 }
 
 // legacyHistory reads the history out of a goal file that still holds it inline.
@@ -160,9 +159,13 @@ func (e *cachedHistory) install(h goalHistory, size, committed int64, legacy boo
 
 // loadSidecar reads the sidecar up to the length the goal file records, plus any usage memberships appended
 // after it. A line past that length that is not a membership belongs to a save whose goal file never landed
-// (the process died between the two writes); it is dropped, and the sidecar cut back so a later save cannot
+// (the process died between the two writes); it is ignored and the next writer cuts it back before it can
 // make it count.
 func (e *cachedHistory) loadSidecar(hs *historyStore, committed int64) error {
+	return e.scanSidecar(context.Background(), hs, committed)
+}
+
+func (e *cachedHistory) scanSidecar(ctx context.Context, hs *historyStore, committed int64) error {
 	path, err := historyPath(hs.files, e.id)
 	if err != nil {
 		return err
@@ -170,7 +173,7 @@ func (e *cachedHistory) loadSidecar(hs *historyStore, committed int64) error {
 	var h goalHistory
 	var tail []byte
 	end, lastEnd, dropped, kept := int64(0), int64(0), 0, 0
-	size, err := readSidecar(path, func(ln histLine, at int64) error {
+	size, err := readSidecar(ctx, path, func(ln histLine, at int64) error {
 		lastEnd = at
 		l, ok := histListNamed(ln.List)
 		if !ok {
@@ -198,7 +201,7 @@ func (e *cachedHistory) loadSidecar(hs *historyStore, committed int64) error {
 	if err != nil {
 		return err
 	}
-	restored, without, err := h.restoreNewestRequests(path, committed)
+	restored, without, err := h.restoreNewestRequests(ctx, path, committed)
 	if err != nil {
 		return fmt.Errorf("goals: history of goal %s: %w", e.id, err)
 	}
@@ -212,14 +215,7 @@ func (e *cachedHistory) loadSidecar(hs *historyStore, committed int64) error {
 		committed = end
 	}
 	if torn := size - lastEnd; dropped > 0 || torn > 0 {
-		if err = cutSidecar(path, committed); err != nil {
-			return fmt.Errorf("goals: cut history of goal %s: %w", e.id, err)
-		}
-		if len(tail) > 0 {
-			if err = appendSidecar(path, tail, committed, false); err != nil {
-				return err
-			}
-		}
+		e.repair = append([]byte{}, tail...)
 		hs.log.Warn("goal history: an unfinished save was dropped", "module", "goals", "goal_id", e.id, "dropped_records", dropped,
 			"kept_usage_rows", kept, "torn_bytes", torn, "effect", "usage rows are kept; the state change of the interrupted save did not happen")
 		size = committed + int64(len(tail))

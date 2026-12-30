@@ -85,21 +85,20 @@ func newHistoryCursor(g *goal, q seam.GoalReadQuery, standing seam.OpaqueID) (go
 	return cursor, nil
 }
 
-func seekHistoryRow(g *goal, cursor goalHistoryCursor) (goalHistoryCursor, *goalHistoryRow, error) {
+// Looking ahead to the next record must not materialize its requests.
+func seekHistoryRow(g *goal, cursor goalHistoryCursor) (goalHistoryCursor, goalHistorySource, int64, error) {
 	sources, _ := historySources(cursor.Section)
 	for cursor.Source < len(sources) {
-		row, err := readHistoryRow(g, sources[cursor.Source], cursor.Watermarks[cursor.Source], cursor.Before, cursor.FragmentRow)
-		if err != nil {
-			return cursor, nil, err
-		}
-		if row != nil {
-			return cursor, row, nil
+		src := sources[cursor.Source]
+		pos := historyPositionFor(g, src, cursor.Watermarks[cursor.Source], cursor.Before, cursor.FragmentRow)
+		if pos > 0 {
+			return cursor, src, pos, nil
 		}
 		if cursor.FragmentRow != 0 {
-			return cursor, nil, fmt.Errorf("goals: the fragmented history record is no longer available; restart this section without a cursor")
+			return cursor, src, 0, fmt.Errorf("goals: the fragmented history record is no longer available; restart this section without a cursor")
 		}
 		cursor.Source++
 		cursor.Before = 0
 	}
-	return cursor, nil, nil
+	return cursor, goalHistorySource{}, 0, nil
 }

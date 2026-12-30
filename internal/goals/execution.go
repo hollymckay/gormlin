@@ -45,10 +45,10 @@ func (s *Store) CaptureGoalExecution(ctx context.Context, request seam.GoalExecu
 	}
 	// A delegated turn records the conversation it runs in (child_conversation.go).
 	if request.InheritedParentOperationID != "" || request.InheritedWorkOriginID != "" {
-		return s.noteChildConversation(s.captureInheritedGoalExecution(request))
+		return s.noteChildConversation(s.captureInheritedGoalExecution(ctx, request))
 	}
 	if request.DAGSource != nil {
-		return s.noteChildConversation(s.captureDAGGoalExecution(request))
+		return s.noteChildConversation(s.captureDAGGoalExecution(ctx, request))
 	}
 	if len(request.AmbiguousExplicitGoalIDs) > 0 {
 		s.recordSelection(request, "multiple_active_goals")
@@ -61,7 +61,7 @@ func (s *Store) CaptureGoalExecution(ctx context.Context, request seam.GoalExecu
 			return reply, err
 		}
 	}
-	goals, err := s.all()
+	goals, err := s.unfinished()
 	if err != nil {
 		return seam.GoalExecutionCaptureReply{}, err
 	}

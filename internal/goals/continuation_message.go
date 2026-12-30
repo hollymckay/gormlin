@@ -19,7 +19,7 @@ const (
 // ContinuationMessage renders the saved decision's revision. A retry of the
 // same wake command must carry identical input even if the goal has advanced.
 func (s *Store) ContinuationMessage(decision seam.GoalContinuationDecision) (string, error) {
-	g, err := s.load(decision.GoalID)
+	g, err := s.loadForUpdate(decision.GoalID)
 	if err != nil {
 		return "", err
 	}

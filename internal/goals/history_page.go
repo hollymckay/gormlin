@@ -30,12 +30,16 @@ func buildHistoryPage(g *goal, base seam.GoalReadReply,
 	cursor goalHistoryCursor, limit, maxBytes int) (seam.GoalReadReply, error) {
 	var records []seam.GoalHistoryRecord
 	for len(records) < limit {
-		position, row, err := seekHistoryRow(g, cursor)
+		position, source, pos, err := seekHistoryRow(g, cursor)
 		if err != nil {
 			return base, err
 		}
-		if row == nil {
+		if pos == 0 {
 			return historyPageReply(base, records, position, true), nil
+		}
+		row, err := readHistoryRow(g, source, pos)
+		if err != nil {
+			return base, err
 		}
 		cursor = position
 		record := row.record
@@ -50,15 +54,15 @@ func buildHistoryPage(g *goal, base seam.GoalReadReply,
 		}
 		after := cursor
 		after.Before, after.FragmentRow, after.Offset, after.RecordDigest = row.rowID, 0, 0, ""
-		after, next, err := seekHistoryRow(g, after)
+		after, _, next, err := seekHistoryRow(g, after)
 		if err != nil {
 			return base, err
 		}
 		if cursor.FragmentRow == 0 && record.TotalBytes <= maxBytes {
-			candidate := historyPageReply(base, append(records, record), after, next == nil)
+			candidate := historyPageReply(base, append(records, record), after, next == 0)
 			if historyReplyFits(candidate, maxBytes) {
 				records, cursor = candidate.History.Records, after
-				if next == nil {
+				if next == 0 {
 					return candidate, nil
 				}
 				continue
@@ -67,7 +71,7 @@ func buildHistoryPage(g *goal, base seam.GoalReadReply,
 		if len(records) > 0 {
 			return historyPageReply(base, records, cursor, false), nil
 		}
-		return fragmentHistoryRecord(base, cursor, after, row, record, offset, next == nil, maxBytes)
+		return fragmentHistoryRecord(base, cursor, after, row, record, offset, next == 0, maxBytes)
 	}
 	return historyPageReply(base, records, cursor, false), nil
 }

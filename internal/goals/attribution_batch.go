@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -27,7 +28,7 @@ import (
 //
 // The same index answers "which goal owns this attempt / child origin" without decoding every goal. It is
 // built once, lazily, from the goals the store holds; after that it follows the writes made here. Lock order:
-// attr.buildMu and attr.mu are leaves (attr.mu is never held across file I/O).
+// attr.mu is a leaf. Only the final rename of a repaired sidecar needs it, never the copy or sync.
 
 // attributionFlushEvery is the longest a staged membership waits before it is written.
 var attributionFlushEvery = 30 * time.Second
@@ -48,13 +49,8 @@ func (s *Store) AttributeWokenChildUsage(ctx context.Context, snapshot seam.Goal
 // row reaches the file with the goal's next save or the timer, whichever is first.
 func (s *Store) stageMembership(goalID seam.OpaqueID, rec membershipRecord) {
 	s.attr.mu.Lock()
-	if s.attr.attempt != nil {
-		s.attr.attempt[rec.AttemptID] = attemptOwner{goal: goalID, revision: rec.GoalRevision, role: rec.WorkRole}
-	}
-	if s.attr.pending == nil {
-		s.attr.pending = map[seam.OpaqueID][]membershipRecord{}
-	}
-	s.attr.pending[goalID] = append(s.attr.pending[goalID], rec)
+	a := &s.attr
+	a.publishLocked(goalID, a.rows[goalID], append(a.pending[goalID], rec), []membershipRecord{rec})
 	s.armFlushLocked(goalID)
 	s.attr.mu.Unlock()
 }
@@ -70,17 +66,27 @@ func (s *Store) armFlushLocked(goalID seam.OpaqueID) {
 	s.attr.timers[goalID] = time.AfterFunc(attributionFlushEvery, func() { s.flushGoalAttribution(goalID, "interval") })
 }
 
-// overlay lays the goal's staged memberships over the body just read, so every reader sees them. A row already
+// decodeWithStaged lays the goal's staged memberships over the body just read, so every reader sees them. A row already
 // in the body (written by a save that has not yet settled) is not added twice.
-func (s *Store) overlay(g *goal) {
+func (s *Store) decodeWithStaged(ctx context.Context, job jobfiles.Job) (*goal, error) {
+	staged := s.staged(seam.OpaqueID(job.ID))
+	g, err := s.decode(ctx, job, true)
+	if err == nil {
+		g.overlay(staged)
+	}
+	return g, err
+}
+
+func (s *Store) staged(id seam.OpaqueID) []membershipRecord {
 	s.attr.mu.Lock()
-	staged := s.attr.pending[g.id()]
+	defer s.attr.mu.Unlock()
+	return s.attr.pending[id]
+}
+
+func (g *goal) overlay(staged []membershipRecord) {
 	if len(staged) == 0 {
-		s.attr.mu.Unlock()
 		return
 	}
-	staged = append([]membershipRecord(nil), staged...)
-	s.attr.mu.Unlock()
 	have := make(map[seam.OpaqueID]struct{}, len(g.body.Memberships))
 	for _, m := range g.body.Memberships {
 		have[m.AttemptID] = struct{}{}
@@ -92,48 +98,57 @@ func (s *Store) overlay(g *goal) {
 	}
 }
 
-// settleStaged drops the goal's staged rows that the saved body now holds and reports how many it dropped. When
-// rows remain (staged during the save) the timer is kept or re-armed; when none do it is stopped.
-func (s *Store) settleStaged(goalID seam.OpaqueID, saved []membershipRecord) int {
-	s.attr.mu.Lock()
-	defer s.attr.mu.Unlock()
-	staged := s.attr.pending[goalID]
-	if len(staged) == 0 {
-		return 0
-	}
-	have := make(map[seam.OpaqueID]struct{}, len(saved))
-	for _, m := range saved {
-		have[m.AttemptID] = struct{}{}
-	}
-	rest := staged[:0:0]
-	for _, m := range staged {
-		if _, ok := have[m.AttemptID]; !ok {
-			rest = append(rest, m)
+// publishLocked is the only writer of the directory, staged tail and request
+// owners. The caller holds attr.mu. A zero row evicts the disk projection,
+// not the tail; linked contains the memberships entering this projection.
+func (a *attribution) publishLocked(id seam.OpaqueID, row goalRow, staged, linked []membershipRecord) {
+	if row.id == "" {
+		// Invalidate only the disk projection. All staged links below
+		// survive a move; only a confirmed deletion passes an empty tail.
+		if _, exists := a.rows[id]; exists || len(staged) == 0 {
+			for attempt, owner := range a.attempt {
+				if owner.goal == id {
+					delete(a.attempt, attempt)
+				}
+			}
 		}
-	}
-	done := len(staged) - len(rest)
-	if len(rest) == 0 {
-		delete(s.attr.pending, goalID)
-		if t := s.attr.timers[goalID]; t != nil {
-			t.Stop()
-			delete(s.attr.timers, goalID)
-		}
+		delete(a.rows, id)
+		linked = staged
 	} else {
-		s.attr.pending[goalID] = rest
-		s.armFlushLocked(goalID)
+		if len(staged) != 0 && row.state == seam.GoalCompleted {
+			row.owes |= oweAccounting
+		}
+		a.rows[id] = row
 	}
-	return done
+	for _, m := range linked {
+		if o, ok := a.attempt[m.AttemptID]; !ok || o.goal == id {
+			a.attempt[m.AttemptID] = attemptOwner{id, m.GoalRevision, m.WorkRole}
+		}
+	}
+	if len(staged) > 0 {
+		a.pending[id] = staged
+		return
+	}
+	delete(a.pending, id)
+	if t := a.timers[id]; t != nil {
+		t.Stop()
+		delete(a.timers, id)
+	}
 }
 
-func (s *Store) dropStaged(goalID seam.OpaqueID) int {
-	s.attr.mu.Lock()
-	defer s.attr.mu.Unlock()
-	n := len(s.attr.pending[goalID])
-	delete(s.attr.pending, goalID)
-	if t := s.attr.timers[goalID]; t != nil {
-		t.Stop()
-		delete(s.attr.timers, goalID)
-	}
+// An active lookup also reports an archived goal as missing. Its staged
+// requests are still owned, even if the timer fires before restore.
+func (s *Store) deleted(id seam.OpaqueID) bool {
+	_, _, err := s.homes.Jobs.ReadRetainedKindExact(KindGoal, string(id))
+	return errors.Is(err, jobfiles.ErrRetainedEnvelopeMissing)
+}
+
+func (s *Store) dropDeleted(id seam.OpaqueID) int {
+	a := &s.attr
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := len(a.pending[id])
+	a.dropChanged(id, nil)
 	return n
 }
 
@@ -153,7 +168,7 @@ func (s *Store) flushGoalAttribution(goalID seam.OpaqueID, trigger string) error
 	}
 	unlock := s.lockGoal(goalID, "flush_usage_attribution")
 	defer unlock()
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err == nil {
 		g.trigger = trigger
 		err = s.save(g)
@@ -161,9 +176,8 @@ func (s *Store) flushGoalAttribution(goalID seam.OpaqueID, trigger string) error
 	if err == nil {
 		return nil
 	}
-	var typed seam.TypedError
-	if errors.As(err, &typed) && typed.Code == seam.CodeJobMissing {
-		s.log.Warn("goal usage attribution dropped", "module", "goals", "goal_id", goalID, "attempts", s.dropStaged(goalID), "trigger", trigger,
+	if isMissingGoal(err) && s.deleted(goalID) {
+		s.log.Warn("goal usage attribution dropped", "module", "goals", "goal_id", goalID, "attempts", s.dropDeleted(goalID), "trigger", trigger,
 			"cause", err.Error(), "effect", "the goal no longer exists, so its staged usage rows have nowhere to go")
 		return err
 	}

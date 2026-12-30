@@ -16,7 +16,7 @@ func (s *Store) InboxLifecycleCause(ctx context.Context, item seam.InboxItem) (s
 	if !bound {
 		return "goal_lifecycle_binding_unavailable", nil
 	}
-	g, err := s.load(binding.GoalID)
+	g, err := s.loadForUpdate(binding.GoalID)
 	if err != nil {
 		return "", err
 	}

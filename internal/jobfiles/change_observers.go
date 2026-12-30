@@ -16,13 +16,21 @@ type kindObservers struct {
 
 type kindObserver struct {
 	id int
-	fn func(kind string)
+	fn func(kind, jobID string)
 }
 
 // ObserveChanges registers fn to be told that a job file of a kind was written, moved or deleted, after the
 // write is visible. kind is "" when a move or delete does not know it. fn runs on the writer's goroutine and
 // must only record the change and return. The returned stop removes it.
 func (s *Store) ObserveChanges(fn func(kind string)) (stop func()) {
+	if fn == nil {
+		return func() {}
+	}
+	return s.ObserveJobChanges(func(kind, _ string) { fn(kind) })
+}
+
+// ObserveJobChanges includes the affected ID; a kind-wide sidecar notice has no ID.
+func (s *Store) ObserveJobChanges(fn func(kind, jobID string)) (stop func()) {
 	if s == nil || s.rootAuthority == nil || fn == nil {
 		return func() {}
 	}
@@ -57,10 +65,10 @@ func (s *Store) ObserveChanges(fn func(kind string)) (stop func()) {
 	}
 }
 
-func (o *kindObservers) notify(kind string) {
+func (o *kindObservers) notify(kind, jobID string) {
 	if p := o.list.Load(); p != nil {
 		for _, k := range *p {
-			k.fn(kind)
+			k.fn(kind, jobID)
 		}
 	}
 }

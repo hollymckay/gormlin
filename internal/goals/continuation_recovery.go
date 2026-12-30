@@ -39,7 +39,7 @@ func (s *Store) ListUnboundContinuationRecovery(ctx context.Context, principal, 
 	if err != nil {
 		return ContinuationRecoveryPage{}, err
 	}
-	goals, err := s.all()
+	goals, err := s.unfinished()
 	if err != nil {
 		return ContinuationRecoveryPage{}, err
 	}
@@ -140,7 +140,7 @@ func hasLaterLifecycleCommand(g *goal, revision uint64) bool {
 	return false
 }
 
-func (s *Store) RecordContinuationRecoveryObservation(ctx context.Context, decisionID seam.OpaqueID, observation seam.GoalContinuationRecoveryObservation) error {
+func (s *Store) RecordContinuationRecoveryObservation(ctx context.Context, goalID, decisionID seam.OpaqueID, observation seam.GoalContinuationRecoveryObservation) error {
 	if decisionID == "" || !validRecoveryObservation(observation) {
 		return fmt.Errorf("goals: exact continuation recovery observation required")
 	}
@@ -153,13 +153,8 @@ func (s *Store) RecordContinuationRecoveryObservation(ctx context.Context, decis
 	if err != nil {
 		return err
 	}
-	// Find the goal the decision belongs to (a lock-free scan), then change that goal under its own lock from a fresh read.
-	found, _, err := s.findDecision(decisionID)
-	if err != nil {
-		return err
-	}
-	defer s.lockGoal(found.id(), "record_continuation_recovery")()
-	g, err := s.load(found.id())
+	defer s.lockGoal(goalID, "record_continuation_recovery")()
+	g, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return err
 	}

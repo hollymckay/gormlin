@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -10,8 +11,9 @@ import (
 
 // historyPlan is what a save appends to the sidecar: the records that are new or changed since the last save.
 type historyPlan struct {
-	lines   []byte
-	records int
+	positions []appendedPosition
+	lines     []byte
+	records   int
 	// nonFact is true when any record is not a usage membership: the goal file must then be written, to commit them.
 	nonFact bool
 	hashes  map[string][]uint64
@@ -22,7 +24,7 @@ type historyPlan struct {
 // size of the change, plus one hash of each record of the few mutable lists.
 func (e *cachedHistory) plan(h *goalHistory) (historyPlan, error) {
 	e.mu.Lock()
-	counts, hashes := e.counts, e.hashes
+	counts, hashes, memberships := e.counts, e.hashes, e.h.Memberships
 	e.mu.Unlock()
 	p := historyPlan{hashes: map[string][]uint64{}}
 	for _, l := range histLists {
@@ -32,7 +34,7 @@ func (e *cachedHistory) plan(h *goalHistory) (historyPlan, error) {
 			next = append([]uint64(nil), hashes[l.name]...)
 		}
 		for i := 0; i < n; i++ {
-			if i < base && !l.mutable {
+			if i < base && !l.mutable && (!l.fact || h.Memberships[i].OriginID == memberships[i].OriginID) {
 				continue
 			}
 			raw, err := json.Marshal(l.record(h, i))
@@ -53,6 +55,7 @@ func (e *cachedHistory) plan(h *goalHistory) (historyPlan, error) {
 					next = append(next, recordHash(raw))
 				}
 			}
+			p.positions = append(p.positions, appendedPosition{l.name, i, historyPosition{int64(len(p.lines)), int64(len(line))}})
 			p.lines = append(p.lines, line...)
 			p.records++
 			p.nonFact = p.nonFact || !l.fact
@@ -112,7 +115,7 @@ func (e *cachedHistory) commit(p historyPlan, h *goalHistory, wrote bool) {
 
 // saveOutcome says what one save did, for the caller's log line.
 type saveOutcome struct {
-	skipped      bool // nothing had changed: nothing was written
+	skipped      bool // no new records or goal body
 	fileWritten  bool
 	fileBytes    int
 	records      int   // history records appended
@@ -120,17 +123,18 @@ type saveOutcome struct {
 	historyBytes int64 // the sidecar's length after the save
 }
 
-// save writes one goal: the records that changed go to the end of its sidecar, then the small goal file is
+// saveHistory writes one goal: the records that changed go to the end of its sidecar, then the small goal file is
 // replaced. The caller holds the goal's lock. A save whose only change is usage memberships appends them and
 // leaves the goal file alone (nothing else changed, so there is nothing to commit); a crash then loses nothing,
 // because a membership past the file's recorded length is kept at load (history_entry.go). When the goal file
 // write fails the appended lines are left; the next save cuts them back before it appends (appendSidecar).
-func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, err error) {
+func (s *Store) saveHistory(jobs *jobfiles.Store, g *goal) (out saveOutcome, err error) {
+	hs := s.hist
 	e := g.hist
 	if e == nil {
 		// A goal created in this process: no file and no sidecar yet.
 		e = hs.entry(string(g.id()))
-		if err = e.ensure(hs, g); err != nil {
+		if err = e.ensure(context.Background(), hs, g); err != nil {
 			return out, err
 		}
 		g.hist = e
@@ -152,10 +156,21 @@ func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, er
 	if err != nil {
 		return out, err
 	}
+	// A detached reader may have raced an append. Never truncate while
+	// reading; only the writer, under this goal's lock, can discard a tail.
+	if e.repair != nil {
+		if err = s.repairSidecar(g, path, committed, e.repair); err != nil {
+			return out, err
+		}
+		e.repair = nil
+	}
 	if !p.nonFact && !legacy && unchangedOnDisk(g.read, job) {
 		if p.records == 0 {
 			out.skipped, out.historyBytes = true, size
 			return out, nil
+		}
+		if err = g.advanceLayout(p); err != nil {
+			return out, err
 		}
 		if err = appendSidecar(path, p.lines, size, false); err != nil {
 			return out, err
@@ -169,6 +184,9 @@ func (hs *historyStore) save(jobs *jobfiles.Store, g *goal) (out saveOutcome, er
 		base = 0
 	}
 	g.body.HistoryBytes = base + int64(len(p.lines))
+	if err = g.advanceLayout(p); err != nil {
+		return out, err
+	}
 	if job, err = g.encode(); err != nil {
 		g.body.HistoryBytes = committed
 		return out, err

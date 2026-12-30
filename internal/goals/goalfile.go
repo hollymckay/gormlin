@@ -113,22 +113,30 @@ type childJobWakeRecord struct {
 
 // goal is one loaded goal file.
 type goal struct {
-	job  jobfiles.Job
-	body goalBody
+	ownsMemberships bool // cloned before a repair adds provenance to an existing membership
+	job             jobfiles.Job
+	body            goalBody
 	// read is the file as it was read from disk, or as it was last written;
 	// a save that would write the same again is skipped.
 	read jobfiles.Job
 	// trigger names why a save that writes staged usage memberships was made (attribution_batch.go).
 	trigger string
 	// hist is the goal's history as the process remembers it (history_entry.go); nil for a goal not yet saved.
-	hist *cachedHistory
+	hist   *cachedHistory
+	disk   *historyDirectory // only for one history page of a finished goal
+	layout *historyLayout    // immutable offsets of a terminal goal, shared with its index row
 }
 
 func (g *goal) id() seam.OpaqueID { return seam.OpaqueID(g.job.ID) }
 
 // revision is the number of specification revisions: the goal's current
 // revision is simply how many times its plan or state has been committed.
-func (g *goal) revision() uint64 { return uint64(len(g.body.Specs)) }
+func (g *goal) revision() uint64 {
+	if g.disk != nil {
+		return uint64(len(g.disk.rows["specs"]))
+	}
+	return uint64(len(g.body.Specs))
+}
 
 // commitRevision appends the current spec and state as the next revision.
 func (g *goal) commitRevision(at time.Time) uint64 {

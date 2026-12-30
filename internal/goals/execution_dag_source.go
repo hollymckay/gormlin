@@ -10,7 +10,7 @@ import (
 
 // captureDAGGoalExecution attributes a Jobs worker to the goal of the agent
 // that started its run, when there was one. The caller holds the operation's lock (CaptureGoalExecution).
-func (s *Store) captureDAGGoalExecution(request seam.GoalExecutionCapture) (seam.GoalExecutionCaptureReply, error) {
+func (s *Store) captureDAGGoalExecution(ctx context.Context, request seam.GoalExecutionCapture) (seam.GoalExecutionCaptureReply, error) {
 	source := request.DAGSource
 	if request.WorkRole != "delegated" || source == nil || source.OperationID != request.OperationID ||
 		source.WorkOriginID == "" || source.RunID == "" || source.TaskID == "" || source.AttemptID == "" || source.ParentConversationID == "" || source.ParentStandingAgentID == "" ||
@@ -42,7 +42,7 @@ func (s *Store) captureDAGGoalExecution(request seam.GoalExecutionCapture) (seam
 		if request.ExplicitGoalID != "" && request.ExplicitGoalID != parent.GoalID {
 			return seam.GoalExecutionCaptureReply{}, fmt.Errorf("goals: Jobs caller snapshot differs from the explicit goal wake")
 		}
-		linked, ok, err := s.linkChildToParent(source.CallerOperationID, source.WorkOriginID)
+		linked, ok, err := s.linkChildToParent(ctx, source.CallerOperationID, source.WorkOriginID)
 		if err != nil {
 			return seam.GoalExecutionCaptureReply{}, err
 		}
@@ -58,7 +58,7 @@ func (s *Store) captureDAGGoalExecution(request seam.GoalExecutionCapture) (seam
 	if _, ok := s.ops.selection(source.CallerOperationID); !ok {
 		// The caller's operation ended with an earlier process; the run file is the
 		// durable record of what it was attributed to.
-		return s.captureRestartedDAGSource(request, source)
+		return s.captureRestartedDAGSource(ctx, request, source)
 	}
 	if request.ExplicitGoalID != "" {
 		return seam.GoalExecutionCaptureReply{}, fmt.Errorf("goals: explicit goal does not override a non-selected Jobs caller")
@@ -76,9 +76,13 @@ func (s *Store) GoalExecutionForDAGWorkOrigin(ctx context.Context, runID, origin
 	if runID == "" || origin == "" {
 		return seam.GoalExecutionCaptureReply{}, fmt.Errorf("goals: exact DAG run and work origin required")
 	}
-	child, ok := s.childOf(origin)
-	if !ok {
-		return seam.GoalExecutionCaptureReply{}, nil
+	id, err := s.childOwner(ctx, origin)
+	if err != nil || id == "" {
+		return seam.GoalExecutionCaptureReply{}, err
+	}
+	child, ok, err := s.childOnGoal(ctx, id, origin)
+	if err != nil || !ok {
+		return seam.GoalExecutionCaptureReply{}, err
 	}
 	// The newest capture wins, by the order the workers' sources were put
 	// (oldest first), never by CapturedAt: the clock can step back.
@@ -105,7 +109,7 @@ func (s *Store) GoalExecutionForDAGWorkOrigin(ctx context.Context, runID, origin
 		if !sawSource {
 			// No worker snapshot in this process: the run was submitted before
 			// a restart. The goal file's link to the origin is the durable record.
-			reply, err := s.childOriginExecution("", origin)
+			reply, err := s.childOriginExecution(ctx, "", origin)
 			if err != nil || reply.Selected {
 				return reply, err
 			}
@@ -120,7 +124,7 @@ func (s *Store) GoalExecutionForDAGWorkOrigin(ctx context.Context, runID, origin
 // is in memory. The run file recorded the goal at submission: none means the
 // run was never goal-attributed; a goal is re-linked at the revision the run
 // recorded, exactly as the live path links it. The caller holds the operation's lock.
-func (s *Store) captureRestartedDAGSource(request seam.GoalExecutionCapture, source *seam.DAGGoalSource) (seam.GoalExecutionCaptureReply, error) {
+func (s *Store) captureRestartedDAGSource(ctx context.Context, request seam.GoalExecutionCapture, source *seam.DAGGoalSource) (seam.GoalExecutionCaptureReply, error) {
 	if request.ExplicitGoalID != "" {
 		return seam.GoalExecutionCaptureReply{}, fmt.Errorf("goals: explicit goal does not override a Jobs run whose caller ended with an earlier process")
 	}
@@ -131,7 +135,7 @@ func (s *Store) captureRestartedDAGSource(request seam.GoalExecutionCapture, sou
 			"caller_operation_id", source.CallerOperationID, "cause", "caller_operation_ended_with_earlier_process", "outcome", "run_not_goal_attributed")
 		return seam.GoalExecutionCaptureReply{Reason: "inherited_parent_not_goal_attributed"}, nil
 	}
-	g, err := s.load(source.RunGoalID)
+	g, err := s.loadForUpdate(source.RunGoalID)
 	if err != nil {
 		return seam.GoalExecutionCaptureReply{}, err
 	}
@@ -142,7 +146,7 @@ func (s *Store) captureRestartedDAGSource(request seam.GoalExecutionCapture, sou
 	if g.body.StandingAgentID != source.ParentStandingAgentID {
 		return seam.GoalExecutionCaptureReply{}, fmt.Errorf("goals: the run's goal belongs to another standing agent than its Jobs parent")
 	}
-	if _, err = s.linkChildRecord(source.RunGoalID, childRecord{WorkOriginID: source.WorkOriginID, GoalRevision: source.RunGoalRevision, ParentOperationID: source.CallerOperationID}); err != nil {
+	if _, err = s.linkChildRecord(ctx, source.RunGoalID, childRecord{WorkOriginID: source.WorkOriginID, GoalRevision: source.RunGoalRevision, ParentOperationID: source.CallerOperationID}); err != nil {
 		return seam.GoalExecutionCaptureReply{}, err
 	}
 	snapshot := seam.GoalExecutionSnapshot{OperationID: request.OperationID, GoalID: source.RunGoalID, GoalRevision: source.RunGoalRevision,

@@ -32,7 +32,7 @@ func (s *Store) ChildWakeObsolete(ctx context.Context, goalID, decisionID seam.O
 	if err := ctx.Err(); err != nil {
 		return ChildWakeObsolescence{}, false, err
 	}
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return ChildWakeObsolescence{}, false, err
 	}

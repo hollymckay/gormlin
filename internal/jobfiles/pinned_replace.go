@@ -155,7 +155,7 @@ func (s *Store) replaceRetainedPinnedWithKind(ctx context.Context, expected, nex
 	}
 	*notify = func() {
 		defer finishNotice()
-		s.changed(expected.Kind)
+		s.changed(expected.Kind, expected.ID)
 		if committed {
 			s.log.Info("job file replaced after exact comparison", "module", "jobs", "job_id", next.ID, "kind", next.Kind, "state", next.State, "cause", next.Cause)
 		}

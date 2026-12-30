@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/jeffpierce/gormlin/internal/conversation"
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -68,4 +69,20 @@ func (r targetResolver) ResolveGoalTarget(ctx context.Context, principal, standi
 	}
 	return seam.GoalTarget{PrincipalID: principal, StandingAgentID: standing, Original: original, Current: latest,
 		SuccessorLinks: links, ChainState: state}, nil
+}
+
+func (r targetResolver) GoalPredecessors(ctx context.Context, id seam.OpaqueID) ([]seam.OpaqueID, error) {
+	chain := []seam.OpaqueID{id}
+	for r.reader != nil {
+		link, err := r.reader.ReadContextPredecessor(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		id = link.Predecessor.ConversationID
+		if link.Phase != "committed" || id == "" || slices.Contains(chain, id) {
+			break
+		}
+		chain = append(chain, id)
+	}
+	return chain, nil
 }

@@ -41,21 +41,29 @@ func (s *Store) parentSnapshotOf(g *goal, c childRecord) (snap seam.GoalExecutio
 // ended with an earlier process. Only a child still outstanding resolves, so a
 // replay never rewrites a settled outcome. parentResource, when set, must be
 // the link's parent operation.
-func (s *Store) GoalExecutionForChildOrigin(_ context.Context, parentResource, origin seam.OpaqueID) (seam.GoalExecutionCaptureReply, error) {
+func (s *Store) GoalExecutionForChildOrigin(ctx context.Context, parentResource, origin seam.OpaqueID) (seam.GoalExecutionCaptureReply, error) {
 	if origin == "" {
 		return seam.GoalExecutionCaptureReply{}, fmt.Errorf("goals: exact child work origin required")
 	}
-	return s.childOriginExecution(parentResource, origin)
+	return s.childOriginExecution(ctx, parentResource, origin)
 }
 
 // childOriginExecution reads the goal file's durable link; it takes no lock.
-func (s *Store) childOriginExecution(parentResource, origin seam.OpaqueID) (seam.GoalExecutionCaptureReply, error) {
-	goals, err := s.all()
+func (s *Store) childOriginExecution(ctx context.Context, parentResource, origin seam.OpaqueID) (seam.GoalExecutionCaptureReply, error) {
+	id, err := s.childOwner(ctx, origin)
+	if err != nil || id == "" {
+		return seam.GoalExecutionCaptureReply{}, err
+	}
+	job, err := s.readJob(id)
 	if err != nil {
 		return seam.GoalExecutionCaptureReply{}, err
 	}
-	g, idx := findChild(goals, origin)
-	if g == nil {
+	g, err := s.selected(ctx, job, "children", "specs")
+	if err != nil {
+		return seam.GoalExecutionCaptureReply{}, err
+	}
+	idx := childIndex(g, origin)
+	if idx < 0 {
 		return seam.GoalExecutionCaptureReply{}, nil
 	}
 	c := g.body.Children[idx]

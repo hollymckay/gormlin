@@ -240,7 +240,7 @@ func (s *Store) writeEnvelope(job Job, onlyAbsent bool, notify *func(), reservat
 	var envelopeWrite, indexUpdate time.Duration
 	*notify = func() {
 		defer finish()
-		s.changed(job.Kind)
+		s.changed(job.Kind, job.ID)
 		if committed && report == nil {
 			args := []any{"module", "jobs", "job_id", job.ID, "kind", job.Kind, "state", job.State, "cause", job.Cause, "bytes", bytes}
 			if onlyAbsent && job.Kind == TrackedChildKind {

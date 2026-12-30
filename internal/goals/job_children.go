@@ -42,7 +42,7 @@ func (s *Store) LinkGoalChildJobToParentOperation(ctx context.Context, parentOpe
 		return seam.GoalExecutionSnapshot{}, false, err
 	}
 	defer finish()
-	parent, found, added, err := s.linkRecordToParent(parentOperationID,
+	parent, found, added, err := s.linkRecordToParent(ctx, parentOperationID,
 		childRecord{WorkOriginID: job.JobID, Kind: childKindJob, JobAttemptID: job.JobAttemptID, startedAt: record.CreatedAt})
 	if err != nil || !found {
 		return parent, found, err
@@ -63,18 +63,20 @@ func (s *Store) RecordGoalChildJobOutcome(ctx context.Context, job seam.JobTarge
 	if observed.IsZero() {
 		observed = time.Now().UTC()
 	}
-	// A child origin belongs to one goal for good, so the owner is found by a lock-free scan; the outcome is
+	// A child origin belongs to one goal for good, so the owner is found by a table lookup; the outcome is
 	// then recorded on that goal's own fresh read, under its lock.
-	goals, err := s.all()
+	id, err := s.childOwner(ctx, job.JobID)
 	if err != nil {
 		return ChildJobOutcome{}, false, err
 	}
-	found, _ := findChild(goals, job.JobID)
-	if found == nil {
+	if id == "" {
 		return ChildJobOutcome{}, false, nil
 	}
-	defer s.lockGoal(found.id(), "record_child_job_outcome")()
-	g, err := s.load(found.id())
+	defer s.lockGoal(id, "record_child_job_outcome")()
+	g, err := s.loadForUpdate(id)
+	if isMissingGoal(err) {
+		return ChildJobOutcome{}, false, nil
+	}
 	if err != nil {
 		return ChildJobOutcome{}, false, err
 	}
@@ -181,7 +183,19 @@ func childJobBoundary(g *goal, d seam.GoalContinuationDecision) bool {
 // OutstandingChildJobs lists every command job a goal still awaits, for the
 // restart pass that resolves jobs which ended while no observer was composed.
 func (s *Store) OutstandingChildJobs(ctx context.Context) ([]seam.JobTarget, error) {
-	goals, err := s.all()
+	goals, err := s.recovering(ctx, oweCommand, "children")
+	return outstandingTargets(goals, err)
+}
+
+// WorkingChildJobs is the restart path before continuations are admitted.
+// The independent wake watcher also reconciles terminal parents.
+func (s *Store) WorkingChildJobs(ctx context.Context) ([]seam.JobTarget, error) {
+	if err := s.indexWorking(ctx); err != nil {
+		return nil, err
+	}
+	return outstandingTargets(s.unfinished())
+}
+func outstandingTargets(goals []*goal, err error) ([]seam.JobTarget, error) {
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +212,11 @@ func (s *Store) OutstandingChildJobs(ctx context.Context) ([]seam.JobTarget, err
 
 // ChildJobOrigins returns the work origins of a goal's command job children.
 func (s *Store) ChildJobOrigins(ctx context.Context, goalID seam.OpaqueID) (map[seam.OpaqueID]bool, error) {
-	g, err := s.load(goalID)
+	job, err := s.readJob(goalID)
+	if err != nil {
+		return nil, err
+	}
+	g, err := s.selected(ctx, job, "children")
 	if err != nil {
 		return nil, err
 	}

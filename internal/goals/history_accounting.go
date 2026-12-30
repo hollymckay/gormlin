@@ -1,6 +1,7 @@
 package goals
 
 import (
+	"context"
 	"slices"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -25,14 +26,17 @@ func (h *goalHistory) dropReplacedRequests() {
 			if !copied {
 				h.Accounting, copied = slices.Clone(h.Accounting), true
 			}
-			r := &h.Accounting[i]
-			r.Requests, r.Accounting.Attempts = requestsReplaced, []seam.GoalAttemptAccounting{}
-			r.Accounting.Breakdowns = slices.Clone(r.Accounting.Breakdowns)
-			for j := range r.Accounting.Breakdowns {
-				r.Accounting.Breakdowns[j].AttemptIDs = []seam.OpaqueID{}
-			}
+			dropRequests(&h.Accounting[i])
 		}
 		newer[id] = true
+	}
+}
+
+func dropRequests(r *seam.GoalAccountingSnapshot) {
+	r.Requests, r.Accounting.Attempts = requestsReplaced, []seam.GoalAttemptAccounting{}
+	r.Accounting.Breakdowns = slices.Clone(r.Accounting.Breakdowns)
+	for j := range r.Accounting.Breakdowns {
+		r.Accounting.Breakdowns[j].AttemptIDs = []seam.OpaqueID{}
 	}
 }
 
@@ -43,7 +47,7 @@ func holdsRequests(a seam.GoalAccountingView) bool {
 // restoreNewestRequests reads the requests of a completion's newest usage record again when they were dropped while the
 // sidecar was read: a later line can put another completion at the position of the record that was newer. It returns how
 // many records it restored and how many are held without their requests.
-func (h *goalHistory) restoreNewestRequests(path string, committed int64) (restored, without int, err error) {
+func (h *goalHistory) restoreNewestRequests(ctx context.Context, path string, committed int64) (restored, without int, err error) {
 	lost, newer := map[int]bool{}, map[seam.OpaqueID]bool{}
 	for i := len(h.Accounting) - 1; i >= 0; i-- {
 		r := h.Accounting[i]
@@ -57,7 +61,7 @@ func (h *goalHistory) restoreNewestRequests(path string, committed int64) (resto
 	if len(lost) == 0 {
 		return 0, without, nil
 	}
-	_, err = readSidecar(path, func(ln histLine, at int64) error {
+	_, err = readSidecar(ctx, path, func(ln histLine, at int64) error {
 		if ln.List != accountingList || at > committed || !lost[ln.Index] {
 			return nil
 		}

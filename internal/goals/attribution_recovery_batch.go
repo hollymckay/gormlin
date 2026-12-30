@@ -26,6 +26,9 @@ func (s *Store) RecordGoalUsageAttributionRepairs(ctx context.Context, repairs [
 		return changes, err
 	}
 	goalID := first.Candidate.GoalID
+	if err := s.ensureAttributionIndex(ctx); err != nil {
+		return changes, err
+	}
 	asked := time.Now()
 	// A repair decides which goal an attempt belongs to across every goal (link lock), then writes this one.
 	s.cross.link.Lock()
@@ -58,7 +61,7 @@ func (s *Store) RecordGoalUsageAttributionRepairs(ctx context.Context, repairs [
 		}
 		s.logEvent("goal usage attribution repair pass", attrs...)
 	}()
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if err != nil {
 		failures = append(failures, err)
 		return changes, err
@@ -89,7 +92,7 @@ func (s *Store) RecordGoalUsageAttributionRepairs(ctx context.Context, repairs [
 	if applied == 0 {
 		return changes, errors.Join(failures...)
 	}
-	if g.hasPendingRepairWrites() {
+	if len(observed) > 0 || g.hasPendingRepairWrites() {
 		if err = s.save(g); err != nil {
 			for i := range changes {
 				changes[i] = false

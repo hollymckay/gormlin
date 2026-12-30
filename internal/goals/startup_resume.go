@@ -25,7 +25,7 @@ func (s *Store) StartupResumeCurrent(ctx context.Context, goalID, receiptID seam
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	g, err := s.load(goalID)
+	g, err := s.loadForUpdate(goalID)
 	if isMissingGoal(err) {
 		return false, nil
 	}

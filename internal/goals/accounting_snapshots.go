@@ -32,14 +32,28 @@ func (s *Store) AppendGoalAccountingSnapshot(ctx context.Context, snapshot seam.
 		if receipt.Action != seam.GoalComplete || receipt.Revision != snapshot.GoalRevision {
 			return fmt.Errorf("goals: accounting snapshot does not match exact completion receipt")
 		}
-		for _, old := range g.body.Accounting {
+		// The calculation runs outside lockGoal. Compare its inputs with the
+		// locked goal, including corrections that kept the membership itself.
+		current := g.accountingInputsMatch(snapshot)
+		for i := len(g.body.Accounting) - 1; i >= 0; i-- {
+			old := g.body.Accounting[i]
 			if old.CompletionReceiptID != snapshot.CompletionReceiptID {
 				continue
 			}
-			if old.EvidenceFingerprint == snapshot.EvidenceFingerprint {
+			old, err := s.snapshotAt(g, i)
+			if err != nil {
+				return err
+			}
+			if !current || old.EvidenceFingerprint == snapshot.EvidenceFingerprint || snapshot.State == "provisional" && g.settled(*receipt) {
 				result = old
 				return errNothingToSave
 			}
+			break
+		}
+		// A first provisional record may have no usage reader. It remains
+		// queued. A settled record must cover every request at this revision.
+		if snapshot.State == "settled" && !current {
+			return fmt.Errorf("goals: completion inputs changed before settlement of %s", receipt.ReceiptID)
 		}
 		if snapshot.SnapshotID == "" {
 			snapshot.SnapshotID = seam.NewOpaqueID()
@@ -77,7 +91,11 @@ func (s *Store) CompletionReceipt(ctx context.Context, principal, goalID, receip
 	if s == nil || s.homes == nil || goalID == "" || receipt == "" {
 		return seam.GoalReceipt{}, fmt.Errorf("goals: goal and completion receipt required")
 	}
-	g, err := s.load(goalID)
+	job, err := s.readJob(goalID)
+	if err != nil {
+		return seam.GoalReceipt{}, err
+	}
+	g, err := s.selected(ctx, job, "receipts")
 	if err != nil {
 		return seam.GoalReceipt{}, err
 	}
@@ -90,4 +108,17 @@ func (s *Store) CompletionReceipt(ctx context.Context, principal, goalID, receip
 		}
 	}
 	return seam.GoalReceipt{}, fmt.Errorf("goals: goal %s has no receipt %s", goalID, receipt)
+}
+
+func (g *goal) accountingInputsMatch(snapshot seam.GoalAccountingSnapshot) bool {
+	ids := snapshot.Accounting.UnallocatedAttemptIDs
+	if len(ids) != len(g.body.Unallocated) || snapshot.State == "settled" && len(ids) != 0 {
+		return false
+	}
+	for i, u := range g.body.Unallocated {
+		if ids[i] != u.AttemptID {
+			return false
+		}
+	}
+	return membershipsCovered(g.body.Memberships, snapshot.GoalRevision, snapshot.Accounting.Attempts)
 }

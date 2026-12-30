@@ -101,7 +101,7 @@ func (s *Store) createPinnedWithInspector(ctx context.Context, prepared Job, pin
 	s.inventoryVersion++
 	*notify = func() {
 		defer finishNotice()
-		s.changed(prepared.Kind)
+		s.changed(prepared.Kind, prepared.ID)
 		if committed {
 			s.log.Info("job file created after retained snapshot", "module", "jobs", "job_id", prepared.ID, "kind", prepared.Kind, "state", prepared.State)
 		}

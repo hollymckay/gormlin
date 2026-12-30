@@ -21,6 +21,10 @@ type storageWork struct {
 var _ storagesweep.Work = storageWork{}
 
 func (w storageWork) Holds(ctx context.Context, all bool) (storagesweep.Holds, error) {
+	if all {
+		held, err := goals.AllChildHolds(ctx, w.files)
+		return storagesweep.Holds{AnyGoalChildren: held}, err
+	}
 	active, err := goals.ActiveChildHolds(ctx, w.files)
 	if err != nil {
 		return storagesweep.Holds{}, err
@@ -32,11 +36,6 @@ func (w storageWork) Holds(ctx context.Context, all bool) (storagesweep.Holds, e
 	out := storagesweep.Holds{ActiveGoalChildren: active, UnfinishedRuns: make(map[string]bool, len(runs))}
 	for _, run := range runs {
 		out.UnfinishedRuns[run.ID] = true
-	}
-	if all {
-		if out.AnyGoalChildren, err = goals.AllChildHolds(ctx, w.files); err != nil {
-			return storagesweep.Holds{}, err
-		}
 	}
 	return out, nil
 }
