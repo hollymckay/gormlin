@@ -114,11 +114,12 @@ func (s *Store) AttributeUsageAttempt(ctx context.Context, goalID seam.OpaqueID,
 			}
 		}
 	}
-	defer s.lockGoal(goalID, "attribute_usage_attempt")()
+	// Staging waits for no file write: this holds the link lock every goal's requests need.
 	if !conflict && s.revisionConfirmed(goalID, revision) {
 		s.stageMembership(goalID, membershipRecord{AttemptID: attempt, GoalRevision: revision, WorkRole: role, LinkedAt: time.Now().UTC()})
 		return nil
 	}
+	defer s.lockGoal(goalID, "attribute_usage_attempt")()
 	target, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return err

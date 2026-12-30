@@ -244,8 +244,8 @@ func (s *Store) publishGoal(g *goal, initial bool) int {
 	}
 	a.linkEvents(old.events, false)
 	a.linkEvents(row.events, true)
-	// Writers hold lockGoal from the overlay through the save, including
-	// staging. A cold read can also find rows left by a failed body write.
+	// A request can be staged while its goal is being saved. Only the rows
+	// this body holds leave the tail; a later one stays for the next save.
 	staged := a.pending[row.id]
 	var rest []membershipRecord
 	if len(staged) != 0 {
