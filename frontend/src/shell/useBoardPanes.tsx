@@ -89,7 +89,7 @@ export function useBoardPanes({ host, compact, stageTab, openStage, announce, re
         waitingReply: open ? waitingReplyFor(conversation, conversation.operations, modelOptions) : null,
         modelChoicePending: conversation !== undefined && !conversation.modelChoiceInitialized,
         olderHistory: olderTranscriptHistory(open || historyRepair ? conversation?.history ?? null : null,
-          (signal) => host.journal.loadOlderHistory(id, signal), () => host.refreshHistory(id)) }}
+          (signal) => host.journal.loadOlderHistory(id, signal), () => host.refreshHistory(id), (scrolledUp) => host.journal.watchReader(id, scrolledUp)) }}
       onSend={send} onDraft={(text) => host.setDraftFor(id, text)} onRemoveImage={host.removeImage} onGiveBack={giveBack}
       onStop={() => { void host.inbox.stop(id); }} />;
   };

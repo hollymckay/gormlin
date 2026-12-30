@@ -22,10 +22,10 @@ const slotOf = (rowKey: string, field: string): string => `${rowKey}\u0000${fiel
 
 /** Release for what a cached value holds (an object URL, an abort). It runs when the entry is replaced by a
  *  different identity, evicted, or the transcript is disposed. */
-export function useTranscriptRowCleanup(rowKey: string, field: string, identity = ''): (cleanup: () => void) => void {
+export function useTranscriptRowCleanup(rowKey: string, field: string, identity = ''): (cleanup: () => void, bytes: number) => void {
   const store = useContext(TranscriptRowStateContext);
   const slot = slotOf(rowKey, field);
-  return useCallback((cleanup: () => void) => store.trackCleanup(slot, identity, cleanup), [store, slot, identity]);
+  return useCallback((cleanup: () => void, bytes: number) => store.trackCleanup(slot, identity, cleanup, bytes), [store, slot, identity]);
 }
 
 /** identity '' keeps a user choice by row. A cached result passes the identity of what it was computed

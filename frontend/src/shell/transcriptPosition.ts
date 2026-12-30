@@ -29,6 +29,9 @@ function where(viewport: HTMLElement) {
   return { scroll_top: Math.round(viewport.scrollTop), distance_from_bottom: Math.round(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight) };
 }
 
+/** The conversation is not on the screen and was left scrolled up: whoever comes back stands there again. */
+export const leftScrolledUp = (key: string): boolean => positions.get(key)?.mode === 'anchor';
+
 /** Saves how the conversation was left. A transcript with no rows keeps the earlier entry. */
 export function saveTranscriptPosition(key: string | undefined, viewport: HTMLElement, following: boolean): void {
   if (!key || viewport.querySelector('[data-transcript-row-id]') === null) return;

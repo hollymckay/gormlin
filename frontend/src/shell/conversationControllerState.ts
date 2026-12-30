@@ -1,10 +1,10 @@
 import type { HostReady } from '../bridge/client';
 import type { ConversationHydrationReply } from '../bridge/conversationClient';
-import type { ConversationAttachment, ConversationCoordinate, ConversationFrame, ConversationFramePayload, ConversationHistoryPage } from '../bridge/generated/conversation.gen';
+import type { ConversationAttachment, ConversationCoordinate, ConversationFrame, ConversationFramePayload, ConversationHistoryItem, ConversationHistoryPage } from '../bridge/generated/conversation.gen';
 import type { ConversationScope } from '../bridge/conversationInboxClient';
 import type { ComposerImage, ComposerOperation } from './composerTypes';
 import { projectConversationFrames } from './conversationFrameProjection';
-import { retainFrames } from './conversationFrameRetention';
+import { endedTurnBytes, retainFrames } from './conversationFrameRetention';
 import { historyProjection, hydrateHistory, prependHistory, type ConversationHistoryWindow } from './conversationHistory';
 import type { ShellMessage } from './transcriptModel';
 import type { ActiveWorkItem } from '../bridge/generated/globalWork.gen';
@@ -218,6 +218,24 @@ export function prependControllerHistory(item: ConversationController, page: Con
   if (!item.history) return item;
   const history = prependHistory(item.history, page);
   return { ...item, history, messages: mergeControllerFrames({ ...item, history }, [], true).messages };
+}
+
+/** The turns whose result is here as a frame. */
+export const finishedTurns = (item: ConversationController): ReadonlySet<string> =>
+  new Set(item.frameLog.filter((frame) => frame.schema_version === 'gormlin.message.result.v1').map((frame) => frame.operation_id));
+
+/** What the finished turns this page holds weigh, as the host sent them. */
+export const turnBytes = (item: ConversationController): number =>
+  (item.history?.groups ?? []).reduce((sum, group) => sum + group.bytes, 0) + endedTurnBytes(item.frameLog);
+
+/** Lets go of the finished turns that are older than `items`, the newest ones as the host just read them; `known` are the
+ * turns that had ended here before that read. Rows that stay are the same rows, and what went is read again from the cursor. */
+export function keepNewestHistory(item: ConversationController, known: ReadonlySet<string>, items: readonly ConversationHistoryItem[], olderCursor: string | undefined): ConversationController {
+  if (!item.history) return item;
+  const entries = new Set(items.map((turn) => turn.entry_id));
+  const newest = new Set(items.flatMap((turn) => [...(turn.entries ?? []).map((entry) => entry.operation_id), ...(turn.terminal_frames ?? []).map((frame) => frame.operation_id)]));
+  return mergeControllerFrames({ ...item, history: { ...item.history, groups: item.history.groups.filter((group) => entries.has(group.id)), olderCursor, olderFailure: null },
+    frameLog: item.frameLog.filter((frame) => !known.has(frame.operation_id) || newest.has(frame.operation_id)) }, [], true);
 }
 
 export function hydrateController(item: ConversationController, reply: ConversationHydrationReply, refreshChoice = true): ConversationController {

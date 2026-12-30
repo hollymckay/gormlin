@@ -12,15 +12,17 @@ export interface RowStateStore {
   observe(slot: string, identity: string): void;
   set<T>(slot: string, identity: string, value: T): void;
   subscribe(slot: string, listener: RowStateListener): () => void;
-  /** Registers the release for what the slot's current identity holds (an object URL, an abort). */
-  trackCleanup(slot: string, identity: string, cleanup: () => void): void;
+  /** Registers the release for what the slot's current identity holds (an object URL, an abort), and how many bytes that is. */
+  trackCleanup(slot: string, identity: string, cleanup: () => void, bytes: number): void;
   dispose(): void;
   size(): number;
 }
 
-interface Entry { identity: string; latest: string; hasValue: boolean; value: unknown; cleanup?: () => void }
+interface Entry { identity: string; latest: string; hasValue: boolean; value: unknown; cleanup?: () => void; bytes: number }
 
 export const MAX_CACHED_ROW_VALUES = 50_000;
+/** Pictures of rows that are not drawn are kept up to this size together, and read again when their row comes back. */
+export const MAX_HELD_BYTES = 16 * 1024 * 1024;
 
 function runCleanup(slot: string, cleanup: (() => void) | undefined, cause: string): void {
   if (cleanup === undefined) return;
@@ -37,13 +39,15 @@ function runCleanup(slot: string, cleanup: (() => void) | undefined, cause: stri
 export function createRowStateStore(maxEntries = MAX_CACHED_ROW_VALUES): RowStateStore {
   const entries = new Map<string, Entry>();
   const listeners = new Map<string, Set<RowStateListener>>();
+  let held = 0;
   const touch = (slot: string, entry: Entry) => { entries.delete(slot); entries.set(slot, entry); };
   const evict = () => {
-    while (entries.size > maxEntries) {
+    while (entries.size > maxEntries || held > MAX_HELD_BYTES) {
       let victim: string | undefined;
-      for (const slot of entries.keys()) { if (!listeners.has(slot)) { victim = slot; break; } }
+      for (const [slot, entry] of entries) { if (!listeners.has(slot) && (entries.size > maxEntries || entry.bytes > 0)) { victim = slot; break; } }
       if (victim === undefined) return;
       const entry = entries.get(victim);
+      held -= entry?.bytes ?? 0;
       entries.delete(victim);
       runCleanup(victim, entry?.cleanup, 'evicted');
     }
@@ -51,11 +55,12 @@ export function createRowStateStore(maxEntries = MAX_CACHED_ROW_VALUES): RowStat
   /** The entry a writer for `identity` may change; null when a newer identity is already on screen. */
   const claim = (slot: string, identity: string): Entry | null => {
     const entry = entries.get(slot);
-    if (entry === undefined) return { identity, latest: identity, hasValue: false, value: undefined };
+    if (entry === undefined) return { identity, latest: identity, hasValue: false, value: undefined, bytes: 0 };
     if (entry.latest !== identity) return null;
     if (entry.identity === identity) return entry;
     runCleanup(slot, entry.cleanup, 'identity_replaced');
-    return { identity, latest: identity, hasValue: false, value: undefined };
+    held -= entry.bytes;
+    return { identity, latest: identity, hasValue: false, value: undefined, bytes: 0 };
   };
   return {
     get<T>(slot: string, identity: string, initial: T): T {
@@ -66,7 +71,7 @@ export function createRowStateStore(maxEntries = MAX_CACHED_ROW_VALUES): RowStat
       const entry = entries.get(slot);
       if (entry !== undefined) { entry.latest = identity; return; }
       // An empty slot still remembers what is on screen, so a reply for any other identity cannot claim it.
-      entries.set(slot, { identity, latest: identity, hasValue: false, value: undefined });
+      entries.set(slot, { identity, latest: identity, hasValue: false, value: undefined, bytes: 0 });
       evict();
     },
     set(slot, identity, value) {
@@ -81,18 +86,26 @@ export function createRowStateStore(maxEntries = MAX_CACHED_ROW_VALUES): RowStat
       const set = listeners.get(slot) ?? new Set<RowStateListener>();
       set.add(listener); listeners.set(slot, set);
       const entry = entries.get(slot); if (entry !== undefined) touch(slot, entry);
-      return () => { set.delete(listener); if (set.size === 0 && listeners.get(slot) === set) listeners.delete(slot); };
+      return () => {
+        set.delete(listener);
+        if (set.size > 0 || listeners.get(slot) !== set) return;
+        listeners.delete(slot);
+        // A row that is gone and left nothing in its slot leaves no slot either: a long chat had fifty thousand empty ones.
+        const left = entries.get(slot);
+        if (left !== undefined && !left.hasValue && left.cleanup === undefined) entries.delete(slot);
+      };
     },
-    trackCleanup(slot, identity, cleanup) {
+    trackCleanup(slot, identity, cleanup, bytes) {
       const entry = claim(slot, identity);
       if (entry === null) { runCleanup(slot, cleanup, 'stale_identity'); return; }
       if (entry === entries.get(slot)) runCleanup(slot, entry.cleanup, 'cleanup_replaced');
-      entry.cleanup = cleanup;
+      held += bytes - entry.bytes;
+      entry.cleanup = cleanup; entry.bytes = bytes;
       touch(slot, entry); evict();
     },
     dispose() {
       for (const [slot, entry] of entries) runCleanup(slot, entry.cleanup, 'disposed');
-      entries.clear(); listeners.clear();
+      entries.clear(); listeners.clear(); held = 0;
     },
     size: () => entries.size,
   };

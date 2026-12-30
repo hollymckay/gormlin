@@ -159,13 +159,13 @@ export function useStoredVerifiedImage(input: VerifiedImageInput, rowStateKey: s
 
   const retry = useCallback(() => setState((current) => ({ status: 'loading', reloadKey: current.reloadKey + 1 })), [setState]);
   const reportDecodeFailure = useCallback(() => {
-    trackCleanup(() => undefined);
+    trackCleanup(() => undefined, 0);
     setState((current) => ({ status: 'failed', error: 'The image could not be decoded.', reloadKey: current.reloadKey }));
   }, [setState, trackCleanup]);
 
   useEffect(() => {
     if (state.status !== 'loading' || state.request !== undefined) return;
-    trackCleanup(() => undefined);
+    trackCleanup(() => undefined, 0);
     if (legacyReference) {
       setState({ status: 'ready', src: artifactImageSrc(input.uri), reloadKey: state.reloadKey });
       return;
@@ -183,7 +183,7 @@ export function useStoredVerifiedImage(input: VerifiedImageInput, rowStateKey: s
       disposed = true;
       controller.abort();
       if (objectURL !== undefined) URL.revokeObjectURL(objectURL);
-    });
+    }, input.size ?? 0);
     request.then((src) => {
       objectURL = src;
       if (disposed) { URL.revokeObjectURL(src); return; }

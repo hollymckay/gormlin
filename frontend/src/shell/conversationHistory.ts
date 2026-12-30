@@ -12,6 +12,8 @@ interface HistoryGroup {
   readonly completedMessageIds: readonly string[];
   readonly terminals: readonly ProjectedOperation[];
   readonly terminalOnly: boolean;
+  /** What the host sent for this turn. */
+  readonly bytes: number;
 }
 
 export interface ConversationHistoryWindow {
@@ -45,6 +47,7 @@ function projectHistory(page: ConversationHistoryPage, conversationId: string, p
       completedMessageIds: entries.filter((entry) => entry.Outcome === 'completed' || !entry.Outcome).map((entry) => entry.MessageID),
       terminals: projected.operations,
       terminalOnly: entries.length === 0,
+      bytes: JSON.stringify(item).length,
     };
   });
 }

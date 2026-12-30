@@ -12,6 +12,7 @@ import { mergeNoticeHistory, noticeFromRow } from './conversationNotices';
 import { subscribeStateTopic } from '../bridge/stateTopic';
 import { noteOpenTiming } from './conversationOpenTimings';
 import { useOlderConversationHistory } from './useOlderConversationHistory';
+import { useTrimmedHistory } from './useTrimmedHistory';
 import { readDeferredStartupChoices } from './desktopHostReady';
 import { installHistoryItemReader } from './historyResultExpand';
 
@@ -42,6 +43,7 @@ export function useConversationJournal(client: HostClient,
     write((items) => { const previous = items[id]; if (previous === undefined) return items;
       const next = update(previous); return next === previous ? items : { ...items, [id]: next }; }), [write]);
   const loadOlderHistory = useOlderConversationHistory(client, current, mutate, alive, epochs);
+  const { trim, watchReader } = useTrimmedHistory(client, current, mutate);
   // A tool result a history page shortened is read back whole through this client (ToolCallRow's Show full output).
   useEffect(() => installHistoryItemReader((ref, toolCallId) => client.conversationHistory({ conversation_id: ref.conversationId, older_cursor: '', expand_entry_id: ref.entryId, expand_tool_call_id: toolCallId })), [client]);
   const ingest = useCallback((id: string, frames: readonly ConversationFrame[], scannedThrough?: number) => {
@@ -54,8 +56,8 @@ export function useConversationJournal(client: HostClient,
       if (next.coordinate.generation > item.coordinate.generation) advanced.coordinate = next.coordinate;
       return next;
     });
-    if (advanced.coordinate) onCommittedHeadAdvanced?.(id, advanced.coordinate.head_id, advanced.coordinate.generation);
-  }, [mutate, onCommittedHeadAdvanced]);
+    if (advanced.coordinate) { onCommittedHeadAdvanced?.(id, advanced.coordinate.head_id, advanced.coordinate.generation); void trim(id); }
+  }, [client, mutate, onCommittedHeadAdvanced, trim]);
   const acknowledge = useCallback(async (id: string, guard?: TabEffectGuard) => {
     guard?.check(); if (!alive.current) return;
     const item = current.current[id]; const a = item?.attachment;
@@ -295,6 +297,6 @@ export function useConversationJournal(client: HostClient,
     }
   }, [readParts]);
   const finishRecovery = useCallback(() => { managedBusy.current = false; }, []);
-  return { finishRecovery, prepareRecovery, hydrateGuarded, drainRecovery, park, controllers, current, write, mutate, ingest, hydrate, poll, loadOlderHistory, readFrames, request };
+  return { finishRecovery, prepareRecovery, hydrateGuarded, drainRecovery, park, controllers, current, write, mutate, ingest, hydrate, poll, loadOlderHistory, watchReader, readFrames, request };
 }
 export type ConversationJournal = ReturnType<typeof useConversationJournal>;
