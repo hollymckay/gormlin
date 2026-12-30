@@ -109,8 +109,9 @@ type UsageAttemptView struct {
 
 // UsageRecordedCost is the estimated money a finished request was valued at.
 type UsageRecordedCost struct {
-	MissingCategories []string  `json:"missing_categories,omitempty"`
-	ModelDisplayName  string    `json:"model_display_name,omitempty"`
+	// Pricing evidence for the evaluator, not new fields on the query wire.
+	MissingCategories []string  `json:"-"`
+	ModelDisplayName  string    `json:"-"`
 	Amount            string    `json:"amount"`
 	Currency          string    `json:"currency"`
 	Coverage          string    `json:"coverage"`

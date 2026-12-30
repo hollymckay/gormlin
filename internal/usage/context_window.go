@@ -84,9 +84,6 @@ func (s *Store) RecentAccountAttempts(ctx context.Context, accountID seam.Opaque
 		}
 		return account == accountID && seam.MeasuresConversationContext(purpose)
 	}
-	if limit <= seam.ContextEstimateLookback {
-		return s.recent(ctx, s.attempts.contextHead(conversationID), limit)
-	}
 	refs := s.attempts.selectRefs(func(k segment, r location) bool { return match(k.lane.Binding, k.lane.Model, k.lane.Purpose) }, func(st *attemptState) bool {
 		a := &st.view.Attribution
 		return match(a.SelectedBinding, a.SelectedRouteModel, a.Purpose)
