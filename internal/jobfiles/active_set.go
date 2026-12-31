@@ -37,7 +37,7 @@ func keptInSet(job Job) bool { return unfinished(job) || job.RecoveryPending }
 // The map includes other writers' reservations while they are outside mu.
 type activeSetState struct {
 	restore      func(Job) (bool, error)
-	fresh        bool // no kind folders when this root opened
+	initial      *activeSetDoc // validated at Open; nil for a fresh home or after loading
 	members      map[string]recoveryMember
 	jobs         map[string]Job  // committed envelopes, no bodies
 	uncertain    map[string]bool // a partial move/delete or an unreadable replacement

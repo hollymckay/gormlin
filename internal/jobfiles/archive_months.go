@@ -8,8 +8,6 @@ import (
 	"slices"
 	"sync"
 	"time"
-
-	"github.com/jeffpierce/gormlin/internal/filestore"
 )
 
 // The month index covers jobs/archive/<kind>/<YYYY-MM>/ (gormlin:198). Flat
@@ -75,44 +73,37 @@ func archiveMonthNames(root, kind string) ([]string, error) {
 
 const archiveCalendar = "jobs-index/months.json"
 
-// BeginRecoveryPreparation runs only with the offline writer claim. Listing
-// a flat archive to find its month folders can itself cost thousands of file
-// names. Do that here, not once per process or per retained exact lookup.
-func BeginRecoveryPreparation(files *filestore.Store) error {
-	if err := files.WriteJSON(legacyMarker, true); err != nil {
+// Only offline preparation lists archive folders for the initial calendar.
+// A bulk move can carry the entire archive inside the active folder, so
+// finish all layout work before building or publishing the calendar.
+func (s *Store) prepareLayout() error {
+	if err := s.files.WriteJSON(legacyMarker, true); err != nil {
+		return err
+	}
+	if err := migrateFlatLayout(s); err != nil {
 		return err
 	}
 	folders := make(map[string][]string)
-	kinds, err := listKindFolders(&Store{files: files})
+	kinds, err := s.knownKinds(true)
 	if err != nil {
 		return err
 	}
 	for _, kind := range kinds {
-		folders[kind], err = KindArchiveFolders(files.Root(), kind)
+		folders[kind], err = KindArchiveFolders(s.files.Root(), kind)
 		if err != nil {
 			return err
 		}
 	}
-	return files.WriteJSON(archiveCalendar, folders)
+	s.months.folders = folders
+	return s.files.WriteJSON(archiveCalendar, folders)
 }
 
-func (s *Store) readArchiveMonthsAtOpen(kinds []string) error {
+func (s *Store) readArchiveMonthsAtOpen() error {
 	m := &s.months
 	err := s.files.ReadJSON(archiveCalendar, &m.folders)
-	if IsMissing(err) {
-		for _, kind := range kinds {
-			exists, err := s.exists(KindArchiveFolder(kind))
-			if err != nil {
-				return err
-			}
-			if exists {
-				return fmt.Errorf("missing archive calendar; close Gormlin and run gormlin --prepare-job-recovery for this profile")
-			}
-		}
-		// Commit the empty calendar before the first archive can create a
-		// kind folder. A crash after mkdir must not look like a legacy root.
+	if IsMissing(err) && s.aset.initial == nil {
 		m.folders = make(map[string][]string)
-		return s.files.WriteJSON(archiveCalendar, m.folders)
+		return s.requireAbsent(archiveCalendar)
 	}
 	if err != nil {
 		return err

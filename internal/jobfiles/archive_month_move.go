@@ -32,6 +32,9 @@ func (s *Store) MoveArchiveIntoMonths(ctx context.Context, skip string) (report 
 		return report, err
 	}
 	defer finish()
+	if !s.preparing {
+		return report, fmt.Errorf("archive filing requires the offline store")
+	}
 	kinds, err := s.knownKinds(true)
 	if err != nil {
 		return report, err

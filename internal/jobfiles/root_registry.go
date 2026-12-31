@@ -25,7 +25,8 @@ type rootAuthority struct {
 	identity   os.FileInfo // captured from an open directory handle
 	refs       int         // protected by rootAuthorities.Mutex
 
-	layoutOnce sync.Once // the old flat layout is moved into kind folders once per process (layout_migrate.go)
+	preparing  bool      // the offline migrator cannot share a root with normal readers or writers
+	layoutOnce sync.Once // read layout metadata once per authority
 	layoutErr  error
 	kinds      kindSet       // the kinds with a folder (layout.go)
 	months     archiveMonths // archive month folder names (archive_months.go)
@@ -101,7 +102,7 @@ var rootAuthorities = struct {
 // profile. It intentionally makes no claim about drive/UNC/device aliases or
 // other processes. A bound directory may not silently be replaced while any
 // wrapper or unresolved hold still refers to the old authority.
-func acquireRoot(files *filestore.Store) (*rootAuthority, error) {
+func acquireRoot(files *filestore.Store, preparing bool) (*rootAuthority, error) {
 	if files == nil {
 		return nil, errors.New("jobfiles: data root is unavailable")
 	}
@@ -122,8 +123,10 @@ func acquireRoot(files *filestore.Store) (*rootAuthority, error) {
 	defer rootAuthorities.Unlock()
 	root := rootAuthorities.byKey[key]
 	if root == nil {
-		root = &rootAuthority{key: key, identity: identity, generation: string(seam.NewOpaqueID())}
+		root = &rootAuthority{key: key, identity: identity, generation: string(seam.NewOpaqueID()), preparing: preparing}
 		rootAuthorities.byKey[key] = root
+	} else if preparing || root.preparing {
+		return nil, errors.New("jobfiles: recovery preparation requires exclusive access to the jobs home")
 	} else if root.identity != nil {
 		if identity == nil || !os.SameFile(root.identity, identity) {
 			return nil, errors.New("jobfiles: data root changed while its existing authority is still in use")

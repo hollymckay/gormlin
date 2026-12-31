@@ -104,6 +104,8 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 		}
 	}
 	if flags.prepareJobRecovery {
+		// Offline placement receipts go to the terminal, not the host's log file.
+		earlyHandler.SetLevel(slog.LevelInfo)
 		defer stderrSink.CloseWithin(stderrFlushTimeout)
 		return prepareJobRecovery(ctx, launchRoot, early, stdout, stderr)
 	}
@@ -151,8 +153,8 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 	// Reuse the captured seed; never resolve a different identity after claim.
 	log.Info("boot receipt", "module", "cli", "receipt", true, "stage", "config-seed", "fields", len(sources))
 
-	// Stage: homes open. Transcripts, settings, the usage log and job
-	// files live under the data root; nothing is read until used.
+	// Stage: homes open. Validate the Jobs layout metadata before reading
+	// recovery candidates. A legacy profile needs the exclusive offline path.
 	l, err := homes.Open(cfg.DataRoot, log)
 	if err != nil {
 		return failBoot(ctx, log, "homes-open", err, nil, fileSink, stderrSink, flags)

@@ -1,13 +1,14 @@
 package jobfiles
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"sync"
+
+	"github.com/jeffpierce/gormlin/internal/filestore"
 )
 
 // legacyPerIDExts are the files besides the envelope that belong to one job id.
@@ -42,6 +43,67 @@ func listFlat(s *Store) ([]flatFile, error) {
 	return append(active, archived...), nil
 }
 
+// Older versions could discard the plan despite a failed sort. A child left
+// under jobs/command would be invisible to child history and its indexed
+// recovery lookup. Include all possible bulk destinations, plan or not.
+// Keep direct files first for the path update after a new bulk move.
+func (s *Store) layoutFiles(flat []flatFile) ([]flatFile, error) {
+	files := flat
+	kinds, err := listKindFolders(s)
+	if err != nil {
+		return nil, err
+	}
+	for _, kind := range kinds {
+		// Never overlook an archive stranded inside a previous bulk move.
+		if err := s.requireAbsent(KindFolder(kind)+"/archive", KindFolder(kind)+"/.archive-bulk"); err != nil {
+			return nil, err
+		}
+		for _, folder := range []string{KindFolder(kind), KindArchiveFolder(kind)} {
+			more, err := listFolderFiles(s, folder, homeArchived(folder))
+			if err != nil {
+				return nil, err
+			}
+			files = append(files, more...)
+		}
+	}
+	return files, nil
+}
+
+// Only needed for a sidecar whose envelope is no longer flat. The saved
+// calendar is not trustworthy until after placement, so use names on disk.
+func (s *Store) monthlyOwners() (map[string]string, error) {
+	kinds, err := listKindFolders(s)
+	if err != nil {
+		return nil, err
+	}
+	owners := make(map[string]string)
+	for _, kind := range kinds {
+		homes, err := KindArchiveFolders(s.files.Root(), kind)
+		if err != nil {
+			return nil, err
+		}
+		for _, home := range homes[1:] {
+			abs, err := s.files.Path(home)
+			if err != nil {
+				return nil, err
+			}
+			entries, err := os.ReadDir(abs)
+			if err != nil {
+				return nil, err
+			}
+			for _, entry := range entries {
+				if id, ok := strings.CutSuffix(entry.Name(), ".json"); ok && !entry.IsDir() {
+					if prior := owners[id]; prior != "" {
+						return nil, fmt.Errorf("duplicate job %s in %s and %s", id, prior, home)
+					}
+					owners[id] = home
+				}
+			}
+		}
+	}
+	return owners, nil
+}
+
 // listFolderFiles names the job files (envelopes, sidecars, stamps) directly in folder.
 func listFolderFiles(s *Store, folder string, archived bool) ([]flatFile, error) {
 	abs, err := s.files.Path(folder)
@@ -50,7 +112,7 @@ func listFolderFiles(s *Store, folder string, archived bool) ([]flatFile, error)
 	}
 	entries, err := os.ReadDir(abs)
 	if IsMissing(err) {
-		return nil, nil
+		return nil, s.requireAbsent(folder)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", folder, err)
@@ -58,7 +120,16 @@ func listFolderFiles(s *Store, folder string, archived bool) ([]flatFile, error)
 	var out []flatFile
 	for _, entry := range entries {
 		if f, ok := flatEntry(folder, entry, archived); ok {
+			info, err := entry.Info()
+			if err != nil {
+				return nil, fmt.Errorf("inspect %s: %w", flatRel(f), err)
+			}
+			if !entry.IsDir() {
+				f.size = info.Size()
+			}
 			out = append(out, f)
+		} else if strings.HasSuffix(strings.ToLower(entry.Name()), ".json") {
+			return nil, fmt.Errorf("invalid job filename %s/%s", folder, entry.Name())
 		}
 	}
 	return out, nil
@@ -66,9 +137,6 @@ func listFolderFiles(s *Store, folder string, archived bool) ([]flatFile, error)
 
 func flatEntry(folder string, entry os.DirEntry, archived bool) (flatFile, bool) {
 	name := entry.Name()
-	if strings.HasPrefix(name, ".") {
-		return flatFile{}, false // a writer's temp file
-	}
 	f := flatFile{folder: folder, name: name, archived: archived}
 	if id, ok := strings.CutSuffix(name, ".json"); ok && !entry.IsDir() {
 		f.id = id
@@ -83,14 +151,11 @@ func flatEntry(folder string, entry os.DirEntry, archived bool) (flatFile, bool)
 	if f.id == "" || !validID.MatchString(f.id) {
 		return flatFile{}, false // a kind folder, archive/, or a file that is not a job's
 	}
-	if info, err := entry.Info(); err == nil && !entry.IsDir() {
-		f.size = info.Size()
-	}
 	return f, true
 }
 
-// readFlatKinds reads the kind of every envelope in flat, in parallel: id -> kind, "" for one that cannot be read.
-func (s *Store) readFlatKinds(flat []flatFile) map[string]string {
+// readFlatKinds must account for every envelope before renaming any of its files.
+func (s *Store) readFlatKinds(flat []flatFile) (map[string]string, error) {
 	var envelopes []flatFile
 	for _, f := range flat {
 		if f.ext == "" {
@@ -118,32 +183,17 @@ func (s *Store) readFlatKinds(flat []flatFile) map[string]string {
 	kindOf := make(map[string]string, len(envelopes))
 	for i, f := range envelopes {
 		if causes[i] != nil {
-			s.log.Warn("jobs layout migration could not read a job's kind", "module", "jobs", "file", flatRel(f), "cause", causes[i].Error(),
-				"effect", "the file is left where it is")
+			return nil, fmt.Errorf("read %s: %w", flatRel(f), causes[i])
 		}
-		if prior, seen := kindOf[f.id]; !seen || prior == "" {
-			kindOf[f.id] = kinds[i]
+		if _, seen := kindOf[f.id]; seen {
+			return nil, fmt.Errorf("duplicate job %s at %s; both copies kept", f.id, flatRel(f))
 		}
+		kindOf[f.id] = kinds[i]
 	}
-	return kindOf
+	return kindOf, nil
 }
 
-// readFolderKinds adds the kinds of the envelopes in one folder (a folder an interrupted pass moved whole).
-func (s *Store) readFolderKinds(folder string, kindOf map[string]string) {
-	files, err := listFolderFiles(s, folder, homeArchived(folder))
-	if err != nil {
-		s.log.Warn("jobs layout migration could not list a moved folder", "module", "jobs", "folder", folder, "cause", err.Error())
-		return
-	}
-	for id, kind := range s.readFlatKinds(files) {
-		if kindOf[id] == "" {
-			kindOf[id] = kind
-		}
-	}
-}
-
-// readFlatKind reads the envelope header of one file (its first 16 KB), and the whole file only when the header
-// does not hold the kind.
+// readFlatKind reads only through the envelope header, even for large jobs.
 func (s *Store) readFlatKind(f flatFile) (string, error) {
 	abs, err := s.files.Path(flatRel(f))
 	if err != nil {
@@ -153,25 +203,12 @@ func (s *Store) readFlatKind(f flatFile) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
-	prefix := make([]byte, headerRead)
-	n, err := io.ReadFull(file, prefix)
-	if err != nil && err != io.EOF && !errors.Is(err, io.ErrUnexpectedEOF) {
+	header, err := readEnvelopeHeader(io.LimitReader(file, filestore.ReadLimit()))
+	if err = errors.Join(err, file.Close()); err != nil {
 		return "", err
 	}
-	header, hErr := readEnvelopeHeader(bytes.NewReader(prefix[:n]))
-	if hErr != nil || header.Kind == "" {
-		rest, readErr := io.ReadAll(file)
-		if readErr != nil {
-			return "", readErr
-		}
-		header, hErr = readEnvelopeHeader(bytes.NewReader(append(prefix[:n], rest...)))
-	}
-	if hErr != nil {
-		return "", hErr
-	}
-	if header.ID != f.id || header.Kind == "" {
-		return "", fmt.Errorf("envelope names job %q kind %q, not this file's job", header.ID, header.Kind)
+	if header.ID != f.id || header.Kind == "" || header.State == "" {
+		return "", fmt.Errorf("invalid job identity or state in %s", flatRel(f))
 	}
 	if err := checkKind(header.Kind); err != nil {
 		return "", err

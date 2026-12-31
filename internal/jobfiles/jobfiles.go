@@ -88,25 +88,33 @@ func New(files *filestore.Store, log *slog.Logger) *Store {
 	return store
 }
 
-// Open joins the process-local authority for this resolved Jobs root.
+// Open joins the process-local authority. Even callers that never start
+// recovery must not see a partially migrated inventory. Only read metadata.
 func Open(files *filestore.Store, log *slog.Logger) (*Store, error) {
+	return openStore(files, log, false)
+}
+
+// BeginRecoveryPreparation requires the profile's exclusive offline writer claim.
+// The pending marker stays in force through placement and every owner's index.
+func BeginRecoveryPreparation(files *filestore.Store, log *slog.Logger) (*Store, error) {
+	return openStore(files, log, true)
+}
+
+func openStore(files *filestore.Store, log *slog.Logger, preparing bool) (*Store, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	root, err := acquireRoot(files)
+	root, err := acquireRoot(files, preparing)
 	if err != nil {
 		return nil, err
 	}
 	store := &Store{rootAuthority: root, files: files, log: log, sink: &stateSinkRef{}}
 	store.sink.owner = store
-	// The first Open of a root moves what is still in the old flat layout before anything reads it (layout_migrate.go).
 	root.layoutOnce.Do(func() {
-		if root.layoutErr = migrateFlatLayout(store); root.layoutErr == nil {
-			var kinds []string
-			if kinds, root.layoutErr = store.knownKinds(true); root.layoutErr == nil {
-				root.layoutErr = store.readArchiveMonthsAtOpen(kinds)
-				root.aset.fresh = len(kinds) == 0
-			}
+		if preparing {
+			root.layoutErr = store.prepareLayout()
+		} else if err := store.readLayout(); err != nil {
+			root.layoutErr = fmt.Errorf("%w; close Gormlin and run gormlin --prepare-job-recovery for this profile", err)
 		}
 	})
 	if root.layoutErr != nil {

@@ -9,6 +9,9 @@ import (
 // active set omitted terminal obligations. Only the kind owners can identify
 // them. Do not rewrite the source records or publish a partial result.
 func (s *Store) PrepareRecovery(ctx context.Context, classify func(RetainedEntry) (bool, error), finish func() error) (int, int, error) {
+	if !s.preparing {
+		return 0, 0, fmt.Errorf("job recovery preparation requires the offline store")
+	}
 	doc := activeSetDoc{Version: activeSetVersion, Members: make(map[string]recoveryMember)}
 	inspected := 0
 	_, counts, err := s.ScanRetainedKind(ctx, "", func(e RetainedEntry) error {

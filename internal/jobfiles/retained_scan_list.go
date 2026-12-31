@@ -114,6 +114,11 @@ func (s *Store) visitRetained(ctx context.Context, listing retainedListing, kind
 			if !ok {
 				continue
 			}
+			// Offline indexes look up each job under its declared kind. Never
+			// certify a misplaced envelope that those lookups would miss.
+			if s.preparing && item.Problem == "" && item.Job.Kind != homeKind(folder) {
+				return fmt.Errorf("job %s has kind %q but was found in %s", id, item.Job.Kind, folder)
+			}
 			if kind == "" || item.Job.Kind == kind {
 				// The visitor owns its entry: detach a body kept by an earlier full read, and hand on unchanged one
 				// this scan read (or one a checked read answered for without a body). The kept entry is never edited.

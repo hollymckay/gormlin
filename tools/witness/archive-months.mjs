@@ -153,14 +153,17 @@ export async function archiveMonths(ctx) {
     flatChild = afterArchive.children[0].replace(/\.json$/, '');
     const childFlat = path.join(root, 'jobs', 'archive', 'child');
     for (const f of ls(childMonth).filter((f) => f.startsWith(`${flatChild}.`))) fs.renameSync(path.join(childMonth, f), path.join(childFlat, f));
-    const envelope = path.join(childFlat, `${flatChild}.json`);
+    // Interrupted old layout: sidecars already sorted by kind, envelope still directly in jobs/archive/.
+    const kindEnvelope = path.join(childFlat, `${flatChild}.json`);
+    const envelope = path.join(root, 'jobs', 'archive', `${flatChild}.json`);
+    fs.renameSync(kindEnvelope, envelope);
     const job = JSON.parse(fs.readFileSync(envelope, 'utf8'));
     job.updated_at = last.toISOString();
     job.created_at = new Date(last.getTime() - 3600e3).toISOString();
     fs.writeFileSync(envelope, JSON.stringify(job));
     jobsMoved = execFileSync(path.resolve(ctx.pkg, 'gormlin'), ['--prepare-job-recovery', '--data-root', root],
       { cwd: ctx.pkg, env: { ...process.env, DISPLAY: ctx.display }, encoding: 'utf8', timeout: 60000, maxBuffer: 1024 * 1024 });
-    if (!fs.existsSync(path.join(childFlat, lastMonth, `${flatChild}.json`)) || fs.existsSync(envelope)) {
+    if (!fs.existsSync(path.join(childFlat, lastMonth, `${flatChild}.json`)) || fs.existsSync(kindEnvelope) || fs.existsSync(envelope)) {
       throw new Error('Offline job preparation did not file the flat child before startup.');
     }
   });
@@ -220,7 +223,7 @@ export async function archiveMonths(ctx) {
   const published = firstBoot.findIndex((r) => r.msg === 'window after-publish work started');
   const moverDone = firstBoot.find((r) => r.msg === 'window after-publish task done' && r.task === 'archive_month_mover');
   const afterPublish = published >= 0 && chatsMoved && firstBoot.findIndex((r) => r.msg === chatsMoved.msg) > published;
-  const onlineJobsMove = boot.some((r) => r.msg === 'jobs archive filed by month');
+  const onlineJobsMove = boot.some((r) => r.msg === 'jobs archive filed by month' || /^jobs layout migration/.test(r.msg));
   const paint = firstBoot.find((r) => r.event === 'chat.first_paint' && r.hook_wired && r['ui.outcome'] === 'ok');
   const paintGate = firstBoot.find((r) => r.msg === 'browser startup released' && r.cause === 'paint');
   const monthDeletes = boot.filter((r) => r.msg === 'archive.month.deleted' && r['ui.month'] === lastMonth);

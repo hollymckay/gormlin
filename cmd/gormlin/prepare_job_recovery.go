@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -33,9 +34,6 @@ func prepareJobRecovery(ctx context.Context, root string, log *slog.Logger, stdo
 	started := time.Now()
 	files, err := filestore.New(root, log)
 	var inspected, outstanding int
-	if err == nil {
-		err = jobfiles.BeginRecoveryPreparation(files)
-	}
 	if err == nil {
 		inspected, outstanding, err = prepareJobOwners(ctx, files, log, stdout)
 	}
@@ -70,15 +68,11 @@ func recoveryClassifier(ctx context.Context, files *filestore.Store) func(jobfil
 }
 
 func prepareJobOwners(ctx context.Context, files *filestore.Store, log *slog.Logger, stdout io.Writer) (inspected, outstanding int, err error) {
-	store, err := jobfiles.Open(files, log)
+	store, err := jobfiles.BeginRecoveryPreparation(files, log)
 	if err != nil {
 		return 0, 0, err
 	}
-	defer func() {
-		if closeErr := store.Close(); err == nil {
-			err = closeErr
-		}
-	}()
+	defer func() { err = errors.Join(err, store.Close()) }()
 	// Older command results stay flat for the storage retention pass. All
 	// other archive placement must finish before we index either home.
 	report, err := store.MoveArchiveIntoMonths(ctx, jobs.Kind)
