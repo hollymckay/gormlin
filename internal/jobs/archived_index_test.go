@@ -50,9 +50,9 @@ func (r *archiveRig) command(id, run string, age int) {
 	}
 }
 
-// The archive is read once per process: the first call fills the jobs-by-run index from it; a job written since is
-// in the index from its write, so a later call neither lists nor opens the archive again (gormlin_bugs:270).
-func TestArchivedJobsAreOpenedOncePerProcess(t *testing.T) {
+// A cold read of one run must not fill the archive list (gormlin_bugs:270).
+// A legacy profile requires explicit preparation; admission maintains it thereafter.
+func TestArchivedJobsForRunUseDurableMembership(t *testing.T) {
 	r := newArchiveRig(t)
 	ctx := context.Background()
 	for i := 0; i < 5; i++ {
@@ -61,19 +61,45 @@ func TestArchivedJobsAreOpenedOncePerProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := r.s.JobsForRun(ctx, "run1"); err != nil {
-		t.Fatal(err)
+	r.command("other", "run2", 1)
+	if _, err := r.s.JobsForRun(ctx, "run1"); err == nil {
+		t.Fatal("unprepared membership treated as complete")
 	}
-	if !strings.Contains(r.logs.String(), "archived command jobs read for the job list") || !strings.Contains(r.logs.String(), "read=5") {
-		t.Fatalf("the first call should read the 5 archived jobs:\n%s", r.logs.String())
-	}
-	r.logs.Reset()
-	r.command("j5", "run1", 5)
-	if err := r.h.Jobs.Archive("j5"); err != nil {
+	if err := PrepareRunIndex(ctx, r.h.Files, r.h.Jobs); err != nil {
 		t.Fatal(err)
 	}
 	got, err := r.s.JobsForRun(ctx, "run1")
-	if err != nil || len(got) != 6 || strings.Contains(r.logs.String(), "archived command jobs read") {
-		t.Fatalf("the run's jobs should come from the index, the new one included, without reading the archive: %d jobs %v\n%s", len(got), err, r.logs.String())
+	if err != nil || len(got) != 5 || got[0].JobID != "j0" || strings.Contains(r.logs.String(), "archived command jobs read for the job list") {
+		t.Fatalf("cold read: %d jobs, %v\n%s", len(got), err, r.logs.String())
+	}
+	admitted, err := r.s.Admit(ctx, seam.JobStartIntent{Producer: seam.JobProducer{OperationID: "op", ToolCallID: "tool", Upstream: &seam.JobUpstream{RunID: "run1"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := admitted.Job
+	if _, err := r.s.Settle(ctx, job.JobTarget, job.Owner, seam.JobSettlement{Outcome: seam.JobFailed, ReasonCode: "no_process", NoProcessCreated: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.h.Jobs.Archive(string(job.JobID)); err != nil {
+		t.Fatal(err)
+	}
+	cold := NewStore(r.h, r.s.log)
+	got, err = cold.JobsForRun(ctx, "run1")
+	if err != nil || len(got) != 6 || strings.Contains(r.logs.String(), "archived command jobs read for the job list") {
+		t.Fatalf("membership after admission and archive: %d jobs, %v\n%s", len(got), err, r.logs.String())
+	}
+	removed, _, err := r.h.Jobs.ReadRetained("j0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.h.Jobs.Delete("j0", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cold.JobsForRun(ctx, "run1"); err == nil {
+		t.Fatal("unexplained missing command treated as deleted")
+	}
+	r.s.JobDeleted(removed)
+	if got, err := cold.JobsForRun(ctx, "run1"); err != nil || len(got) != 5 {
+		t.Fatalf("after delete receipt: %d jobs, %v", len(got), err)
 	}
 }

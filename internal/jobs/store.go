@@ -59,8 +59,7 @@ type Store struct {
 
 	skipped sync.Map // job id to the last decode error logged for it
 
-	archived archivedQuiet // archived job list and DAG evidence (outbox_archived.go)
-	runs     runIndex      // command jobs by DAG run (run_index.go)
+	archived archivedQuiet // archived job list (outbox_archived.go)
 }
 
 var _ seam.JobRepository = (*Store)(nil)
@@ -131,10 +130,6 @@ func (s *Store) saveTerminal(b body, report *jobfiles.WriteReport) error {
 	return s.writeBody(b, false, true, report)
 }
 
-func (s *Store) saveNew(b body) error {
-	return s.writeBody(b, true, true, nil)
-}
-
 func jobFromBody(b body) (jobfiles.Job, error) {
 	raw, err := json.Marshal(b)
 	if err != nil {
@@ -173,9 +168,7 @@ func (s *Store) writeBody(b body, onlyAbsent, deferred bool, report *jobfiles.Wr
 		return err
 	}
 	if !deferred {
-		if err = s.jobs.Write(job); err == nil {
-			s.runs.add(b.Record)
-		}
+		err = s.jobs.Write(job)
 		return storeErr("write job file", err)
 	}
 	var notify func()
@@ -195,9 +188,6 @@ func (s *Store) writeBody(b body, onlyAbsent, deferred bool, report *jobfiles.Wr
 		}
 	} else {
 		err = s.jobs.WriteDeferredReport(job, &notify, report)
-	}
-	if err == nil {
-		s.runs.add(b.Record)
 	}
 	return storeErr("write job file", err)
 }

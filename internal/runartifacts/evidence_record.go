@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -41,9 +40,8 @@ type evidenceRecord struct {
 
 // evidenceRecords is what this process knows of the records on disk: each recorded run's revision.
 type evidenceRecords struct {
-	once      sync.Once
 	mu        sync.Mutex
-	revisions map[seam.OpaqueID]int64
+	revisions map[seam.OpaqueID]*int64 // nil: loaded, but no current-schema revision
 }
 
 func (s *Store) evidenceDir() string {
@@ -53,59 +51,56 @@ func (s *Store) evidenceDir() string {
 	return filepath.Join(filepath.Dir(s.objects.Root), "run-artifacts", "evidence")
 }
 
-// recordedRevision is the revision a run's evidence was recorded at, if it was.
-func (s *Store) recordedRevision(run seam.OpaqueID) (int64, bool) {
-	s.loadEvidenceRecords()
+// loadEvidenceRecord restores one run, including v1 copies, before any new
+// references are made. Never let refreshing one pending run materialize every
+// finished run. A failed read is retryable and cannot authorize a rewrite.
+func (s *Store) loadEvidenceRecord(run seam.OpaqueID) error {
+	dir := s.evidenceDir()
+	if dir == "" {
+		return nil
+	}
 	s.records.mu.Lock()
-	defer s.records.mu.Unlock()
-	revision, ok := s.records.revisions[run]
-	return revision, ok
+	if _, ok := s.records.revisions[run]; ok {
+		s.records.mu.Unlock()
+		return nil
+	}
+	if s.records.revisions == nil {
+		s.records.revisions = make(map[seam.OpaqueID]*int64)
+	}
+	path := filepath.Join(dir, safeComponent(string(run))+".json")
+	rec, err := readEvidenceRecord(path)
+	if errors.Is(err, os.ErrNotExist) {
+		s.records.revisions[run] = nil
+		s.records.mu.Unlock()
+		return nil
+	}
+	if err == nil && rec.RunID != run {
+		err = errors.New("run evidence record identity mismatch")
+	}
+	if err != nil {
+		s.records.mu.Unlock()
+		s.log.Warn("run evidence record unreadable", "run_id", run, "path", path, "cause", err.Error(), "effect", "record preserved; retry on next read")
+		return err
+	}
+	restored := s.mem.restore(rec.Exports)
+	s.records.revisions[run] = nil
+	if rec.Schema == evidenceRecordSchema {
+		revision := rec.RunRevision
+		s.records.revisions[run] = &revision
+		s.restoreTranscriptStatus(run)
+	}
+	s.records.mu.Unlock()
+	s.log.Debug("run evidence record loaded", "run_id", run, "run_revision", rec.RunRevision, "exports", restored, "schema", rec.Schema)
+	return nil
 }
 
-// loadEvidenceRecords reads every run's record once per process and puts its exports where the Board's catalog,
-// Open and the prune pass find them (memory.go). A record that cannot be read is logged with its cause and left
-// out: that run is exported again by the next sweep, and its record rewritten.
-func (s *Store) loadEvidenceRecords() {
-	s.records.once.Do(func() {
-		s.records.mu.Lock()
-		s.records.revisions = map[seam.OpaqueID]int64{}
-		s.records.mu.Unlock()
-		dir := s.evidenceDir()
-		if dir == "" {
-			return
-		}
-		began := time.Now()
-		entries, err := os.ReadDir(dir)
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			s.log.Warn("run evidence records not read", "dir", dir, "cause", err.Error(), "effect", "every finished run's evidence is exported again by the catch-up sweep")
-			return
-		}
-		var runs, exports, unreadable int
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
-				continue
-			}
-			path := filepath.Join(dir, entry.Name())
-			rec, readErr := readEvidenceRecord(path)
-			if readErr != nil {
-				unreadable++
-				s.log.Warn("run evidence record unreadable", "path", path, "cause", readErr.Error(), "effect", "that run's evidence is exported again and its record rewritten")
-				continue
-			}
-			exports += s.mem.restore(rec.Exports)
-			if rec.Schema == evidenceRecordSchema {
-				s.records.mu.Lock()
-				s.records.revisions[rec.RunID] = rec.RunRevision
-				s.records.mu.Unlock()
-				s.restoreTranscriptStatus(rec.RunID)
-			}
-			// v1 may have omitted oversized sources. Restore its copies
-			// immediately; one metadata-only refresh fills in the omissions.
-			runs++
-		}
-		s.log.Info("run evidence records loaded", "receipt", true, "dir", dir, "runs", runs, "exports", exports, "unreadable", unreadable,
-			"elapsed_ms", time.Since(began).Milliseconds())
-	})
+func (s *Store) recordedRevision(run seam.OpaqueID) (int64, bool) {
+	s.records.mu.Lock()
+	defer s.records.mu.Unlock()
+	if revision := s.records.revisions[run]; revision != nil {
+		return *revision, true
+	}
+	return 0, false
 }
 
 func readEvidenceRecord(path string) (evidenceRecord, error) {
@@ -158,7 +153,8 @@ func (s *Store) saveEvidenceRecord(ctx context.Context, info RunInfo, run seam.O
 		return err
 	}
 	s.records.mu.Lock()
-	s.records.revisions[run] = info.Revision
+	revision := info.Revision
+	s.records.revisions[run] = &revision
 	s.records.mu.Unlock()
 	s.log.DebugContext(ctx, "run evidence recorded", "run_id", run, "run_revision", info.Revision, "run_state", info.State, "exports", len(exports), "bytes", len(body))
 	return nil

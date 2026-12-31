@@ -2,168 +2,240 @@ package jobs
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/filestore"
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// runIndex is which command jobs each DAG run started, by job id. A job's run is its Producer.Upstream.RunID, set
-// when the job is admitted and never rewritten, so the index only grows: every write of a command job file adds
-// its job (writeBody), and so does every archived job read (readArchived). It is filled once per process from the
-// jobs already on disk (buildRunIndex), the first time a run's jobs are asked for.
-//
-// Before it existed, JobsForRun decoded every hot command job and walked every archived one for each run it was
-// asked about, then kept the few with that run id: at the 2026-11-24 boot on a copy of Jeff's data that was 41.7 s
-// of CPU for 112 runs (gormlin_bugs:270). Now a run's jobs are its ids here, each read by id.
-type runIndex struct {
-	mu    sync.Mutex
-	build sync.Mutex // one fill at a time; the next caller finds it built
-	built bool
-	byRun map[seam.OpaqueID]map[seam.OpaqueID]struct{}
+// Membership is immutable across command updates and moves. Only admission and
+// confirmed deletion edit it. Serialize those edits across Store handles, not
+// just under one Store.mu. No command history is held in memory between reads.
+var runLocks [64]sync.Mutex
+
+func lockRun(run seam.OpaqueID) func() {
+	key := sha256.Sum256([]byte(run))
+	mu := &runLocks[int(key[0])%len(runLocks)]
+	mu.Lock()
+	return mu.Unlock
 }
 
-func (x *runIndex) add(record seam.JobRecord) {
-	up := record.Producer.Upstream
-	if up == nil || up.RunID == "" || record.JobID == "" {
-		return
-	}
-	x.addKey(up.RunID, record.JobID)
-}
-func (x *runIndex) addKey(run, id seam.OpaqueID) {
-	if run == "" {
-		return
-	}
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if x.byRun == nil {
-		x.byRun = map[seam.OpaqueID]map[seam.OpaqueID]struct{}{}
-	}
-	set := x.byRun[run]
-	if set == nil {
-		set = map[seam.OpaqueID]struct{}{}
-		x.byRun[run] = set
-	}
-	set[id] = struct{}{}
+type runMembers struct {
+	Run    seam.OpaqueID    `json:"run_id"`
+	Jobs   []seam.JobTarget `json:"jobs"`
+	Digest string           `json:"digest"`
 }
 
-func (x *runIndex) ids(run seam.OpaqueID) []seam.OpaqueID {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	out := make([]seam.OpaqueID, 0, len(x.byRun[run]))
-	for id := range x.byRun[run] {
-		out = append(out, id)
-	}
-	return out
+func (m runMembers) key(generation string) string {
+	return fmt.Sprintf("%s/%x", generation, sha256.Sum256([]byte(m.Run)))
 }
 
-func (x *runIndex) drop(run, id seam.OpaqueID) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	delete(x.byRun[run], id)
-}
-
-func (x *runIndex) isBuilt() bool {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	return x.built
-}
-
-// buildRunIndex fills the index from the command jobs on disk: the hot ones decoded once, and the archived ones
-// read once per process (archivedRecords keeps them). A failed fill leaves the index unbuilt, so the next caller
-// tries again; nothing it added is wrong, since an entry is only ever a job's own run id.
-func (s *Store) buildRunIndex(ctx context.Context) error {
-	if s.runs.isBuilt() {
-		return nil
-	}
-	s.runs.build.Lock()
-	defer s.runs.build.Unlock()
-	if s.runs.isBuilt() {
-		return nil
-	}
-	began := time.Now()
-	s.mu.Lock()
-	hot, err := s.commandRows()
-	s.mu.Unlock()
+func (m runMembers) digest() (string, error) {
+	m.Digest = ""
+	raw, err := json.Marshal(m)
 	if err != nil {
-		s.log.Warn("command jobs by run could not be indexed", "module", "jobs", "stage", "hot", "cause", err.Error(), "elapsed_ms", time.Since(began).Milliseconds(),
-			"effect", "a run's command jobs are not listed now; the next request tries again")
-		return err
+		return "", err
 	}
-	archived, read, err := s.archivedRecords(ctx)
-	if err != nil {
-		if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-			s.log.Warn("command jobs by run could not be indexed", "module", "jobs", "stage", "archive", "cause", err.Error(), "elapsed_ms", time.Since(began).Milliseconds(),
-				"effect", "a run's command jobs are not listed now; the next request tries again")
+	return fmt.Sprintf("%x", sha256.Sum256(raw)), nil
+}
+
+// Keep a separate presence marker even after the last delete. Without it,
+// loss of a membership file would be indistinguishable from a run that
+// never started a command. A crash creating either leaves the pair invalid.
+func (m runMembers) save(files *filestore.Store, generation string) error {
+	key := m.key(generation)
+	if m.Digest == "" {
+		if err := files.WriteJSON(key+".seen", m.Run); err != nil {
+			return err
 		}
+	}
+	digest, err := m.digest()
+	if err != nil {
 		return err
 	}
-	for _, b := range hot {
-		s.runs.addKey(b.run, b.key.id)
+	m.Digest = digest
+	return files.WriteJSON(key+".json", m)
+}
+
+func readMembers(files *filestore.Store, generation string, run seam.OpaqueID) (runMembers, error) {
+	key := runMembers{Run: run}.key(generation)
+	var m runMembers
+	var seen seam.OpaqueID
+	markerErr := files.ReadJSON(key+".seen", &seen)
+	err := files.ReadJSON(key+".json", &m)
+	if errors.Is(err, os.ErrNotExist) && errors.Is(markerErr, os.ErrNotExist) {
+		return runMembers{Run: run}, nil
 	}
-	for _, record := range archived {
-		s.runs.addKey(record.run, record.key.id)
+	if err != nil || markerErr != nil {
+		return m, errors.Join(markerErr, err)
 	}
-	s.runs.mu.Lock()
-	s.runs.built = true
-	runs := len(s.runs.byRun)
-	s.runs.mu.Unlock()
-	s.log.Info("command jobs by run indexed", "module", "jobs", "receipt", true, "hot_jobs", len(hot), "archived_jobs", len(archived), "archived_read_now", read,
-		"runs", runs, "elapsed_ms", time.Since(began).Milliseconds(), "effect", "a run's command jobs are read by id from now on")
+	digest, err := m.digest()
+	if err != nil {
+		return m, err
+	}
+	if seen != run || m.Run != run || m.Digest != digest {
+		return m, errors.New("command membership identity or checksum mismatch")
+	}
+	return m, nil
+}
+
+// saveNew runs under the job mutation and Store.mu. Persist the exact target
+// BEFORE the envelope: even an uncertain create cannot leave an unlisted job.
+// A crash in between leaves a visible, repairable failure, never empty evidence.
+func (s *Store) saveNew(b body) error {
+	up := b.Record.Producer.Upstream
+	generation, err := runGeneration(s.files)
+	if up == nil || up.RunID == "" {
+		// Initialize before the first non-DAG command too. A legacy profile
+		// needing offline preparation does not block unrelated commands.
+		if err != nil {
+			s.afterMutation(func() {
+				s.log.Warn("command run index unavailable", "job_id", b.Record.JobID, "cause", err.Error(), "effect", "non-DAG command does not require membership")
+			})
+		}
+		return s.writeBody(b, true, true, nil)
+	}
+	run := up.RunID
+	target := b.Record.JobTarget
+	unlock := lockRun(run)
+	defer unlock()
+	var m runMembers
+	if err == nil {
+		m, err = readMembers(s.files, generation, run)
+	}
+	if err == nil {
+		for _, prior := range m.Jobs {
+			if prior.JobID == target.JobID {
+				return jobErr(seam.CodeJobConflict, "job identity is already indexed")
+			}
+		}
+		m.Jobs = append(m.Jobs, target)
+		err = m.save(s.files, generation)
+	}
+	if err != nil {
+		s.afterMutation(func() {
+			s.log.Error("command run membership not saved", "run_id", run, "job_id", target.JobID, "cause", err.Error(), "effect", "admission refused before publication")
+		})
+		return storeErr("save command run membership", err)
+	}
+	if err := s.writeBody(b, true, true, nil); err != nil {
+		// Remove a reservation only on a definite negative. A failed write
+		// may already have published the envelope.
+		_, _, probe := s.jobs.ReadRetainedKindExact(Kind, string(target.JobID))
+		if errors.Is(probe, jobfiles.ErrRetainedEnvelopeMissing) {
+			m.Jobs = m.Jobs[:len(m.Jobs)-1]
+			probe = m.save(s.files, generation)
+		}
+		s.afterMutation(func() {
+			s.log.Warn("indexed command admission failed", "run_id", run, "job_id", target.JobID, "cause", err.Error(), "reconcile_error", probe)
+		})
+		return err
+	}
 	return nil
 }
 
-// JobsForRun returns the jobs started by a DAG run, oldest first, including those the storage sweep archived: the
-// run's evidence and history list them. Each is read by id (hot or archived); one that is gone since it was indexed
-// is left out and forgotten.
+// JobDeleted is joblifecycle.DeletedSnapshotObserver. It runs only after
+// physical deletion. A missing file at read time is NOT a delete receipt.
+func (s *Store) JobDeleted(job jobfiles.Job) {
+	b, err := decodeBody(job, seam.JobTarget{})
+	var run seam.OpaqueID
+	if err == nil {
+		up := b.Record.Producer.Upstream
+		if up == nil || up.RunID == "" {
+			return
+		}
+		run = up.RunID
+		err = s.removeRunMember(run, b.Record.JobTarget)
+	}
+	if err != nil {
+		s.log.Warn("deleted command membership not cleared", "run_id", run, "job_id", job.ID, "cause", err.Error(), "effect", "run evidence may require --prepare-job-recovery")
+	}
+}
+
+func (s *Store) removeRunMember(run seam.OpaqueID, target seam.JobTarget) error {
+	unlock := lockRun(run)
+	defer unlock()
+	generation, err := runGeneration(s.files)
+	if err != nil {
+		return err
+	}
+	m, err := readMembers(s.files, generation, run)
+	if err != nil {
+		return err
+	}
+	for i, t := range m.Jobs {
+		if t == target {
+			m.Jobs = append(m.Jobs[:i], m.Jobs[i+1:]...)
+			return m.save(s.files, generation)
+		}
+	}
+	return fmt.Errorf("deleted command %s was not indexed", target.JobID)
+}
+
+// JobsForRun reads only the requested run, oldest first. A single unverified
+// member prevents RefreshRunEvidence from certifying a partial export.
 func (s *Store) JobsForRun(ctx context.Context, run seam.OpaqueID) ([]seam.JobRecord, error) {
+	began := time.Now()
 	if err := ctx.Err(); err != nil {
-		return nil, runJobsIncomplete{cause: err, notReached: -1}
+		return nil, runJobsIncomplete{err, -1}
 	}
-	if err := s.buildRunIndex(ctx); err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return nil, runJobsIncomplete{cause: err, notReached: -1}
-		}
-		return nil, err
+	m, err := s.runTargets(run)
+	if err != nil {
+		s.log.WarnContext(ctx, "command run membership unavailable", "run_id", run, "cause", err.Error(), "effect", "evidence incomplete; check --prepare-job-recovery")
+		return nil, runJobsIncomplete{err, -1}
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, runJobsIncomplete{cause: err, notReached: -1}
-	}
-	ids := s.runs.ids(run)
-	jobs := make([]seam.JobRecord, 0, len(ids))
-	s.mu.Lock()
-	for _, id := range ids {
+	jobs := make([]seam.JobRecord, 0, len(m.Jobs))
+	archived := 0
+	for _, target := range m.Jobs {
 		if err := ctx.Err(); err != nil {
-			s.mu.Unlock()
-			return nil, runJobsIncomplete{cause: err, notReached: -1}
+			return nil, runJobsIncomplete{err, -1}
 		}
-		b, err := s.loadRetained(seam.JobTarget{JobID: id})
+		job, cold, err := s.jobs.ReadRetainedKindExact(Kind, string(target.JobID))
+		var b body
+		if err == nil {
+			b, err = decodeBody(job, target)
+		}
+		if err == nil && (!validTarget(target) || b.Record.Producer.Upstream == nil || b.Record.Producer.Upstream.RunID != run) {
+			err = errors.New("indexed command has inconsistent provenance")
+		}
 		if err != nil {
-			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				s.mu.Unlock()
-				return nil, runJobsIncomplete{cause: err, notReached: -1}
-			}
-			var typed *Error
-			if errors.As(err, &typed) && typed.Code == seam.CodeJobMissing {
-				s.runs.drop(run, id)
-				s.log.Debug("run command job no longer retained", "module", "jobs", "run_id", run, "job_id", id, "effect", "left out of the run's jobs")
-				continue
-			}
-			s.mu.Unlock()
-			return nil, err
+			s.log.WarnContext(ctx, "indexed command not verified", "run_id", run, "job_id", target.JobID, "job_attempt_id", target.JobAttemptID, "cause", err.Error(), "effect", "evidence incomplete; membership preserved")
+			return nil, runJobsIncomplete{fmt.Errorf("run %s command %s: %w", run, target.JobID, err), len(m.Jobs)}
+		}
+		if cold {
+			archived++
 		}
 		jobs = append(jobs, b.Record)
 	}
-	s.mu.Unlock()
-	sort.SliceStable(jobs, func(i, j int) bool {
+	if err := ctx.Err(); err != nil {
+		return nil, runJobsIncomplete{err, -1}
+	}
+	sort.Slice(jobs, func(i, j int) bool {
 		if !jobs[i].CreatedAt.Equal(jobs[j].CreatedAt) {
 			return jobs[i].CreatedAt.Before(jobs[j].CreatedAt)
 		}
 		return jobs[i].JobID < jobs[j].JobID
 	})
+	s.log.DebugContext(ctx, "command run membership read", "run_id", run, "jobs", len(jobs), "archived", archived, "elapsed_ms", time.Since(began).Milliseconds())
 	return jobs, nil
+}
+
+func (s *Store) runTargets(run seam.OpaqueID) (runMembers, error) {
+	unlock := lockRun(run)
+	defer unlock()
+	generation, err := runGeneration(s.files)
+	if err != nil {
+		return runMembers{}, err
+	}
+	return readMembers(s.files, generation, run)
 }
 
 type runJobsIncomplete struct {

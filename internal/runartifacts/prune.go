@@ -53,7 +53,16 @@ func (s *Store) PruneTranscriptSnapshots(ctx context.Context, minAge, pause time
 	if err != nil {
 		return report, err
 	}
-	s.loadEvidenceRecords() // so held names the recorded exports of earlier starts too
+	// Each copy names its run in the bytes. Protect that run's recorded
+	// exports too, without restoring unrelated historical runs.
+	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
+		if err := s.loadEvidenceRecord(f.run); err != nil {
+			return report, err
+		}
+	}
 	held := s.mem.heldDigests()
 	runState := map[seam.OpaqueID]string{} // per run: "ended", "live" or "unknown"
 	groups := map[string][]*copyFile{}

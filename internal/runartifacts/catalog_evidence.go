@@ -12,7 +12,7 @@ import (
 // currentEvidence returns the run's evidence part: the cached one when nothing
 // it was built from has changed (catalog_parts.go says what does), else a new one.
 func (s *Store) currentEvidence(ctx context.Context, run seam.OpaqueID, principal string, prior *evidencePart, refresh bool, trace *catalogTrace) *evidencePart {
-	s.loadEvidenceRecords() // a finished run's exports from an earlier start
+	recordErr := s.loadEvidenceRecord(run)
 	generation := s.evidenceGeneration(run)
 	started := time.Now()
 	logs, logErr := s.sources.LogExports(ctx, principal, run)
@@ -22,15 +22,17 @@ func (s *Store) currentEvidence(ctx context.Context, run seam.OpaqueID, principa
 	var jobs []seam.JobRecord
 	var jobsErr error
 	var jobsPrinted string
-	if prior != nil && stamp != "" && stamp == prior.jobsStamp {
+	if prior != nil && prior.jobsErr == nil && recordErr == nil && stamp != "" && stamp == prior.jobsStamp {
 		jobs, jobsErr, jobsPrinted = prior.jobs, prior.jobsErr, prior.jobsPrint
 	} else {
 		started = time.Now()
 		jobs, jobsErr = s.runJobs(ctx, run)
+		jobsErr = errors.Join(jobsErr, recordErr)
 		jobsPrinted = jobsPrint(jobs, jobsErr)
 		trace.stage("command_jobs", started)
 	}
 	transcripts, transcriptPrint, transcriptErr := s.transcriptPresence(ctx, run, principal)
+	transcriptErr = errors.Join(transcriptErr, recordErr)
 	reason := ""
 	switch {
 	case prior == nil:

@@ -36,6 +36,10 @@ func (s *Store) RefreshRunEvidence(ctx context.Context, runID seam.OpaqueID) (Re
 		out.JobsNotReached = -1 // jobs have not been enumerated, so their count is unknown
 		return out, infoErr
 	}
+	if err := s.loadEvidenceRecord(runID); err != nil {
+		out.JobsNotReached = -1
+		return out, err
+	}
 	ended := infoErr == nil && info.Finished()
 	if ended {
 		if revision, recorded := s.recordedRevision(runID); recorded && revision == info.Revision {
@@ -81,10 +85,7 @@ func (s *Store) RefreshRunEvidence(ctx context.Context, runID seam.OpaqueID) (Re
 		}
 		return out, err
 	}
-	outputPending, jobsNotReached, err := s.refreshOutputJobs(ctx, runID, jobs, func(ctx context.Context, request seam.RunArtifactEvidenceCapture) error {
-		_, err := s.CaptureRunArtifactEvidence(ctx, request)
-		return err
-	})
+	outputPending, jobsNotReached, err := s.refreshOutputJobs(ctx, runID, jobs)
 	out.JobsNotReached = jobsNotReached
 	if err != nil {
 		return out, err
@@ -113,8 +114,7 @@ func (s *Store) RefreshRunEvidence(ctx context.Context, runID seam.OpaqueID) (Re
 
 // refreshOutputJobs exports each command job in one run. A context expiry ends this run's pass immediately;
 // jobs after the current capture are retried on the next sweep and never become per-job failures.
-func (s *Store) refreshOutputJobs(ctx context.Context, runID seam.OpaqueID, jobs []seam.JobRecord,
-	capture func(context.Context, seam.RunArtifactEvidenceCapture) error) (pending string, jobsNotReached int, err error) {
+func (s *Store) refreshOutputJobs(ctx context.Context, runID seam.OpaqueID, jobs []seam.JobRecord) (pending string, jobsNotReached int, err error) {
 	if err := ctx.Err(); err != nil {
 		return pending, len(jobs), err
 	}
@@ -122,7 +122,11 @@ func (s *Store) refreshOutputJobs(ctx context.Context, runID seam.OpaqueID, jobs
 		if err := ctx.Err(); err != nil {
 			return pending, len(jobs) - i, err
 		}
-		err = capture(ctx, seam.RunArtifactEvidenceCapture{RunID: runID, ResourceID: job.JobID, AttemptID: job.JobAttemptID})
+		if old, ok := s.mem.export("", runID, "job_output", job.JobID, job.JobAttemptID); ok {
+			s.outputReferenceReceipt(ctx, old, "already_recorded")
+			continue
+		}
+		_, err = s.referenceOutput(ctx, runID, job)
 		if isContextFailure(err) {
 			return pending, len(jobs) - i - 1, err
 		}
