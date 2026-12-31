@@ -41,10 +41,10 @@ export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
   const movable = useMovablePanel(panel, 'gormlin.goals.panel.position', open);
   const currentScope = useRef({ key: '', epoch: 0 });
   const requestsInFlight = useRef(new Set<string>());
-  // Both reads of goals.read.failed report once the same cause has persisted, never on a
+  // Both background reads report once the same cause has persisted, never on a
   // transient failure that clears (diagnostic/persistentFailure.ts).
   const countFailure = useMemo(() => createPersistentFailureProbe({ event: 'goals.read.failed', surface: 'shell',
-    report: reportActiveUIEvent, fields: { effect: 'last goal count kept', read: 'closed trigger count',
+    report: reportActiveUIEvent, fields: { effect: 'last goal count kept', read: 'closed trigger count', unfinished_only: true,
       recovery: 'next jobs or global_work push' } }), []);
   const listFailure = useMemo(() => createPersistentFailureProbe({ event: 'goals.read.failed', surface: 'shell',
     report: reportActiveUIEvent, fields: { effect: 'last goals kept', recovery: 'next jobs or global_work push' } }), []);
@@ -73,7 +73,7 @@ export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
   const refreshCount = async (key: string, target: Scope) => {
     const epoch = currentScope.current.epoch;
     try {
-      const result = await client.readGoals(target, { allPages: true, thisConversation: true, excludeCompleted: true, projection: 'current' });
+      const result = await client.readGoals(target, { allPages: true, thisConversation: true, unfinishedOnly: true, projection: 'current' });
       if (currentScope.current.key === key && currentScope.current.epoch === epoch) {
         setClosedCount(result.goals.filter((goal) => goalIsLive(goal) && goalBelongsToConversation(goal, target.conversation_id)).length);
       }
@@ -206,7 +206,8 @@ export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
       goal_id: goal.goal_id, move_to_conversation_id: scope.conversation_id });
   };
 
-  const renderCard = (goal: GoalView, elsewhere = false) => <GoalCard key={goal.goal_id} goal={goal} busy={saving}
+  const renderCard = (goal: GoalView, elsewhere = false) => scope && <GoalCard key={`${scopeKey}\u0000${goal.goal_id}`}
+    client={client} scope={scope} goal={goal} busy={saving}
     onEdit={(selected) => { setError(''); setView({ kind: 'edit', goal: selected }); }}
     onReopen={(selected) => { setError(''); setView({ kind: 'create', prefill: selected }); }}
     onEfficiency={(selected) => { setError(''); setView({ kind: 'efficiency', goal: selected }); }} onAction={act}
