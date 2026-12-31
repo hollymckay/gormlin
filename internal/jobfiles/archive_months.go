@@ -13,7 +13,7 @@ import (
 )
 
 // The month index covers jobs/archive/<kind>/<YYYY-MM>/ (gormlin:198). Flat
-// archives remain readable until the boot mover files them.
+// archives remain readable until offline preparation files them.
 var monthFolderName = regexp.MustCompile(`^[0-9]{4}-(0[1-9]|1[0-2])$`)
 
 // IsArchiveMonth reports whether name is a month folder name, YYYY-MM.
@@ -174,6 +174,12 @@ func (s *Store) prepareArchiveMonth(kind, month string) error {
 	}
 	homes = append(homes, home)
 	slices.Sort(homes[1:])
+	return s.publishArchiveHomesLocked(kind, homes)
+}
+
+func (s *Store) publishArchiveHomesLocked(kind string, homes []string) error {
+	m := &s.months
+	old := m.folders[kind]
 	m.folders[kind] = homes
 	if err := s.files.WriteJSON(archiveCalendar, m.folders); err != nil {
 		if old == nil {
@@ -184,4 +190,45 @@ func (s *Store) prepareArchiveMonth(kind, month string) error {
 		return err
 	}
 	return nil
+}
+
+// Only an explicit archive listing rediscovers month folders. A manual
+// delete must retire the stale lookup and report the missing month. Don't
+// hold up exact readers during ReadDir or overwrite a concurrent publication.
+func (s *Store) listedArchiveHomes(kind string) ([]string, error) {
+	old := s.archiveHomes(kind)
+	disk, err := KindArchiveFolders(s.files.Root(), kind)
+	if err != nil || slices.Equal(old, disk) {
+		return disk, err
+	}
+	m := &s.months
+	m.mu.Lock()
+	current := m.folders[kind]
+	if current != nil && !slices.Equal(current, old) {
+		m.mu.Unlock()
+		return current, nil
+	}
+	// A writer can recreate a missing folder that was already in the
+	// calendar without changing the slice. Recheck removals under its lock.
+	var gone []string
+	for _, home := range old[1:] {
+		if _, found := slices.BinarySearch(disk[1:], home); found {
+			continue
+		}
+		present, checkErr := s.exists(home)
+		if checkErr != nil || present {
+			m.mu.Unlock()
+			return old, checkErr
+		}
+		gone = append(gone, filepath.Base(home))
+	}
+	err = s.publishArchiveHomesLocked(kind, disk)
+	m.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if len(gone) > 0 {
+		s.log.Info("jobs archive month folders gone, forgotten", "module", "jobs", "kind", kind, "months", gone, "cause", "the folders are no longer on disk")
+	}
+	return disk, nil
 }

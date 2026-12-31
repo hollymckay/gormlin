@@ -37,7 +37,7 @@ func prepareJobRecovery(ctx context.Context, root string, log *slog.Logger, stdo
 		err = jobfiles.BeginRecoveryPreparation(files)
 	}
 	if err == nil {
-		inspected, outstanding, err = prepareJobOwners(ctx, files, log)
+		inspected, outstanding, err = prepareJobOwners(ctx, files, log, stdout)
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "gormlin: job recovery preparation for %s failed after %d headers: %v\n", root, inspected, err)
@@ -69,7 +69,7 @@ func recoveryClassifier(ctx context.Context, files *filestore.Store) func(jobfil
 	}
 }
 
-func prepareJobOwners(ctx context.Context, files *filestore.Store, log *slog.Logger) (inspected, outstanding int, err error) {
+func prepareJobOwners(ctx context.Context, files *filestore.Store, log *slog.Logger, stdout io.Writer) (inspected, outstanding int, err error) {
 	store, err := jobfiles.Open(files, log)
 	if err != nil {
 		return 0, 0, err
@@ -79,6 +79,13 @@ func prepareJobOwners(ctx context.Context, files *filestore.Store, log *slog.Log
 			err = closeErr
 		}
 	}()
+	// Older command results stay flat for the storage retention pass. All
+	// other archive placement must finish before we index either home.
+	report, err := store.MoveArchiveIntoMonths(ctx, jobs.Kind)
+	if err != nil {
+		return 0, 0, fmt.Errorf("file archived jobs by month: %w", err)
+	}
+	fmt.Fprintf(stdout, "gormlin: jobs archive filed by month: moved=%d already_monthly=%d failed=%d\n", report.Moved, report.AlreadyMonthly, report.Failed)
 	for _, prepare := range []func(context.Context, *filestore.Store, *jobfiles.Store) error{
 		conversation.PrepareChildHistory, jobs.PrepareRunIndex, review.PrepareRecovery,
 	} {

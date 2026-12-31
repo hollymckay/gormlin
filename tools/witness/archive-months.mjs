@@ -2,13 +2,14 @@
 //  1. make two chats and two finished subagents (mock WITNESS_CHILD), archive the chats from the picker and the
 //     children from the Board: each lands in transcripts/archive/<this month>/ or jobs/archive/child/<this month>/;
 //  2. stop; put one chat and one child back flat, as an earlier version archived them, dated last month (the child's
-//     updated_at, the chat's journal timestamps); start: the boot movers file them into <last month>/ and log their
+//     updated_at, the chat's journal timestamps); prepare jobs offline, then start: chat filing follows publish. Check both
 //     receipts; Board > Archived jobs and the picker's Archived list group by month;
 //  3. press Delete this month for last month in both lists: each item goes through its own delete, the result is
 //     said in plain words, and the month's files are gone;
 //  4. delete this month's folders by hand, refresh, then restart: both lists are empty, with INFO receipts and
 //     no archive WARN or ERROR.
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { sleep } from './lib.mjs';
 import { sendPrompt, untilLine, untilTrue, report } from './scenarios.mjs';
@@ -138,7 +139,7 @@ export async function archiveMonths(ctx) {
   await ctx.shot('archive-months-archived');
 
   // 2. One of each back flat, dated last month; restart.
-  let flatChat = '', flatChild = '';
+  let flatChat = '', flatChild = '', jobsMoved = '';
   const tBoot1 = ctx.log.mark();
   await ctx.restartApp(() => {
     const chatFlat = path.join(root, 'transcripts', 'archive');
@@ -157,10 +158,14 @@ export async function archiveMonths(ctx) {
     job.updated_at = last.toISOString();
     job.created_at = new Date(last.getTime() - 3600e3).toISOString();
     fs.writeFileSync(envelope, JSON.stringify(job));
+    jobsMoved = execFileSync(path.resolve(ctx.pkg, 'gormlin'), ['--prepare-job-recovery', '--data-root', root],
+      { cwd: ctx.pkg, env: { ...process.env, DISPLAY: ctx.display }, encoding: 'utf8', timeout: 60000, maxBuffer: 1024 * 1024 });
+    if (!fs.existsSync(path.join(childFlat, lastMonth, `${flatChild}.json`)) || fs.existsSync(envelope)) {
+      throw new Error('Offline job preparation did not file the flat child before startup.');
+    }
   });
   await page.locator('.gormlinTranscript').getByText(retainedPrompt, { exact: true }).waitFor({ timeout: 15000 });
   await ctx.shot('archive-months-migration-boot-chat');
-  const jobsMoved = await untilLine(ctx, tBoot1, (r) => r.msg === 'jobs archive filed by month', 60000);
   const chatsMoved = await untilLine(ctx, tBoot1, (r) => r.msg === 'conversation archive filed by month', 60000);
   const filed = {
     chat: fs.existsSync(path.join(root, 'transcripts', 'archive', lastMonth, flatChat)),
@@ -211,16 +216,18 @@ export async function archiveMonths(ctx) {
   const archiveWarns = warns.filter((r) => archiveWords.test(JSON.stringify(r)));
 
   const boot = ctx.log.after(tBoot1);
-  const firstBoot = boot.filter((r) => r.session_id === jobsMoved?.session_id);
+  const firstBoot = boot.filter((r) => r.session_id === chatsMoved?.session_id);
   const published = firstBoot.findIndex((r) => r.msg === 'window after-publish work started');
   const moverDone = firstBoot.find((r) => r.msg === 'window after-publish task done' && r.task === 'archive_month_mover');
-  const afterPublish = published >= 0 && [jobsMoved, chatsMoved].every((move) => move && firstBoot.findIndex((r) => r.msg === move.msg) > published);
+  const afterPublish = published >= 0 && chatsMoved && firstBoot.findIndex((r) => r.msg === chatsMoved.msg) > published;
+  const onlineJobsMove = boot.some((r) => r.msg === 'jobs archive filed by month');
   const paint = firstBoot.find((r) => r.event === 'chat.first_paint' && r.hook_wired && r['ui.outcome'] === 'ok');
   const paintGate = firstBoot.find((r) => r.msg === 'browser startup released' && r.cause === 'paint');
   const monthDeletes = boot.filter((r) => r.msg === 'archive.month.deleted' && r['ui.month'] === lastMonth);
   report(ctx, 'archive-months', t0, {
     this_month: thisMonth, last_month: lastMonth,
-    migration_boot_session: jobsMoved?.session_id,
+    migration_boot_session: chatsMoved?.session_id,
+    online_jobs_move: onlineJobsMove,
     migration_started_after_publish: afterPublish,
     migration_done_ms_since_process_start: moverDone?.elapsed_ms_since_process_start,
     migration_boot_painted: paint ? JSON.stringify(paint) : 'missing',
@@ -228,7 +235,7 @@ export async function archiveMonths(ctx) {
     delete_receipts: JSON.stringify(monthDeletes),
     vanished_chat_info: Boolean(vanishedChat), vanished_job_info: Boolean(vanishedJob),
     archived_into_this_month: `chats=${afterArchive.chats.length} children=${afterArchive.children.length}`,
-    jobs_receipt: jobsMoved ? `listed=${jobsMoved.listed} moved=${jobsMoved.moved} already_monthly=${jobsMoved.already_monthly} months=${JSON.stringify(jobsMoved.months)} failed=${jobsMoved.failed} skipped_kinds=${JSON.stringify(jobsMoved.skipped_kinds)} elapsed_ms=${jobsMoved.elapsed_ms}` : 'NO jobs archive filed by month line within 60 s',
+    jobs_receipt: jobsMoved.trim(),
     chats_receipt: chatsMoved ? `listed=${chatsMoved.listed} moved=${chatsMoved.moved} already_monthly=${chatsMoved.already_monthly} months=${JSON.stringify(chatsMoved.months)} failed=${chatsMoved.failed} elapsed_ms=${chatsMoved.elapsed_ms}` : 'NO conversation archive filed by month line within 60 s',
     filed_into_last_month: `chat=${filed.chat} child=${filed.child}`,
     board_grouped: boardGrouped.slice(0, 600),
@@ -243,7 +250,7 @@ export async function archiveMonths(ctx) {
   });
   const ok = afterPublish && moverDone && paint && monthDeletes.some((r) => r.surface === 'admin') && monthDeletes.some((r) => r.surface === 'board') && vanishedChat && vanishedJob && monthDeletes.length === 2
     && monthDeletes.every((r) => Number(r['ui.deleted']) === 1 && Number(r['ui.kept']) === 0 && Number(r['ui.failed']) === 0)
-    && jobsMoved?.moved === 1 && jobsMoved.already_monthly >= 1 && jobsMoved.failed === 0 && chatsMoved?.moved === 1 && chatsMoved.already_monthly >= 1 && chatsMoved.failed === 0
+    && !onlineJobsMove && /jobs archive filed by month: moved=1 already_monthly=[1-9]\d* failed=0/.test(jobsMoved) && jobsMoved.includes('prepared job recovery') && chatsMoved?.moved === 1 && chatsMoved.already_monthly >= 1 && chatsMoved.failed === 0
     && filed.chat && filed.child && /Deleted 1 of 1/.test(boardDelete) && /Deleted 1 of 1/.test(chatsDelete)
     && lastMonthLeft.chat.length === 0 && lastMonthLeft.summaries.length === 0 && lastMonthLeft.child.length === 0 && /Nothing is archived/.test(boardEnd) && /No archived conversations/.test(chatsEnd) && archiveWarns.length === 0;
   if (!ok) throw new Error('archive-months: a step did not do what it should; see the lines above');

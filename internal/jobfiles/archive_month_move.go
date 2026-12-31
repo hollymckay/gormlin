@@ -9,33 +9,21 @@ import (
 	"time"
 )
 
-// Jobs archived before month folders existed lie flat in jobs/archive/<kind>/. MoveArchiveIntoMonths files each one
-// into jobs/archive/<kind>/<YYYY-MM>/ (last activity, or archive time when unknown).
-// It runs once per start after host publish, in the background (cmd/gormlin archive_months.go).
-//
-// The approach is the kind-folder migration's (layout_migrate.go), one job at a time: every step is a rename on one
-// volume, a file is in its old place or its new one, never both and never neither, and a rename never replaces a
-// file that is already there. The sidecars and the stamp go first and the envelope last, so a start that stops
-// half way leaves the envelope flat and the next start finishes it; readers look in both places (kindHomes) meanwhile.
-// Each job is moved under its placement lease and the jobs-home lock, held only for that job's renames, and the mover
-// rests between jobs, so a person's archive, restore or delete waits for one job at most. A job whose placement is
-// busy (its owner is writing it) is left for the next start.
+// Legacy Jobs filing runs only under the offline profile claim. Move the
+// sidecars and stamp first, the envelope last. If preparation is interrupted,
+// a repeated pass resumes from the flat envelope without replacing files.
 
 // ArchiveMonthReport is what one MoveArchiveIntoMonths did.
 type ArchiveMonthReport struct {
-	Listed, Moved, Busy, Gone, Failed int
-	Months                            map[string]int // month -> jobs moved into it
-	Skipped                           []string       // kinds left flat
-	FailedSample                      []string       // the first few failures, "id: cause"
+	Listed, Moved, AlreadyMonthly, Busy, Gone, Failed int
+	Months                                            map[string]int // month -> jobs moved into it
+	Skipped                                           []string       // kinds left flat
+	FailedSample                                      []string       // the first few failures, "id: cause"
 }
 
-// archiveMoveRest is how long the mover rests after each job, so the jobs-home lock is free between jobs.
-const archiveMoveRest = 2 * time.Millisecond
-
-// MoveArchiveIntoMonths files every flat archived job of every kind except skip into its month folder and logs one
-// INFO receipt. Only a failure to list a kind's flat folder is returned; each job's own failure is counted, sampled
-// and left where it is (still read there).
-func (s *Store) MoveArchiveIntoMonths(ctx context.Context, skip ...string) (report ArchiveMonthReport, result error) {
+// MoveArchiveIntoMonths files legacy archives before recovery classification.
+// Busy, missing and failed placements are errors under the exclusive claim.
+func (s *Store) MoveArchiveIntoMonths(ctx context.Context, skip string) (report ArchiveMonthReport, result error) {
 	report.Months = map[string]int{}
 	started := time.Now()
 	defer func() { s.logArchiveMonths(report, started, result) }()
@@ -48,17 +36,23 @@ func (s *Store) MoveArchiveIntoMonths(ctx context.Context, skip ...string) (repo
 	if err != nil {
 		return report, err
 	}
-	skipped := map[string]bool{}
-	for _, kind := range skip {
-		skipped[kind] = true
-	}
 	for _, kind := range kinds {
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		if skipped[kind] {
+		if kind == skip {
 			report.Skipped = append(report.Skipped, kind)
 			continue
+		}
+		for _, home := range s.archiveHomes(kind)[1:] {
+			if err := ctx.Err(); err != nil {
+				return report, err
+			}
+			names, err := s.files.List(home, ".json")
+			if err != nil {
+				return report, err
+			}
+			report.AlreadyMonthly += len(names)
 		}
 		flat := KindArchiveFolder(kind)
 		names, err := s.files.List(flat, ".json")
@@ -71,7 +65,9 @@ func (s *Store) MoveArchiveIntoMonths(ctx context.Context, skip ...string) (repo
 			}
 			report.Listed++
 			s.moveIntoMonth(kind, strings.TrimSuffix(name, ".json"), &report)
-			time.Sleep(archiveMoveRest)
+			if report.Failed+report.Busy+report.Gone != 0 || report.Moved != report.Listed {
+				return report, fmt.Errorf("archive placement incomplete for %s/%s: busy=%d gone=%d failed=%d %v", kind, name, report.Busy, report.Gone, report.Failed, report.FailedSample)
+			}
 		}
 	}
 	return report, nil
@@ -86,7 +82,7 @@ func (s *Store) moveIntoMonth(kind, id string, report *ArchiveMonthReport) {
 	lease, err := s.tryBeginPlacement(id)
 	if errors.Is(err, ErrFinalizationBusy) {
 		report.Busy++
-		s.log.Debug("jobs archive month move: job busy, left for the next start", "module", "jobs", "job_id", id, "kind", kind)
+		s.log.Debug("jobs archive month move: job busy, left for offline preparation", "module", "jobs", "job_id", id, "kind", kind)
 		return
 	}
 	if err != nil {
@@ -137,7 +133,7 @@ func (s *Store) moveIntoMonthLocked(kind, id string) (string, error) {
 	s.noteRetainedChangeLocked(id, kind)
 	for _, ext := range append(append([]string(nil), Sidecars...), ArchiveStampExt, ".json") { // the envelope last
 		if err := s.moveNoReplace(flat+"/"+id+ext, to+"/"+id+ext); err != nil {
-			return "", fmt.Errorf("move %s%s into %s (what moved stays there and is read there; the rest is moved next start): %w", id, ext, to, err)
+			return "", fmt.Errorf("move %s%s into %s (what moved stays there and is read there; repeat offline preparation to finish): %w", id, ext, to, err)
 		}
 	}
 	return month, nil
@@ -164,17 +160,17 @@ func (s *Store) archiveMoveFailed(report *ArchiveMonthReport, id string, err err
 	s.log.Debug("jobs archive month move: job left flat", "module", "jobs", "job_id", id, "cause", err.Error())
 }
 
-// logArchiveMonths is the pass's INFO receipt, including boots with no flat files to move.
+// logArchiveMonths is the pass's INFO receipt, including passes with no flat files to move.
 func (s *Store) logArchiveMonths(r ArchiveMonthReport, started time.Time, stopped error) {
 	months := make([]string, 0, len(r.Months))
 	for month, n := range r.Months {
 		months = append(months, fmt.Sprintf("%s=%d", month, n))
 	}
 	sort.Strings(months)
-	args := []any{"module", "jobs", "listed", r.Listed, "moved", r.Moved, "months", months, "busy", r.Busy, "gone", r.Gone,
+	args := []any{"module", "jobs", "listed", r.Listed, "moved", r.Moved, "already_monthly", r.AlreadyMonthly, "months", months, "busy", r.Busy, "gone", r.Gone,
 		"failed", r.Failed, "failed_sample", r.FailedSample, "skipped_kinds", r.Skipped, "elapsed_ms", time.Since(started).Milliseconds()}
 	if stopped != nil {
-		args = append(args, "stopped", stopped.Error(), "effect", "the rest is filed at the next start")
+		args = append(args, "stopped", stopped.Error(), "effect", "repeat offline preparation to finish")
 	}
 	s.log.Info("jobs archive filed by month", args...)
 }

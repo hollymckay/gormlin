@@ -157,7 +157,7 @@ Older job files do not say which finished jobs still owe a result, a cancellatio
 gormlin --prepare-job-recovery
 ```
 
-Use `--data-root <folder>` with that command if you normally specify a profile. No other flags are needed. The command requires exclusive access. It reads retained jobs, including archives, to build indexes, then exits without opening a window, starting workers or delivering results. Its elapsed time is separate from ordinary startup. A new empty profile needs no preparation.
+Use `--data-root <folder>` with that command if you normally specify a profile. No other flags are needed. The command requires exclusive access. It files older flat job archives into month folders (except commands), reads retained jobs including archives to build indexes, then exits without opening a window, starting workers or delivering results. Its elapsed time is separate from ordinary startup. A new empty profile needs no preparation.
 
 Wait for `prepared job recovery` and exit code 0 before starting normally. If preparation fails, correct the reported cause and run it again with Gormlin closed. Do not delete the pending marker or create an empty index: that can hide unfinished work. If you roll back, restore the matching profile backup with Gormlin closed; running an older writer can invalidate the new indexes.
 

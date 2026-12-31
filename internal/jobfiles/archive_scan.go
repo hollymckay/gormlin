@@ -63,7 +63,11 @@ func (s *Store) ScanArchived(ctx context.Context, visit func(Job, string, error)
 // scanArchivedKind streams one kind's archive folders: the flat one and each month folder.
 func (s *Store) scanArchivedKind(ctx context.Context, kind string, visit func(Job, string, error) error) error {
 	seen := make(map[string]bool)
-	for _, folder := range s.archiveHomes(kind) {
+	homes, err := s.listedArchiveHomes(kind)
+	if err != nil {
+		return err
+	}
+	for _, folder := range homes {
 		if err := s.scanArchivedFolder(ctx, kind, folder, seen, visit); err != nil {
 			return err
 		}

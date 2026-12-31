@@ -34,7 +34,7 @@ func checkKind(kind string) error {
 func KindFolder(kind string) string { return Folder + "/" + kind }
 
 // KindArchiveFolder is kind's archive folder, jobs/archive/<kind>: its month folders (archive_months.go), and the
-// jobs archived before months existed, flat, until the boot mover files them by month.
+// jobs archived before months existed, flat, until offline preparation files them by month.
 func KindArchiveFolder(kind string) string { return ArchiveFolder + "/" + kind }
 
 // EnvelopePath is the data-root-relative path of an active job's file, jobs/<kind>/<id>.json (archived: the flat one).

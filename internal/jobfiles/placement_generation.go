@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 )
 
-// A placement move (archive, restore, delete, or the boot mover filing a flat archived job into its month folder)
+// A placement move (archive, restore, delete, or offline preparation filing a flat archived job into its month folder)
 // renames a job's files between jobs/<kind>/ and jobs/archive/<kind>/[, <YYYY-MM>/]. It holds the jobs-home mutex,
 // so a write cannot race it, but reads no longer take that mutex (read_offlock.go): a lookup that stats the old
 // home before the rename and the new home after it sees the job in neither, and a lookup whose stats straddle two

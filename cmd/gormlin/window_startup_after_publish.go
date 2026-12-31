@@ -22,7 +22,7 @@ import (
 //   - this computer's Ollama, when it is needed and does not run (onboarding_embedding.go);
 //   - the storage cleanup's scheduled passes (first one a few minutes in, then hourly;
 //     storage_sweep.go).
-//   - the archive month mover, which files what earlier versions archived flat into
+//   - the transcript mover, which files chats that earlier versions archived flat into
 //     month folders (archive_months.go).
 //
 // To add more, call w.afterPublishTask(name, fn): it tracks the goroutine with
@@ -64,8 +64,8 @@ func (w *windowStartup) startAfterPublish(normal *windowNormal, c *normalComposi
 	if normal.localModels != nil && c.d.configAuthority != nil {
 		w.afterPublishTask("needed_ollama", func() { w.startNeededOllama(c.d, normal.localModels) })
 	}
-	w.startStorageSweep(c)      // storage cleanup: first pass a few minutes from now, then hourly (storage_sweep.go)
-	w.startArchiveMonthMover(c) // files flat archived jobs and chats into month folders (archive_months.go)
+	w.startStorageSweep(c) // storage cleanup: first pass a few minutes from now, then hourly (storage_sweep.go)
+	w.startArchiveMonthMover()
 }
 
 // afterPublishTask runs fn on its own goroutine, owned by the window's workers,
