@@ -40,7 +40,7 @@ export function useActiveGoal(client: HostClient, ready: boolean, coordinate: Co
     const mine = epoch.current;
     try {
       const reply = await client.readGoals({ conversation_id: conversationId, standing_agent_id: standingAgentId },
-        { allPages: true, thisConversation: true, unfinishedOnly: true, projection: 'current' });
+        { allPages: true, thisConversation: true, unfinishedOnly: true, projection: 'summary' });
       const mineNow = reply.goals.filter((goal) => goalIsLive(goal) && goalTargets(goal, conversationId));
       mineNow.sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
       if (epoch.current === mine) {

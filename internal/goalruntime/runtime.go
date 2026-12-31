@@ -137,7 +137,7 @@ func (r *Runtime) ReadGoal(ctx context.Context, q seam.GoalReadQuery) (seam.Goal
 		}
 	}
 	r.attachRuns(ctx, &page)
-	if page.Projection == seam.GoalReadCurrent || page.History != nil {
+	if page.Projection != seam.GoalReadDetail || page.History != nil {
 		return page, nil
 	}
 	for i := range page.Goals {

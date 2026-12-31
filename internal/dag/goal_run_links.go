@@ -13,8 +13,7 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// The selected chat reads its current goal at startup, including recent runs.
-// Never build the DAG history for that card. Reserve a pointer before submit
+// Opening a goal asks for recent runs, not the entire DAG catalog. Reserve a pointer before submit
 // or retag. An aborted write, later tag, archive or delete can leave a stale
 // pointer, so verify the actual run before counting it toward the page.
 type goalRunLink struct {
@@ -74,15 +73,15 @@ func (s *Store) goalRunPage(ctx context.Context, goal seam.OpaqueID, limit int) 
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
 		}
-		job, archived, err := jobs.ReadRetainedKindExact(kindDAG, string(link.ID))
-		if errors.Is(err, jobfiles.ErrRetainedEnvelopeMissing) {
+		job, err := jobs.Read(string(link.ID))
+		if jobfiles.IsMissing(err) {
 			continue
 		}
 		if err != nil {
 			return nil, false, err
 		}
-		if archived {
-			continue
+		if job.Kind != kindDAG {
+			return nil, false, fmt.Errorf("dag: non-run goal link %s", link.ID)
 		}
 		r, err := decodeRun(job)
 		if err != nil {

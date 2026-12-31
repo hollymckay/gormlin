@@ -29,7 +29,7 @@ export function OtherChatGoals({ client, conversationId, standingAgentId, catalo
     const controller = createPushedReadController(client, ['jobs', 'global_work'], async (guard) => {
       try {
         const result = await client.readGoals({ conversation_id: conversationId, standing_agent_id: standingAgentId },
-          { unfinishedOnly: true, projection: 'current' });
+          { unfinishedOnly: true, projection: 'summary' });
         guard.check();
         setGoals(result.goals.filter((goal) => goalIsLive(goal) && goal.target.current.conversation_id !== conversationId));
         probe.ok();

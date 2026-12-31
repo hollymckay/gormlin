@@ -73,7 +73,7 @@ export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
   const refreshCount = async (key: string, target: Scope) => {
     const epoch = currentScope.current.epoch;
     try {
-      const result = await client.readGoals(target, { allPages: true, thisConversation: true, unfinishedOnly: true, projection: 'current' });
+      const result = await client.readGoals(target, { allPages: true, thisConversation: true, unfinishedOnly: true, projection: 'summary' });
       if (currentScope.current.key === key && currentScope.current.epoch === epoch) {
         setClosedCount(result.goals.filter((goal) => goalIsLive(goal) && goalBelongsToConversation(goal, target.conversation_id)).length);
       }

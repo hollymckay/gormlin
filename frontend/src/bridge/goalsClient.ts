@@ -1,21 +1,21 @@
 import { reportActiveUIEvent } from '../diagnostic/uiEvent';
 import { bridgeFailureText } from './bridgeFailureText';
 import { SchemaGoalsApply, SchemaGoalsRead } from './generated/goals.gen';
-import type { GoalCommand, GoalCommandOutcome, GoalReadReply, GoalSpec, GoalView } from './generated/goals.gen';
+import type { GoalCommand, GoalCommandOutcome, GoalReadProjection, GoalReadReply, GoalSpec, GoalView } from './generated/goals.gen';
 
 type Request = (kind: string, schema: string, payload: Record<string, unknown>, replies: readonly string[], deadlineMs?: number) => Promise<unknown>;
 
 /** The command the page sends. The host sets spec.target itself, so the page does not. */
 export type GoalCommandDraft = Omit<GoalCommand, 'spec'> & { readonly spec?: Omit<GoalSpec, 'target'> };
 /** allPages follows every cursor (the default); thisConversation limits the list to the current chat.
- * excludeCompleted still includes stopped goals; unfinishedOnly skips both. Projection 'current' skips history. */
+ * excludeCompleted still includes stopped goals; unfinishedOnly skips both. 'current' skips history; 'summary' also skips Jobs. */
 export interface GoalReadOptions {
   readonly goalId?: string;
   readonly allPages?: boolean;
   readonly thisConversation?: boolean;
   readonly excludeCompleted?: boolean;
   readonly unfinishedOnly?: boolean;
-  readonly projection?: 'current' | 'detail';
+  readonly projection?: GoalReadProjection;
 }
 export interface GoalScope { readonly conversation_id: string; readonly standing_agent_id: string }
 

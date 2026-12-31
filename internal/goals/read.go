@@ -21,7 +21,7 @@ func (s *Store) readGoalPage(ctx context.Context, q seam.GoalReadQuery) (seam.Go
 	if q.Projection == "" {
 		q.Projection = seam.GoalReadDetail
 	}
-	if q.Projection != seam.GoalReadDetail && q.Projection != seam.GoalReadCurrent {
+	if q.Projection != seam.GoalReadDetail && q.Projection != seam.GoalReadCurrent && q.Projection != seam.GoalReadSummary {
 		return seam.GoalReadReply{}, fmt.Errorf("goals: unknown read projection")
 	}
 	return s.readGoalSelection(ctx, q, false)
@@ -146,7 +146,7 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 		attrs := []any{"module", "goals", "projection", q.Projection,
 			"goal_id", q.GoalID, "conversation_id", q.ConversationID, "exclude_completed", q.ExcludeCompleted,
 			"candidate_rows", scanned, "returned_goals", len(reply.Goals), "has_next_page", reply.NextCursor != "",
-			"history_omitted", q.Projection == seam.GoalReadCurrent, "failed", resultErr != nil,
+			"history_omitted", q.Projection != seam.GoalReadDetail, "failed", resultErr != nil,
 			"selection_only", coreOnly, "list_ms", listMS, "target_resolve_ms", resolveMS,
 			"slowest_target_goal_id", slowest.goal, "slowest_target_ms", slowest.ms, "slowest_target_chain", slowest.chain,
 			"duration_ms", took.Milliseconds()}
@@ -207,7 +207,7 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 			return reply, err
 		}
 		var g *goal
-		if (job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled) && (coreOnly || q.Projection == seam.GoalReadCurrent) {
+		if (job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled) && (coreOnly || q.Projection != seam.GoalReadDetail) {
 			g, err = s.current(ctx, job)
 		} else {
 			g, err = s.decodeWithStaged(ctx, job)
@@ -223,7 +223,7 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 		case coreOnly:
 			view = g.coreView()
 			view.HistoryOmitted = true
-		case q.Projection == seam.GoalReadCurrent:
+		case q.Projection != seam.GoalReadDetail:
 			view = g.currentView()
 		default:
 			view = g.detailView()

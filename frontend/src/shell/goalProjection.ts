@@ -8,8 +8,6 @@ function goalPanelProjection(goal: GoalView | null) {
     objective: goal.spec.objective,
     steps: (goal.spec.steps ?? []).map(({ text, status }) => ({ text, status })),
     blocker: goal.blocker?.cause,
-    runs: (goal.runs ?? []).map(({ run_id, title, state, kind, tagged }) => ({ run_id, title, state, kind, tagged })),
-    runsMore: goal.runs_more === true,
   };
 }
 
