@@ -109,8 +109,10 @@ func (s *Store) readArchiveMonthsAtOpen(kinds []string) error {
 				return fmt.Errorf("missing archive calendar; close Gormlin and run gormlin --prepare-job-recovery for this profile")
 			}
 		}
+		// Commit the empty calendar before the first archive can create a
+		// kind folder. A crash after mkdir must not look like a legacy root.
 		m.folders = make(map[string][]string)
-		return nil
+		return s.files.WriteJSON(archiveCalendar, m.folders)
 	}
 	if err != nil {
 		return err

@@ -15,7 +15,7 @@ import (
 
 // Only this file is read unconditionally. A chat change still awaiting a
 // decision needs just its identity for the page's startup "shown" query.
-const pendingPath = chatFolder + "/pending.json"
+const pendingPath = "jobs-index/review-pending.json"
 
 type pendingRun struct {
 	Creating bool          `json:"creating,omitempty"`
@@ -66,15 +66,19 @@ func (b *book) readPending() error {
 	var doc pendingFile
 	err := b.files.ReadJSON(pendingPath, &doc)
 	if errors.Is(err, os.ErrNotExist) {
-		// Composition gates pre-index Jobs profiles on offline preparation.
-		// This book creates reviews/ before its first write, including DAG
-		// reviews. Never silently initialize over a missing file there.
+		// Pre-index Jobs profiles require offline preparation. Keep the
+		// first atomic write outside reviews/ so even a crash creating the
+		// index cannot masquerade as an existing book with a lost index.
 		dir, e := b.files.Path(chatFolder)
 		if e != nil {
 			return e
 		}
 		if _, e = os.Stat(dir); errors.Is(e, os.ErrNotExist) {
-			b.pending = make(map[string]pendingRun)
+			doc = pendingFile{Version: 1, Runs: make(map[string]pendingRun)}
+			if err := b.files.WriteJSON(pendingPath, doc); err != nil {
+				return fmt.Errorf("review: initialize pending runs: %w", err)
+			}
+			b.pending = doc.Runs
 			b.log.Info("review recovery index new", "module", "review", "cause", "no review home")
 			return nil
 		} else if e != nil {
