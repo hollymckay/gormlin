@@ -158,16 +158,22 @@ export async function archiveMonths(ctx) {
     // The old writer could lose its plan after renaming archive, then repopulate jobs/archive/.
     const stranded = afterArchive.children[1].replace(/\.json$/, '');
     fs.mkdirSync(parked);
+    const debris = [[`.${stranded}.archived.2738490251.tmp`, Buffer.from(`{\n  "archived_at": "${last.toISOString()}`)],
+      ['.DS_Store', Buffer.from([0, 1, 255])]];
+    for (const [name, bytes] of debris) fs.writeFileSync(path.join(parked, name), bytes);
     for (const f of ls(childMonth).filter((f) => f.startsWith(`${stranded}.`))) fs.renameSync(path.join(childMonth, f), path.join(parked, f));
     fs.writeFileSync(path.join(root, 'jobs', 'archive', `${orphan}.log`), 'retained output');
     fs.writeFileSync(path.join(root, 'jobs', `${orphan}.restored`), last.toISOString());
     const actions = path.join(root, 'jobs', `${orphan}.actions`);
     fs.mkdirSync(actions);
     fs.writeFileSync(path.join(actions, 'history'), 'retained journal');
+    const before = new Set(ls(root));
     strandedMoved = prepareJobs();
-    if (fs.existsSync(parked) || !fs.existsSync(path.join(childMonth, afterArchive.children[1]))
+    const kept = ls(root).find((f) => f.startsWith('jobs-preserved-') && !before.has(f));
+    const intact = () => kept && debris.every(([name, bytes]) => fs.readFileSync(path.join(root, kept, 'jobs', '.archive-bulk', name)).equals(bytes));
+    if (!intact() || fs.existsSync(parked) || !fs.existsSync(path.join(childMonth, afterArchive.children[1]))
       || !/jobs archive filed by month: moved=1 already_monthly=[1-9]\d* failed=0/.test(strandedMoved)) {
-      throw new Error('Offline preparation did not recover the planless archive.');
+      throw new Error('Offline preparation did not recover the planless archive and preserve its non-job files.');
     }
     flatChild = afterArchive.children[0].replace(/\.json$/, '');
     const childFlat = path.join(root, 'jobs', 'archive', 'child');
@@ -184,11 +190,11 @@ export async function archiveMonths(ctx) {
     if (!fs.existsSync(path.join(childFlat, lastMonth, `${flatChild}.json`)) || fs.existsSync(kindEnvelope) || fs.existsSync(envelope)) {
       throw new Error('Offline job preparation did not file the flat child before startup.');
     }
-    if (fs.existsSync(parked) || !fs.existsSync(path.join(childMonth, afterArchive.children[1]))
+    if (!intact() || fs.existsSync(parked) || !fs.existsSync(path.join(childMonth, afterArchive.children[1]))
       || fs.readFileSync(path.join(root, saved[0]), 'utf8') !== 'retained output'
       || fs.readFileSync(path.join(root, saved[1]), 'utf8') !== last.toISOString()
       || fs.readFileSync(path.join(root, saved[2], 'history'), 'utf8') !== 'retained journal') {
-      throw new Error('Offline preparation lost the stranded child or a leftover file.');
+      throw new Error('Repeat preparation lost the stranded child, a leftover or a preserved non-job file.');
     }
   });
   await page.locator('.gormlinTranscript').getByText(retainedPrompt, { exact: true }).waitFor({ timeout: 15000 });

@@ -37,9 +37,9 @@ func (r *migrateReceipt) moved(kind string, f flatFile) {
 	}
 }
 
-func (r *migrateReceipt) log(log *slog.Logger, flat int, elapsed time.Duration) {
+func (r *migrateReceipt) log(log *slog.Logger, inv *layoutInventory, elapsed time.Duration) {
 	kinds := make([]string, 0, len(r.perKind))
-	moved, envelopes, total := r.leftovers, 0, r.leftoverBytes
+	moved, envelopes, total := r.leftovers+len(inv.nonJobs), 0, r.leftoverBytes+inv.nonJobBytes
 	for kind, t := range r.perKind {
 		kinds = append(kinds, kind)
 		moved, envelopes, total = moved+t.files, envelopes+t.envelopes, total+t.bytes
@@ -54,8 +54,8 @@ func (r *migrateReceipt) log(log *slog.Logger, flat int, elapsed time.Duration) 
 		log.Info("jobs layout migration preserved leftover files", "module", "jobs", "receipt", true, "files", r.leftovers, "bytes", r.leftoverBytes,
 			"cause", "no retained envelope", "folders", leftoverFolders, "effect", "visible under Archived jobs for explicit deletion")
 	}
-	log.Info("jobs layout migration finished", "module", "jobs", "receipt", true, "flat_files", flat,
+	log.Info("jobs layout migration finished", "module", "jobs", "receipt", true, "flat_files", inv.flat,
 		"moved", moved, "envelopes", envelopes, "bytes", total, "kinds", strings.Join(kinds, ","),
-		"failed", 0, "leftovers", r.leftovers, "resumed", r.resumed,
+		"failed", 0, "leftovers", r.leftovers, "non_job_files", len(inv.nonJobs), "resumed", r.resumed,
 		"read_kinds_ms", r.readMS, "file_moves_ms", r.movesMS, "elapsed_ms", elapsed.Milliseconds())
 }

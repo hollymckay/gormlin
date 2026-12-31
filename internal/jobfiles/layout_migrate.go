@@ -8,8 +8,8 @@ import (
 )
 
 // Under the exclusive offline claim, active.pending covers the whole pass.
-// Do not start any more whole-folder moves. A single rename leaves each file
-// at its source or destination, both inventoried on the next pass.
+// Do not start any more whole-folder moves. A single rename leaves each job
+// file at its source or destination, both inventoried on the next pass.
 func migrateFlatLayout(s *Store) (err error) {
 	started := time.Now()
 	receipt := newMigrateReceipt()
@@ -44,6 +44,9 @@ func migrateFlatLayout(s *Store) (err error) {
 	if err := s.placeLayoutFiles(inv.files, owners, receipt); err != nil {
 		return err
 	}
+	if err := s.preserveStagedNonJobs(&inv); err != nil {
+		return err
+	}
 	for _, folder := range inv.staged {
 		if err := s.files.Remove(folder); err != nil { // never recursive
 			return fmt.Errorf("retire interrupted jobs folder %s: %w", folder, err)
@@ -58,7 +61,7 @@ func migrateFlatLayout(s *Store) (err error) {
 		}
 	}
 	receipt.movesMS = time.Since(movesStarted).Milliseconds()
-	receipt.log(s.log, inv.flat, time.Since(started))
+	receipt.log(s.log, &inv, time.Since(started))
 	return nil
 }
 
@@ -82,7 +85,7 @@ func (s *Store) placeLayoutFiles(files []flatFile, owners map[string]layoutOwner
 		if f.folder == to {
 			continue
 		}
-		if err := s.migrateMove(f, to+"/"+f.name); err != nil {
+		if err := s.migrateMove(flatRel(f), to+"/"+f.name); err != nil {
 			return fmt.Errorf("move %s to %s: %w", flatRel(f), to, err)
 		}
 		if known {
@@ -123,7 +126,7 @@ func (s *Store) verifyFlatCleared() error {
 }
 
 // A source missing after the listing is an error under the exclusive claim.
-func (s *Store) migrateMove(f flatFile, to string) error {
+func (s *Store) migrateMove(from, to string) error {
 	var err error
 	for attempt := 0; attempt < 4; attempt++ { // an external reader can hold a file briefly
 		if ok, err := s.layoutExists(to); err != nil {
@@ -131,7 +134,7 @@ func (s *Store) migrateMove(f flatFile, to string) error {
 		} else if ok {
 			return errTargetExists(to)
 		}
-		if err = s.files.Move(flatRel(f), to); err == nil || IsMissing(err) {
+		if err = s.files.Move(from, to); err == nil || IsMissing(err) {
 			break
 		}
 		time.Sleep(time.Duration(5<<attempt) * time.Millisecond)

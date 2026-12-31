@@ -3,6 +3,7 @@ package jobfiles
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -73,9 +74,11 @@ func (d layoutDir) child(name string) (layoutDir, bool) {
 }
 
 type layoutInventory struct {
-	files  []flatFile
-	staged []string // children before parents, for empty-directory removal only
-	flat   int
+	files       []flatFile
+	staged      []string // children before parents, for empty-directory removal only
+	flat        int
+	nonJobs     []string // regular files carried by a staged folder, never owner inputs
+	nonJobBytes int64
 }
 
 func (s *Store) layoutFiles(inv *layoutInventory) error {
@@ -139,13 +142,49 @@ func (s *Store) inventoryDir(d layoutDir, inv *layoutInventory) error {
 			if err := s.inventoryDir(sub, inv); err != nil {
 				return err
 			}
-		} else if d.staged || entry.Type()&os.ModeSymlink != 0 || name == ".archive-bulk" || name == "archive" {
+		} else if entry.Type()&os.ModeSymlink != 0 || name == ".archive-bulk" || name == "archive" {
 			return fmt.Errorf("unexpected entry %s/%s in jobs layout; preserved for inspection", d.folder, name)
+		} else if d.staged {
+			// A whole-folder rename also carried interrupted writes such as
+			// .<id>.archived.<random>.tmp. Never finish or discard those writes.
+			rel := d.folder + "/" + name
+			info, err := entry.Info()
+			if err != nil {
+				return fmt.Errorf("inspect %s: %w", rel, err)
+			}
+			if !info.Mode().IsRegular() {
+				return fmt.Errorf("unexpected entry %s in jobs layout; preserved for inspection", rel)
+			}
+			inv.nonJobs = append(inv.nonJobs, rel)
+			inv.nonJobBytes += info.Size()
 		}
 	}
 	if d.staged {
 		inv.staged = append(inv.staged, d.folder)
 	}
+	return nil
+}
+
+// Mirror each source path outside Jobs. A fresh private tree cannot reuse a
+// previous pass's files or follow a link planted in its destination folders.
+func (s *Store) preserveStagedNonJobs(inv *layoutInventory) error {
+	if len(inv.nonJobs) == 0 {
+		return nil
+	}
+	dir, err := os.MkdirTemp(s.files.Root(), "jobs-preserved-")
+	if err != nil {
+		return fmt.Errorf("create folder for non-job files: %w", err)
+	}
+	folder := filepath.Base(dir)
+	for _, from := range inv.nonJobs {
+		to := folder + "/" + from
+		if err := s.migrateMove(from, to); err != nil {
+			return fmt.Errorf("preserve %s at %s: %w", from, to, err)
+		}
+	}
+	s.log.Info("jobs layout migration preserved non-job files", "module", "jobs", "receipt", true,
+		"cause", "regular files carried by an interrupted folder move", "to", folder,
+		"files", len(inv.nonJobs), "bytes", inv.nonJobBytes, "sample", inv.nonJobs[:min(len(inv.nonJobs), 5)])
 	return nil
 }
 

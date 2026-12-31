@@ -161,6 +161,8 @@ Use `--data-root <folder>` with that command if you normally specify a profile. 
 
 A log, action history or stamp with no job file does not stop the upgrade. Preparation keeps these loose files in `jobs/.leftovers/` or `jobs/archive/.leftovers/` rather than guessing which kind owned them. Review them on the [Board under Archived jobs](work.md#archived-jobs).
 
+An interrupted folder move can also carry temporary files from unfinished writes or other regular files such as `.DS_Store`. Preparation saves these outside Jobs, under their original paths in a new `jobs-preserved-<number>/` folder in the data root. The terminal reports the folder name. For example, `jobs/.archive-bulk/.abc.archived.123.tmp` stays at that same path inside the new folder. Gormlin does not use these files as jobs or stamps. A malformed job file still stops preparation.
+
 Normal startup checks the indexes instead of searching for old files or resuming an upgrade. If Gormlin asks for preparation, run it even if you prepared the profile with an earlier build: that build could have missed jobs after a failed move. A fresh profile with no `jobs/` folder needs no preparation.
 
 Wait for `prepared job recovery` and exit code 0 before starting normally. If preparation fails, correct the reported cause and run it again with Gormlin closed. Keep the pending marker, any folder move plan and the files it moved in place for the retry. Do not create an empty index: that can hide unfinished work. If you roll back, restore the matching profile backup with Gormlin closed; running an older writer can invalidate the new indexes.
