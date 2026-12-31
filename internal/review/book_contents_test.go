@@ -55,7 +55,7 @@ func TestBookLeavesFileContentsInTheReviewFile(t *testing.T) {
 	jobs, ctx, endpoint := largeReview(t), context.Background(), seam.SurfaceEndpoint{}
 	before := liveHeap()
 	store := &Store{book: newBook(jobs, quiet()), log: quiet()}
-	if err := store.book.with(func() error { return nil }); err != nil {
+	if err := store.book.with(func() error { return store.book.ensureRun("run1") }); err != nil {
 		t.Fatal(err)
 	}
 	size := store.book.stats.bytes

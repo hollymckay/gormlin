@@ -27,6 +27,9 @@ func (s *Store) OfferWorktree(ctx context.Context, offer seam.WorktreeOffer) (se
 	}
 	var existing Proposal
 	if err := s.book.with(func() (e error) {
+		if e = s.book.ensureRun(string(offer.RunID)); e != nil {
+			return e
+		}
 		var last *proposalRow
 		for _, p := range s.book.proposals {
 			if p.Proposal.AttemptID == offer.AttemptID && p.Proposal.RunID == offer.RunID {
@@ -66,7 +69,7 @@ func (s *Store) OfferWorktree(ctx context.Context, offer seam.WorktreeOffer) (se
 	origin := offer.Worktree
 	proposal := Proposal{ID: seam.NewOpaqueID(), SupersedesProposalID: existing.ID, RunID: offer.RunID, TaskID: offer.TaskID, AttemptID: offer.AttemptID, StandingAgentID: offer.StandingAgentID,
 		Intent: offer.Intent, State: "proposed", Revision: 1, CreatedAt: time.Now().UTC(), Snapshot: snapshot, Worktree: &origin}
-	err = s.book.admit(func() error {
+	err = s.book.admitTo(string(offer.RunID), func() error {
 		if existing.ID != "" {
 			prior, e := s.book.proposal(string(existing.ID), string(offer.Principal))
 			if e != nil {

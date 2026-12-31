@@ -1,6 +1,7 @@
 package review
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
@@ -17,6 +18,9 @@ const chatFolder = "reviews"
 func chatRun(run seam.OpaqueID) bool { return strings.HasPrefix(string(run), chatRunPrefix) }
 
 func (b *book) writeRun(run string, file runFile) error {
+	if !validRunName(run) {
+		return errors.New("review: invalid run id")
+	}
 	if chatRun(seam.OpaqueID(run)) {
 		return b.files.WriteJSON(chatFolder+"/"+run+".json", file)
 	}
@@ -24,6 +28,9 @@ func (b *book) writeRun(run string, file runFile) error {
 }
 
 func (b *book) readRun(run string, into any) error {
+	if !validRunName(run) {
+		return errors.New("review: invalid run id")
+	}
 	if chatRun(seam.OpaqueID(run)) {
 		return b.files.ReadJSON(chatFolder+"/"+run+".json", into)
 	}

@@ -22,6 +22,9 @@ func (s *Store) CaptureRunReview(ctx context.Context, endpoint seam.SurfaceEndpo
 	}
 	var found bool
 	if err := s.book.with(func() (e error) {
+		if e = s.book.loadKey("capture:" + string(command.CommandID)); e != nil {
+			return e
+		}
 		out, found, e = s.book.replayCapture(endpoint.PrincipalID, command)
 		return
 	}); found || err != nil {
@@ -54,7 +57,7 @@ func (s *Store) CaptureRunReview(ctx context.Context, endpoint seam.SurfaceEndpo
 	if err = s.revalidateRunSet(ctx, endpoint, source); err != nil {
 		return out, err
 	}
-	err = s.book.admit(func() error {
+	err = s.book.admitTo(string(proposal.RunID), func() error {
 		var e error
 		if out, found, e = s.book.replayCapture(endpoint.PrincipalID, command); e != nil || found {
 			return e

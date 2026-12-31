@@ -41,6 +41,9 @@ func (s *Store) RunProposalFile(ctx context.Context, proposal seam.OpaqueID, pri
 	}
 	var out RunProposalRow
 	err := s.book.with(func() error {
+		if err := s.book.ensureRun(string(run)); err != nil {
+			return err
+		}
 		p, err := s.book.proposal(string(proposal), principal)
 		if err != nil {
 			return err
@@ -121,6 +124,9 @@ func (s *Store) LatestRunAction(ctx context.Context, proposal seam.OpaqueID, kin
 	var out RunActionRow
 	var found bool
 	err := s.book.with(func() error {
+		if err := s.book.loadKey("proposal:" + string(proposal)); err != nil {
+			return err
+		}
 		for i := len(s.book.actions) - 1; i >= 0 && !found; i-- {
 			a := s.book.actions[i]
 			if a.ProposalID != string(proposal) || a.Receipt == "" {

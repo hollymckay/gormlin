@@ -19,7 +19,11 @@ import (
 // mutation marks its run) are read back from their sidecars (restoreRuns). The
 // whole-book copy this replaces re-encoded ~80 MB on every admission, about
 // 430 ms under the book mutex (gormlin_bugs:281).
-func (b *book) admit(fn func() error) error {
+func (b *book) admit(fn func() error) error { return b.admitTo("", fn) }
+
+// Append only after reading the target run under this same lock. A lazy book
+// must never overwrite proposals it has not needed to address yet.
+func (b *book) admitTo(run string, fn func() error) error {
 	if err := b.gate.await(context.Background(), "", innerWaitBound, b.log); err != nil {
 		return err
 	}
@@ -29,6 +33,11 @@ func (b *book) admit(fn func() error) error {
 	started := time.Now()
 	if err := b.sync(); err != nil {
 		return err
+	}
+	if run != "" {
+		if err := b.loadActive(run, true); err != nil {
+			return err
+		}
 	}
 	if err := b.flush(); err != nil {
 		return err
