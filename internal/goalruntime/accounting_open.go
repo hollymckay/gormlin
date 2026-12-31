@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/goals"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -92,19 +93,11 @@ func (r *Runtime) reconcileOpenedGoal(ctx context.Context, q seam.GoalReadQuery)
 			failures = append(failures, err)
 			continue
 		}
-		var ids []seam.OpaqueID
-		for _, m := range view.UsageMemberships {
-			if m.GoalRevision <= receipt.Revision {
-				ids = append(ids, m.AttemptID)
-			}
-		}
-		usage, err := r.usage.AttemptsByID(ctx, ids)
+		scope := completionView(view, receipt.Revision)
+		usage, err := r.usage.AttemptsByID(ctx, scope.UsageAttemptIDs)
 		if err != nil {
 			failures = append(failures, err)
 			continue
-		}
-		if len(usage) < len(ids) {
-			failures = append(failures, fmt.Errorf("canonical usage unavailable for %d of %d linked requests", len(ids)-len(usage), len(ids)))
 		}
 		// Unallocated rows only append. A shorter or different prefix
 		// is not positive evidence against the saved accounting.
@@ -113,32 +106,87 @@ func (r *Runtime) reconcileOpenedGoal(ctx context.Context, q seam.GoalReadQuery)
 			failures = append(failures, fmt.Errorf("unallocated usage evidence changed for receipt %s", receipt.ReceiptID))
 			continue
 		}
-		if !missingUsage(saved, usage) && len(now) == len(old) {
+		// Use this observation, not a second canonical read. Only value new
+		// evidence; replaying an unchanged request can lose its captured cost.
+		prior, delta, missing := usageChanges(scope, saved, usage)
+		if missing > 0 {
+			failures = append(failures, fmt.Errorf("neither saved nor canonical usage available for %d of %d linked requests", missing, len(scope.UsageMemberships)))
+		}
+		if len(delta) == 0 && len(now) == len(old) {
 			continue
 		}
-		latest, err := r.RecordCompletionAccounting(ctx, inputs.Principal, q.GoalID, receipt.ReceiptID, true)
+		values, priceErr := r.valueUsage(ctx, delta)
+		if priceErr != nil {
+			failures = append(failures, priceErr)
+		}
+		rows := accountingAttempts(scope.UsageMemberships, delta, values)
+		retained, advanced := 0, 0
+		for i := range rows {
+			row := &rows[i]
+			if a := prior[row.Membership]; a != nil && goals.LosesAttemptEvidence(a, row) {
+				*row = *a
+				retained++
+			} else if row.Outcome != "unavailable" {
+				advanced++
+			}
+		}
+		if advanced < len(delta) {
+			failures = append(failures, fmt.Errorf("kept saved evidence over %d weaker observations for receipt %s", len(delta)-advanced, receipt.ReceiptID))
+		}
+		if advanced == 0 && len(now) == len(old) {
+			continue
+		}
+		accounting := summarizeAccounting(scope, rows, time.Now().UTC())
+		accounting.ElapsedSeconds = saved.Accounting.ElapsedSeconds
+		if accounting.ElapsedSeconds == nil {
+			accounting.ElapsedSeconds = r.activeSeconds(scope)
+		}
+		if priceErr != nil {
+			accounting.Reason = "canonical usage is available; pricing valuation read failed"
+		}
+		latest, err := r.saveCompletion(ctx, inputs.Principal, receipt, scope, accounting, true)
 		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
-		changed = changed || latest.SnapshotID != saved.SnapshotID
+		if latest.SnapshotID == saved.SnapshotID {
+			failures = append(failures, fmt.Errorf("accounting update did not supersede saved evidence for receipt %s", receipt.ReceiptID))
+			continue
+		}
+		changed = true
+		slog.Info("goal accounting merged on open", "module", "goals", "goal_id", q.GoalID, "receipt_id", receipt.ReceiptID,
+			"snapshot_id", latest.SnapshotID, "retained", retained, "advanced", advanced, "unavailable", missing, "unallocated", len(now), "state", latest.State)
 	}
 	return changed
 }
 
-func missingUsage(saved seam.GoalAccountingSnapshot, usage []seam.UsageAttemptView) bool {
-	old := make(map[seam.OpaqueID]*seam.GoalAttemptAccounting, len(saved.Accounting.Attempts))
+func usageChanges(scope seam.GoalView, saved seam.GoalAccountingSnapshot, usage []seam.UsageAttemptView) (map[seam.GoalUsageMembership]*seam.GoalAttemptAccounting, []seam.UsageAttemptView, int) {
+	prior := make(map[seam.GoalUsageMembership]*seam.GoalAttemptAccounting, len(saved.Accounting.Attempts))
 	for i := range saved.Accounting.Attempts {
 		a := &saved.Accounting.Attempts[i]
-		old[a.Membership.AttemptID] = a
-	}
-	for _, u := range usage {
-		a, ok := old[u.Attribution.AttemptID]
-		if !ok || a.Outcome == "unavailable" || u.FinishedAt != nil && a.FinishedAt == nil || u.EvidenceCount > a.EvidenceCount ||
-			u.Coverage == "complete" && a.Coverage != "complete" || u.NoEffectQualified && !a.NoEffectQualified ||
-			u.LastObservedAt != nil && (a.LastObservedAt == nil || u.LastObservedAt.After(*a.LastObservedAt)) {
-			return true
+		if a.Outcome != "unavailable" {
+			prior[a.Membership] = a
 		}
 	}
-	return false
+	byID := make(map[seam.OpaqueID]*seam.UsageAttemptView, len(usage))
+	for i := range usage {
+		byID[usage[i].Attribution.AttemptID] = &usage[i]
+	}
+	var delta []seam.UsageAttemptView
+	missing := 0
+	for _, m := range scope.UsageMemberships {
+		a, u := prior[m], byID[m.AttemptID]
+		if u == nil || u.Outcome == "unavailable" {
+			if a == nil {
+				missing++
+			}
+			continue
+		}
+		if a == nil || u.FinishedAt != nil && a.FinishedAt == nil || u.EvidenceCount > a.EvidenceCount ||
+			u.Coverage == "complete" && a.Coverage != "complete" || u.NoEffectQualified && !a.NoEffectQualified ||
+			u.LastObservedAt != nil && (a.LastObservedAt == nil || u.LastObservedAt.After(*a.LastObservedAt)) {
+			delta = append(delta, *u)
+		}
+	}
+	return prior, delta, missing
 }

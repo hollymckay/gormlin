@@ -139,8 +139,47 @@ func losesUsage(saved, next seam.GoalAccountingView) bool {
 			continue
 		}
 		b, ok := rows[a.Membership.AttemptID]
-		if !ok || b.Outcome == "unavailable" || b.Membership != a.Membership || b.EvidenceCount < a.EvidenceCount || a.FinishedAt != nil && b.FinishedAt == nil ||
-			a.LastObservedAt != nil && (b.LastObservedAt == nil || a.LastObservedAt.After(*b.LastObservedAt)) {
+		if !ok || LosesAttemptEvidence(&a, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// LosesAttemptEvidence is checked both while merging an exact read and against
+// the latest snapshot under the write lock. An unpriced observation cannot
+// replace an immutable estimate, even if another request advanced.
+func LosesAttemptEvidence(a, b *seam.GoalAttemptAccounting) bool {
+	if b.Membership != a.Membership || b.Outcome == "unavailable" || b.EvidenceCount < a.EvidenceCount ||
+		a.FinishedAt != nil && b.FinishedAt == nil || a.NoEffectQualified && !b.NoEffectQualified ||
+		a.Coverage == "complete" && b.Coverage != "complete" && !b.NoEffectQualified ||
+		a.LastObservedAt != nil && (b.LastObservedAt == nil || a.LastObservedAt.After(*b.LastObservedAt)) {
+		return true
+	}
+	// A later observation can correct a count, but absence isn't a correction.
+	x, y := a.Counters, b.Counters
+	if x.TotalTokens != nil && y.TotalTokens == nil || x.InputTokens != nil && y.InputTokens == nil ||
+		x.OutputTokens != nil && y.OutputTokens == nil || x.ReasoningTokens != nil && y.ReasoningTokens == nil ||
+		x.CacheReadTokens != nil && y.CacheReadTokens == nil || x.CacheWriteTokens != nil && y.CacheWriteTokens == nil ||
+		x.CacheWrite5mTokens != nil && y.CacheWrite5mTokens == nil || x.CacheWrite1hTokens != nil && y.CacheWrite1hTokens == nil {
+		return true
+	}
+	for _, prior := range a.Valuations {
+		old := prior.Estimate
+		if old == nil || old.Currency == nil || old.Amount == nil && old.ValuedSubtotal == nil {
+			continue
+		}
+		covered := false
+		for _, value := range b.Valuations {
+			next := value.Estimate
+			if value.Kind == prior.Kind && next != nil && next.Currency != nil && *next.Currency == *old.Currency &&
+				(next.Amount != nil || next.ValuedSubtotal != nil) && (old.Amount == nil || next.Amount != nil) &&
+				(old.Coverage != "complete" || next.Coverage == "complete") {
+				covered = true
+				break
+			}
+		}
+		if !covered {
 			return true
 		}
 	}

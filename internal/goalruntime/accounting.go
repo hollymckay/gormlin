@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -29,39 +28,36 @@ func (r *Runtime) accountingView(ctx context.Context, view seam.GoalView, at tim
 		out.Reason = "canonical usage authority read failed"
 		return out
 	}
-	values := seam.UsageValuationReply{Attempts: []seam.UsageAttemptValuation{}}
-	pricingUnavailable := false
-	if r.valuator != nil && len(attempts) > 0 {
-		capturedValuator, ok := r.valuator.(seam.UsageCapturedValuator)
-		if !ok {
-			pricingUnavailable = true
-		} else {
-			values, err = capturedValuator.ValueCapturedAttempts(ctx, attempts)
-		}
-		if err != nil {
-			pricingUnavailable = true
-			values = seam.UsageValuationReply{Attempts: []seam.UsageAttemptValuation{}}
-		}
-	}
+	values, err := r.valueUsage(ctx, attempts)
 	out = makeAccounting(view, attempts, values, at)
 	out.ElapsedSeconds = active
-	if pricingUnavailable {
+	if err != nil {
 		out.Reason = "canonical usage is available; pricing valuation read failed"
 	}
 	return out
 }
 
-func makeAccounting(view seam.GoalView, attempts []seam.UsageAttemptView, values seam.UsageValuationReply, at time.Time) *seam.GoalAccountingView {
-	out := &seam.GoalAccountingView{ObservedAt: at, GoalRevision: view.Revision, Coverage: "complete", Attempts: []seam.GoalAttemptAccounting{},
-		RoleTotals: []seam.GoalRoleAccounting{}, Breakdowns: []seam.GoalIdentityAccounting{}, Spend: []seam.GoalSpendAccounting{}, UnallocatedAttemptIDs: append([]seam.OpaqueID{}, view.UnallocatedUsageAttemptIDs...),
-		Efficiency: seam.GoalEfficiencyAccounting{State: "separate", Reason: "Efficiency assessments are available in the separate goal efficiency view."}}
-	if len(view.UsageMemberships) == 0 && len(view.UnallocatedUsageAttemptIDs) == 0 {
-		out.Coverage = "unavailable"
-		out.Reason = "goal has no attributed usage attempts"
-		out.RoleTotals = []seam.GoalRoleAccounting{{WorkRole: "primary", Coverage: "unavailable"}, {WorkRole: "delegated", Coverage: "unavailable"}}
-		out.Spend = spendSummaries(out.Attempts, false)
-		return out
+func (r *Runtime) valueUsage(ctx context.Context, attempts []seam.UsageAttemptView) (seam.UsageValuationReply, error) {
+	if r.valuator == nil || len(attempts) == 0 {
+		return seam.UsageValuationReply{}, nil
 	}
+	valuator, ok := r.valuator.(seam.UsageCapturedValuator)
+	if !ok {
+		return seam.UsageValuationReply{}, fmt.Errorf("captured usage valuation is unavailable")
+	}
+	values, err := valuator.ValueCapturedAttempts(ctx, attempts)
+	if err != nil {
+		return seam.UsageValuationReply{}, err
+	}
+	return values, nil
+}
+
+func makeAccounting(view seam.GoalView, attempts []seam.UsageAttemptView, values seam.UsageValuationReply, at time.Time) *seam.GoalAccountingView {
+	return summarizeAccounting(view, accountingAttempts(view.UsageMemberships, attempts, values), at)
+}
+
+func accountingAttempts(memberships []seam.GoalUsageMembership, attempts []seam.UsageAttemptView, values seam.UsageValuationReply) []seam.GoalAttemptAccounting {
+	rows := make([]seam.GoalAttemptAccounting, 0, len(memberships))
 	byAttempt := make(map[seam.OpaqueID]seam.UsageAttemptView, len(attempts))
 	for _, attempt := range attempts {
 		byAttempt[attempt.Attribution.AttemptID] = attempt
@@ -70,30 +66,10 @@ func makeAccounting(view seam.GoalView, attempts []seam.UsageAttemptView, values
 	for _, value := range values.Attempts {
 		byValue[value.AttemptID] = value
 	}
-	type identityKey struct {
-		role, vendor   string
-		account, route seam.OpaqueID
-		generation     int
-		model, lane    string
-	}
-	roleTotals := map[string][]seam.UsageCounters{"primary": {}, "delegated": {}}
-	roleComplete := map[string]bool{"primary": true, "delegated": true}
-	identityCounters := map[identityKey][]seam.UsageCounters{}
-	identityAttempts := map[identityKey][]seam.OpaqueID{}
-	allCounters := make([]seam.UsageCounters, 0, len(view.UsageMemberships))
-	complete := len(view.UnallocatedUsageAttemptIDs) == 0 && len(view.UsageMemberships) > 0
-	for _, membership := range view.UsageMemberships {
-		if _, ok := roleTotals[membership.WorkRole]; !ok {
-			roleTotals[membership.WorkRole] = []seam.UsageCounters{}
-		}
-		if _, ok := roleComplete[membership.WorkRole]; !ok {
-			roleComplete[membership.WorkRole] = true
-		}
+	for _, membership := range memberships {
 		attempt, ok := byAttempt[membership.AttemptID]
 		if !ok {
-			complete = false
-			roleComplete[membership.WorkRole] = false
-			out.Attempts = append(out.Attempts, seam.GoalAttemptAccounting{Membership: membership, Outcome: "unavailable", Coverage: "unavailable", Valuations: []seam.UsageAttemptValuation{}})
+			rows = append(rows, seam.GoalAttemptAccounting{Membership: membership, Outcome: "unavailable", Coverage: "unavailable", Valuations: []seam.UsageAttemptValuation{}})
 			continue
 		}
 		counters := attempt.Counters
@@ -117,13 +93,54 @@ func makeAccounting(view seam.GoalView, attempts []seam.UsageAttemptView, values
 		if value, found := byValue[membership.AttemptID]; found {
 			item.Valuations = append(item.Valuations, value)
 		}
-		out.Attempts = append(out.Attempts, item)
+		rows = append(rows, item)
+	}
+	return rows
+}
+
+func summarizeAccounting(view seam.GoalView, rows []seam.GoalAttemptAccounting, at time.Time) *seam.GoalAccountingView {
+	out := &seam.GoalAccountingView{ObservedAt: at, GoalRevision: view.Revision, Coverage: "complete", Attempts: rows,
+		RoleTotals: []seam.GoalRoleAccounting{}, Breakdowns: []seam.GoalIdentityAccounting{}, Spend: []seam.GoalSpendAccounting{}, UnallocatedAttemptIDs: append([]seam.OpaqueID{}, view.UnallocatedUsageAttemptIDs...),
+		Efficiency: seam.GoalEfficiencyAccounting{State: "separate", Reason: "Efficiency assessments are available in the separate goal efficiency view."}}
+	if len(view.UsageMemberships) == 0 && len(view.UnallocatedUsageAttemptIDs) == 0 {
+		out.Coverage = "unavailable"
+		out.Reason = "goal has no attributed usage attempts"
+		out.RoleTotals = []seam.GoalRoleAccounting{{WorkRole: "primary", Coverage: "unavailable"}, {WorkRole: "delegated", Coverage: "unavailable"}}
+		out.Spend = spendSummaries(out.Attempts, false)
+		return out
+	}
+	type identityKey struct {
+		role, vendor   string
+		account, route seam.OpaqueID
+		generation     int
+		model, lane    string
+	}
+	roleTotals := map[string][]seam.UsageCounters{"primary": {}, "delegated": {}}
+	roleComplete := map[string]bool{"primary": true, "delegated": true}
+	identityCounters := map[identityKey][]seam.UsageCounters{}
+	identityAttempts := map[identityKey][]seam.OpaqueID{}
+	allCounters := make([]seam.UsageCounters, 0, len(view.UsageMemberships))
+	complete := len(view.UnallocatedUsageAttemptIDs) == 0 && len(view.UsageMemberships) > 0
+	for _, item := range rows {
+		membership := item.Membership
+		if _, ok := roleTotals[membership.WorkRole]; !ok {
+			roleTotals[membership.WorkRole] = []seam.UsageCounters{}
+		}
+		if _, ok := roleComplete[membership.WorkRole]; !ok {
+			roleComplete[membership.WorkRole] = true
+		}
+		if item.Outcome == "unavailable" {
+			complete = false
+			roleComplete[membership.WorkRole] = false
+			continue
+		}
+		counters := item.Counters
 		allCounters = append(allCounters, counters)
 		roleTotals[membership.WorkRole] = append(roleTotals[membership.WorkRole], counters)
 		key := identityKey{membership.WorkRole, item.VendorID, item.AccountID, item.RouteID, item.RouteGeneration, item.ModelID, item.BillingLaneID}
 		identityCounters[key] = append(identityCounters[key], counters)
 		identityAttempts[key] = append(identityAttempts[key], membership.AttemptID)
-		if attempt.Coverage != "complete" && !attempt.NoEffectQualified {
+		if item.Coverage != "complete" && !item.NoEffectQualified {
 			complete = false
 			roleComplete[membership.WorkRole] = false
 		}
@@ -260,46 +277,13 @@ func (r *Runtime) RecordCompletionAccounting(ctx context.Context, principal, goa
 	if err != nil {
 		return seam.GoalAccountingSnapshot{}, err
 	}
-	view.Revision = receiptView.Revision
-	kept := view.UsageMemberships[:0]
-	ids := make([]seam.OpaqueID, 0, len(view.UsageMemberships))
-	for _, membership := range view.UsageMemberships {
-		if membership.GoalRevision <= receiptView.Revision {
-			kept = append(kept, membership)
-			ids = append(ids, membership.AttemptID)
-		}
-	}
-	view.UsageMemberships = kept
-	// Without a usage reader or a membership there is no new evidence to
-	// replace an existing snapshot. Keep the completion queued: the next
-	// observation with actual usage can still settle it.
-	if settlementObserved && (r.usage == nil || len(kept) == 0) {
+	view = completionView(view, receiptView.Revision)
+	// A live notification without a reader or membership supplies no new evidence.
+	if settlementObserved && (r.usage == nil || len(view.UsageMemberships) == 0) {
 		saved, err := r.store.LatestCompletion(ctx, goal, receipt)
 		if err != nil || saved.CompletionReceiptID != "" {
 			return saved, err
 		}
 	}
-	view.UsageAttemptIDs = ids
-	state := "provisional"
-	accounting := r.accountingView(ctx, view, time.Now().UTC())
-	if accounting.ElapsedSeconds == nil {
-		// A goal completed before active time was counted keeps the elapsed figure its snapshots were
-		// taken with, so the boot reconcile finds the same evidence and appends no new snapshot.
-		elapsed := strconv.FormatInt(int64(receiptView.CreatedAt.Sub(view.CreatedAt).Seconds()), 10)
-		accounting.ElapsedSeconds = &elapsed
-	}
-	reason := "completion claim recorded before terminal usage settlement"
-	if settlementObserved {
-		if ready, why := r.completionAccountingReady(ctx, principal, receiptView, view, *accounting); ready {
-			state, reason = "settled", why
-		} else {
-			reason = why
-		}
-	}
-	fingerprint, err := accountingFingerprint(*accounting, state)
-	if err != nil {
-		return seam.GoalAccountingSnapshot{}, err
-	}
-	return r.store.AppendGoalAccountingSnapshot(ctx, seam.GoalAccountingSnapshot{GoalID: goal, CompletionReceiptID: receipt, GoalRevision: receiptView.Revision,
-		EvidenceFingerprint: fingerprint, State: state, Reason: reason, Accounting: *accounting})
+	return r.saveCompletion(ctx, principal, receiptView, view, r.accountingView(ctx, view, time.Now().UTC()), settlementObserved)
 }
