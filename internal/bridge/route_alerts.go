@@ -31,7 +31,16 @@ func (r *Router) routeAlerts(env Envelope, deps Deps, log *slog.Logger) {
 		var err error
 		switch env.SchemaVersion {
 		case seam.SchemaAlertsRead:
-			body, err = deps.Alerts.Read(ctx)
+			var query struct {
+				Live bool `json:"live"`
+			}
+			if err = json.Unmarshal(env.Payload, &query); err == nil {
+				if query.Live {
+					body, err = deps.Alerts.ReadLive(ctx)
+				} else {
+					body, err = deps.Alerts.Read(ctx)
+				}
+			}
 		case seam.SchemaAlertsApply:
 			var command seam.AlertPreferenceCommand
 			if err = json.Unmarshal(env.Payload, &command); err == nil {

@@ -24,9 +24,9 @@ export function useAlertNotifications(client: HostClient, enabled: boolean, anno
     const token = generation.current;
     const promise = (async () => {
       try {
-      const next = await client.readAlerts();
+      const next = await client.readLiveAlerts();
       if (generation.current !== token) return;
-      const isBaseline = !baseline.current; const fresh = isBaseline ? [] : next.events.filter((event) => !seen.current.has(event.id));
+      const isBaseline = !baseline.current; const fresh = isBaseline ? [] : next.events.filter((event) => !seen.current.has(event.id) && event.id !== next.activation?.event_id);
       next.events.forEach((event) => seen.current.add(event.id)); baseline.current = true; observedOwner.current = { client }; setView(next); setStale(false);
       setNotice((current) => {
         if (!current) return null;

@@ -52,7 +52,7 @@ func (s *Store) ResolveActivation(ctx context.Context, activation Activation) (s
 			return out, nil
 		}
 	}
-	events, err := s.events()
+	events, err := s.events(s.liveRuns(activation.EventID))
 	if err != nil {
 		out.Reason = "Retained alert events are unavailable."
 		return out, err

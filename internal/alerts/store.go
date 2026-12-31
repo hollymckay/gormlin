@@ -26,11 +26,12 @@ type Store struct {
 	recorded map[string]seam.AlertEvent
 	// ceilings holds the rule each recorded ceiling event reached, by event id,
 	// for the toast's words and its one-toast-per-ceiling rule.
-	ceilings   map[string]CeilingStop
-	deliveries map[string]*deliveryState
-	discord    map[string]*discordPin
-	attempts   map[string]*discordAttempt
-	derived    []func(context.Context) []seam.AlertEvent
+	ceilings      map[string]CeilingStop
+	deliveries    map[string]*deliveryState
+	discord       map[string]*discordPin
+	discordPrimed string
+	attempts      map[string]*discordAttempt
+	derived       []func(context.Context) []seam.AlertEvent
 	// loadOnce folds the alert delivery home (alerts/<YYYY-MM>.jsonl) into
 	// deliveries and discord at the first prime.
 	loadOnce sync.Once

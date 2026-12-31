@@ -80,7 +80,7 @@ func (s *Store) beginSummaryWork() bool {
 	return true
 }
 
-// beginIndexWork admits the full index build this store starts for its own boot.
+// beginIndexWork admits a requested full index build.
 // It is the same shape as beginSummaryWork: the build is the store's work, so
 // Close refuses new ones and waits for the admitted one instead of reporting a
 // caller's operation.
@@ -118,9 +118,7 @@ func (s *Store) Close() error {
 	// here.
 	s.log.Debug("jobs close joined the dag summary refresh", "module", "jobs",
 		"elapsed_us", time.Since(started).Microseconds())
-	// A full index build this store started is its own work too (it adopts the
-	// active set and can kick a save), so join it before the flush below rather
-	// than leave it writing while the caller tears the root down.
+	// Join an explicit background listing before the caller tears the root down.
 	indexStarted := time.Now()
 	s.indexWork.Wait()
 	s.log.Debug("jobs close joined the background index build", "module", "jobs",
@@ -128,7 +126,6 @@ func (s *Store) Close() error {
 	// Transferred releases are retried without waiting while this wrapper and
 	// its profile still own the root. Active owner reservations remain busy.
 	_ = s.TryDrainFinalizationReleases()
-	s.flushActiveSetAtClose() // a no-op unless the active set is on; waits for a save, so before lifeMu
 	s.lifeMu.Lock()
 	if s.closed {
 		s.lifeMu.Unlock()

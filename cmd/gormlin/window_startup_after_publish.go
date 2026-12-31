@@ -12,9 +12,8 @@ import (
 //
 //   - the browser's paint gate starts its timeout, and the browser's phase B
 //     (restore_tabs, initial_navigation, ready) waits on it (browser_startup_deferred.go);
-//   - the jobs index and the full child assignments load (cmd/gormlin/boot_background.go);
 //   - the review history loads (cmd/gormlin/review_load.go);
-//   - the job-result recovery pass reads the parent transcripts of finished jobs
+//   - the job-result recovery pass checks outstanding deliveries
 //     (jobcomposition.go);
 //   - the native toast, taskbar badge and Discord alert deliveries prime and start
 //     (alerts_start.go);
@@ -45,7 +44,6 @@ func (w *windowStartup) startAfterPublish(normal *windowNormal, c *normalComposi
 		w.workers.Add(1)
 		go func() { defer w.workers.Done(); normal.browser.runDeferredStartup(w.ctx) }()
 	}
-	w.startBootBackground() // jobs index + full child assignments (boot_background.go)
 	// nil keeps the worktree age policy off (worktree_sweep.go)
 	var storageSettings seam.StorageSettingsReader
 	if c.d.configAuthority != nil {

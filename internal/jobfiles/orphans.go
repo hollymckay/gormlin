@@ -77,7 +77,7 @@ func (s *Store) ListOrphanSidecars(limit int) ([]OrphanSidecars, int, error) {
 
 // envelopeHomeOf reports whether kind has an envelope of id in any of its homes (active, flat archive, its month).
 func (s *Store) envelopeHomeOf(kind, id string) (bool, error) {
-	for _, home := range s.idHomes(kind, id) {
+	for _, home := range s.kindHomes(kind) {
 		if ok, err := s.exists(home + "/" + id + ".json"); err != nil || ok {
 			return ok, err
 		}

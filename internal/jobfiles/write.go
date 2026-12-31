@@ -273,7 +273,7 @@ func (s *Store) writeEnvelope(job Job, onlyAbsent bool, notify *func(), reservat
 	indexStarted := time.Now()
 	envelopeWrite = indexStarted.Sub(writeStarted)
 	if homeArchived(home) {
-		s.indexRemoveLocked(job.ID, job.Kind)
+		s.indexArchivedLocked(job)
 	} else {
 		s.indexPutLocked(job)
 	}

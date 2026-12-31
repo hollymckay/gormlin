@@ -21,15 +21,8 @@ const (
 	logFileName = "gormlin.log.jsonl"
 )
 
-// boot runs the startup route in order, emitting a receipt=true line after
-// every stage: diag sinks -> config seed -> homes open -> config authority ->
-// {stores (jobs settle, usage, transcripts + standing main), window prelude,
-// login environment} run together -> window (runWindow: message authority,
-// lanes, shell, bridge, host.ready) -> run -> orderly reverse shutdown.
-// --dump-transcript and --no-window take the headless path instead, where
-// the message authority is not constructed. Any failure exits non-zero with
-// the typed cause named on stderr through the diag sinks; nothing is
-// swallowed.
+// boot claims the profile before opening stores and starting the window.
+// Headless preparation runs under that same writer claim without host services.
 func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) int {
 	bootStarted := time.Now().UTC()
 	bootClock.mark("boot-entry") // main() to here: flag parsing, console, CEF gate
@@ -110,6 +103,10 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 			return failBoot(ctx, early, "single-instance", err, nil, nil, stderrSink, flags)
 		}
 	}
+	if flags.prepareJobRecovery {
+		defer stderrSink.CloseWithin(stderrFlushTimeout)
+		return prepareJobRecovery(ctx, launchRoot, early, stdout, stderr)
+	}
 	bootClock.mark("prepare-root")
 	logsDir := filepath.Join(launchRoot, "logs")
 	logPath := filepath.Join(logsDir, logFileName)
@@ -161,6 +158,9 @@ func boot(flags cliFlags, stdout, stderr io.Writer, gate Gate, gateErr error) in
 		return failBoot(ctx, log, "homes-open", err, nil, fileSink, stderrSink, flags)
 	}
 	openedHomes = l
+	if err := l.Jobs.StartRecovery(recoveryClassifier(ctx, l.Files)); err != nil {
+		return failBoot(ctx, log, "jobs-recovery", err, l, fileSink, stderrSink, flags)
+	}
 	log.Info("boot receipt", "module", "cli", "receipt", true, "stage", "homes-open", "data_root", cfg.DataRoot)
 	bootClock.mark("homes-open")
 

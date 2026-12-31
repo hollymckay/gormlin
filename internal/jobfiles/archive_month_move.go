@@ -16,17 +16,17 @@ import (
 // The approach is the kind-folder migration's (layout_migrate.go), one job at a time: every step is a rename on one
 // volume, a file is in its old place or its new one, never both and never neither, and a rename never replaces a
 // file that is already there. The sidecars and the stamp go first and the envelope last, so a start that stops
-// half way leaves the envelope flat and the next start finishes it; readers look in both places (idHomes) meanwhile.
+// half way leaves the envelope flat and the next start finishes it; readers look in both places (kindHomes) meanwhile.
 // Each job is moved under its placement lease and the jobs-home lock, held only for that job's renames, and the mover
 // rests between jobs, so a person's archive, restore or delete waits for one job at most. A job whose placement is
 // busy (its owner is writing it) is left for the next start.
 
 // ArchiveMonthReport is what one MoveArchiveIntoMonths did.
 type ArchiveMonthReport struct {
-	Listed, Moved, AlreadyMonthly, Busy, Gone, Failed int
-	Months                                            map[string]int // month -> jobs moved into it
-	Skipped                                           []string       // kinds left flat
-	FailedSample                                      []string       // the first few failures, "id: cause"
+	Listed, Moved, Busy, Gone, Failed int
+	Months                            map[string]int // month -> jobs moved into it
+	Skipped                           []string       // kinds left flat
+	FailedSample                      []string       // the first few failures, "id: cause"
 }
 
 // archiveMoveRest is how long the mover rests after each job, so the jobs-home lock is free between jobs.
@@ -56,29 +56,14 @@ func (s *Store) MoveArchiveIntoMonths(ctx context.Context, skip ...string) (repo
 		if err := ctx.Err(); err != nil {
 			return report, err
 		}
-		homes := s.archiveHomes(kind)
-		for _, folder := range homes[1:] {
-			if err := ctx.Err(); err != nil {
-				return report, err
-			}
-			names, listErr := s.files.List(folder, ".json")
-			if listErr != nil {
-				s.archiveMoveFailed(&report, folder, listErr)
-				continue
-			}
-			report.AlreadyMonthly += len(names)
-		}
-		names, err := s.files.List(homes[0], ".json")
-		if err != nil {
-			s.archiveMoveFailed(&report, homes[0], err)
-			continue
-		}
-		if len(names) == 0 {
-			continue
-		}
 		if skipped[kind] {
-			report.Skipped = append(report.Skipped, fmt.Sprintf("%s (%d)", kind, len(names)))
+			report.Skipped = append(report.Skipped, kind)
 			continue
+		}
+		flat := KindArchiveFolder(kind)
+		names, err := s.files.List(flat, ".json")
+		if err != nil {
+			return report, err
 		}
 		for _, name := range names {
 			if err := ctx.Err(); err != nil {
@@ -145,7 +130,7 @@ func (s *Store) moveIntoMonthLocked(kind, id string) (string, error) {
 	}
 	month := s.archivePlacementLocked(job, flat).Month
 	to := KindArchiveMonthFolder(kind, month)
-	if err := s.prepareArchiveMonth(kind, id, month); err != nil {
+	if err := s.prepareArchiveMonth(kind, month); err != nil {
 		return "", err
 	}
 	s.noteSidecarsLocked(id)
@@ -186,7 +171,7 @@ func (s *Store) logArchiveMonths(r ArchiveMonthReport, started time.Time, stoppe
 		months = append(months, fmt.Sprintf("%s=%d", month, n))
 	}
 	sort.Strings(months)
-	args := []any{"module", "jobs", "listed", r.Listed, "moved", r.Moved, "already_monthly", r.AlreadyMonthly, "months", months, "busy", r.Busy, "gone", r.Gone,
+	args := []any{"module", "jobs", "listed", r.Listed, "moved", r.Moved, "months", months, "busy", r.Busy, "gone", r.Gone,
 		"failed", r.Failed, "failed_sample", r.FailedSample, "skipped_kinds", r.Skipped, "elapsed_ms", time.Since(started).Milliseconds()}
 	if stopped != nil {
 		args = append(args, "stopped", stopped.Error(), "effect", "the rest is filed at the next start")

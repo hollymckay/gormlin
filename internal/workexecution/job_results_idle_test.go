@@ -26,8 +26,8 @@ func TestIdleRecoveryArmsNoTimerForFinalHoldsAndArchivedParents(t *testing.T) {
 
 	examined, listed, lookups := r.pass() // the boot catch-up
 	t.Logf("boot catch-up: retained=%d examined=%d listed_by_store_scans=%d parent_status_reads=%d", retained, examined, listed, lookups)
-	if examined != retained {
-		t.Errorf("boot catch-up examined %d of %d retained jobs, want every one once", examined, retained)
+	if examined != 19+9 || listed != 0 {
+		t.Errorf("boot catch-up examined %d of %d retained jobs and scanned %d, want only 19 final holds and 9 archived parents without a scan", examined, retained, listed)
 	}
 	armed := !r.e.retry.next().IsZero()
 	passes, read := r.idleHour()

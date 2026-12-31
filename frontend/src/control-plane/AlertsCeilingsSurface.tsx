@@ -1,3 +1,4 @@
+import { subscribePushedRead } from '../bridge/stateTopic';
 import { CodedMessage } from '../shell/CodedMessage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { HostClient } from '../bridge/client';
@@ -66,9 +67,7 @@ function CeilingRow({ ceiling }: { readonly ceiling: AlertCeiling }) {
 }
 
 export function AlertsCeilingsSurface({ client, active, notifications, activation, onOpenEvent, onOpenUsage }: { readonly client: HostClient; readonly active: boolean; readonly onOpenUsage?: () => void; readonly notifications?: AlertNotifications; readonly activation?: ActivationNotice | null; readonly onOpenEvent?: (event: AlertEvent) => void }) {
-  const [localView, setView] = useState<AlertsView | null>(null);
-  const view = notifications ? notifications.view : localView;
-  const externalRefresh = notifications?.refresh;
+  const [view, setView] = useState<AlertsView | null>(null);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [reading, setReading] = useState(false);
@@ -76,7 +75,6 @@ export function AlertsCeilingsSurface({ client, active, notifications, activatio
   const readInFlight = useRef(false);
   const readEpoch = useRef(0);
   const refresh = useCallback(async (clearError = true) => {
-    if (externalRefresh) { if (clearError) setError(''); readInFlight.current = true; setReading(true); try { await externalRefresh(); } finally { readInFlight.current = false; setReading(false); } return; }
     const epoch = ++readEpoch.current;
     readInFlight.current = true;
     setReading(true);
@@ -85,16 +83,17 @@ export function AlertsCeilingsSurface({ client, active, notifications, activatio
       const result = await client.readAlerts();
       if (epoch === readEpoch.current) setView(result);
     } catch (cause) {
-      if (epoch === readEpoch.current) setError(cause instanceof Error ? cause.message : 'Alerts authority did not answer.');
+      if (epoch === readEpoch.current) { setView(null); setError(cause instanceof Error ? cause.message : 'Alerts authority did not answer.'); }
     } finally {
       if (epoch === readEpoch.current) { readInFlight.current = false; setReading(false); }
     }
-  }, [client, externalRefresh]);
+  }, [client]);
   useEffect(() => {
     setView(null);
-    if (active && !externalRefresh) void refresh();
-    return () => { ++readEpoch.current; };
-  }, [active, refresh, externalRefresh]);
+    if (!active) return;
+    const stop = subscribePushedRead(client, 'alerts', () => refresh());
+    return () => { ++readEpoch.current; stop(); };
+  }, [active, refresh, client]);
   const preferences = useMemo(() => new Map(view?.preferences.map((item) => [prefKey(item.event_kind, item.channel), item.enabled])), [view]);
   const channels = useMemo(() => new Map(view?.channels.map((item) => [item.channel, item])), [view]);
   const badge = view?.badge;

@@ -204,6 +204,7 @@ type AlertsView struct {
 	Reason       string           `json:"reason,omitempty"`
 }
 type AlertsAuthority interface {
+	ReadLive(context.Context) (AlertsView, error)
 	Read(context.Context) (AlertsView, error)
 	Apply(context.Context, AlertPreferenceCommand) (AlertApplyReceipt, error)
 }

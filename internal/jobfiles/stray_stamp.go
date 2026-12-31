@@ -29,7 +29,7 @@ func (s *Store) dropStrayStamp(kind, id, rel string, strays *strayStamps) {
 	if !validID.MatchString(id) {
 		return
 	}
-	for _, home := range s.idHomes(kind, id) {
+	for _, home := range s.kindHomes(kind) {
 		if ok, err := s.exists(home + "/" + id + ".json"); err == nil && ok {
 			return // the job is there: the stamp is its own (a stat error is told again under the lock, below)
 		}

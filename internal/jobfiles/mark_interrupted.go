@@ -42,6 +42,9 @@ func (s *Store) MarkInterrupted() (int, error) {
 		}
 		job.Cause = strings.TrimSpace("Gormlin stopped while this job was " + job.State + ". " + job.Cause)
 		job.State = StateInterrupted
+		if job.Kind == TrackedChildKind {
+			job.RecoveryPending = true
+		}
 		if err := s.Write(job); err != nil {
 			return n, err
 		}

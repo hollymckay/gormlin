@@ -30,7 +30,7 @@ func (a *Authority) ReadBadge(ctx context.Context) (seam.AlertBadgeObservation, 
 	if err != nil {
 		return seam.AlertBadgeObservation{}, time.Time{}, err
 	}
-	projection, err := a.store.ReadProjection(ctx)
+	projection, err := a.store.readProjection(ctx, a.store.liveRuns(""))
 	if err != nil {
 		return seam.AlertBadgeObservation{}, time.Time{}, err
 	}

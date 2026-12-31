@@ -16,6 +16,16 @@ func LegacyRecoveryPending(job jobfiles.Job) (bool, error) {
 	return resultRecoveryPending(b), nil
 }
 
+// LegacyArchivedHold selects only final parent checks. An archived job
+// is never admitted for a fresh publication or a pre-queue import.
+func LegacyArchivedHold(job jobfiles.Job) (bool, error) {
+	b, err := decodeBody(job, seam.JobTarget{})
+	if err != nil {
+		return false, err
+	}
+	return finalResultHold(b.Delivery), nil
+}
+
 // resultRecoveryPending is written with the terminal record and recomputed on
 // every subsequent write. Final holds owe a parent check, not a second wake.
 // Pre-queue enrollments still owe an inbox import despite the saved publication.

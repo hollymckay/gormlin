@@ -57,8 +57,7 @@ func (s *Store) appendDeliveryLine(line deliveryLine) error {
 // it is held for a re-send with the same nonce (see discord_resend.go).
 // LoadDeliveryLog folds the delivery log now. The composition calls it when it
 // makes the store, so the views an in-app alert list and a Discord pin read are
-// complete from the first request; the later prime (PrimeChannelDelivery), which
-// reads every Jobs run and goal, can then run after the page is ready.
+// complete from the first request; the later prime only needs live events.
 func (s *Store) LoadDeliveryLog() { s.loadDeliveryLog() }
 
 func (s *Store) loadDeliveryLog() {

@@ -25,6 +25,7 @@ const (
 )
 
 type cliFlags struct {
+	prepareJobRecovery         bool
 	remoteListen               string
 	codexExecutable            string
 	dataRoot                   string
@@ -179,6 +180,13 @@ func run(args []string, stdout, stderr io.Writer, gate Gate, gateErr error) int 
 		fmt.Fprintln(stdout, diag.RenderDebugList(registryNames()))
 		return exitOK
 	}
+	if flags.prepareJobRecovery {
+		if !recoveryFlagsOnly(fs) {
+			fmt.Fprintln(stderr, "gormlin: use --prepare-job-recovery [--data-root PATH] alone")
+			return exitUsage
+		}
+		flags.noWindow = true
+	}
 	if flags.restartRunning && (flags.noWindow || flags.dumpTranscript || flags.adoptProfileFrom != "" || notificationLaunch || linkLaunch || linkTooLong) {
 		fmt.Fprintln(stderr, "gormlin: --restart-running requires an ordinary windowed launch for an existing profile")
 		return exitUsage
@@ -288,13 +296,4 @@ func registryNames() []string {
 		names[i] = string(name)
 	}
 	return names
-}
-
-func printUsage(fs *flag.FlagSet) {
-	out := fs.Output()
-	fmt.Fprintln(out, "usage: gormlin [flags]")
-	fmt.Fprintln(out, "  boots the host: diagnostics, configuration, homes, standing conversation,")
-	fmt.Fprintln(out, "  then the shell window (unless --no-window or --dump-transcript).")
-	fmt.Fprintln(out, "  exit codes: 0 ok, 1 boot failure (typed cause on stderr), 2 usage.")
-	fs.PrintDefaults()
 }

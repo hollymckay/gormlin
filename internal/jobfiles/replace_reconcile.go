@@ -158,7 +158,7 @@ func (s *Store) confirmRetainedReplacement(ctx context.Context, attempted Job, a
 	// settled in place; every other entry of the index is untouched.
 	mark = time.Now()
 	if archived {
-		s.indexRemoveLocked(attempted.ID, attempted.Kind)
+		s.indexArchivedLocked(attempted)
 	} else {
 		s.indexPutLocked(attempted)
 	}

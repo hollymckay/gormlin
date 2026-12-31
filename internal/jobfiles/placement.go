@@ -108,10 +108,14 @@ func (s *Store) indexAfterMoveLocked(id, kind, to string, completed bool) {
 		if kind == TrackedDAGKind {
 			s.dagSummaryUncertainLocked(id, "job move partially completed")
 		}
-		s.dropIndexLocked("job move partially completed")
+		s.dropIndexLocked(id, "job move partially completed")
 		return
 	}
 	if homeArchived(to) {
+		if kind == "command" && s.aset.jobs[id].RecoveryPending {
+			s.removeHistoryLocked(id, kind)
+			return
+		}
 		s.indexRemoveLocked(id, kind)
 		return
 	}
@@ -120,8 +124,15 @@ func (s *Store) indexAfterMoveLocked(id, kind, to string, completed bool) {
 		if kind == TrackedDAGKind {
 			s.dagSummaryUncertainLocked(id, "unarchived run could not be read")
 		}
-		s.dropIndexLocked("unarchived job could not be read: " + err.Error())
+		s.dropIndexLocked(id, "unarchived job could not be read: "+err.Error())
 		return
 	}
-	s.indexPutLocked(job)
+	s.indexPutEnvelopeLocked(job, false)
+	if m := s.aset.members[id]; m.LegacyAt != nil && job.UpdatedAt.Equal(*m.LegacyAt) {
+		job.RecoveryPending = true
+	}
+	s.asetPutLocked(job)
+	if kind == TrackedDAGKind {
+		s.dagSummaryChangedLocked(id, job)
+	}
 }

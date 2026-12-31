@@ -56,7 +56,6 @@ type RetainedEntry struct {
 // files outside the lock the change is also remembered (scanChanged), so a
 // scan that read id before the change does not keep its older bytes.
 func (s *Store) noteRetainedChangeLocked(id, kind string) {
-	s.asetBeforeMutationLocked() // every envelope mutation passes here before it touches disk
 	if kind == TrackedDAGKind {
 		s.dagSummary.generation++ // fence any background projection captured before this write
 	}

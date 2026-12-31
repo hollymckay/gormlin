@@ -28,7 +28,7 @@ type rootAuthority struct {
 	layoutOnce sync.Once // the old flat layout is moved into kind folders once per process (layout_migrate.go)
 	layoutErr  error
 	kinds      kindSet       // the kinds with a folder (layout.go)
-	months     archiveMonths // which month folder holds each archived id (archive_months.go)
+	months     archiveMonths // archive month folder names (archive_months.go)
 	kindHints  sync.Map      // id -> kind, lock-free, so an exact read looks in that kind's folders first (read_offlock.go)
 	placement  placementGens // per-job placement generation: moving while a mover renames its files (placement_generation.go)
 

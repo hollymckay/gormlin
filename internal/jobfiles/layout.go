@@ -134,11 +134,11 @@ func listKindFolders(s *Store) ([]string, error) {
 }
 
 // uniqueInKind returns kind's folder that holds <id><ext>, "" when none does: the active folder, the flat archive
-// folder or id's month folder (idHomes). It never chooses between two retained copies: both are preserved and an
+// folder or a month folder (kindHomes). It never chooses between two retained copies: both are preserved and an
 // explicit repair is required.
 func (s *Store) uniqueInKind(id, ext, kind string) (string, error) {
 	found := ""
-	for _, home := range s.idHomes(kind, id) {
+	for _, home := range s.kindHomes(kind) {
 		ok, err := s.exists(home + "/" + id + ext)
 		if err != nil {
 			return "", err
