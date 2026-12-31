@@ -23,6 +23,11 @@ func (s *Store) persistRunFile(r, prior *runDoc, notices *[]func()) (attempted b
 	if err != nil {
 		return false, nil, err
 	}
+	if prior == nil || prior.GoalID != r.GoalID {
+		if err := linkGoalRun(s.homes.Files, r); err != nil {
+			return false, nil, err
+		}
+	}
 	body, err := json.Marshal(r)
 	if err != nil {
 		return false, nil, err

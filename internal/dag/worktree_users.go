@@ -88,6 +88,9 @@ func PrepareLegacyCheckouts(files *filestore.Store, job jobfiles.Job) error {
 	if err != nil {
 		return err
 	}
+	if err := linkGoalRun(files, r); err != nil {
+		return err
+	}
 	if err := seedSequence(files, r); err != nil {
 		return err
 	}

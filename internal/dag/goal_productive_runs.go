@@ -140,23 +140,9 @@ func (s *Store) ListGoalRuns(ctx context.Context, goalID seam.OpaqueID, limit in
 	if s == nil || goalID == "" || limit < 1 {
 		return nil, false, invalid("goal_runs_scope", "The exact selected Goal and a positive limit are required.")
 	}
-	var found []seam.GoalRunRef
-	err := s.readHistory(func(all []*runRow) error {
-		for i := len(all) - 1; i >= 0; i-- { // oldest first
-			r := all[i]
-			if r.goal.GoalID != goalID {
-				continue
-			}
-			found = append(found, seam.GoalRunRef{RunID: r.RunID, Title: r.Title, State: r.goal.State, CreatedAt: r.CreatedAt.UTC(), Tagged: r.tagged})
-		}
-		return nil
-	})
+	found, more, err := s.goalRunPage(ctx, goalID, limit)
 	if err != nil {
 		return nil, false, err
-	}
-	more := len(found) > limit
-	if more {
-		found = found[:limit]
 	}
 	s.log.Debug("goal runs listed", "module", "dag", "goal_id", goalID, "returned", len(found), "more", more, "limit", limit)
 	return found, more, nil
