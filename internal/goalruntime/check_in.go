@@ -71,7 +71,7 @@ func (r *Runtime) CheckInOnParkedGoals(ctx, lifetime context.Context, store comm
 // the cause, as a child's end does, so it never reads as active with nothing
 // coming.
 func (r *Runtime) checkIn(ctx, lifetime context.Context, store commandBoundaryStore, candidate goals.CheckInCandidate, selectCurrent GoalContinuationSelection) error {
-	page, err := r.ReadGoal(ctx, seam.GoalReadQuery{GoalID: candidate.GoalID, PrincipalID: candidate.PrincipalID, Limit: 1})
+	page, err := r.ReadBoundaryGoal(ctx, seam.GoalReadQuery{GoalID: candidate.GoalID, PrincipalID: candidate.PrincipalID, Limit: 1})
 	if err != nil {
 		return err
 	}

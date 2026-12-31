@@ -26,7 +26,10 @@ func (s *Store) CompletionAccountingReceiptsForAttempt(ctx context.Context, atte
 	}
 	owner, ok := s.attemptOwnerOf(attempt)
 	if !ok {
-		if err := s.ensureAttributionIndex(ctx); err != nil {
+		if err := s.indexWorking(ctx); err != nil {
+			return nil, err
+		}
+		if err := s.indexLinks(ctx, "attempt", attempt); err != nil {
 			return nil, err
 		}
 		owner, ok = s.attemptOwnerOf(attempt)
@@ -92,10 +95,9 @@ func (s *Store) CompletedAccountingRecoveryPage(ctx context.Context, cursor stri
 	if err != nil {
 		return seam.GoalAccountingRecoveryPage{}, err
 	}
-	goals, err := s.pendingGoals(ctx)
-	if err != nil {
-		return seam.GoalAccountingRecoveryPage{}, err
-	}
+	// This compatibility page is for staged, live requests only. A saved
+	// snapshot (including provisional) is never a startup obligation.
+	goals := s.stagedAccounting()
 	out := seam.GoalAccountingRecoveryPage{}
 	var last goalRow
 	for _, g := range goals {

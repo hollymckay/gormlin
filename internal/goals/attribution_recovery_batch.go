@@ -26,7 +26,16 @@ func (s *Store) RecordGoalUsageAttributionRepairs(ctx context.Context, repairs [
 		return changes, err
 	}
 	goalID := first.Candidate.GoalID
-	if err := s.ensureAttributionIndex(ctx); err != nil {
+	if err := s.indexWorking(ctx); err != nil {
+		return changes, err
+	}
+	var unknown []seam.OpaqueID
+	for _, repair := range repairs {
+		if _, held := s.attemptOwnerOf(repair.AttemptID); !held && repair.AttemptID != "" {
+			unknown = append(unknown, repair.AttemptID)
+		}
+	}
+	if err := s.indexLinks(ctx, "attempt", unknown...); err != nil {
 		return changes, err
 	}
 	asked := time.Now()
@@ -65,6 +74,9 @@ func (s *Store) RecordGoalUsageAttributionRepairs(ctx context.Context, repairs [
 	if err != nil {
 		failures = append(failures, err)
 		return changes, err
+	}
+	if g.body.State == seam.GoalPaused {
+		return changes, nil
 	}
 	for i, repair := range repairs {
 		if i > 0 {

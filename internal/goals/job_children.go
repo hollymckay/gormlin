@@ -89,6 +89,10 @@ func (s *Store) RecordGoalChildJobOutcome(ctx context.Context, job seam.JobTarge
 		return ChildJobOutcome{}, true, fmt.Errorf("goals: child origin %s is not this command job attempt", job.JobID)
 	}
 	out := ChildJobOutcome{GoalID: g.id(), PrincipalID: g.body.PrincipalID, ParentOperationID: c.ParentOperationID, State: state}
+	if g.body.State == seam.GoalPaused {
+		s.logEvent("goal child outcome deferred", "goal_id", id, "job_id", job.JobID, "cause", "goal_paused", "effect", "child remains outstanding until resume")
+		return out, true, nil
+	}
 	if c.State != "outstanding" {
 		if c.State != state {
 			return out, true, fmt.Errorf("goals: command job child already has a different terminal observation")
@@ -184,7 +188,19 @@ func childJobBoundary(g *goal, d seam.GoalContinuationDecision) bool {
 // restart pass that resolves jobs which ended while no observer was composed.
 func (s *Store) OutstandingChildJobs(ctx context.Context) ([]seam.JobTarget, error) {
 	goals, err := s.recovering(ctx, oweCommand, "children")
-	return outstandingTargets(goals, err)
+	if err != nil {
+		return nil, err
+	}
+	// An outstanding terminal parent is already known by ID. Its outcome
+	// callback must not depend on a secondary lookup hint surviving restore.
+	for _, g := range goals {
+		if goalEnded(g) {
+			if err := s.indexOne(ctx, g.id()); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return outstandingTargets(goals, nil)
 }
 
 // WorkingChildJobs is the restart path before continuations are admitted.
@@ -201,6 +217,9 @@ func outstandingTargets(goals []*goal, err error) ([]seam.JobTarget, error) {
 	}
 	var out []seam.JobTarget
 	for _, g := range goals {
+		if g.body.State == seam.GoalPaused {
+			continue
+		}
 		for _, c := range g.body.Children {
 			if c.Kind == childKindJob && c.State == "outstanding" {
 				out = append(out, seam.JobTarget{JobID: c.WorkOriginID, JobAttemptID: c.JobAttemptID})

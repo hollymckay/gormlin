@@ -51,7 +51,7 @@ func (s *Store) ListUnboundContinuationRecovery(ctx context.Context, principal, 
 	var items []found
 	previousProcess := 0
 	for _, g := range goals {
-		if g.body.StandingAgentID != standing {
+		if g.body.State == seam.GoalPaused || g.body.StandingAgentID != standing {
 			continue
 		}
 		for _, d := range g.body.Decisions {
@@ -157,6 +157,9 @@ func (s *Store) RecordContinuationRecoveryObservation(ctx context.Context, goalI
 	g, err := s.loadForUpdate(goalID)
 	if err != nil {
 		return err
+	}
+	if g.body.State == seam.GoalPaused {
+		return nil
 	}
 	idx := decisionIndex(g, decisionID)
 	if idx < 0 {

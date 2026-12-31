@@ -54,6 +54,14 @@ func composeGoalChildJobs(lifetime context.Context, jobs *jobcontrol.Authority, 
 	}
 	jobs.SetTerminalObserver(observeEnd)
 	goals.SetCommandJobTagging(observeEnd)
+	// While paused, the saved command child stays outstanding. Recheck it
+	// after an explicit resume even if no other job finishes in this process.
+	goals.SetChildJobRetry(func() {
+		select {
+		case retryNeeded <- struct{}{}:
+		default:
+		}
+	})
 	read = func(ctx context.Context, target seam.JobTarget) (seam.JobRecord, bool, error) {
 		record, err := jobs.Store.Get(ctx, target)
 		var coded interface{ JobErrorCode() seam.Code }

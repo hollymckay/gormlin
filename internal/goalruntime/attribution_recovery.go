@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jeffpierce/gormlin/internal/goals"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -26,7 +27,7 @@ func (r *Runtime) ReconcileUsageAttributionPage(ctx context.Context, cursor stri
 		if err = ctx.Err(); err != nil {
 			return page.NextCursor, productive, errors.Join(errors.Join(failures...), err)
 		}
-		changed, reconcileErr := r.reconcileChildAttribution(ctx, candidate)
+		changed, reconcileErr := r.reconcileChildAttribution(ctx, candidate, goals.GoalAttributionInputs{})
 		productive = productive || changed
 		if reconcileErr != nil {
 			failures = append(failures, reconcileErr)
@@ -37,8 +38,7 @@ func (r *Runtime) ReconcileUsageAttributionPage(ctx context.Context, cursor stri
 
 // ReconcileUsageAttribution repeats bounded cursor passes only after durable
 // snapshot or membership inserts, allowing earlier descendants to see a newly
-// repaired parent during this startup. Repeated incomplete observations do not
-// keep the loop alive. Completion recovery follows; do not queue live refreshes here.
+// repaired parent. This explicit working-set repair is not a startup task.
 func (r *Runtime) ReconcileUsageAttribution(ctx context.Context, limit int) error {
 	if r == nil || r.store == nil {
 		return fmt.Errorf("goal attribution recovery requires an available store")
@@ -77,13 +77,12 @@ func (r *Runtime) ReconcileUsageAttribution(ctx context.Context, limit int) erro
 	return errors.Join(errors.Join(failures...), ctx.Err())
 }
 
-func (r *Runtime) reconcileChildAttribution(ctx context.Context, candidate seam.GoalChildAttributionCandidate) (bool, error) {
+func (r *Runtime) reconcileChildAttribution(ctx context.Context, candidate seam.GoalChildAttributionCandidate, inputs goals.GoalAttributionInputs) (bool, error) {
 	r.tally.add(func(c *AttributionRecoveryCounts) { c.Candidates++ })
 	if !candidate.ParentSnapshotValid {
 		r.tally.add(func(c *AttributionRecoveryCounts) { c.Incomplete++ })
 		r.tally.notAttributable("parent_goal_snapshot_unavailable")
-		return r.store.RecordGoalUsageAttributionRepair(ctx, seam.GoalUsageAttributionRepair{Candidate: candidate,
-			Disposition: "incomplete", Cause: "exact parent goal snapshot is unavailable or inconsistent", ObservedAt: time.Now().UTC()})
+		return false, fmt.Errorf("child %s: exact parent goal snapshot is unavailable or inconsistent", candidate.WorkOriginID)
 	}
 	if r.childAttributionReader == nil || r.usageOperations == nil {
 		return false, fmt.Errorf("goal attribution recovery readers are unavailable")
@@ -91,8 +90,6 @@ func (r *Runtime) reconcileChildAttribution(ctx context.Context, candidate seam.
 	source, err := r.childAttributionReader.ReadGoalChildAttributionSource(ctx, candidate.ParentOperationID, candidate.WorkOriginID)
 	if err != nil {
 		r.tally.add(func(c *AttributionRecoveryCounts) { c.Incomplete++ })
-		_, recordErr := r.store.RecordGoalUsageAttributionRepair(ctx, seam.GoalUsageAttributionRepair{Candidate: candidate,
-			Disposition: "incomplete", Cause: "canonical child execution evidence is unavailable", ObservedAt: time.Now().UTC()})
 		reason := "child_execution_evidence_unavailable"
 		var typed seam.TypedError
 		if errors.As(err, &typed) && typed.UnderlyingCause.Type != "" {
@@ -100,25 +97,29 @@ func (r *Runtime) reconcileChildAttribution(ctx context.Context, candidate seam.
 			err = fmt.Errorf("child %s of parent operation %s: %w (reason %s)", candidate.WorkOriginID, candidate.ParentOperationID, err, typed.UnderlyingCause.Type)
 		}
 		r.tally.notAttributable(reason)
-		return false, errors.Join(err, recordErr)
-	}
-	// Reconcile earlier recovery claims against the exact invocation even if
-	// this invocation has no usage rows; the old claim may name a later turn.
-	corrected, err := r.store.RecordGoalUsageAttributionRepair(ctx, seam.GoalUsageAttributionRepair{Candidate: candidate, Source: source,
-		Disposition: "source_verified", ObservedAt: time.Now().UTC()})
-	if err != nil {
 		return false, err
+	}
+	if source.OperationID == "" || source.WorkOriginID != candidate.WorkOriginID || source.ParentOperationID != candidate.ParentOperationID || source.PrincipalID != candidate.PrincipalID {
+		return false, fmt.Errorf("child %s: inconsistent execution evidence", candidate.WorkOriginID)
+	}
+	// Only positive contradictory evidence can qualify an earlier link.
+	corrected := false
+	sources := inputs.Sources[candidate.WorkOriginID]
+	if inputs.Known == nil || len(sources) > 1 || len(sources) == 1 && !sources[source.OperationID] {
+		corrected, err = r.store.RecordGoalUsageAttributionRepair(ctx, seam.GoalUsageAttributionRepair{Candidate: candidate, Source: source,
+			Disposition: "source_verified", ObservedAt: time.Now().UTC()})
+		if err != nil {
+			return false, err
+		}
 	}
 	attempts, err := r.usageOperations.AttemptsByOperation(ctx, source.OperationID)
 	if err != nil {
-		return false, err
+		return corrected, err
 	}
 	if len(attempts) == 0 {
 		r.tally.add(func(c *AttributionRecoveryCounts) { c.NoUsageAttempts++ })
 		r.tally.notAttributable("no_usage_attempts")
-		changed, recordErr := r.store.RecordGoalUsageAttributionRepair(ctx, seam.GoalUsageAttributionRepair{Candidate: candidate, Source: source,
-			Disposition: "no_usage_attempts", Cause: "canonical operation has no retained usage attempts", ObservedAt: time.Now().UTC()})
-		return corrected || changed, recordErr
+		return corrected, nil
 	}
 	var failures []error
 	productive := corrected
@@ -126,8 +127,12 @@ func (r *Runtime) reconcileChildAttribution(ctx context.Context, candidate seam.
 	// the goal file once per usage attempt (927 times at the 2026-11-22 restart).
 	repairs := make([]seam.GoalUsageAttributionRepair, 0, len(attempts))
 	for _, attempt := range attempts {
-		if attempt.Attribution.OperationID != source.OperationID || attempt.Attribution.AttemptID == "" {
+		if attempt.Attribution.OperationID != source.OperationID || attempt.Attribution.AttemptID == "" ||
+			attempt.Attribution.ConversationID != "" && attempt.Attribution.ConversationID != source.ConversationID {
 			failures = append(failures, fmt.Errorf("usage attempt does not match the exact child operation"))
+			continue
+		}
+		if m, ok := inputs.Known[attempt.Attribution.AttemptID]; ok && m.GoalRevision == candidate.GoalRevision && m.WorkRole == "delegated" {
 			continue
 		}
 		repairs = append(repairs, seam.GoalUsageAttributionRepair{Candidate: candidate, Source: source, AttemptID: attempt.Attribution.AttemptID,

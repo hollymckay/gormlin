@@ -37,7 +37,7 @@ func goalCommandKickoff(lifetime context.Context, store *conversation.Store, run
 		if receipt.Action == seam.GoalResume {
 			return runtime.ResumeKickoff(ctx, lifetime, store, receipt, caller, selectRoute)
 		}
-		page, err := runtime.ReadGoal(ctx, seam.GoalReadQuery{GoalID: receipt.GoalID, PrincipalID: caller.PrincipalID, Limit: 1})
+		page, err := runtime.ReadBoundaryGoal(ctx, seam.GoalReadQuery{GoalID: receipt.GoalID, Projection: seam.GoalReadCurrent, PrincipalID: caller.PrincipalID, Limit: 1})
 		if err != nil {
 			return err
 		}

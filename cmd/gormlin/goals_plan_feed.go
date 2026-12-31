@@ -43,7 +43,7 @@ func applyCodexPlan(ctx context.Context, runtime *goalruntime.Runtime, coords co
 	if err != nil {
 		return false, fmt.Errorf("read conversation coordinate: %w", err)
 	}
-	page, err := runtime.ReadGoal(ctx, seam.GoalReadQuery{PrincipalID: endpoint.PrincipalID, StandingAgentID: coordinate.StandingAgentID,
+	page, err := runtime.ReadBoundaryGoal(ctx, seam.GoalReadQuery{UnfinishedOnly: true, PrincipalID: endpoint.PrincipalID, StandingAgentID: coordinate.StandingAgentID,
 		ConversationID: seam.OpaqueID(conversationID), ExcludeCompleted: true, Projection: seam.GoalReadCurrent, Limit: 50})
 	if err != nil {
 		return false, fmt.Errorf("read goals: %w", err)

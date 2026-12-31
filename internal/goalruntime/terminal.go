@@ -37,7 +37,7 @@ func (r *Runtime) ObserveTerminal(ctx, lifetime context.Context, store terminalS
 			resultErr = errors.Join(resultErr, r.store.RecordOperationContinuationFailure(recordCtx, snapshot.GoalID, snapshot.OperationID, resultErr.Error()))
 		}
 	}()
-	page, err := r.ReadGoal(ctx, seam.GoalReadQuery{GoalID: snapshot.GoalID, PrincipalID: snapshot.PrincipalID, StandingAgentID: snapshot.StandingAgentID, Limit: 1})
+	page, err := r.ReadBoundaryGoal(ctx, seam.GoalReadQuery{GoalID: snapshot.GoalID, PrincipalID: snapshot.PrincipalID, StandingAgentID: snapshot.StandingAgentID, Limit: 1})
 	if err != nil {
 		return err
 	}

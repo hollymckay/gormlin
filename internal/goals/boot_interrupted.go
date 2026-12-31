@@ -31,8 +31,8 @@ const interruptedCause = "Gormlin stopped while this goal was active."
 //     the first time it stays
 //     active and is continued once, a crash after that blocks it with the
 //     interrupted kind until the operator resumes it (crash_resume.go);
-//   - any other goal keeps its state, and an envelope that disagrees with the
-//     body (an older build's sweep relabeled paused goals) is re-derived.
+//   - paused goals are left untouched; other unfinished goals keep their
+//     state and have inconsistent envelopes re-derived.
 //
 // Only goals whose envelope is unfinished are read (the jobs active set lists
 // them without reading the jobs folder, which holds hundreds of megabytes of
@@ -103,6 +103,10 @@ func (s *Store) settleGoalAtBoot(job jobfiles.Job, previous PreviousExit, now ti
 	before := g.body.State
 	hostCut := lastDecisionInterruptedByHostShutdown(g)
 	changed := false
+	if before == seam.GoalPaused {
+		log.Info("goal boot continuation skipped", "module", "goals", "receipt", true, "goal_id", job.ID, "goal_revision", g.revision(), "state", before, "cause", "goal_not_active")
+		return 0, nil
+	}
 	if resume := startupResumeReceipt(g); resume != nil {
 		for i, decision := range g.body.Decisions {
 			if decision.BoundaryCommandID == resume.CommandID && s.fromPreviousProcess(decision.BootEpoch) {
@@ -146,7 +150,7 @@ func (s *Store) settleGoalAtBoot(job jobfiles.Job, previous PreviousExit, now ti
 	}
 	// A goal file that still holds its history inline is moved to the sidecar here under the goal's writer lock.
 	if !changed && derived.State == job.State && derived.Cause == job.Cause && !g.hist.legacy {
-		if before == seam.GoalPaused || before == seam.GoalStopped {
+		if before == seam.GoalStopped {
 			log.Info("goal boot continuation skipped", "module", "goals", "receipt", true,
 				"goal_id", job.ID, "goal_revision", g.revision(), "state", before, "cause", "goal_not_active")
 		}

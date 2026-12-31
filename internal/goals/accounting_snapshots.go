@@ -20,6 +20,9 @@ func (s *Store) AppendGoalAccountingSnapshot(ctx context.Context, snapshot seam.
 	}
 	var result seam.GoalAccountingSnapshot
 	err := s.mutate(snapshot.GoalID, func(g *goal) error {
+		if g.body.State == seam.GoalPaused {
+			return fmt.Errorf("goals: accounting deferred while goal %s is paused", snapshot.GoalID)
+		}
 		var receipt *seam.GoalReceipt
 		for i := range g.body.Receipts {
 			if g.body.Receipts[i].ReceiptID == snapshot.CompletionReceiptID {
@@ -44,7 +47,7 @@ func (s *Store) AppendGoalAccountingSnapshot(ctx context.Context, snapshot seam.
 			if err != nil {
 				return err
 			}
-			if !current || old.EvidenceFingerprint == snapshot.EvidenceFingerprint || snapshot.State == "provisional" && g.settled(*receipt) {
+			if !current || old.EvidenceFingerprint == snapshot.EvidenceFingerprint || losesUsage(old.Accounting, snapshot.Accounting) || snapshot.State == "provisional" && g.settled(*receipt) {
 				result = old
 				return errNothingToSave
 			}
@@ -121,4 +124,25 @@ func (g *goal) accountingInputsMatch(snapshot seam.GoalAccountingSnapshot) bool 
 		}
 	}
 	return membershipsCovered(g.body.Memberships, snapshot.GoalRevision, snapshot.Accounting.Attempts)
+}
+
+// A missing canonical row, or an older concurrent observation, is not
+// evidence that a request disappeared. Never replace positive evidence with it.
+func losesUsage(saved, next seam.GoalAccountingView) bool {
+	rows := make(map[seam.OpaqueID]*seam.GoalAttemptAccounting, len(next.Attempts))
+	for i := range next.Attempts {
+		a := &next.Attempts[i]
+		rows[a.Membership.AttemptID] = a
+	}
+	for _, a := range saved.Attempts {
+		if a.Outcome == "unavailable" {
+			continue
+		}
+		b, ok := rows[a.Membership.AttemptID]
+		if !ok || b.Outcome == "unavailable" || b.Membership != a.Membership || b.EvidenceCount < a.EvidenceCount || a.FinishedAt != nil && b.FinishedAt == nil ||
+			a.LastObservedAt != nil && (b.LastObservedAt == nil || a.LastObservedAt.After(*b.LastObservedAt)) {
+			return true
+		}
+	}
+	return false
 }

@@ -4,11 +4,12 @@ import (
 	"context"
 	"sort"
 
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// Derive the queue from durable records at boot and after every save. Each
-// recovery visits only the goals owing its particular kind of work.
+// Only cancellation and command outcomes are boot obligations. Accounting
+// gaps are handled at the exact goal, never by listing previous completions.
 type workDue uint8
 
 const (
@@ -29,11 +30,6 @@ func (g *goal) pendingWork() (due workDue) {
 	for _, c := range g.body.Children {
 		if c.Kind == childKindJob && c.State == "outstanding" {
 			due |= oweCommand
-		}
-	}
-	for _, r := range completionReceipts(g) {
-		if !g.settled(r) {
-			due |= oweAccounting
 		}
 	}
 	return due
@@ -87,35 +83,40 @@ func membershipsCovered(ms []membershipRecord, rev uint64, attempts []seam.GoalA
 	return len(missing) == 0
 }
 
-func (s *Store) pendingGoals(ctx context.Context) ([]goalRow, error) {
-	if err := s.ensureAttributionIndex(ctx); err != nil {
-		return nil, err
-	}
-	return s.indexRows(true), nil
-}
 func (s *Store) recovering(ctx context.Context, want workDue, lists ...string) ([]*goal, error) {
-	goals, err := s.unfinished()
+	jobs, err := s.jobs()
 	if err != nil {
 		return nil, err
 	}
-	pending, err := s.pendingGoals(ctx)
+	envelopes, err := jobs.ListRecoveryEnvelopes(KindGoal)
 	if err != nil {
 		return nil, err
 	}
-	for _, row := range pending {
-		if row.owes&want == 0 {
-			continue
+	var goals []*goal
+	for _, j := range envelopes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		job, err := s.readJob(row.id)
+		job, err := s.readJob(seam.OpaqueID(j.ID))
 		if isMissingGoal(err) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		g, err := s.selected(ctx, job, lists...)
+		// Use the same cached unfinished histories as the wake watcher.
+		// A terminal candidate needs only the committed obligation rows.
+		var g *goal
+		if job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled {
+			g, err = s.hist.selected(ctx, job, lists...)
+		} else {
+			g, err = s.decode(ctx, job, true)
+		}
 		if err != nil {
 			return nil, err
+		}
+		if g.body.State == seam.GoalPaused || goalEnded(g) && g.pendingWork()&want == 0 {
+			continue
 		}
 		goals = append(goals, g)
 	}
