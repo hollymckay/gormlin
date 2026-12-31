@@ -104,17 +104,21 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 				"job_id", r.JobID, "result_id", b.Delivery.ResultID, "reason", b.Delivery.ReasonCode)
 			continue
 		}
-		if active >= maxRebuildQueued || b.archivedHome || r.State != seam.JobTerminal || w == nil || w.State != seam.JobWaiterTerminal || w.TransferCommandID == "" {
+		if !terminalTransfer(b) {
 			continue
 		}
 		if deliverySettled(b.Delivery) {
 			if d := b.Delivery; legacyJobWake(d) {
-				if err := s.importLegacyJobWake(ctx, *d); err != nil {
+				if err := s.importLegacyJobWake(ctx, b); err != nil {
 					unreadable++
 					s.log.Warn("legacy job wake migration failed", "module", "jobs", "job_id", r.JobID, "item_id", d.Publication.Wake.WorkOriginID,
 						"cause", err.Error(), "effect", "the saved publication is retained for the next recovery pass")
 				}
 			}
+			continue
+		}
+		// Only a fresh delivery consumes a queue slot or requires the active home.
+		if b.archivedHome || active >= maxRebuildQueued {
 			continue
 		}
 		s.mu.Lock()

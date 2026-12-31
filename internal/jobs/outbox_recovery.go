@@ -16,26 +16,29 @@ func LegacyRecoveryPending(job jobfiles.Job) (bool, error) {
 	return resultRecoveryPending(b), nil
 }
 
-// LegacyArchivedHold selects only final parent checks. An archived job
-// is never admitted for a fresh publication or a pre-queue import.
-func LegacyArchivedHold(job jobfiles.Job) (bool, error) {
+// LegacyArchivedRecoveryPending selects final parent checks and imports of
+// already published wakes. Neither requires a new delivery from the archive.
+func LegacyArchivedRecoveryPending(job jobfiles.Job) (bool, error) {
 	b, err := decodeBody(job, seam.JobTarget{})
 	if err != nil {
 		return false, err
 	}
-	return finalResultHold(b.Delivery), nil
+	return finalResultHold(b.Delivery) || terminalTransfer(b) && legacyJobWake(b.Delivery), nil
 }
 
 // resultRecoveryPending is written with the terminal record and recomputed on
 // every subsequent write. Final holds owe a parent check, not a second wake.
 // Pre-queue enrollments still owe an inbox import despite the saved publication.
 func resultRecoveryPending(b body) bool {
-	if b.Record.State != seam.JobTerminal {
-		return false
+	if finalResultHold(b.Delivery) {
+		return b.Record.State == seam.JobTerminal
 	}
+	return terminalTransfer(b) && (!deliverySettled(b.Delivery) || legacyJobWake(b.Delivery))
+}
+
+func terminalTransfer(b body) bool {
 	w := b.Waiter
-	return finalResultHold(b.Delivery) || (w != nil && w.State == seam.JobWaiterTerminal && w.TransferCommandID != "" &&
-		(!deliverySettled(b.Delivery) || legacyJobWake(b.Delivery)))
+	return b.Record.State == seam.JobTerminal && w != nil && w.State == seam.JobWaiterTerminal && w.TransferCommandID != ""
 }
 
 func finalResultHold(d *seam.JobResultOutboxRecord) bool {
@@ -60,7 +63,7 @@ func (s *Store) resultRecoveryIDs() ([]string, error) {
 }
 
 // Read the current file, not a projection. A concurrent delete is not a read
-// failure. A move to the archive still permits a final hold's parent check.
+// failure. Both final holds and legacy imports can survive a move to the archive.
 func (s *Store) readRecoveryResult(id string) (body, error) {
 	job, archived, err := s.jobs.ReadRetained(id)
 	if jobfiles.IsMissing(err) {

@@ -97,7 +97,7 @@ func prepareJobOwners(ctx context.Context, files *filestore.Store, log *slog.Log
 			return classify(e.Job)
 		}
 		if e.Job.Kind == jobs.Kind {
-			return jobs.LegacyArchivedHold(e.Job)
+			return jobs.LegacyArchivedRecoveryPending(e.Job)
 		}
 		return false, nil
 	}, func() error { return dag.FinishLegacyCheckouts(files) })
