@@ -45,10 +45,21 @@ func (s *Store) ReadChildResultLabel(ctx context.Context, request seam.ChildResu
 	st.mu.Lock()
 	rec, record := st.origins[obs.ChildWorkOriginID], "active"
 	if _, active := st.origins[obs.ChildWorkOriginID]; !active {
-		rec, record = st.recoveredOrigins[obs.ChildWorkOriginID], "recovered" // an archived child projected for a recovery read
+		rec, record = st.recoveredOrigins[obs.ChildWorkOriginID], "recovered"
+	}
+	st.mu.Unlock()
+	if rec.Admission.WorkOriginID == "" {
+		var found bool
+		rec, found, err = s.coldChild(obs.ChildWorkOriginID, false)
+		if err != nil {
+			return out, err
+		}
+		if !found {
+			return s.readFallbackChildResultLabel(ctx, request.ResultID)
+		}
+		record = "active"
 	}
 	title := rec.Command.Title
-	st.mu.Unlock()
 	return s.childResultLabel(ctx, obs.ResultID, title, obs.Child.StandingAgentID, obs.Child.ConversationID, record), nil
 }
 
@@ -98,6 +109,18 @@ func (s *Store) declareLegacyChildResults(t *seam.Transcript) {
 	declare := func(itemID seam.OpaqueID) *seam.InboxChildResult {
 		if resultID, ok := byItem[itemID]; ok {
 			return childResultDeclaration(resultID)
+		}
+		matches, err := s.historicalChildren("legacy_inbox", itemID)
+		if err != nil {
+			childLog(s).Warn("conversation.child.result_declaration_backfill_unavailable", "module", "conversation", "inbox_item_id", itemID, "cause", err.Error())
+			return nil
+		}
+		for _, match := range matches {
+			for _, pub := range match.Publications {
+				if pub.Wake.WorkOriginID == itemID {
+					return childResultDeclaration(pub.ResultID)
+				}
+			}
 		}
 		return nil
 	}

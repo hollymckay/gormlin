@@ -35,12 +35,31 @@ func (s *Store) ReadGoalChildAdmissions(ctx context.Context, conversation seam.O
 	if err != nil {
 		return nil, nil, err
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
+
 	var out []seam.ChildAdmission
 	for _, id := range chain {
+		st.mu.Lock()
+		known := make(map[seam.OpaqueID]bool)
 		for _, admission := range st.goalChildAdmissions[id] {
 			out = append(out, admission)
+			known[admission.WorkOriginID] = true
+		}
+		st.mu.Unlock()
+		origins, err := s.childPointers("chat", id)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, origin := range origins {
+			if known[origin] {
+				continue
+			}
+			rec, found, err := s.coldChild(origin, true)
+			if err != nil {
+				return nil, nil, err
+			}
+			if found && rec.Admission.Child.ConversationID == id {
+				out = append(out, rec.Admission)
+			}
 		}
 	}
 	return out, chain, nil

@@ -90,21 +90,15 @@ func (s *Store) navigationProducer(resultID seam.OpaqueID) (*WorkProducer, error
 	if err != nil {
 		return nil, err
 	}
-	st.mu.Lock()
-	obs, ok := st.results[resultID]
-	rec, known := st.origins[obs.ChildWorkOriginID]
-	if !known {
-		rec, known = st.recoveredOrigins[obs.ChildWorkOriginID]
+	rec, obs, ok, err := s.childResultHeader(st, resultID)
+	if err != nil {
+		return nil, err
 	}
-	st.mu.Unlock()
 	if err = checkPendingChildCaptureResult(root, resultID); err != nil {
 		return nil, err
 	}
 	if !ok {
 		return nil, conversationMissing("child_result_missing")
-	}
-	if !known {
-		return nil, admissionProtocol("child_navigation_origin", "The published result is not owned by a child origin.")
 	}
 	identity := rec.Admission.Producer
 	if !validProducerIdentity(identity) || obs.Producer != identity {

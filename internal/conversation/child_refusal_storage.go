@@ -17,8 +17,8 @@ import (
 var refusalAuthorities = map[string]*refusalAuthority{}
 
 type refusalAuthority struct {
-	epoch seam.OpaqueID
-	high  int64
+	epoch       seam.OpaqueID
+	high, limit int64
 }
 
 func refusalAuthorityLocked(root string) *refusalAuthority {
@@ -39,17 +39,14 @@ type refusedChild struct {
 	refusals  []seam.ChildResultCaptureRefusal
 }
 
-// retainedRefusals reads a placement-locked snapshot of active and archived
-// jobs without silently skipping unreadable evidence. It walks the child kind
-// once (retained_scan.go), decodes each relevant file as far as its refusal
-// rows, and holds no child body, so the snapshot costs the rows and not the
-// bytes it read.
-func (s *Store) retainedRefusals(ctx context.Context) ([]seam.ChildResultCaptureRefusal, error) {
+// retainedRefusals reads the chat's candidate jobs across both homes. Without
+// a parent the strict inventory reader returns all refusals in retained order.
+func (s *Store) retainedRefusals(ctx context.Context, parent ...seam.OpaqueID) ([]seam.ChildResultCaptureRefusal, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	var children []refusedChild
-	_, _, err := s.homes.Jobs.ScanRetainedKind(ctx, childJobKind, func(e jobfiles.RetainedEntry) error {
+	visit := func(e jobfiles.RetainedEntry) error {
 		if e.Problem != "" {
 			// The strict refusal the listing this replaced returned: damaged evidence must never read as absence.
 			return jobfiles.RetainedProblemError(e)
@@ -59,16 +56,49 @@ func (s *Store) retainedRefusals(ctx context.Context) ([]seam.ChildResultCapture
 		}
 		var rec childOriginRecord
 		if err := json.Unmarshal(e.Job.Body, &rec); err != nil {
+			if len(parent) > 0 {
+				return fmt.Errorf("read refusal candidate %s: %w", e.ID, err)
+			}
 			slog.Default().Warn("child capture failures: a child job could not be read; it is passed over", "module", string(seam.ModuleConversation),
 				"job_id", e.Job.ID, "cause", err.Error())
 			return nil
+		}
+		if len(parent) > 0 && string(rec.Admission.WorkOriginID) != e.ID {
+			return fmt.Errorf("refusal candidate %s has a conflicting origin", e.ID)
 		}
 		if len(rec.CaptureRefusals) == 0 {
 			return nil
 		}
 		children = append(children, refusedChild{createdAt: e.Job.CreatedAt, id: e.Job.ID, refusals: rec.CaptureRefusals})
 		return nil
-	})
+	}
+	var err error
+	if len(parent) == 0 {
+		_, _, err = s.homes.Jobs.ScanRetainedKind(ctx, childJobKind, visit)
+	} else {
+		// The chat's refusal page includes archived assignments. A candidate ID is
+		// never evidence of a refusal: check the saved rows in that exact job.
+		var origins []seam.OpaqueID
+		origins, err = s.childPointers("refusal", parent[0])
+		if err == nil {
+			for _, origin := range origins {
+				if err = ctx.Err(); err != nil {
+					break
+				}
+				job, archived, readErr := s.homes.Jobs.ReadRetainedKindExact(childJobKind, string(origin))
+				if readErr == jobfiles.ErrRetainedEnvelopeMissing {
+					continue
+				}
+				if readErr != nil {
+					err = readErr
+					break
+				}
+				if err = visit(jobfiles.RetainedEntry{ID: job.ID, Job: job, Archived: archived}); err != nil {
+					break
+				}
+			}
+		}
+	}
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -115,6 +145,17 @@ func (s *Store) originRefusals(origin seam.OpaqueID) ([]seam.ChildResultCaptureR
 	return rec.CaptureRefusals, nil
 }
 
+func savedCaptureRefusal(rows []seam.ChildResultCaptureRefusal, command seam.ChildResultCaptureCommand) *seam.ChildResultCaptureRefusal {
+	var saved *seam.ChildResultCaptureRefusal
+	for i := range rows {
+		existing := &rows[i]
+		if existing.ChildWorkOriginID == command.ChildWorkOriginID && existing.Source.Kind == command.Source.Kind && existing.Source.ReceiptID == command.Source.ReceiptID && (saved == nil || existing.Sequence >= saved.Sequence) {
+			saved = existing
+		}
+	}
+	return saved
+}
+
 func (s *Store) persistCaptureRefusal(ctx context.Context, producer seam.WorkProducerIdentity, command seam.ChildResultCaptureCommand, out seam.ChildResultCaptureRefusal) (seam.ChildResultCaptureRefusal, bool, error) {
 	ctx, flush := stateNotificationScope(ctx)
 	defer flush()
@@ -130,16 +171,7 @@ func (s *Store) persistCaptureRefusal(ctx context.Context, producer seam.WorkPro
 			finishAfterStateNotifications(ctx, notify)
 		}
 	}()
-	all, err := s.retainedRefusals(ctx)
-	if err != nil {
-		return out, false, err
-	}
 	a := refusalAuthorityLocked(root)
-	for _, existing := range all {
-		if existing.Sequence > a.high {
-			a.high = existing.Sequence
-		}
-	}
 	job, _, err := s.homes.Jobs.ReadRetained(string(command.ChildWorkOriginID))
 	if err != nil {
 		return out, false, fmt.Errorf("read child assignment for capture failure: %w", err)
@@ -152,21 +184,32 @@ func (s *Store) persistCaptureRefusal(ctx context.Context, producer seam.WorkPro
 		return out, false, fmt.Errorf("child capture failure: decode child assignment %s: %w", job.ID, err)
 	}
 	// A failure already saved for this source is the answer; the newest one wins.
-	var saved *seam.ChildResultCaptureRefusal
-	for i := range all {
-		existing := &all[i]
-		if existing.ChildWorkOriginID == command.ChildWorkOriginID && existing.Source.Kind == command.Source.Kind && existing.Source.ReceiptID == command.Source.ReceiptID {
-			saved = existing
-		}
+	for _, r := range rec.CaptureRefusals {
+		a.high = max(a.high, r.Sequence)
 	}
+	saved := savedCaptureRefusal(rec.CaptureRefusals, command)
 	if saved != nil {
 		return *saved, false, nil
 	}
 	if a.high == int64(^uint64(0)>>1) {
 		return out, false, fmt.Errorf("child capture failure sequence is exhausted")
 	}
+	if a.high >= a.limit {
+		first, last, err := s.reserveChildSequence(a.high, true)
+		if err != nil {
+			return out, false, err
+		}
+		a.high, a.limit = first-1, last
+	}
 	out.Sequence = a.high + 1
+	pointers := childPointers{}
+	pointers.add("refusal", out.ParentConversationID, out.ChildWorkOriginID)
+	if err := pointers.save(s.homes.Files); err != nil {
+		return out, false, err
+	}
 	rec.CaptureRefusals = append(rec.CaptureRefusals, out)
+	rec.collapseResultRows()
+	job.RecoveryPending = childRecoveryPending(job, rec)
 	job.Body, err = json.Marshal(rec)
 	if err != nil {
 		return out, false, fmt.Errorf("encode child capture failure: %w", err)

@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 
@@ -125,9 +126,6 @@ func (s *Store) captureChildResult(ctx context.Context, root string, producer *W
 	if err = producer.validFor(s); err != nil {
 		return empty, err
 	}
-	if err = s.prepareChildResultSequence(ctx, st); err != nil {
-		return empty, err
-	}
 	hold, err := beginPendingCaptureHold(s.homes.Jobs, command.ChildWorkOriginID)
 	if err != nil {
 		return empty, err
@@ -173,6 +171,17 @@ func (s *Store) captureChildResult(ctx context.Context, root string, producer *W
 		st.mu.Unlock()
 		return empty, journalError(seam.CodeRouteUnavailable, "child_result_sequence_exhausted", "Child result ordering is exhausted; retain the source and inspect the saved results.")
 	}
+	for st.resultSeq >= st.resultSeqLimit {
+		high := st.resultSeq
+		st.mu.Unlock()
+		first, last, err := s.reserveChildSequence(high, false)
+		if err != nil {
+			return empty, fmt.Errorf("reserve child result order: %w", err)
+		}
+		st.mu.Lock()
+		st.resultSeq = max(st.resultSeq, first-1)
+		st.resultSeqLimit = last
+	}
 	st.resultSeq++
 	obs.SchemaVersion = seam.ChildResultSchema
 	obs.ResultID = seam.NewOpaqueID()
@@ -181,6 +190,11 @@ func (s *Store) captureChildResult(ctx context.Context, root string, producer *W
 	obs.Producer = producer.identity
 	obs.CreatedAt = time.Now().UTC()
 	st.mu.Unlock()
+	pointers := childPointers{}
+	pointers.result(obs)
+	if err := pointers.save(s.homes.Files); err != nil {
+		return empty, err
+	}
 	stateKnown, lease, err := s.captureResultInJob(ctx, root, producer.identity, command, obs, hold)
 	if err != nil {
 		childCloseoutMu.Unlock()
@@ -192,6 +206,12 @@ func (s *Store) captureChildResult(ctx context.Context, root string, producer *W
 	defer lease.release()
 	st.mu.Lock()
 	st.results[obs.ResultID] = resultHeader(obs)
+	// Fence the restart outcome before releasing the lease or signaling
+	// delivery. A stop receipt for a historical assignment is also local.
+	_, boot := st.bootOrigins[obs.ChildWorkOriginID]
+	if _, live := st.origins[obs.ChildWorkOriginID]; !live || boot || obs.Source.Kind == childSourceRestart {
+		st.earlier[obs.ResultID] = struct{}{}
+	}
 	st.mu.Unlock()
 	signalWork(WorkChangeCapture)
 	if obs.Producer.Kind == seam.DAGRunWorkProducerKind {

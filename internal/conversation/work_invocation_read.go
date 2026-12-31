@@ -86,7 +86,7 @@ func (s *Store) ReadWorkInvocation(ctx context.Context, producer *WorkProducer, 
 	if !boundedIdentity(string(originID), 512) {
 		return out, admissionProtocol("origin_id_shape", "The work origin identity is invalid.")
 	}
-	if _, err = loadWorkOrigin(originID); err != nil {
+	if _, err = s.workOriginForRead(originID); err != nil {
 		return out, err
 	}
 	if err = pendingWorkAdmissionError(originID); err != nil {

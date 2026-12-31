@@ -56,6 +56,31 @@ func (s *Store) PublishChildResultWithHook(ctx context.Context, producer *WorkPr
 	if err != nil {
 		return out, err
 	}
+	st.mu.Lock()
+	_, held := st.results[obs.ResultID]
+	_, earlier := st.earlier[obs.ResultID]
+	st.mu.Unlock()
+	if !held || earlier {
+		// The restart rule is also a fence on explicit publication retries. Read
+		// the existing disposition, never activate an old wake or accounting hook.
+		rec, found, readErr := s.coldChild(obs.ChildWorkOriginID, true)
+		if readErr != nil {
+			return out, readErr
+		}
+		if found {
+			for _, p := range rec.Publications {
+				if p.ResultID == obs.ResultID {
+					return p, nil
+				}
+			}
+			for _, q := range rec.Quiet {
+				if q.ResultID == obs.ResultID {
+					return quietPublication(obs, q), nil
+				}
+			}
+		}
+		return out, admissionConflict("child_result_earlier_process", "This result belongs to an earlier process and remains on the child. It cannot wake the parent.")
+	}
 	if err := s.keepChildResultRetained(ctx, obs); err != nil {
 		return out, err
 	}

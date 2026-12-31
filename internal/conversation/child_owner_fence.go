@@ -79,8 +79,8 @@ func (s *Store) validateRetainedParentChild(id seam.OpaqueID, parent seam.Conver
 	if job.Kind != childJobKind {
 		return fmt.Errorf("retained parent child assignment %s has kind %q", id, job.Kind)
 	}
-	var rec childOriginRecord
-	if err = json.Unmarshal(job.Body, &rec); err != nil {
+	rec, err := decodeChildAssignment(job)
+	if err != nil {
 		return fmt.Errorf("read retained parent child assignment %s: %w", id, err)
 	}
 	a := rec.Admission
@@ -101,8 +101,6 @@ func (s *Store) validateRetainedParentChild(id seam.OpaqueID, parent seam.Conver
 		st.origins[id] = rec
 	} else if _, ok := st.recoveredOrigins[id]; ok {
 		st.recoveredOrigins[id] = rec
-	} else {
-		st.origins[id] = rec
 	}
 	st.mu.Unlock()
 	if err = checkPendingChildCaptureOrigin(root, id); err != nil {
@@ -128,7 +126,7 @@ func (s *Store) beginChildCaptureOperation(ctx context.Context, producer *WorkPr
 		return nil, err
 	}
 	projectionChanged := false
-	err = s.validateRetainedChildCapture(command, &projectionChanged)
+	err = s.validateRetainedChildCapture(producer.identity, command, &projectionChanged)
 	childCloseoutMu.Unlock()
 	if projectionChanged {
 		notifyState(seam.StateTopicJobs, seam.StateScopeGlobal, 0)
@@ -144,7 +142,7 @@ func (s *Store) beginChildCaptureOperation(ctx context.Context, producer *WorkPr
 // the record for this child: the process projection and the row held for this
 // result source are refreshed from it. A source the file holds twice keeps its
 // last row.
-func (s *Store) validateRetainedChildCapture(command seam.ChildResultCaptureCommand, projectionChanged *bool) error {
+func (s *Store) validateRetainedChildCapture(identity seam.WorkProducerIdentity, command seam.ChildResultCaptureCommand, projectionChanged *bool) error {
 	origin := command.ChildWorkOriginID
 	job, _, err := s.homes.Jobs.ReadRetained(string(origin))
 	if err != nil {
@@ -157,7 +155,19 @@ func (s *Store) validateRetainedChildCapture(command seam.ChildResultCaptureComm
 	if err = json.Unmarshal(job.Body, &retained); err != nil {
 		return fmt.Errorf("read retained child assignment %s: %w", origin, err)
 	}
+	if retained.Admission.WorkOriginID != origin {
+		return fmt.Errorf("child capture origin differs from job %s", origin)
+	}
 	retained.collapseResultRows()
+	// A permanently refused source stays refused even if its transcript later
+	// changes. Replay the exact receipt without a second settlement or wake.
+	if refused := savedCaptureRefusal(retained.CaptureRefusals, command); refused != nil {
+		if retained.Admission.Producer != identity {
+			return conversationMissing("work_origin_missing")
+		}
+		childLog(s).Info("conversation.child.result_capture_refusal_replayed", "module", "conversation", "child_origin_id", origin, "refusal_id", refused.RefusalID, "cause_type", refused.CauseType)
+		return seam.ChildResultCaptureSettledError{RefusalID: refused.RefusalID, Cause: admissionProtocol(refused.CauseType, refused.Cause)}
+	}
 	st, err := s.children()
 	if err != nil {
 		return err
@@ -179,6 +189,14 @@ func (s *Store) validateRetainedChildCapture(command seam.ChildResultCaptureComm
 			saved = obs
 		}
 	}
+	if _, live := st.origins[origin]; !live {
+		// A stop owner can still record delivery of its own new stop. A cold
+		// lookup otherwise grants only replay, never a new capture capability.
+		if retained.Admission.Producer != identity || saved == nil && command.Source.Kind != childSourceStop {
+			st.mu.Unlock()
+			return conversationMissing("work_origin_missing")
+		}
+	}
 	if saved != nil {
 		for id, current := range st.results {
 			if id != saved.ResultID && current.ChildWorkOriginID == origin &&
@@ -191,6 +209,9 @@ func (s *Store) validateRetainedChildCapture(command seam.ChildResultCaptureComm
 			*projectionChanged = true
 		}
 		st.results[saved.ResultID] = resultHeader(*saved)
+		if _, live := st.origins[origin]; !live {
+			st.earlier[saved.ResultID] = struct{}{}
+		}
 		if saved.ResultSequence > st.resultSeq {
 			st.resultSeq = saved.ResultSequence
 		}

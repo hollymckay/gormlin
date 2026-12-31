@@ -25,12 +25,19 @@ func (s *Store) ChildResultSettled(id seam.OpaqueID) bool {
 		return false
 	}
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	if childPublicationSettled(st, id) {
-		return true
-	}
+	_, known := st.results[id]
+	settled := childPublicationSettled(st, id)
 	quiet, exists := st.quiet[id]
-	return exists && !quiet.HookPending
+	st.mu.Unlock()
+	if !known {
+		_, _, found, err := s.coldResult(id)
+		if err != nil {
+			childLog(s).Warn("conversation.child.settlement_read_failed", "module", "conversation", "result_id", id, "cause", err.Error())
+			return false
+		}
+		return found
+	}
+	return settled || exists && !quiet.HookPending
 }
 
 // ChildOriginWaiting counts what a child origin still has to deliver to its parent: captured results that are

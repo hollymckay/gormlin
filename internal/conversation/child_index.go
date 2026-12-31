@@ -7,13 +7,11 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// Project during the jobs scan: loading the books and checking which children
-// already settled must not open those same files a second time.
+// Only explicit slimming needs this projection. A general jobs listing must
+// not make the whole historical assignment book resident again.
 type childIndexRow struct {
-	record  childOriginRecord
-	dropped int
-	settled string
-	slim    bool
+	origin seam.OpaqueID
+	slim   bool
 }
 
 var indexedChild = jobfiles.DeclareIndex(childJobKind, func(job jobfiles.Job) *childIndexRow {
@@ -21,23 +19,18 @@ var indexedChild = jobfiles.DeclareIndex(childJobKind, func(job jobfiles.Job) *c
 	if json.Unmarshal(job.Body, &rec) != nil || rec.Admission.WorkOriginID == "" {
 		return nil
 	}
-	row := &childIndexRow{dropped: rec.collapseResultRows()}
-	row.settled, _ = startSettledBy(job, rec)
-	for i, r := range rec.Results {
+	rec.collapseResultRows()
+	row := &childIndexRow{origin: rec.Admission.WorkOriginID}
+	for _, r := range rec.Results {
 		if childRunSlimmable(r) {
 			row.slim = true
+			break
 		}
-		rec.Results[i] = resultHeader(r)
-	}
-	for i, p := range rec.PublicationProgress {
-		rec.PublicationProgress[i] = p.header()
 	}
 	if rec.InputKept == nil {
 		raw, _ := json.Marshal(rec.Command.Input)
 		row.slim = row.slim || len(raw) >= childInputSlimMinSize
 	}
-	rec.Command.Input = seam.Content{}
-	row.record = rec
 	return row
 })
 

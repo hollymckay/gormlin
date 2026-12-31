@@ -136,6 +136,7 @@ func captureNextJob(job jobfiles.Job, rec childOriginRecord, latest *seam.ChildR
 		return jobfiles.Job{}, false, fmt.Errorf("encode child result and state: %w", err)
 	}
 	next.Body = body
+	next.RecoveryPending = childRecoveryPending(next, rec)
 	return jobfiles.PrepareActiveReplacement(next), stateKnown, nil
 }
 

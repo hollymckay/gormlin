@@ -45,7 +45,7 @@ func isWorkInvocationMissing(err error) bool {
 }
 
 func (s *Store) readExecutionEnrollment(origin seam.OpaqueID) (out seam.WorkExecutionEnrollment, err error) {
-	if _, err := loadWorkOrigin(origin); err != nil {
+	if _, err := s.workOriginForRead(origin); err != nil {
 		return out, err
 	}
 	work.mu.Lock()

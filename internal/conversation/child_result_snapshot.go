@@ -1,11 +1,6 @@
 package conversation
 
-import (
-	"encoding/json"
-	"fmt"
-
-	"github.com/jeffpierce/gormlin/internal/seam"
-)
+import "github.com/jeffpierce/gormlin/internal/seam"
 
 // sameChildResultIdentity reports whether two observations are the same
 // captured result of the same child: the identity a durable write or a replay
@@ -76,9 +71,9 @@ func (s *Store) readChildRecord(origin seam.OpaqueID) (childOriginRecord, error)
 	if err != nil {
 		return childOriginRecord{}, err
 	}
-	var rec childOriginRecord
-	if err = json.Unmarshal(job.Body, &rec); err != nil {
-		return rec, fmt.Errorf("conversation: decoding child job %s: %w", origin, err)
+	rec, err := decodeChildAssignment(job)
+	if err != nil {
+		return rec, err
 	}
 	rec.collapseResultRows()
 	return rec, nil

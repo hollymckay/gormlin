@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"reflect"
 
@@ -32,15 +31,23 @@ func (s *Store) replayChildAdmission(ctx context.Context, origin seam.OpaqueID, 
 	job, _, err := s.homes.Jobs.ReadRetained(string(origin))
 	if jobfiles.IsMissing(err) {
 		var first seam.ChildAdmission
+		records, readErr := s.historicalChildren("legacy_command", command.CommandID)
+		if readErr != nil {
+			return first, readErr
+		}
 		st.mu.Lock()
-		for id, rec := range st.origins {
+		for _, rec := range st.origins {
+			records = append(records, rec)
+		}
+		st.mu.Unlock()
+		for _, rec := range records {
+			id := rec.Admission.WorkOriginID
 			a := rec.Admission
 			if a.CommandID == command.CommandID && (first.WorkOriginID == "" || a.CreatedAt.Before(first.CreatedAt) ||
 				a.CreatedAt.Equal(first.CreatedAt) && id < first.WorkOriginID) {
 				first = a
 			}
 		}
-		st.mu.Unlock()
 		if first.WorkOriginID == "" {
 			return seam.ChildAdmission{}, nil
 		}
@@ -53,11 +60,11 @@ func (s *Store) replayChildAdmission(ctx context.Context, origin seam.OpaqueID, 
 	if err != nil {
 		return seam.ChildAdmission{}, fmt.Errorf("read retained child admission %s: %w", origin, err)
 	}
-	var record childOriginRecord
 	if job.Kind != childJobKind {
 		return seam.ChildAdmission{}, admissionConflict("child_command_identity", "The command belongs to another kind of job.")
 	}
-	if err := json.Unmarshal(job.Body, &record); err != nil {
+	record, err := decodeChildAssignment(job)
+	if err != nil {
 		return seam.ChildAdmission{}, fmt.Errorf("read retained child admission %s: %w", origin, err)
 	}
 	matchesDelivery := binding == nil && route == nil

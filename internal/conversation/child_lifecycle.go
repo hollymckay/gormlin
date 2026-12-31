@@ -41,15 +41,9 @@ func (s *Store) JobDroppedDeferred(id string, _ bool) (func(), error) {
 		changedParents[r.ParentConversationID] = struct{}{}
 	}
 	delete(st.origins, origin)
+	delete(st.bootOrigins, origin)
 	delete(st.recoveredOrigins, origin)
-	for rid, r := range st.results {
-		if r.ChildWorkOriginID == origin {
-			delete(st.results, rid)
-			delete(st.published, rid)
-			delete(st.quiet, rid)
-			delete(st.progress, rid)
-		}
-	}
+	st.dropChildResults(origin)
 	kept := st.refusals[:0]
 	for _, r := range st.refusals {
 		if r.ChildWorkOriginID != origin {
@@ -69,6 +63,20 @@ func (s *Store) JobDroppedDeferred(id string, _ bool) (func(), error) {
 			notifyState(seam.StateTopicCaptureRefusals, string(parent), refusalSeq)
 		}
 	}, nil
+}
+
+// Caller holds st.mu. A recovered archive projection also goes away on
+// restore; history is read from the newly active job, not the old projection.
+func (st *childState) dropChildResults(origin seam.OpaqueID) {
+	for rid, r := range st.results {
+		if r.ChildWorkOriginID == origin {
+			delete(st.results, rid)
+			delete(st.earlier, rid)
+			delete(st.published, rid)
+			delete(st.quiet, rid)
+			delete(st.progress, rid)
+		}
+	}
 }
 
 // JobRestored lists an unarchived child assignment in the roster again.
@@ -97,7 +105,17 @@ func (s *Store) JobRestored(job jobfiles.Job) error {
 	st.publishMu.Lock()
 	defer st.publishMu.Unlock()
 	st.mu.Lock()
-	st.adoptChildRecords(&rec, false)
+	rec.collapseResultRows()
+	if !childRecoveryPending(job, rec) {
+		if _, recovered := st.recoveredOrigins[rec.Admission.WorkOriginID]; recovered {
+			st.dropChildResults(rec.Admission.WorkOriginID)
+		}
+		delete(st.recoveredOrigins, rec.Admission.WorkOriginID)
+		st.mu.Unlock()
+		childLog(s).Info("conversation.child.assignment_restored", "module", "conversation", "job_id", job.ID, "historical", true)
+		return nil
+	}
+	st.adoptChildRecords(&rec, true)
 	st.adoptQuietRecords(&rec)
 	delete(st.recoveredOrigins, rec.Admission.WorkOriginID)
 	registerChildWorkOrigin(rec)

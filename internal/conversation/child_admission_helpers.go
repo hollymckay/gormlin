@@ -34,16 +34,24 @@ func validateStandingAgent(ctx context.Context, id seam.OpaqueID) error {
 
 // validateParentOrigin accepts a parent work origin that is a child admitted
 // to, or running in, the parent conversation.
-func validateParentOrigin(_ context.Context, id *seam.OpaqueID, parent seam.ConversationCoordinate) error {
+func (s *Store) validateParentOrigin(_ context.Context, id *seam.OpaqueID, parent seam.ConversationCoordinate) error {
 	if id == nil {
 		return nil
 	}
-	for _, rec := range allLoadedChildOrigins() {
+	root, err := s.childCapturePendingRoot()
+	if err != nil {
+		return err
+	}
+	if err = checkPendingChildCaptureOrigin(root, *id); err != nil {
+		return err
+	}
+	rec, ok, err := s.coldChild(*id, false)
+	if err != nil {
+		return err
+	}
+	if ok {
 		adm := rec.Admission
-		if adm.WorkOriginID != *id {
-			continue
-		}
-		if err := checkPendingChildCaptureOrigin(rec.loadedRoot, adm.WorkOriginID); err != nil {
+		if err := checkPendingChildCaptureOrigin(root, *id); err != nil {
 			return err
 		}
 		if (adm.Destination.ConversationID == parent.ConversationID && adm.Destination.StandingAgentID == parent.StandingAgentID) ||
@@ -119,14 +127,14 @@ func safeLogID(id seam.OpaqueID) string {
 
 // Child ownership belongs to its conversation, including later inbox
 // operations. It does not disappear when a follow-up has no Work invocation.
-func childConversation(_ context.Context, conversation seam.OpaqueID) (bool, error) {
-	for _, rec := range allLoadedChildOrigins() {
-		if rec.Admission.Child.ConversationID == conversation {
-			if err := checkPendingChildCaptureOrigin(rec.loadedRoot, rec.Admission.WorkOriginID); err != nil {
-				return false, err
-			}
-			return true, nil
-		}
+func (s *Store) childConversation(_ context.Context, conversation seam.OpaqueID) (bool, error) {
+	admissions, err := s.childChatAdmissions(conversation)
+	if err != nil || len(admissions) == 0 {
+		return false, err
 	}
-	return false, nil
+	root, err := s.childCapturePendingRoot()
+	if err != nil {
+		return false, err
+	}
+	return true, checkPendingChildCaptureOrigin(root, admissions[0].WorkOriginID)
 }

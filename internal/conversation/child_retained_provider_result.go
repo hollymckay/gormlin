@@ -13,7 +13,7 @@ import (
 // names the operation. Take its result and its invocation ID from the same
 // window, including a turn that ran in a successor conversation.
 func (s *Store) readColdChildProviderResult(ctx context.Context, origin seam.OpaqueID, source seam.ChildResultSource) (seam.Result, seam.OpaqueID, error) {
-	owned, err := loadWorkOrigin(origin)
+	owned, err := s.workOriginForRead(origin)
 	if err != nil {
 		return seam.Result{}, "", err
 	}

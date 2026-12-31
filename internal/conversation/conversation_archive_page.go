@@ -89,7 +89,7 @@ func (s *Store) ListArchivedConversationPage(ctx context.Context, raw string) (o
 	}
 	for _, r := range rows {
 		f := r.facts
-		out.Conversations = append(out.Conversations, seam.ArchivedConversation{ConversationID: f.ConversationID, StandingAgentID: f.StandingAgentID, Title: f.Title, Kind: conversationKind(ctx, f),
+		out.Conversations = append(out.Conversations, seam.ArchivedConversation{ConversationID: f.ConversationID, StandingAgentID: f.StandingAgentID, Title: f.Title, Kind: s.conversationKind(ctx, f),
 			Generation: f.Generation, CreatedAt: f.CreatedAt.UTC().Format(time.RFC3339Nano), Month: r.month, ArchivedAt: r.archivedAt})
 	}
 	return out, nil

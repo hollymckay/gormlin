@@ -61,7 +61,7 @@ func (s *Store) ReadChildResultCaptureRefusals(ctx context.Context, request seam
 		return out, admissionConflict("capture_refusal_cursor_stale", "Child failure history changed sessions. Refresh from the beginning to continue.")
 	}
 	epoch := authority.epoch
-	rows, err := s.retainedRefusals(ctx)
+	rows, err := s.retainedRefusals(ctx, request.ParentConversationID)
 	for _, row := range rows {
 		if row.Sequence > authority.high {
 			authority.high = row.Sequence

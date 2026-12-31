@@ -200,6 +200,7 @@ func (s *Store) persistCloseoutMarker(ctx context.Context, obs seam.ChildResultO
 		if job.Body, err = json.Marshal(rec); err != nil {
 			return "", err
 		}
+		job.RecoveryPending = childRecoveryPending(job, rec)
 		return command, s.homes.Jobs.WriteDeferred(job, &notify)
 	}
 	return "", nil
@@ -213,8 +214,10 @@ func (s *Store) ChildResultCloseoutRollover(resultID seam.OpaqueID) (seam.Opaque
 	if err != nil {
 		return "", false
 	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	r, ok := st.results[resultID]
+	_, r, ok, err := s.childResultHeader(st, resultID)
+	if err != nil {
+		childLog(s).Warn("conversation.child.closeout_read_failed", "module", "conversation", "result_id", resultID, "cause", err.Error())
+		return "", false
+	}
 	return r.CloseoutRolloverCommandID, ok && r.CloseoutRolloverCommandID != ""
 }

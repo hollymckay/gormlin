@@ -4,9 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
-	"sync"
-	"time"
 
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -22,34 +19,6 @@ type archivedChildLabel struct {
 	title string
 	agent seam.OpaqueID
 	child seam.OpaqueID
-}
-
-// archivedChildLabelIndex maps result ids to the labels of archived children.
-// The live child state holds only active children (child_state_load.go), so a
-// card whose child was archived is named from here. Each archived child job is
-// read at most once per process: a lookup that misses reads only the archived
-// ids it has not read yet. mu is this index's own; no jobs lock is held across
-// the reads (ArchivedIDs takes none, ReadRetainedKind holds it only to place).
-type archivedChildLabelIndex struct {
-	mu      sync.Mutex
-	read    map[string]struct{}
-	results map[seam.OpaqueID]archivedChildLabel
-}
-
-var archivedChildLabels = struct {
-	mu     sync.Mutex
-	byJobs map[*jobfiles.Store]*archivedChildLabelIndex
-}{byJobs: map[*jobfiles.Store]*archivedChildLabelIndex{}}
-
-func archivedChildLabelsFor(jobs *jobfiles.Store) *archivedChildLabelIndex {
-	archivedChildLabels.mu.Lock()
-	defer archivedChildLabels.mu.Unlock()
-	idx := archivedChildLabels.byJobs[jobs]
-	if idx == nil {
-		idx = &archivedChildLabelIndex{read: map[string]struct{}{}, results: map[seam.OpaqueID]archivedChildLabel{}}
-		archivedChildLabels.byJobs[jobs] = idx
-	}
-	return idx
 }
 
 // childResultMissing reports whether a label read failed only because no
@@ -90,60 +59,30 @@ func (s *Store) childResultLabel(ctx context.Context, resultID seam.OpaqueID, ti
 	return seam.ChildResultLabel{SchemaVersion: seam.ChildResultLabelSchema, ResultID: resultID, Title: title, Agent: agent}
 }
 
-// archivedChildResultLabel finds resultID among archived children, reading the
-// archived child jobs this process has not read yet when it is not indexed.
+// Verify only archived assignments named by this result's reverse pointer.
 func (s *Store) archivedChildResultLabel(ctx context.Context, resultID seam.OpaqueID) (archivedChildLabel, bool, error) {
-	idx := archivedChildLabelsFor(s.homes.Jobs)
-	idx.mu.Lock()
-	defer idx.mu.Unlock()
-	if found, ok := idx.results[resultID]; ok {
-		return found, true, nil
-	}
-	started := time.Now()
-	ids, err := s.homes.Jobs.ArchivedIDs(ctx, childJobKind)
+	ids, err := s.childPointers("result", resultID)
 	if err != nil {
-		childLog(s).Warn("conversation.child.result_label_archive_unlisted", "module", "conversation", "result_id", resultID,
-			"cause", err.Error(), "effect", "the card names the agent by its id")
 		return archivedChildLabel{}, false, err
 	}
-	read, indexed, skipped := 0, 0, 0
 	for _, id := range ids {
-		if _, done := idx.read[id]; done {
-			continue
-		}
 		if err := ctx.Err(); err != nil {
 			return archivedChildLabel{}, false, err
 		}
-		job, archived, hasBody, readErr := s.homes.Jobs.ReadRetainedKind(id, childJobKind)
-		switch {
-		case jobfiles.IsMissing(readErr):
-			continue // deleted after the listing: nothing to name it from
-		case readErr == nil && !archived:
-			continue // restored after the listing: the live child state names it
-		}
-		read++
-		idx.read[id] = struct{}{}
-		labels, cause := archivedChildLabelsOf(job, hasBody, readErr)
-		if cause != "" {
-			skipped++
-			childLog(s).Info("conversation.child.result_label_archive_unreadable", "module", "conversation", "job_id", id,
-				"cause", cause, "effect", "results of this archived child are named with a plain label")
+		job, archived, readErr := s.homes.Jobs.ReadRetainedKindExact(childJobKind, string(id))
+		if readErr == jobfiles.ErrRetainedEnvelopeMissing || readErr == nil && !archived {
 			continue
 		}
-		for rid, label := range labels {
-			idx.results[rid] = label
-			indexed++
+		labels, cause := archivedChildLabelsOf(job, true, readErr)
+		if cause != "" {
+			childLog(s).Info("conversation.child.result_label_archive_unreadable", "module", "conversation", "job_id", id, "cause", cause, "effect", "results of this archived child are named with a plain label")
+			continue
+		}
+		if found, ok := labels[resultID]; ok {
+			return found, true, nil
 		}
 	}
-	found, ok := idx.results[resultID]
-	level := slog.LevelDebug
-	if read > 0 { // a fill that opened files is worth seeing; a miss that only listed names is not
-		level = slog.LevelInfo
-	}
-	childLog(s).Log(ctx, level, "conversation.child.result_label_archive_read", "module", "conversation", "result_id", resultID, "found", ok,
-		"archived_children", len(ids), "jobs_read", read, "results_indexed", indexed, "jobs_unreadable", skipped,
-		"elapsed_ms", time.Since(started).Milliseconds())
-	return found, ok, nil
+	return archivedChildLabel{}, false, nil
 }
 
 // archivedChildLabelsOf reads the labels of one archived child job. A result

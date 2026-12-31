@@ -96,7 +96,7 @@ func (s *Store) childOutstanding(obs seam.ChildResultObservation) (childOutstand
 	if frame, ok := operationFrame(obs.Source.OperationID, "accepted"); ok {
 		conversations[frame.ConversationID] = true
 	}
-	jobs, err := s.homes.Jobs.ListEnvelopes("")
+	jobs, err := s.homes.Jobs.ListActiveEnvelopes("")
 	if err != nil {
 		return out, err
 	}
@@ -105,16 +105,31 @@ func (s *Store) childOutstanding(obs seam.ChildResultObservation) (childOutstand
 		return out, err
 	}
 	for _, job := range jobs {
+		if job.Kind == childJobKind && job.State == jobfiles.StateRunning {
+			delete(quiet, seam.OpaqueID(job.ID))
+		}
 		if !conversations[seam.OpaqueID(job.Owner.ConversationID)] {
 			continue
 		}
 		switch {
 		case job.Kind == childJobKind && job.State == jobfiles.StateRunning:
 			out.Children++
-		case job.Kind == childJobKind && quiet[seam.OpaqueID(job.ID)]:
-			out.QuietChildren++
 		case job.Kind == "command" && job.State == jobfiles.StateRunning:
 			out.Jobs++
+		}
+	}
+	// Quiet children can already be terminal. Check only those still waiting
+	// in this process, never the inventory of finished assignments.
+	for origin := range quiet {
+		job, err := s.homes.Jobs.Read(string(origin))
+		if jobfiles.IsMissing(err) {
+			continue
+		}
+		if err != nil {
+			return out, err
+		}
+		if job.Kind == childJobKind && conversations[seam.OpaqueID(job.Owner.ConversationID)] {
+			out.QuietChildren++
 		}
 	}
 	for conversation := range conversations {
@@ -141,6 +156,9 @@ func (s *Store) newestQuietOrigins() (map[seam.OpaqueID]bool, error) {
 	}
 	out := map[seam.OpaqueID]bool{}
 	for origin, r := range newest {
+		if _, earlier := st.earlier[r.ResultID]; earlier {
+			continue
+		}
 		if _, quiet := st.quiet[r.ResultID]; quiet {
 			out[origin] = true
 		}

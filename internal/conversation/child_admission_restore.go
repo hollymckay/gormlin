@@ -69,7 +69,7 @@ func (s *Store) restoreChildAssignment(ctx context.Context, expected childOrigin
 	}
 	a := expected.Admission
 	newJob := jobfiles.Job{ID: string(a.WorkOriginID), Kind: childJobKind, Title: expected.Command.Title,
-		State: jobfiles.StateRunning, Owner: jobfiles.Owner{ConversationID: string(a.Source.ConversationID), StandingAgentID: string(a.Child.StandingAgentID)}, CreatedAt: a.CreatedAt, Body: body}
+		State: jobfiles.StateRunning, RecoveryPending: true, Owner: jobfiles.Owner{ConversationID: string(a.Source.ConversationID), StandingAgentID: string(a.Child.StandingAgentID)}, CreatedAt: a.CreatedAt, Body: body}
 	mark = time.Now()
 	childJobMu.Lock()
 	jobLockWait = time.Since(mark)
@@ -89,6 +89,9 @@ func (s *Store) restoreChildAssignment(ctx context.Context, expected childOrigin
 	initialRead = time.Since(mark)
 	if errors.Is(err, os.ErrNotExist) {
 		if err = ctx.Err(); err == nil {
+			err = s.indexChildAdmission(a)
+		}
+		if err == nil {
 			step = "create"
 			mark = time.Now()
 			created, err = s.homes.Jobs.WriteIfAbsentDeferred(newJob, &notify)
@@ -113,9 +116,7 @@ func (s *Store) restoreChildAssignment(ctx context.Context, expected childOrigin
 	var retained childOriginRecord
 	if err == nil {
 		step = "validate_assignment"
-		if job.Kind != childJobKind || json.Unmarshal(job.Body, &retained) != nil {
-			err = fmt.Errorf("retained child assignment %s is unreadable or has another kind", newJob.ID)
-		}
+		retained, err = decodeChildAssignment(job)
 	}
 	childJobMu.Unlock()
 	locked = false
@@ -140,7 +141,7 @@ func (s *Store) restoreChildAssignment(ctx context.Context, expected childOrigin
 			return wrote, admissionConflict("retained_child_placement_changed", "The child is archived but also still active in this process. Retry recovery.")
 		}
 		if _, ok := st.recoveredOrigins[a.WorkOriginID]; !ok {
-			st.adoptChildRecords(&retained, false)
+			st.adoptChildRecords(&retained, true)
 			st.adoptQuietRecords(&retained)
 			if st.recoveredOrigins == nil {
 				st.recoveredOrigins = make(map[seam.OpaqueID]childOriginRecord)
@@ -156,12 +157,17 @@ func (s *Store) restoreChildAssignment(ctx context.Context, expected childOrigin
 		st.mu.Unlock()
 		return wrote, nil
 	}
-	st.adoptChildRecords(&retained, false)
+	retained.collapseResultRows()
+	if !created && !childRecoveryPending(job, retained) {
+		st.mu.Unlock()
+		return wrote, nil // a historical assignment, not a new execution capability
+	}
+	st.adoptChildRecords(&retained, !created)
 	st.adoptQuietRecords(&retained)
 	st.origins[a.WorkOriginID] = retained
-	st.indexGoalChildAdmission(a)
+	st.indexGoalChildAdmission(retained.Admission)
 	st.mu.Unlock()
 	registerChildWorkOrigin(retained)
-	recordChildWorkOrigin(a)
+	recordChildWorkOrigin(retained.Admission)
 	return wrote, nil
 }

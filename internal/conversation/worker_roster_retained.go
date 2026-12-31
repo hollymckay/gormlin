@@ -10,7 +10,7 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// workerRosterOrigins lists the worker assignments this process holds and
+// workerRosterOrigins joins the live roster with retained assignments and
 // refuses the page only for damaged retained evidence. Exact pending captures
 // may use their loaded immutable admission as an unavailable row; all
 // unrelated damaged evidence is fatal. Assignments being written while the
@@ -48,7 +48,7 @@ func (s *Store) workerRosterOrigins(ctx context.Context, trace *rosterTrace) ([]
 	// read, a changed file, any problem) is visited with its Body, so a body is
 	// never trusted that the store did not validate at the read it reports.
 	checked := s.rosterChecks.snapshot()
-	next := make(map[seam.OpaqueID]uint64, len(checked))
+	next := make(map[seam.OpaqueID]rosterCheckedChild, len(checked))
 	envelopes := make(map[seam.OpaqueID]jobfiles.Job, len(origins))
 	started = time.Now()
 	// The roster shows only active assignments, so it reads the active home only. Scanning the archive too
@@ -56,7 +56,7 @@ func (s *Store) workerRosterOrigins(ctx context.Context, trace *rosterTrace) ([]
 	// archived-jobs warm-up for the store lock, and made the first roster read take 96 s on 0.1.542
 	// (board.read.failed source=roster at every boot). An archived file is named, not opened.
 	stamp, counts, err := s.homes.Jobs.ScanCheckedChildren(ctx, func(id string, readSeq uint64) bool {
-		return readSeq != 0 && checked[seam.OpaqueID(id)] == readSeq
+		return readSeq != 0 && checked[seam.OpaqueID(id)].seq == readSeq
 	}, func(entry jobfiles.RetainedEntry) error {
 		id := seam.OpaqueID(entry.ID)
 		isPending := known[id] && checkPendingChildCaptureOrigin(root, id) != nil
@@ -75,17 +75,22 @@ func (s *Store) workerRosterOrigins(ctx context.Context, trace *rosterTrace) ([]
 		if entry.Archived || entry.Job.Kind != childJobKind {
 			return nil
 		}
-		if entry.ReadSeq == 0 || checked[id] != entry.ReadSeq {
+		row := checked[id]
+		if entry.ReadSeq == 0 || row.seq != entry.ReadSeq {
 			var retained childOriginRecord
 			if json.Unmarshal(entry.Job.Body, &retained) != nil || retained.Admission.WorkOriginID == "" || string(retained.Admission.WorkOriginID) != entry.ID {
 				return fmt.Errorf("worker assignment %s is unreadable or has a conflicting origin", entry.ID)
 			}
+			row = rosterCheckedChild{seq: entry.ReadSeq, row: rosterProjection(retained)}
 			trace.decoded++
 		} else {
 			trace.kept++
 		}
 		if entry.ReadSeq != 0 {
-			next[id] = entry.ReadSeq
+			next[id] = row
+		}
+		if !known[id] {
+			origins = append(origins, row.row)
 		}
 		envelope := entry.Job
 		envelope.Body = nil
@@ -103,6 +108,7 @@ func (s *Store) workerRosterOrigins(ctx context.Context, trace *rosterTrace) ([]
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
+	sortChildOrigins(origins)
 	s.rosterChecks.replace(next)
 	return origins, envelopes, nil
 }
