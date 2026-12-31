@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
@@ -61,10 +62,14 @@ func (s *Store) childResultLabel(ctx context.Context, resultID seam.OpaqueID, ti
 
 // Verify only archived assignments named by this result's reverse pointer.
 func (s *Store) archivedChildResultLabel(ctx context.Context, resultID seam.OpaqueID) (archivedChildLabel, bool, error) {
+	started := time.Now()
 	ids, err := s.childPointers("result", resultID)
 	if err != nil {
 		return archivedChildLabel{}, false, err
 	}
+	var read, indexed, skipped int
+	var found archivedChildLabel
+	var ok bool
 	for _, id := range ids {
 		if err := ctx.Err(); err != nil {
 			return archivedChildLabel{}, false, err
@@ -73,16 +78,24 @@ func (s *Store) archivedChildResultLabel(ctx context.Context, resultID seam.Opaq
 		if readErr == jobfiles.ErrRetainedEnvelopeMissing || readErr == nil && !archived {
 			continue
 		}
+		read++
 		labels, cause := archivedChildLabelsOf(job, true, readErr)
 		if cause != "" {
+			skipped++
 			childLog(s).Info("conversation.child.result_label_archive_unreadable", "module", "conversation", "job_id", id, "cause", cause, "effect", "results of this archived child are named with a plain label")
 			continue
 		}
-		if found, ok := labels[resultID]; ok {
-			return found, true, nil
+		indexed += len(labels)
+		if found, ok = labels[resultID]; ok {
+			break
 		}
 	}
-	return archivedChildLabel{}, false, nil
+	if read > 0 {
+		childLog(s).Info("conversation.child.result_label_archive_read", "module", "conversation", "result_id", resultID,
+			"found", ok, "candidate_jobs", len(ids), "jobs_read", read, "results_indexed", indexed,
+			"jobs_unreadable", skipped, "elapsed_ms", time.Since(started).Milliseconds())
+	}
+	return found, ok, nil
 }
 
 // archivedChildLabelsOf reads the labels of one archived child job. A result

@@ -68,7 +68,7 @@ export function GoalsPanel({ client, coordinate, enabled, accountingReady, catal
   useEffect(() => { if (open) setClosedCount(liveGoals.length); }, [open, liveGoals.length]);
 
   // The closed trigger shows only a count, so it reads what the in-chat goal card reads: this chat's unfinished goals in
-  // the current projection (no receipts, history or accounting; completed goals are not opened). The detail of every
+  // unfinished summaries (no Jobs, history or accounting; finished goals are not opened). The detail of every
   // goal is read only while the panel is open.
   const refreshCount = async (key: string, target: Scope) => {
     const epoch = currentScope.current.epoch;

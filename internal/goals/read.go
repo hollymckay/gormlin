@@ -145,7 +145,7 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 		took := time.Since(started)
 		attrs := []any{"module", "goals", "projection", q.Projection,
 			"goal_id", q.GoalID, "conversation_id", q.ConversationID, "exclude_completed", q.ExcludeCompleted,
-			"candidate_rows", scanned, "returned_goals", len(reply.Goals), "has_next_page", reply.NextCursor != "",
+			"unfinished_only", q.UnfinishedOnly, "candidate_rows", scanned, "returned_goals", len(reply.Goals), "has_next_page", reply.NextCursor != "",
 			"history_omitted", q.Projection != seam.GoalReadDetail, "failed", resultErr != nil,
 			"selection_only", coreOnly, "list_ms", listMS, "target_resolve_ms", resolveMS,
 			"slowest_target_goal_id", slowest.goal, "slowest_target_ms", slowest.ms, "slowest_target_chain", slowest.chain,
