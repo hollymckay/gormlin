@@ -19,20 +19,20 @@ func (s *Store) refillOutbox(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// refillStats counts what one recovery pass did, for the pass's completion line. finalParents are the
-// results it left waiting on the operator.
+// refillStats counts what one recovery pass did, for the pass's completion line.
 type refillStats struct {
-	retained, examined int
-	finalParents       []seam.JobParent
+	retained, examined, finalHeld int
 }
 
-// refillOutboxBounded examines at most bound retained jobs (every one when bound is 0) from the rotating
+// refillOutboxBounded examines at most bound result candidates (all when bound is 0) from the rotating
 // cursor. full reports that it stopped because the bounded queue was full.
 func (s *Store) refillOutboxBounded(ctx context.Context, bound int) (n, unreadable int, full bool, err error) {
-	return s.refillOutboxCounted(ctx, bound, &refillStats{})
+	return s.refillOutboxCounted(ctx, bound, &refillStats{}, false)
 }
 
-func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillStats) (n, unreadable int, full bool, err error) {
+// The pump also settles final holds, even those beyond the delivery queue cap.
+// Bounded boot and overflow refills only queue work.
+func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillStats, settleHolds bool) (n, unreadable int, full bool, err error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -40,7 +40,7 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 	defer func() {
 		flushMutationNotices(notices)
 	}()
-	all, err := s.commandRows()
+	all, err := s.resultRecoveryIDs()
 	s.mu.Lock()
 	active := 0
 	for _, row := range s.outbox {
@@ -53,37 +53,58 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 		return 0, 0, false, err
 	}
 	st.retained = len(all)
-	if len(all) == 0 || active >= maxRebuildQueued {
+	if len(all) == 0 || (!settleHolds && active >= maxRebuildQueued) {
 		return 0, 0, active >= maxRebuildQueued, nil
 	}
 	if bound <= 0 || bound > len(all) {
 		bound = len(all)
 	}
-	examined := 0
-	for examined < len(all) && examined < bound && active < maxRebuildQueued {
+	// A concurrent bounded boot pass can see a different set as results settle.
+	// Rotate between passes, but visit each id at most once in this snapshot.
+	s.rebuildMu.Lock()
+	start := s.rebuildAt % len(all)
+	s.rebuildMu.Unlock()
+	cursor, examined := start, 0
+	for examined < bound && (settleHolds || active < maxRebuildQueued) {
 		if err := ctx.Err(); err != nil {
 			return n, unreadable, false, err
 		}
-		s.rebuildMu.Lock()
-		if s.rebuildAt >= len(all) {
-			s.rebuildAt = 0
-		}
-		row := all[s.rebuildAt]
-		s.rebuildAt = (s.rebuildAt + 1) % len(all)
-		s.rebuildMu.Unlock()
+		id := all[(start+examined)%len(all)]
 		examined++
-		st.examined = examined
-		if !row.recovery {
-			continue
+		if active < maxRebuildQueued {
+			cursor = (start + examined) % len(all)
 		}
-		b, readErr := s.load(seam.JobTarget{JobID: row.key.id})
+		st.examined = examined
+		b, readErr := s.readRecoveryResult(id)
 		if readErr != nil {
-			s.skipUnreadable(string(row.key.id), readErr)
+			s.skipUnreadable(id, readErr)
 			unreadable++
 			continue
 		}
 		w, r := b.Waiter, b.Record
-		if r.State != seam.JobTerminal || w == nil || w.State != seam.JobWaiterTerminal || w.TransferCommandID == "" {
+		if finalResultHold(b.Delivery) {
+			if settleHolds {
+				ended, retry, err := s.checkHeldParent(ctx, b, true, &notices)
+				if ctx.Err() != nil {
+					return n, unreadable, false, ctx.Err()
+				}
+				if err != nil {
+					s.log.Warn("held job result settlement failed", "job_id", id, "result_id", b.Delivery.ResultID,
+						"cause", err.Error(), "effect", "retry at backoff; other results remain deliverable")
+				}
+				if retry || err != nil {
+					unreadable++
+				}
+				if ended {
+					continue
+				}
+			}
+			st.finalHeld++
+			s.log.Debug("job result not re-queued: its held outcome is final and not retried", "module", "jobs",
+				"job_id", r.JobID, "result_id", b.Delivery.ResultID, "reason", b.Delivery.ReasonCode)
+			continue
+		}
+		if active >= maxRebuildQueued || b.archivedHome || r.State != seam.JobTerminal || w == nil || w.State != seam.JobWaiterTerminal || w.TransferCommandID == "" {
 			continue
 		}
 		if deliverySettled(b.Delivery) {
@@ -94,14 +115,6 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 						"cause", err.Error(), "effect", "the saved publication is retained for the next recovery pass")
 				}
 			}
-			continue
-		}
-		if b.Delivery != nil && b.Delivery.State == seam.JobResultHeld && JobResultHoldIsFinal(b.Delivery.ReasonCode) {
-			// Retrying cannot change this outcome: it waits for the operator, and is settled when its
-			// parent work ends.
-			st.finalParents = append(st.finalParents, b.Delivery.Result.Parent)
-			s.log.Debug("job result not re-queued: its held outcome is final and not retried", "module", "jobs",
-				"job_id", r.JobID, "result_id", b.Delivery.ResultID, "reason", b.Delivery.ReasonCode)
 			continue
 		}
 		s.mu.Lock()
@@ -122,6 +135,7 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 			// publisher's conversation miss holds it without a timer until the chat returns.
 			if status := s.parentStatusFor(ctx, w.Parent); status.State == seam.JobResultParentConversationGone {
 				if settleErr := s.settleParentDeleted(ctx, b, parent, "conversation_gone", &notices); settleErr != nil {
+					unreadable++
 					cause := settleErr.Error()
 					notices = append(notices, func() {
 						s.log.Warn("job result for a deleted conversation not settled", "module", "jobs", "job_id", r.JobID,
@@ -140,6 +154,7 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 				if ctx.Err() != nil {
 					return
 				}
+				unreadable++
 				cause := acquireErr.Error()
 				notices = append(notices, func() {
 					s.log.Warn("job result refill could not acquire owner", "job_id", r.JobID, "cause", cause, "effect", "retry on a later scan")
@@ -162,7 +177,7 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 						active++
 					}
 				}
-				heldFinal := fresh.Delivery != nil && fresh.Delivery.State == seam.JobResultHeld && JobResultHoldIsFinal(fresh.Delivery.ReasonCode)
+				heldFinal := finalResultHold(fresh.Delivery)
 				if active < maxRebuildQueued && loadErr == nil && !queued && fresh.Record.State == seam.JobTerminal && fresh.Record.ReceiptID == r.ReceiptID &&
 					fresh.Waiter != nil && fresh.Waiter.WaiterID == w.WaiterID && fresh.Waiter.TransferCommandID == w.TransferCommandID &&
 					fresh.Waiter.TransferReceiptID == w.TransferReceiptID && reflect.DeepEqual(fresh.Waiter.Parent, w.Parent) &&
@@ -191,6 +206,7 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 				}
 			}()
 			if loadErr != nil {
+				unreadable++
 				cause := loadErr.Error()
 				notices = append(notices, func() {
 					s.log.Warn("job result refill could not retain evidence", "job_id", r.JobID, "cause", cause, "effect", "retry on a later scan")
@@ -209,9 +225,9 @@ func (s *Store) refillOutboxCounted(ctx context.Context, bound int, st *refillSt
 		}
 	}
 	s.rebuildMu.Lock()
-	cursor := s.rebuildAt
+	s.rebuildAt = cursor
 	s.rebuildMu.Unlock()
-	s.log.Debug("job result recovery pass", "module", "jobs", "examined", examined, "retained", len(all), "queued", n,
+	s.log.Debug("job result recovery pass", "module", "jobs", "source", "recovery_envelopes", "examined", examined, "retained", len(all), "queued", n,
 		"queue_depth", active, "cursor", cursor, "effect", "remaining sources are revisited on later scans")
 	return n, unreadable, active >= maxRebuildQueued, nil
 }

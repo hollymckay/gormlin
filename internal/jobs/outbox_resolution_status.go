@@ -19,6 +19,8 @@ func (s *Store) resolutionDependencies() (seam.JobResultParentStatusReader, seam
 	return s.parentStatus, s.manualInbox
 }
 
+// resultByID is for explicit operator resolution, including a repeat of an
+// already settled choice or a result in the archive. Never used by the pump.
 func (s *Store) resultByID(ctx context.Context, id seam.OpaqueID) (body, error) {
 	if id == "" {
 		return body{}, jobErr(seam.CodeJobInvalid, "job result identity is invalid")
@@ -46,9 +48,16 @@ func (s *Store) resultByID(ctx context.Context, id seam.OpaqueID) (body, error) 
 }
 
 func (s *Store) parentStatusFor(ctx context.Context, parent seam.JobParent) seam.JobResultParentStatus {
+	status, _ := s.readParentStatus(ctx, parent)
+	return status
+}
+
+// Only a failed read arms the pump's retry, not an unknown parent with no
+// evidence. Callers that don't schedule retries use the status and cause.
+func (s *Store) readParentStatus(ctx context.Context, parent seam.JobParent) (seam.JobResultParentStatus, bool) {
 	reader, _ := s.resolutionDependencies()
 	if reader == nil {
-		return seam.JobResultParentStatus{State: seam.JobResultParentUnreadable, Cause: "parent_status_reader_unavailable"}
+		return seam.JobResultParentStatus{State: seam.JobResultParentUnreadable, Cause: "parent_status_reader_unavailable"}, false
 	}
 	status, err := reader.ReadJobResultParentStatus(ctx, parent)
 	if err != nil {
@@ -61,7 +70,7 @@ func (s *Store) parentStatusFor(ctx context.Context, parent seam.JobParent) seam
 	if status.State == "" {
 		status.State, status.Cause = seam.JobResultParentUnreadable, "parent_status_missing"
 	}
-	return status
+	return status, err != nil
 }
 
 func jobResultStatusCause(err error) string {
@@ -77,63 +86,50 @@ func jobResultStatusCause(err error) string {
 	return "parent_status_read_failed"
 }
 
+// EvaluateHeldJobResult runs just after the delivery pump recorded a final
+// hold. It has the result id, not the job id; search only outstanding results.
 func (s *Store) EvaluateHeldJobResult(ctx context.Context, resultID seam.OpaqueID) (seam.JobResultOutboxRecord, seam.JobResultParentStatus, error) {
-	row, err := s.resultByID(ctx, resultID)
+	if resultID == "" {
+		return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, jobErr(seam.CodeJobInvalid, "job result identity is invalid")
+	}
+	ids, err := s.resultRecoveryIDs()
 	if err != nil {
 		return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, err
 	}
-	if row.Delivery == nil {
-		return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, jobErr(seam.CodeJobMissing, "held job result was not found")
-	}
-	status := s.parentStatusFor(ctx, row.Delivery.Result.Parent)
-	if row.Delivery.State == seam.JobResultHeld &&
-		(status.State == seam.JobResultParentEnded || status.State == seam.JobResultParentConversationGone) {
-		if err := s.settleParentEnded(ctx, row, status, nil); err != nil {
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
 			return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, err
 		}
-		row, err = s.resultByID(ctx, resultID)
+		row, err := s.readRecoveryResult(id)
 		if err != nil {
 			return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, err
 		}
+		if row.Delivery != nil && row.Delivery.ResultID == resultID {
+			return s.evaluateResultParent(ctx, row)
+		}
 	}
-	if row.Delivery == nil {
-		return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, jobErr(seam.CodeJobMissing, "held job result was not found")
-	}
-	return *row.Delivery, status, nil
+	return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, jobErr(seam.CodeJobMissing, "held job result was not found")
 }
 
-func (s *Store) SettleEndedHeldJobResults(ctx context.Context) (int, error) {
-	rows, err := s.jobs.ListRetainedStrict(Kind)
-	if err != nil {
-		return 0, storeErr("list retained command jobs", err)
-	}
-	settled := 0
-	for _, file := range rows {
-		if err := ctx.Err(); err != nil {
-			return settled, err
-		}
-		if file.Kind != Kind {
-			continue
-		}
-		row, err := decodeBody(file, seam.JobTarget{})
-		if err != nil {
-			return settled, err
-		}
-		// Only a final hold can be settled here; a retryable one is still owed
-		// a delivery attempt (held_review B2).
-		if row.Delivery == nil || row.Delivery.State != seam.JobResultHeld || !JobResultHoldIsFinal(row.Delivery.ReasonCode) {
-			continue
-		}
-		status := s.parentStatusFor(ctx, row.Delivery.Result.Parent)
-		if status.State != seam.JobResultParentEnded && status.State != seam.JobResultParentConversationGone {
-			continue
-		}
+// The saved resolution leaves the recovery set. Read it by its original job
+// and attempt, and check the result identity again after the unlocked call.
+func (s *Store) evaluateResultParent(ctx context.Context, row body) (seam.JobResultOutboxRecord, seam.JobResultParentStatus, error) {
+	d := row.Delivery
+	status := s.parentStatusFor(ctx, d.Result.Parent)
+	if finalResultHold(d) && (status.State == seam.JobResultParentEnded || status.State == seam.JobResultParentConversationGone) {
 		if err := s.settleParentEnded(ctx, row, status, nil); err != nil {
-			return settled, err
+			return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, err
 		}
-		settled++
+		fresh, err := s.loadRetained(row.Record.JobTarget)
+		if err != nil {
+			return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, err
+		}
+		if fresh.Delivery == nil || fresh.Delivery.ResultID != d.ResultID {
+			return seam.JobResultOutboxRecord{}, seam.JobResultParentStatus{}, jobErr(seam.CodeJobMissing, "held job result was not found")
+		}
+		d = fresh.Delivery
 	}
-	return settled, nil
+	return *d, status, nil
 }
 
 var _ seam.HeldJobResultResolutionStore = (*Store)(nil)

@@ -37,19 +37,27 @@ func (s *Store) skipUnreadable(id string, err error) {
 	s.log.Error("command job file skipped", "job_id", id, "decision", "skip", "error", err.Error(), "effect", "job hidden from Jobs until the file is fixed")
 }
 
-// activeBodies returns the command jobs that may not have ended, oldest first:
-// the unfinished ones (jobfiles.ListUnfinished: the jobs active set, each read
-// whole by id, until the full index exists). The
-// startup recovery pass uses it, so the boot does not read every command job
-// file (the jobs folder holds thousands of finished ones). A job's envelope is
-// derived from its record (jobFromBody): a record that has not ended is
-// running, and one that ended is done, failed, cancelled or interrupted, so
-// the set holds every record that has not ended, and the caller keeps only
-// those whose record says so.
+// activeBodies reads the process recovery set oldest first. Unlike an
+// interrupted child, an interrupted command is terminal (jobFromBody), even
+// if it still owes a result. Never open it for process recovery.
 func (s *Store) activeBodies() ([]body, error) {
-	files, err := s.jobs.ListUnfinished(Kind)
+	envelopes, err := s.jobs.ListActiveEnvelopes(Kind)
 	if err != nil {
 		return nil, storeErr("list active job files", err)
+	}
+	var files []jobfiles.Job
+	for _, envelope := range envelopes {
+		if envelope.State == jobfiles.StateInterrupted {
+			continue
+		}
+		job, err := s.jobs.Read(envelope.ID)
+		switch {
+		case jobfiles.IsMissing(err): // deleted or moved since the listing
+		case err != nil:
+			s.skipUnreadable(envelope.ID, err)
+		default:
+			files = append(files, job)
+		}
 	}
 	return s.decodeAll(files), nil
 }

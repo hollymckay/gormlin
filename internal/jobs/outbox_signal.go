@@ -19,7 +19,7 @@ type resultObservers struct {
 	next int
 	list atomic.Pointer[[]resultObserver]
 	// overflow is set when a finished job's result found the bounded queue full: it is owed but only a scan of
-	// the retained jobs can queue it, which the next queued read does once a slot is free.
+	// the outstanding results can queue it, which the next queued read does once a slot is free.
 	overflow atomic.Bool
 	// retry is set by boot's deferred recovery when a parent read failed for a transient reason: the next
 	// delivery read asks the executor for a recovery retry (QueuedJobResultsForDelivery).
@@ -98,15 +98,19 @@ func (s *Store) queuedJobResults(ctx context.Context, limit int) ([]seam.JobResu
 	if limit < 1 || limit > 100 {
 		return nil, false, nil, jobErr(seam.CodeJobInvalid, "job result limit is outside the bounded range")
 	}
+	var unreadable int
 	if s.queued.overflow.Load() {
-		if _, _, full, err := s.refillOutboxBounded(ctx, 0); err != nil {
+		_, failed, full, err := s.refillOutboxBounded(ctx, 0)
+		if err != nil {
 			return nil, false, nil, err
-		} else if !full {
+		}
+		unreadable = failed
+		if !full {
 			s.queued.overflow.Store(false)
 		}
 	}
 	rows, retry, readErr := s.queuedRows(limit)
-	return rows, retry, readErr, nil
+	return rows, retry || unreadable > 0, readErr, nil
 }
 
 // queuedRows is queuedRowsLocked under mu, with one DEBUG line (written after mu is released) naming the
@@ -255,38 +259,22 @@ func (s *Store) noteUnreadableOutboxRowLocked(id seam.OpaqueID, at time.Time) (s
 	return level, streak.failures
 }
 
-// RecoverJobResults examines every retained command job once and queues each result that is not settled:
-// a pending or held delivery that can change, or an enrolled one without its saved publication. unreadable
-// counts final-hold parent status reads that failed; only that or a held delivery arms the executor's retry.
+// RecoverJobResults examines only outstanding results. Check final holds and
+// queue deliveries in the same pass so each parent status is read once.
 func (s *Store) RecoverJobResults(ctx context.Context) (queued, unreadable int, err error) {
-	if _, err = s.SettleEndedHeldJobResults(ctx); err != nil {
-		return 0, 0, err
-	}
 	var st refillStats
-	queued, unreadable, full, err := s.refillOutboxCounted(ctx, 0, &st)
+	queued, unreadable, full, err := s.refillOutboxCounted(ctx, 0, &st, true)
 	if err != nil {
 		return queued, unreadable, err
 	}
 	if full {
 		s.queued.overflow.Store(true) // the queue filled first: a freed slot resumes the scan (queuedJobResults)
 	}
-	if reader, _ := s.resolutionDependencies(); reader != nil {
-		for _, parent := range st.finalParents {
-			if _, readErr := reader.ReadJobResultParentStatus(ctx, parent); readErr != nil {
-				if ctx.Err() != nil {
-					return queued, unreadable, ctx.Err()
-				}
-				unreadable++ // settling it when its parent ends needs this read; retried at backoff
-				s.log.Debug("held job result parent status unreadable", "module", "jobs", "parent_conversation_id", parent.Conversation.ConversationID,
-					"parent_operation_id", parent.OperationID, "cause", jobResultStatusCause(readErr), "effect", "retried at backoff")
-			}
-		}
-	}
 	if unreadable > 0 {
 		return queued, unreadable, nil
 	}
 	// The executor logs the idle INFO once delivery leaves nothing armed (workexecution/job_results.go).
-	s.log.Debug("job result recovery owes no read retry", "module", "jobs", "final_held", len(st.finalParents),
+	s.log.Debug("job result recovery owes no read retry", "module", "jobs", "final_held", st.finalHeld,
 		"queued", queued, "retained", st.retained, "effect", "final holds wait for the operator in Jobs; archived-parent results are delivered when their chat comes back")
 	return queued, 0, nil
 }

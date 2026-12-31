@@ -7,13 +7,13 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// Job IDs, ordering, scope and the two decisions that can require a recovery
-// read. Neither command lines nor waiter, action or delivery bodies are kept.
+// Job IDs, ordering, scope and the offline inbox upgrade's legacy flag.
+// Runtime delivery uses recovery envelopes, not this history index.
 type commandRow struct {
-	key                        pageKey
-	run                        seam.OpaqueID
-	terminal, recovery, legacy bool
-	err                        error
+	key              pageKey
+	run              seam.OpaqueID
+	terminal, legacy bool
+	err              error
 }
 
 func commandHeader(b body) commandRow {
@@ -21,7 +21,6 @@ func commandHeader(b body) commandRow {
 	if up := b.Record.Producer.Upstream; up != nil {
 		row.run = up.RunID
 	}
-	row.recovery = row.terminal && b.Waiter != nil && b.Waiter.State == seam.JobWaiterTerminal && b.Waiter.TransferCommandID != "" && (!deliverySettled(b.Delivery) || row.legacy)
 	return row
 }
 

@@ -10,9 +10,8 @@ func (s *Store) ListHeldJobResults(ctx context.Context, principal seam.OpaqueID,
 	if principal == "" || machine == "" {
 		return seam.HeldJobResultList{}, jobErr(seam.CodeJobDenied, "held job results require a selected principal and machine")
 	}
-	if _, err := s.SettleEndedHeldJobResults(ctx); err != nil {
-		return seam.HeldJobResultList{}, err
-	}
+	// An explicit review includes both homes, even legacy holds archived before
+	// result protection. Check them here rather than scanning the archive at boot.
 	files, err := s.jobs.ListRetainedStrict(Kind)
 	if err != nil {
 		return seam.HeldJobResultList{}, storeErr("list retained command jobs", err)
@@ -29,16 +28,22 @@ func (s *Store) ListHeldJobResults(ctx context.Context, principal seam.OpaqueID,
 		if err != nil {
 			return seam.HeldJobResultList{}, err
 		}
-		if row.Delivery == nil || row.Delivery.State != seam.JobResultHeld || !JobResultHoldIsFinal(row.Delivery.ReasonCode) ||
-			row.Record.Producer.PrincipalID != principal || row.Record.Owner.MachineID != machine {
+		if !finalResultHold(row.Delivery) {
 			continue
 		}
-		parent := row.Delivery.Result.Parent
+		delivery, status, err := s.evaluateResultParent(ctx, row)
+		if err != nil {
+			return seam.HeldJobResultList{}, err
+		}
+		if !finalResultHold(&delivery) || row.Record.Producer.PrincipalID != principal || row.Record.Owner.MachineID != machine {
+			continue
+		}
+		parent := delivery.Result.Parent
 		out.Results = append(out.Results, seam.HeldJobResultSummary{
 			JobID: row.Record.JobID, ResultID: row.Delivery.ResultID,
 			ParentConversationID: parent.Conversation.ConversationID, ParentOperationID: parent.OperationID,
-			ParentWorkOriginID: idValue(parent.ParentWorkOriginID), HeldCause: row.Delivery.ReasonCode,
-			ParentStatus: s.parentStatusFor(ctx, parent),
+			ParentWorkOriginID: idValue(parent.ParentWorkOriginID), HeldCause: delivery.ReasonCode,
+			ParentStatus: status,
 		})
 	}
 	return out, nil

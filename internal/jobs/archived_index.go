@@ -91,7 +91,7 @@ func (s *Store) archivedCached(ctx context.Context) (records []commandRow, unrea
 }
 
 // WarmArchived reads the archived command jobs this process has not read yet, so the job list and DAG run evidence
-// find them in memory. Composition runs it in the background after boot has published; the job list starts it when
+// find them in memory. The job list starts it in the background when
 // it finds unread archived jobs. One warm-up runs at a time, and it logs one INFO when it read anything.
 func (s *Store) WarmArchived(ctx context.Context) {
 	for {

@@ -159,6 +159,7 @@ func jobFromBody(b body) (jobfiles.Job, error) {
 		ID: string(r.JobID), Kind: Kind, Title: commandTitle(r.Command), State: state, Cause: cause,
 		Owner:     jobfiles.Owner{ConversationID: string(r.Producer.ConversationID), StandingAgentID: string(r.Producer.StandingAgentID)},
 		CreatedAt: r.CreatedAt, Body: raw,
+		RecoveryPending: resultRecoveryPending(b),
 	}
 	return job, nil
 }

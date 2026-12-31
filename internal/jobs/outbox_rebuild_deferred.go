@@ -13,16 +13,15 @@ func (s *Store) RebuildOutbox(ctx context.Context) (int, error) {
 
 // OutboxRecovery is what one RecoverOutbox pass did.
 type OutboxRecovery struct {
-	Retained int // retained command jobs listed
+	Retained int // command result recovery candidates listed
 	Examined int // jobs looked at this pass (bounded by maxRebuildExamined)
 	Queued   int // results put in the delivery queue
 	Elapsed  time.Duration
 }
 
-// RecoverOutbox is the bounded recovery pass boot runs: for up to maxRebuildExamined retained terminal jobs
-// whose delivery is not settled (pending, held that can change, or enrolled without its saved publication)
-// it queues the result. An enrolled result with its saved publication is delivered and is neither read nor
-// queued again.
+// RecoverOutbox is the bounded pass boot runs: examine up to maxRebuildExamined
+// recovery candidates. Queue unsettled results, except final holds. An enrolled
+// result with a publication only needs a read for the pre-queue inbox import.
 //
 // It may run at any time after boot, concurrently with the delivery pump. A job is queued at most once (the
 // queue is keyed by job under the store lock, and the per-job claim keeps two passes off the same job), and
@@ -33,7 +32,7 @@ type OutboxRecovery struct {
 func (s *Store) RecoverOutbox(ctx context.Context) (OutboxRecovery, error) {
 	start := time.Now()
 	var st refillStats
-	queued, unreadable, _, err := s.refillOutboxCounted(ctx, maxRebuildExamined, &st)
+	queued, unreadable, _, err := s.refillOutboxCounted(ctx, maxRebuildExamined, &st, false)
 	out := OutboxRecovery{Retained: st.retained, Examined: st.examined, Queued: queued, Elapsed: time.Since(start)}
 	if unreadable > 0 {
 		// The executor's catch-up skipped the rows this pass claimed: owe it the recovery retry, through the
@@ -45,8 +44,8 @@ func (s *Store) RecoverOutbox(ctx context.Context) (OutboxRecovery, error) {
 	}
 	switch {
 	case err == nil:
-		s.log.Info("job result rebuild complete", "module", "jobs", "retained", out.Retained, "examined", out.Examined, "queued", out.Queued,
-			"elapsed_ms", out.Elapsed.Milliseconds())
+		s.log.Info("job result rebuild complete", "module", "jobs", "source", "recovery_envelopes", "retained", out.Retained, "examined", out.Examined, "queued", out.Queued,
+			"unreadable", unreadable, "elapsed_ms", out.Elapsed.Milliseconds())
 	case ctx != nil && ctx.Err() != nil:
 		s.log.Info("job result rebuild stopped", "module", "jobs", "examined", out.Examined, "queued", out.Queued,
 			"elapsed_ms", out.Elapsed.Milliseconds(), "cause", err.Error(),
