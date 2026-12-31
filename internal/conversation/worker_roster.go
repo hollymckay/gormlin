@@ -148,6 +148,15 @@ func (s *Store) readWorkerRosterPage(ctx context.Context, principal, parentConve
 				return seam.WorkerRosterPage{}, err
 			}
 		}
+		// A retained-only row has no invocation, producer capability or live
+		// stop to inspect. Its assignment and the DAG owner's exact read suffice.
+		if invErr != nil && s.childLoadedAtStart(admission.WorkOriginID) {
+			if err := s.projectRetainedWorker(ctx, &row, x.rec, scanned, trace, checkedRuns); err != nil {
+				return seam.WorkerRosterPage{}, err
+			}
+			appendRow(row)
+			continue
+		}
 		producer, openErr := s.openWorkerRosterProducer(ctx, admission.Producer)
 		if openErr != nil {
 			handled, err := s.projectRosterDAGRun(ctx, &row, x.rec, openErr, scanned, trace, checkedRuns)
@@ -202,9 +211,6 @@ func (s *Store) readWorkerRosterPage(ctx context.Context, principal, parentConve
 				projectRosterOperatorStop(&row, inv.Invocation.Result, execution.OperatorStop, execution.RolloverCommandID, false)
 			}
 		} else {
-			// A child loaded at start never runs in this process: its assignment
-			// job, not a stop of this process, says how it ended.
-			boot := s.childLoadedAtStart(admission.WorkOriginID)
 			if openErr != nil {
 				missing, missingErr := workerRosterProducerResourceMissing(ctx, principal, admission, openErr)
 				if missingErr != nil {
@@ -217,7 +223,7 @@ func (s *Store) readWorkerRosterPage(ctx context.Context, principal, parentConve
 				if stopErr != nil {
 					return seam.WorkerRosterPage{}, stopErr
 				}
-				if stop != nil && !boot {
+				if stop != nil {
 					projectRosterPreAdmissionStop(&row, stop)
 				} else if err := s.projectRosterJob(&row, scanned, trace); err != nil {
 					return seam.WorkerRosterPage{}, err
@@ -229,13 +235,7 @@ func (s *Store) readWorkerRosterPage(ctx context.Context, principal, parentConve
 			if stopErr != nil {
 				return seam.WorkerRosterPage{}, stopErr
 			}
-			if boot {
-				if err := s.projectRosterJob(&row, scanned, trace); err != nil {
-					return seam.WorkerRosterPage{}, err
-				}
-			} else {
-				projectRosterPreAdmissionStop(&row, stop)
-			}
+			projectRosterPreAdmissionStop(&row, stop)
 		}
 		appendRow(row)
 	}

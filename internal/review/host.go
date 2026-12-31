@@ -29,7 +29,7 @@ type Host struct {
 }
 
 // NewHostWithCoAuthors builds the host and holds its store's gate shut. It
-// reads nothing: Load reads the retained runs, settles what the last stop left
+// reads nothing: Load reads pending runs, settles what the last stop left
 // running and starts the executor. Composition calls Load in the background
 // once the chat is up; reads that arrive first wait up to 15 seconds and
 // commands wait 2 seconds (load_gate.go). A longer load returns review_loading.
@@ -59,6 +59,10 @@ func (h *Host) notify() {
 
 func (h *Host) Command(ctx context.Context, endpoint seam.SurfaceEndpoint, command seam.ReviewCommand) (seam.ReviewActionReceipt, error) {
 	if err := h.readyCommand(ctx, string(seam.SchemaReviewCommand)+" "+string(command.Action)); err != nil {
+		return seam.ReviewActionReceipt{}, err
+	}
+	// Load before the admission snapshot: rollback must include these rows.
+	if err := h.book.with(func() error { return h.book.loadCommand(command) }); err != nil {
 		return seam.ReviewActionReceipt{}, err
 	}
 	if command.Action == "request_changes" {

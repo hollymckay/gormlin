@@ -13,6 +13,9 @@ import (
 func (s *Store) readFeedbackResource(ctx context.Context, resourceID seam.OpaqueID) (FeedbackResource, error) {
 	var out FeedbackResource
 	err := s.book.with(func() (e error) {
+		if e = s.book.loadKey("feedback:" + string(resourceID)); e != nil {
+			return e
+		}
 		out, e = s.feedbackResourceLocked(ctx, resourceID)
 		return
 	})

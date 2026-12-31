@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -20,7 +21,7 @@ func (s *Store) readGoalPage(ctx context.Context, q seam.GoalReadQuery) (seam.Go
 	if q.Projection == "" {
 		q.Projection = seam.GoalReadDetail
 	}
-	if q.Projection != seam.GoalReadDetail && q.Projection != seam.GoalReadCurrent {
+	if q.Projection != seam.GoalReadDetail && q.Projection != seam.GoalReadCurrent && q.Projection != seam.GoalReadSummary {
 		return seam.GoalReadReply{}, fmt.Errorf("goals: unknown read projection")
 	}
 	return s.readGoalSelection(ctx, q, false)
@@ -65,38 +66,60 @@ func (s *Store) readGoalCandidates(ctx context.Context, q seam.GoalReadQuery, af
 		if err := read(q.GoalID); err != nil {
 			return nil, err
 		}
-	case q.UnfinishedOnly || q.ExcludeCompleted:
+	default:
 		list := s.homes.Jobs.ListEnvelopes
-		if q.UnfinishedOnly {
+		if q.UnfinishedOnly || q.ConversationID != "" {
 			list = s.homes.Jobs.ListActiveEnvelopes
 		}
 		jobs, err := list(KindGoal)
 		if err != nil {
 			return nil, err
 		}
+		seen := make(map[seam.OpaqueID]bool)
 		for _, j := range jobs {
-			if j.State == jobfiles.StateDone ||
-				j.Owner.StandingAgentID != "" && j.Owner.StandingAgentID != string(q.StandingAgentID) {
+			if q.ExcludeCompleted && j.State == jobfiles.StateDone || j.Owner.StandingAgentID != "" && j.Owner.StandingAgentID != string(q.StandingAgentID) {
 				continue
 			}
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if err := read(seam.OpaqueID(j.ID)); err != nil {
+			id := seam.OpaqueID(j.ID)
+			if err := read(id); err != nil {
 				return nil, err
 			}
+			seen[id] = true
 		}
-	default:
-		var err error
-		if q.ConversationID != "" {
-			err = s.indexConversation(ctx, q.ConversationID)
-		} else {
-			err = s.ensureAttributionIndex(ctx)
+		if q.ConversationID != "" && !q.UnfinishedOnly {
+			chain := []seam.OpaqueID{q.ConversationID}
+			if reader, ok := s.resolver.(interface {
+				GoalPredecessors(context.Context, seam.OpaqueID) ([]seam.OpaqueID, error)
+			}); ok {
+				chain, err = reader.GoalPredecessors(ctx, q.ConversationID)
+				if err != nil {
+					return nil, err
+				}
+			}
+			ids, err := s.linkedGoals(ctx, "chat_"+string(seam.GoalStopped), chain...)
+			if err == nil && !q.ExcludeCompleted {
+				var done []seam.OpaqueID
+				done, err = s.linkedGoals(ctx, "chat_"+string(seam.GoalCompleted), chain...)
+				ids = append(ids, done...)
+			}
+			if err != nil {
+				return nil, err
+			}
+			for _, id := range ids {
+				if !seen[id] {
+					seen[id] = true
+					if err := read(id); err != nil {
+						return nil, err
+					}
+				}
+			}
+			sort.Slice(rows, func(i, j int) bool {
+				return afterGoalCursor(rows[j].created, string(rows[j].id), rows[i].created, string(rows[i].id))
+			})
 		}
-		if err != nil {
-			return nil, err
-		}
-		rows = s.indexRows(false)
 	}
 	out := rows[:0]
 	for _, r := range rows {
@@ -122,8 +145,8 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 		took := time.Since(started)
 		attrs := []any{"module", "goals", "projection", q.Projection,
 			"goal_id", q.GoalID, "conversation_id", q.ConversationID, "exclude_completed", q.ExcludeCompleted,
-			"candidate_rows", scanned, "returned_goals", len(reply.Goals), "has_next_page", reply.NextCursor != "",
-			"history_omitted", q.Projection == seam.GoalReadCurrent, "failed", resultErr != nil,
+			"unfinished_only", q.UnfinishedOnly, "candidate_rows", scanned, "returned_goals", len(reply.Goals), "has_next_page", reply.NextCursor != "",
+			"history_omitted", q.Projection != seam.GoalReadDetail, "failed", resultErr != nil,
 			"selection_only", coreOnly, "list_ms", listMS, "target_resolve_ms", resolveMS,
 			"slowest_target_goal_id", slowest.goal, "slowest_target_ms", slowest.ms, "slowest_target_chain", slowest.chain,
 			"duration_ms", took.Milliseconds()}
@@ -184,7 +207,7 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 			return reply, err
 		}
 		var g *goal
-		if (job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled) && (coreOnly || q.Projection == seam.GoalReadCurrent) {
+		if (job.State == jobfiles.StateDone || job.State == jobfiles.StateCancelled) && (coreOnly || q.Projection != seam.GoalReadDetail) {
 			g, err = s.current(ctx, job)
 		} else {
 			g, err = s.decodeWithStaged(ctx, job)
@@ -200,7 +223,7 @@ func (s *Store) readGoalSelection(ctx context.Context, q seam.GoalReadQuery, cor
 		case coreOnly:
 			view = g.coreView()
 			view.HistoryOmitted = true
-		case q.Projection == seam.GoalReadCurrent:
+		case q.Projection != seam.GoalReadDetail:
 			view = g.currentView()
 		default:
 			view = g.detailView()

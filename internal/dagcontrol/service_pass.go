@@ -39,7 +39,7 @@ func (s *Service) tick(wokenBy string) {
 	unit.Set("cursor", after)
 	unit.Set("woken_by", wokenBy)
 	stopScan := unit.Stage("scan")
-	runs, more, scanErr := s.cfg.Store.ScanRuns(pass, after, runsPerScan)
+	runs, more, scanErr := s.cfg.Store.ScanRecoveryRuns(pass, after, runsPerScan)
 	stopScan()
 	if scanErr != nil {
 		s.settleScanFailure(unit, scanErr)

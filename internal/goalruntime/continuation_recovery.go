@@ -47,7 +47,7 @@ func (r *Runtime) recoverContinuation(ctx, lifetime context.Context, store comma
 		return r.recordRecovery(ctx, d, seam.GoalContinuationRecoveryObservation{Disposition: "superseded", CauseCode: candidate.CauseCode,
 			Cause: candidate.Cause, Target: d.Target.Current})
 	}
-	page, err := r.ReadGoal(ctx, seam.GoalReadQuery{GoalID: d.GoalID, PrincipalID: principal, StandingAgentID: standing, Limit: 1})
+	page, err := r.ReadBoundaryGoal(ctx, seam.GoalReadQuery{GoalID: d.GoalID, PrincipalID: principal, StandingAgentID: standing, Limit: 1})
 	if err != nil {
 		return r.recordRecoveryFailure(ctx, d, seam.GoalContinuationRecoveryObservation{Disposition: "target_unavailable", CauseCode: "goal_snapshot_read_failed",
 			Cause: boundedRecoveryCause(err.Error()), Target: d.Target.Current})

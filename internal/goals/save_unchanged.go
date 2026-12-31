@@ -19,7 +19,7 @@ import (
 // never read from disk has no body to compare and is always written.
 func unchangedOnDisk(read, next jobfiles.Job) bool {
 	if len(read.Body) == 0 || read.ID != next.ID || read.Kind != next.Kind || read.Title != next.Title || read.State != next.State ||
-		read.Cause != next.Cause || read.Owner != next.Owner || !read.CreatedAt.Equal(next.CreatedAt) {
+		read.RecoveryPending != next.RecoveryPending || read.Cause != next.Cause || read.Owner != next.Owner || !read.CreatedAt.Equal(next.CreatedAt) {
 		return false
 	}
 	var onDisk bytes.Buffer

@@ -42,15 +42,17 @@ type Owner struct {
 
 // Job is the envelope of one job file. Body is the kind's own JSON.
 type Job struct {
-	ID        string          `json:"id"`
-	Kind      string          `json:"kind"` // "command", "dag", "goal", "child"
-	Title     string          `json:"title,omitempty"`
-	State     string          `json:"state"`
-	Cause     string          `json:"cause,omitempty"` // why it failed, was held or was interrupted
-	Owner     Owner           `json:"owner"`
-	CreatedAt time.Time       `json:"created_at"`
-	UpdatedAt time.Time       `json:"updated_at"`
-	Body      json.RawMessage `json:"body,omitempty"`
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"` // "command", "dag", "goal", "child"
+	Title     string    `json:"title,omitempty"`
+	State     string    `json:"state"`
+	Cause     string    `json:"cause,omitempty"` // why it failed, was held or was interrupted
+	Owner     Owner     `json:"owner"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	// RecoveryPending keeps a finished job visible until its owner settles the outstanding work.
+	RecoveryPending bool            `json:"recovery_pending,omitempty"`
+	Body            json.RawMessage `json:"body,omitempty"`
 }
 
 var validID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
@@ -86,24 +88,33 @@ func New(files *filestore.Store, log *slog.Logger) *Store {
 	return store
 }
 
-// Open joins the process-local authority for this resolved Jobs root.
+// Open joins the process-local authority. Even callers that never start
+// recovery must not see a partially migrated inventory. Only read metadata.
 func Open(files *filestore.Store, log *slog.Logger) (*Store, error) {
+	return openStore(files, log, false)
+}
+
+// BeginRecoveryPreparation requires the profile's exclusive offline writer claim.
+// The pending marker stays in force through placement and every owner's index.
+func BeginRecoveryPreparation(files *filestore.Store, log *slog.Logger) (*Store, error) {
+	return openStore(files, log, true)
+}
+
+func openStore(files *filestore.Store, log *slog.Logger, preparing bool) (*Store, error) {
 	if log == nil {
 		log = slog.Default()
 	}
-	root, err := acquireRoot(files)
+	root, err := acquireRoot(files, preparing)
 	if err != nil {
 		return nil, err
 	}
 	store := &Store{rootAuthority: root, files: files, log: log, sink: &stateSinkRef{}}
 	store.sink.owner = store
-	// The first Open of a root moves what is still in the old flat layout before anything reads it (layout_migrate.go).
 	root.layoutOnce.Do(func() {
-		if root.layoutErr = migrateFlatLayout(store); root.layoutErr == nil {
-			var kinds []string
-			if kinds, root.layoutErr = store.knownKinds(true); root.layoutErr == nil {
-				store.readArchiveMonthsAtOpen(kinds)
-			}
+		if preparing {
+			root.layoutErr = store.prepareLayout()
+		} else if err := store.readLayout(); err != nil {
+			root.layoutErr = fmt.Errorf("%w; close Gormlin and run gormlin --prepare-job-recovery for this profile", err)
 		}
 	})
 	if root.layoutErr != nil {
@@ -244,41 +255,6 @@ func (s *Store) snapshotsLocked(kind string) []*JobSnapshot {
 func cloneJob(job Job) Job {
 	job.Body = append([]byte(nil), job.Body...)
 	return job
-}
-
-// readFolderLocked reads every job file in folder (one kind's folder) while the caller holds mu.
-// A file that cannot be read is collected for logging after the lock is released.
-func (s *Store) readFolderLocked(folder string) ([]Job, []jobReadFailure, error) {
-	names, err := s.files.List(folder, ".json")
-	if err != nil {
-		return nil, nil, err
-	}
-	jobs := make([]Job, 0, len(names))
-	var failures []jobReadFailure
-	for _, name := range names {
-		var job Job
-		if err := s.files.ReadJSON(folder+"/"+name, &job); err != nil {
-			failures = append(failures, jobReadFailure{file: folder + "/" + name, err: err})
-			continue
-		}
-		jobs = append(jobs, job)
-	}
-	return jobs, failures, nil
-}
-
-type jobReadFailure struct {
-	file string
-	err  error
-}
-
-func (s *Store) logReadFailures(failures []jobReadFailure) {
-	for _, failure := range failures {
-		if homeArchived(failure.file) && IsMissing(failure.err) {
-			s.log.Info("archived job file left out of listing", "module", "jobs", "file", failure.file, "cause", failure.err)
-			continue
-		}
-		s.log.Error("job file unreadable", "module", "jobs", "file", failure.file, "error", failure.err.Error(), "effect", "job skipped; it will not appear in Jobs")
-	}
 }
 
 // jobBefore reports whether a sorts before b: oldest first, ties by id. Both

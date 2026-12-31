@@ -58,26 +58,12 @@ func (s *Store) SettleChildrenAtStart(ctx context.Context) (StartChildSettlement
 		}
 	}
 	st.mu.Unlock()
-	snapshots, err := s.homes.Jobs.ListSnapshots(childJobKind)
-	if err != nil {
-		return out, err
-	}
-	settled := make(map[seam.OpaqueID]string, len(snapshots))
-	for _, snap := range snapshots {
-		if row := indexedChild(snap); row != nil && row.settled != "" {
-			settled[row.record.Admission.WorkOriginID] = row.settled
-		}
-	}
 	sort.Slice(boot, func(i, j int) bool { return boot[i] < boot[j] })
 	for _, origin := range boot {
 		if ctx.Err() != nil {
 			break
 		}
 		out.Examined++
-		if evidence := settled[origin]; evidence != "" {
-			out.AlreadySettled[evidence]++
-			continue
-		}
 		s.settleChildAtStart(ctx, st, origin, &out)
 	}
 	childLog(s).Info("conversation.child.start_settlement", "module", "conversation", "receipt", true,
@@ -95,12 +81,17 @@ func (s *Store) settleChildAtStart(ctx context.Context, st *childState, origin s
 	job, archived, err := s.homes.Jobs.ReadRetained(string(origin))
 	var rec childOriginRecord
 	if err == nil && !archived {
-		err = json.Unmarshal(job.Body, &rec)
+		rec, err = decodeChildAssignment(job)
+		rec.collapseResultRows()
 	}
 	if err != nil || archived {
 		out.Skipped++
+		if err != nil {
+			log.Error("conversation.child.start_settlement_unreadable", "module", "conversation", "child_origin_id", origin, "cause", err.Error(), "effect", "recovery remains pending; no delivery or retry")
+			return
+		}
 		log.Debug("conversation.child.start_settlement_skipped", "module", "conversation", "child_origin_id", origin, "archived", archived,
-			"cause", fmt.Sprint(err), "effect", "the child is not in the active jobs now; nothing of it runs or is delivered")
+			"effect", "the child is not in the active jobs now; nothing of it runs or is delivered")
 		return
 	}
 	evidence, cause := startSettledBy(job, rec)
@@ -118,7 +109,9 @@ func (s *Store) settleChildAtStart(ctx context.Context, st *childState, origin s
 	out.ResultsFound += len(mark.Available)
 	st.mu.Lock()
 	if current, ok := st.origins[origin]; ok {
-		current.RestartSettled = &mark
+		if current.RestartSettled == nil {
+			current.RestartSettled = &mark
+		}
 		st.origins[origin] = current
 	}
 	st.mu.Unlock()
@@ -126,7 +119,11 @@ func (s *Store) settleChildAtStart(ctx context.Context, st *childState, origin s
 	fields := []any{"module", "conversation", "child_origin_id", origin, "child_conversation_id", adm.Child.ConversationID,
 		"parent_conversation_id", adm.Source.ConversationID, "producer_kind", adm.Producer.Kind, "producer_resource_id", adm.Producer.ResourceID,
 		"job_state", job.State, "cause", cause, "results_available", len(mark.Available)}
-	state, writeErr := s.writeStartSettlement(ctx, origin, mark)
+	state := job.State
+	var writeErr error
+	if rec.RestartSettled == nil {
+		state, writeErr = s.writeStartSettlement(ctx, origin, mark)
+	}
 	if writeErr != nil {
 		out.Unsaved++
 		log.Error("conversation.child.start_settlement_unsaved", append(fields, "error", writeErr.Error(),
@@ -134,8 +131,11 @@ func (s *Store) settleChildAtStart(ctx context.Context, st *childState, origin s
 	}
 	recorded := ""
 	if startInterruptionOwed(state, rec) {
-		id, captureErr := s.recordStartInterruption(ctx, st, adm)
+		id, captureErr := s.recordStartInterruption(ctx, adm)
 		if captureErr != nil {
+			if writeErr == nil {
+				out.Unsaved++
+			}
 			log.Warn("conversation.child.start_interruption_unrecorded", append(fields, "error", captureErr.Error(),
 				"effect", "the child shows its job state only; no interrupted result is on it")...)
 		} else {
@@ -144,7 +144,7 @@ func (s *Store) settleChildAtStart(ctx context.Context, st *childState, origin s
 		}
 	}
 	log.Info("conversation.child.settled_at_start", append(fields, "job_state_now", state, "interrupted_result_id", recorded, "saved", writeErr == nil,
-		"effect", "the child's run is over; its results stay on it, nothing is sent to its parent, and it is not examined again")...)
+		"effect", "the child's run is over; its results stay on it and nothing is sent to its parent")...)
 }
 
 // startInterruptionOwed reports a child whose job is interrupted by the stop
@@ -152,6 +152,11 @@ func (s *Store) settleChildAtStart(ctx context.Context, st *childState, origin s
 func startInterruptionOwed(state string, rec childOriginRecord) bool {
 	if state != jobfiles.StateInterrupted {
 		return false
+	}
+	for _, refusal := range rec.CaptureRefusals {
+		if refusal.ChildWorkOriginID == rec.Admission.WorkOriginID && refusal.Source == RestartSource(rec.Admission) {
+			return false
+		}
 	}
 	for _, obs := range rec.Results {
 		if obs.Source.Kind == childSourceRestart {
@@ -166,7 +171,7 @@ func startInterruptionOwed(state string, rec childOriginRecord) bool {
 // file, under the child's own producer identity, so Board, Jobs and a Jobs run
 // show the worker as interrupted and Retry starts it again. It is a record on
 // the child only; it is not published to the parent.
-func (s *Store) recordStartInterruption(ctx context.Context, st *childState, adm seam.ChildAdmission) (seam.OpaqueID, error) {
+func (s *Store) recordStartInterruption(ctx context.Context, adm seam.ChildAdmission) (seam.OpaqueID, error) {
 	producer, err := s.NewWorkProducer(ctx, adm.Producer, func(_ context.Context, identity seam.WorkProducerIdentity, revision int64) error {
 		if identity != adm.Producer || revision != adm.ProducerRevision {
 			return producerUnavailable("start_settlement_producer")
@@ -181,9 +186,6 @@ func (s *Store) recordStartInterruption(ctx context.Context, st *childState, adm
 	if err != nil {
 		return "", err
 	}
-	st.mu.Lock()
-	st.earlier[obs.ResultID] = struct{}{}
-	st.mu.Unlock()
 	return obs.ResultID, nil
 }
 
@@ -202,10 +204,11 @@ func (s *Store) writeStartSettlement(ctx context.Context, origin seam.OpaqueID, 
 	if archived {
 		return job.State, fmt.Errorf("the child assignment was archived")
 	}
-	var rec childOriginRecord
-	if err = json.Unmarshal(job.Body, &rec); err != nil {
+	rec, err := decodeChildAssignment(job)
+	if err != nil {
 		return job.State, err
 	}
+	rec.collapseResultRows()
 	rec.RestartSettled = &mark
 	next := job
 	if next.Body, err = json.Marshal(rec); err != nil {
@@ -215,6 +218,7 @@ func (s *Store) writeStartSettlement(ctx context.Context, origin seam.OpaqueID, 
 		next.Cause = strings.TrimSpace("Gormlin stopped while this job was " + next.State + ". " + next.Cause)
 		next.State = jobfiles.StateInterrupted
 	}
+	next.RecoveryPending = childRecoveryPending(next, rec)
 	next = jobfiles.PrepareActiveReplacement(next)
 	matched, _, notify, err := s.homes.Jobs.ReplaceActiveIfUnchangedDeferred(ctx, job, next)
 	if notify != nil {

@@ -8,7 +8,22 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-func (s *Store) QueryDAG(ctx context.Context, q seam.DAGQuery) (out seam.DAGSnapshot, err error) {
+func (s *Store) QueryDAG(ctx context.Context, q seam.DAGQuery) (seam.DAGSnapshot, error) {
+	if q.SessionOnly {
+		if q.IncludeSettledHolds || q.BeforeSequence != 0 {
+			return seam.DAGSnapshot{}, invalid("query_bounds", "Session notifications cannot request run history or settled holds.")
+		}
+		return s.queryDAG(ctx, q, s.readSession)
+	}
+	return s.queryDAG(ctx, q, s.readHistory)
+}
+
+// QueryProgress is the scheduler's wedge probe, never a history request.
+func (s *Store) QueryProgress(ctx context.Context, id seam.OpaqueID) (seam.DAGSnapshot, error) {
+	return s.queryDAG(ctx, seam.DAGQuery{RunID: id, Limit: 1}, s.readAll)
+}
+
+func (s *Store) queryDAG(ctx context.Context, q seam.DAGQuery, readRows rowReader) (out seam.DAGSnapshot, err error) {
 	if q.Limit < 0 || q.Limit > maxPage || q.BeforeSequence < 0 || q.HoldsAfterSequence < 0 || q.HoldLimit < 0 || q.HoldLimit > maxPage {
 		return out, invalid("query_bounds", "DAG query bounds are invalid")
 	}
@@ -23,7 +38,7 @@ func (s *Store) QueryDAG(ctx context.Context, q seam.DAGQuery) (out seam.DAGSnap
 	out.GeneratedAt = time.Now().UTC()
 	out.Holds = []seam.DAGHoldSnapshot{}
 	out.Revision = s.catalogRevision()
-	err = s.readAll(func(all []*runRow) error {
+	err = readRows(func(all []*runRow) error {
 		for i := len(all) - 1; i >= 0; i-- {
 			r := all[i]
 			if q.BeforeSequence > 0 && r.Sequence >= q.BeforeSequence {
@@ -248,31 +263,6 @@ func attemptSnapshot(a *attemptDoc) (seam.DAGAttemptSnapshot, error) {
 		out.Reports = append(out.Reports, seam.DAGWorkerReport{Sequence: rep.Sequence, Kind: seam.DAGWorkerReportKind(rep.Kind), Text: rep.Text, CreatedAt: parseTime(rep.CreatedAt)})
 	}
 	return out, nil
-}
-
-func (s *Store) ScanRuns(ctx context.Context, afterSequence int64, limit int) ([]seam.DAGRunSummary, bool, error) {
-	if afterSequence < 0 || limit < 0 || limit > maxPage {
-		return nil, false, invalid("scan_bounds", "DAG run scan bounds are invalid")
-	}
-	if limit == 0 {
-		limit = 25
-	}
-	out := []seam.DAGRunSummary{}
-	more := false
-	err := s.readAll(func(all []*runRow) error {
-		for _, r := range all {
-			if r.Sequence <= afterSequence {
-				continue
-			}
-			if len(out) == limit {
-				more = true
-				break
-			}
-			out = append(out, r.summary())
-		}
-		return nil
-	})
-	return out, more, err
 }
 
 // runProducer is the producer identity every child origin of the run carries.

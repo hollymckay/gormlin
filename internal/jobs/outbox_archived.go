@@ -10,7 +10,7 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// archivedQuiet caches archive records for the Jobs panel and DAG evidence.
+// archivedQuiet caches archive records for the Jobs panel.
 type archivedQuiet struct {
 	mu      sync.Mutex
 	records map[string]commandRow
@@ -59,7 +59,6 @@ func (s *Store) readArchived(id string) (b body, command, ok bool) {
 	}
 	s.archived.records[id] = commandHeader(b)
 	s.archived.mu.Unlock()
-	s.runs.add(b.Record)
 	return b, true, true
 }
 

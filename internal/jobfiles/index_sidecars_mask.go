@@ -12,7 +12,7 @@ func (s *Store) sidecarMaskLocked(id, ext string) (uint8, error) {
 	}
 	for _, kind := range kinds {
 		var mask uint8
-		for _, folder := range s.idHomes(kind, id) {
+		for _, folder := range s.kindHomes(kind) {
 			bit := homeActive
 			if homeArchived(folder) {
 				bit = homeArchive

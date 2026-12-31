@@ -19,6 +19,12 @@ func (s *Store) ReadJobResultChildParent(ctx context.Context, origin, _ seam.Opa
 	if err != nil || !found {
 		return seam.JobResultParentStatus{}, found, err
 	}
+	if len(record.Results) == 0 {
+		record.Results, err = s.childResultsOf(origin)
+		if err != nil {
+			return seam.JobResultParentStatus{}, false, err
+		}
+	}
 	if len(record.Results) > 0 {
 		return seam.JobResultParentStatus{State: seam.JobResultParentEnded, EvidenceSource: "child_result", WorkOriginID: origin}, true, nil
 	}

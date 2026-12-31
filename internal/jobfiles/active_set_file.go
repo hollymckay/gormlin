@@ -1,226 +1,186 @@
 package jobfiles
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"io"
+	"log/slog"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/filestore"
 )
 
-// The active set lives in its own folder, never in jobs/ (a file there would
-// be listed as a job). Two files:
-//
-//	jobs-index/active.json    the set, written whole and atomically (temp + rename)
-//	jobs-index/active.pending exists from just before an envelope changes on
-//	                          disk until the set that includes the change is
-//	                          saved; a start that finds it does not trust the file
 const (
-	activeSetFile    = "jobs-index/active.json"
-	activeSetMarker  = "jobs-index/active.pending"
-	activeSetVersion = 2 // 2: finished jobs of a tracked kind (child) are held too
-	// activeSetDebounce lets a burst of changes share one save and keeps the
-	// marker up through the burst.
-	activeSetDebounce = 100 * time.Millisecond
+	activeSetFile = "jobs-index/active.json"
+	// Version 3 could be published after a failed flat-layout move. Only
+	// a fresh home or a complete offline preparation can establish version 4.
+	activeSetVersion = 4
+	legacyMarker     = "jobs-index/active.pending"
 )
 
+type recoveryMember struct {
+	Kind string `json:"kind"`
+	// An offline upgrade can identify work in a pre-flag envelope without
+	// rewriting it. A later envelope carries its own owner's decision.
+	LegacyAt *time.Time `json:"legacy_at,omitempty"`
+}
+
 type activeSetDoc struct {
-	Version int       `json:"version"`
-	SavedAt time.Time `json:"saved_at"`
-	Jobs    []Job     `json:"jobs"`
+	Version int                       `json:"version"`
+	Members map[string]recoveryMember `json:"members"`
 }
 
-// loadActiveSetFile reads the persisted set. A non-empty cause means the file
-// cannot be trusted and says why.
-func (s *Store) loadActiveSetFile() (jobs map[string]Job, size int64, cause string) {
-	marker, err := s.files.Path(activeSetMarker)
-	if err != nil {
-		return nil, 0, "active set path unavailable: " + err.Error()
-	}
-	if _, err := os.Stat(marker); err == nil {
-		return nil, 0, "previous process ended with unsaved job changes (pending marker present)"
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, 0, "pending marker unreadable: " + err.Error()
-	}
-	name, err := s.files.Path(activeSetFile)
-	if err != nil {
-		return nil, 0, "active set path unavailable: " + err.Error()
-	}
-	data, err := os.ReadFile(name)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, 0, "no active set file"
-	}
-	if err != nil {
-		return nil, 0, "active set file unreadable: " + err.Error()
-	}
-	if err := filestore.CheckFileRead(activeSetFile, int64(len(data))); err != nil {
-		return nil, int64(len(data)), "active set file unreadable: " + err.Error()
-	}
-	var doc activeSetDoc
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, int64(len(data)), "active set file undecodable: " + err.Error()
-	}
-	if doc.Version != activeSetVersion {
-		return nil, int64(len(data)), fmt.Sprintf("active set file version %d, want %d", doc.Version, activeSetVersion)
-	}
-	jobs = make(map[string]Job, len(doc.Jobs))
-	for _, job := range doc.Jobs {
-		if _, err := path(job.ID); err != nil || job.Kind == "" || job.State == "" || !keptInSet(job) {
-			return nil, int64(len(data)), fmt.Sprintf("active set file has an invalid entry %q", job.ID)
-		}
-		if _, dup := jobs[job.ID]; dup {
-			return nil, int64(len(data)), fmt.Sprintf("active set file lists %q twice", job.ID)
-		}
-		job.Body = nil
-		jobs[job.ID] = job
-	}
-	return jobs, int64(len(data)), ""
-}
-
-// writeActiveMarker creates the pending marker durably (file synced).
-func (s *Store) writeActiveMarker() error {
-	return s.writePendingMarker(activeSetMarker)
-}
-
-func (s *Store) writePendingMarker(rel string) error {
-	name, err := s.files.Path(rel)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(name, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return err
-	}
-	_, err = file.WriteString(time.Now().UTC().Format(time.RFC3339Nano) + "\n")
-	if err == nil {
-		err = file.Sync()
-	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
+func (s *Store) saveMembersLocked() error {
+	err := s.files.WriteJSON(activeSetFile, activeSetDoc{Version: activeSetVersion, Members: s.aset.members})
+	s.aset.dirty = err != nil
 	return err
 }
 
-// asetKickLocked starts the persister if it is not running.
-func (s *Store) asetKickLocked() {
+func (s *Store) ensureActiveSetLocked() error {
 	a := &s.aset
-	if a.writing || a.noPersist {
-		return
+	if a.jobs == nil {
+		if err := s.loadRecoveryLocked(); err != nil {
+			return fmt.Errorf("jobs: recovery index: %w; close Gormlin and run gormlin --prepare-job-recovery for this profile", err)
+		}
 	}
-	a.writing = true
-	go s.asetPersistLoop()
+	for id := range a.uncertain {
+		job, err := s.memberHeader(id, a.members[id])
+		if err != nil {
+			return err
+		}
+		if job.ID == "" {
+			s.asetRemoveLocked(id)
+		} else {
+			s.asetPutLocked(job)
+		}
+	}
+	return nil
 }
 
-// asetPersistLoop saves the set after a quiet moment and then lowers the
-// pending marker. It lowers the marker, under mu, only when nothing changed
-// since the snapshot it saved and no envelope write is still in flight (an
-// in-flight write is in writesInFlight). It exits when there is nothing left
-// to save, so no goroutine outlives a quiet store.
-func (s *Store) asetPersistLoop() {
-	a := &s.aset
-	for {
-		s.mu.Lock()
-		skip := a.flushNow
-		s.mu.Unlock()
-		if !skip {
-			time.Sleep(activeSetDebounce)
-		}
-		s.mu.Lock()
-		if !a.on || (a.saved == a.seq && !a.marker) {
-			a.writing, a.flushNow = false, false
-			s.mu.Unlock()
-			return
-		}
-		if a.saved != a.seq {
-			seq := a.seq
-			doc := activeSetDoc{Version: activeSetVersion, SavedAt: time.Now().UTC(), Jobs: make([]Job, 0, len(a.jobs))}
-			for _, job := range a.jobs {
-				doc.Jobs = append(doc.Jobs, job)
-			}
-			s.mu.Unlock()
-			sortJobs(doc.Jobs)
-			started := time.Now()
-			err := s.files.WriteJSON(activeSetFile, doc)
-			s.mu.Lock()
-			if err != nil {
-				a.writing, a.flushNow = false, false
-				s.mu.Unlock()
-				s.log.Error("jobs active set not saved", "module", "jobs", "jobs", len(doc.Jobs), "error", err.Error(),
-					"effect", "the pending marker stays; the next start rebuilds the set from the full index")
-				return
-			}
-			if a.on {
-				a.saved = seq
-			}
-			s.mu.Unlock()
-			s.log.Debug("jobs active set saved", "module", "jobs", "jobs", len(doc.Jobs), "elapsed_ms", time.Since(started).Milliseconds())
-			s.mu.Lock()
-		}
-		if a.on && a.marker && a.saved == a.seq && len(s.writesInFlight) == 0 {
-			if err := s.files.Remove(activeSetMarker); err != nil {
-				a.writing, a.flushNow = false, false
-				s.mu.Unlock()
-				s.log.Error("jobs active set marker not removed", "module", "jobs", "error", err.Error(),
-					"effect", "the next start rebuilds the set from the full index")
-				return
-			}
-			a.marker = false
-		}
-		done := !a.on || (a.saved == a.seq && !a.marker)
-		if done {
-			a.writing, a.flushNow = false, false
-		}
-		s.mu.Unlock()
-		if done {
-			return
-		}
+// readLayout never lists jobs/ or jobs/archive/: either could itself be a
+// large legacy inventory. Even an absent jobs/ is not proof of a fresh home
+// while an interrupted folder rename may have parked it beside the root.
+func (s *Store) readLayout() error {
+	if err := s.requireAbsent(legacyMarker, layoutPlanFile, activeBulk, archiveBulk); err != nil {
+		return err
 	}
+	var doc activeSetDoc
+	if err := s.files.ReadJSON(activeSetFile, &doc); IsMissing(err) {
+		if err := s.requireAbsent(activeSetFile, Folder); err != nil {
+			return fmt.Errorf("missing %s: %w", activeSetFile, err)
+		}
+	} else if err != nil {
+		return err
+	} else if doc.Version != activeSetVersion || doc.Members == nil {
+		return fmt.Errorf("%s version %d, need version %d with members", activeSetFile, doc.Version, activeSetVersion)
+	} else {
+		s.aset.initial = &doc
+	}
+	return s.readArchiveMonthsAtOpen()
 }
 
-// FlushActiveSet blocks until the saved set includes every change made so far
-// and the pending marker is down, or wait runs out. A store whose set was
-// never opened, or is off, has nothing to save and returns nil. Composition
-// calls it at shutdown; Close calls it too.
-func (s *Store) FlushActiveSet(wait time.Duration) error {
-	deadline := time.Now().Add(wait)
-	for {
-		s.mu.Lock()
-		a := &s.aset
-		switch {
-		case !a.on:
-			s.mu.Unlock()
-			return nil
-		case a.noPersist:
-			s.mu.Unlock()
-			return errors.New("active set persistence is disabled")
-		case a.saved == a.seq && !a.marker:
-			s.mu.Unlock()
-			return nil
-		}
-		a.flushNow = true
-		s.asetKickLocked()
-		s.mu.Unlock()
-		if time.Now().After(deadline) {
-			return fmt.Errorf("active set not saved within %s", wait)
-		}
-		time.Sleep(5 * time.Millisecond)
+func (s *Store) loadRecoveryLocked() error {
+	started := time.Now()
+	if s.preparing {
+		return fmt.Errorf("cannot start recovery during offline preparation")
 	}
+	if err := s.requireAbsent(legacyMarker, layoutPlanFile, activeBulk, archiveBulk); err != nil {
+		return err
+	}
+	doc := s.aset.initial
+	fresh := doc == nil
+	if fresh {
+		// Publish both indexes before the first job can be committed. Open
+		// alone (including an independent reader) never initializes a profile.
+		s.months.mu.Lock()
+		err := s.files.WriteJSON(archiveCalendar, s.months.folders)
+		s.months.mu.Unlock()
+		if err != nil {
+			return err
+		}
+		doc = &activeSetDoc{Version: activeSetVersion, Members: make(map[string]recoveryMember)}
+	}
+	candidates := len(doc.Members)
+	jobs := make(map[string]Job, candidates)
+	for id, m := range doc.Members {
+		job, err := s.memberHeader(id, m)
+		if err != nil {
+			return err
+		}
+		if job.ID == "" {
+			continue
+		}
+		jobs[id] = job
+	}
+	if fresh || len(jobs) != candidates {
+		members := make(map[string]recoveryMember, len(jobs))
+		for id := range jobs {
+			members[id] = doc.Members[id]
+		}
+		doc = &activeSetDoc{Version: activeSetVersion, Members: members}
+		if err := s.files.WriteJSON(activeSetFile, doc); err != nil {
+			return err
+		}
+	}
+	s.aset.jobs, s.aset.members, s.aset.initial = jobs, doc.Members, nil
+	s.logAsync(slog.LevelInfo, "jobs recovery index loaded", "module", "jobs", "receipt", true, "candidates", candidates, "jobs", len(jobs), "elapsed_ms", time.Since(started).Milliseconds())
+	return nil
 }
 
-// flushActiveSetAtClose saves the set before the wrapper closes; a failure is
-// logged, never fatal: the pending marker makes the next start rebuild.
-func (s *Store) flushActiveSetAtClose() {
-	if !s.aset.inUse.Load() {
-		return
+// A membership reservation can precede creation, outlast removal, or name
+// an envelope that has already reached its final state. Only the file decides.
+func (s *Store) memberHeader(id string, m recoveryMember) (Job, error) {
+	job, err := s.activeHeader(m.Kind, id)
+	// A held command can still owe a parent check in the archive. Its owner
+	// checks actual placement before acting and never requeues an archived wake.
+	if IsMissing(err) && m.Kind == "command" {
+		home, findErr := s.uniqueInKind(id, ".json", m.Kind)
+		if findErr != nil {
+			return Job{}, findErr
+		}
+		if homeArchived(home) {
+			job, err = s.headerIn(home, m.Kind, id)
+		}
 	}
-	if err := s.FlushActiveSet(2 * time.Second); err != nil {
-		s.log.Warn("jobs active set not saved at close", "module", "jobs", "error", err.Error(),
-			"effect", "the next start rebuilds the set from the full index")
+	if IsMissing(err) {
+		return Job{}, nil
 	}
+	if err != nil {
+		return Job{}, fmt.Errorf("read recovery candidate %s: %w", id, err)
+	}
+	if m.LegacyAt != nil && job.UpdatedAt.Equal(*m.LegacyAt) {
+		job.RecoveryPending = true
+	}
+	if !keptInSet(job) {
+		return Job{}, nil
+	}
+	return job, nil
+}
+
+func (s *Store) activeHeader(kind, id string) (Job, error) {
+	if err := checkKind(kind); err != nil {
+		return Job{}, err
+	}
+	if _, err := path(id); err != nil {
+		return Job{}, err
+	}
+	return s.headerIn(KindFolder(kind), kind, id)
+}
+func (s *Store) headerIn(home, kind, id string) (Job, error) {
+	abs, err := s.files.Path(home + "/" + id + ".json")
+	if err != nil {
+		return Job{}, err
+	}
+	file, err := openExactEnvelope(abs)
+	if err != nil {
+		return Job{}, err
+	}
+	defer file.Close()
+	job, err := readEnvelopeHeader(io.LimitReader(file, filestore.ReadLimit()))
+	if err != nil {
+		return Job{}, err
+	}
+	if job.ID != id || job.Kind != kind || job.State == "" {
+		return Job{}, fmt.Errorf("invalid job header in %s", abs)
+	}
+	return job, nil
 }

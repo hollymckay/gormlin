@@ -26,11 +26,8 @@ type revisionKey struct {
 }
 
 type attribution struct {
-	building            *indexRead
 	childRecoveryMu     sync.Mutex
 	mu                  sync.Mutex // guards the index, including the final rename of a repaired history
-	built               bool
-	dirty               bool // a foreign change raced the walk
 	rows                map[seam.OpaqueID]goalRow
 	loading             map[seam.OpaqueID]*indexRead
 	operations, items   map[seam.OpaqueID][]*seam.GoalControlEvent

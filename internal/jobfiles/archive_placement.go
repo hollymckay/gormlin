@@ -67,8 +67,10 @@ func (s *Store) archiveDisplayTimeLocked(job Job, folder string) time.Time {
 	at, err := s.archivedAtLocked(folder, job.ID)
 	if err != nil && folder == KindArchiveFolder(job.Kind) {
 		// An interrupted move may have placed the stamp before the envelope.
-		if other := s.archivedHome(job.Kind, job.ID); other != folder {
-			at, _ = s.archivedAtLocked(other, job.ID)
+		for _, other := range s.archiveHomes(job.Kind)[1:] {
+			if at, err = s.archivedAtLocked(other, job.ID); err == nil {
+				break
+			}
 		}
 	}
 	return at

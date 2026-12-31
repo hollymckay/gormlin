@@ -101,22 +101,14 @@ func (s *Store) shownQuery(ctx context.Context, query seam.ReviewQuery) (reply s
 	s.shown.mu.Unlock()
 	if query.Action == seam.ReviewQueryShown {
 		if id == "" {
-			// After a restart: the newest change of a conversation still undecided.
-			// The book then holds them in file name order, which says nothing of
-			// their age. Of two made at the same instant the higher id is taken.
+			// After a restart, restore only the newest undecided chat
+			// identity. Opening the pane reads that run, not its history.
 			err = s.book.with(func() error {
-				var newest *Proposal
-				for _, row := range s.book.proposals {
-					p := &row.Proposal
-					if !chatRun(p.RunID) || p.State != "proposed" {
-						continue
+				var newest pendingRun
+				for key, p := range s.book.pending {
+					if p.newer(newest) {
+						newest, run, id = p, seam.OpaqueID(key), p.Shown
 					}
-					if newest == nil || p.CreatedAt.After(newest.CreatedAt) || p.CreatedAt.Equal(newest.CreatedAt) && p.ID > newest.ID {
-						newest = p
-					}
-				}
-				if newest != nil {
-					run, id = newest.RunID, newest.ID
 				}
 				return nil
 			})

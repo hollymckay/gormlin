@@ -18,7 +18,7 @@ func (s *Store) ReadPendingWorkAdmission(ctx context.Context, producer *WorkProd
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
-	if _, err := loadWorkOrigin(origin); err != nil {
+	if _, err := s.workOriginForRead(origin); err != nil {
 		return out, err
 	}
 	b := workAdmissionBoundaryFor(origin)

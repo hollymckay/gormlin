@@ -85,6 +85,9 @@ func (s *Store) list(ctx context.Context, endpoint seam.SurfaceEndpoint, runID s
 		return out, errors.New("review: read authority unavailable")
 	}
 	err := s.book.with(func() error {
+		if err := s.book.loadHistory(string(runID)); err != nil {
+			return err
+		}
 		for i := len(s.book.proposals) - 1; i >= 0; i-- {
 			row := s.book.proposals[i]
 			if (runID != "" && row.Proposal.RunID != runID) || (before != 0 && row.Seq >= before) {

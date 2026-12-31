@@ -111,7 +111,7 @@ func (s *Store) admitChildPrepared(ctx context.Context, producer *WorkProducer, 
 		}
 		finishAfterStateNotifications(ctx, finishParent)
 	}
-	if err = validateParentOrigin(ctx, cmd.ParentWorkOriginID, cmd.Destination); err != nil {
+	if err = s.validateParentOrigin(ctx, cmd.ParentWorkOriginID, cmd.Destination); err != nil {
 		return out, err
 	}
 	if cmd.OriginalAttachment != nil {

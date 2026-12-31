@@ -12,19 +12,15 @@ import (
 type runEvidenceScan func(context.Context, int64, int) ([]seam.DAGRunSummary, bool, error)
 
 type runEvidenceRefresh struct {
-	ctx      context.Context
-	scan     runEvidenceScan
-	refresh  func(context.Context, seam.OpaqueID) (RunEvidenceOutcome, error)
-	await    runEvidenceAwait // nil: nothing to wait for before a sweep
-	log      *slog.Logger
-	wake     <-chan struct{}
-	ready    <-chan struct{}
-	failures map[seam.OpaqueID]string
-	// refreshed holds, per finished run, the revision its evidence was last
-	// refreshed at in this process; such a run is not refreshed again until it
-	// changes. Across starts the run artifacts' own record does the same: a
-	// finished run recorded at its revision is not read (outcome Unchanged).
-	refreshed   map[seam.OpaqueID]int64
+	ctx         context.Context
+	scan        runEvidenceScan
+	confirm     func(context.Context, seam.OpaqueID, int64) error
+	refresh     func(context.Context, seam.OpaqueID) (RunEvidenceOutcome, error)
+	await       runEvidenceAwait // nil: nothing to wait for before a sweep
+	log         *slog.Logger
+	wake        <-chan struct{}
+	ready       <-chan struct{}
+	failures    map[seam.OpaqueID]string
 	scanFailure string     // the current discovery failure, logged once
 	tally       sweepTally // this sweep's counts (run_evidence_wait.go)
 	woken       string     // why this sweep runs
@@ -35,20 +31,20 @@ type runEvidenceRefresh struct {
 	stopCause   string // cause that owns the current consecutive-stop outage
 }
 
-// A sweep visits every retained run once, including cold-start history; a
+// A sweep visits only runs with live or pending evidence; a
 // finished run whose evidence was refreshed is not visited again until its
 // record changes. A sweep runs once when the host is ready and then only when
 // a run file is written or a worker's turn or result moves, so an idle
 // application refreshes nothing. No file export blocks the
 // execution/cancellation loop or enters its backoff. The source owner
 // qualifies terminal/drained resources before exporting them.
-func startRunEvidenceRefresh(ctx context.Context, scan runEvidenceScan, refresh func(context.Context, seam.OpaqueID) (RunEvidenceOutcome, error), await runEvidenceAwait, log *slog.Logger, wake, ready <-chan struct{}) <-chan struct{} {
+func startRunEvidenceRefresh(ctx context.Context, scan runEvidenceScan, confirm func(context.Context, seam.OpaqueID, int64) error, refresh func(context.Context, seam.OpaqueID) (RunEvidenceOutcome, error), await runEvidenceAwait, log *slog.Logger, wake, ready <-chan struct{}) <-chan struct{} {
 	if refresh == nil {
 		return nil
 	}
 	done := make(chan struct{})
-	runtime := &runEvidenceRefresh{ctx: ctx, scan: scan, refresh: refresh, await: await, log: log, wake: wake, ready: ready,
-		failures: make(map[seam.OpaqueID]string), refreshed: make(map[seam.OpaqueID]int64)}
+	runtime := &runEvidenceRefresh{ctx: ctx, scan: scan, confirm: confirm, refresh: refresh, await: await, log: log, wake: wake, ready: ready,
+		failures: make(map[seam.OpaqueID]string)}
 	go func() { defer close(done); runtime.loop() }()
 	return done
 }
@@ -127,20 +123,11 @@ func (r *runEvidenceRefresh) sweep() bool {
 				return true
 			}
 			r.tally.considered++
-			if revision, done := r.refreshed[run.RunID]; done && revision == run.Revision && finishedRun(run.State) {
-				r.tally.skipped++
-				continue
-			}
 			ctx, cancel := context.WithTimeout(r.ctx, runEvidenceBudget)
-			refreshed := r.observe(ctx, run.RunID)
+			refreshed := r.observe(ctx, run.RunID, run.Revision)
 			cancel()
 			if r.ctx.Err() != nil {
 				return true
-			}
-			if refreshed && finishedRun(run.State) {
-				r.refreshed[run.RunID] = run.Revision
-			} else {
-				delete(r.refreshed, run.RunID)
 			}
 			if !refreshed {
 				r.tally.failed++
@@ -156,11 +143,14 @@ func (r *runEvidenceRefresh) sweep() bool {
 }
 
 // observe refreshes one run's evidence, counts what it did, and reports whether it succeeded.
-func (r *runEvidenceRefresh) observe(ctx context.Context, run seam.OpaqueID) bool {
+func (r *runEvidenceRefresh) observe(ctx context.Context, run seam.OpaqueID, revision int64) bool {
 	began := time.Now()
 	outcome, err := r.refresh(ctx, run)
 	if err == nil {
 		r.tally.count(outcome)
+		if outcome.Pending == "" && (outcome.Unchanged || outcome.Recorded) {
+			err = r.confirm(ctx, run, revision)
+		}
 	}
 	// Context failures are accumulated once by the sweep owner, so a large sweep cannot multiply one outage by run.
 	if isEvidenceContextFailure(err) {

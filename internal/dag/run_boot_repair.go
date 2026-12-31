@@ -54,6 +54,7 @@ func preparePinnedBootRepair(ctx context.Context, jobs *jobfiles.Store, expected
 	// Keep the original bytes, title, owner, and creation timestamp. Only
 	// the derived envelope fields are repaired; no run fact is rewritten.
 	next := current
+	next.RecoveryPending = recoveryPending(frozen)
 	next.State, next.Cause = want, cause
 	result := &runWriteAttempt{store: jobs, pin: pin, expected: current, prepared: jobfiles.PrepareActiveReplacement(next), next: frozen}
 	owned = false

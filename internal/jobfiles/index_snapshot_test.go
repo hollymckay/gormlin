@@ -191,7 +191,7 @@ func TestACompactRewriteOfAnIndexedChildIsNotAWrite(t *testing.T) {
 func TestListUnfinishedKeepsAnInterruptedChild(t *testing.T) {
 	s := testSnapshotStore(t)
 	base := testSnapshotClock()
-	interrupted := Job{ID: "child-interrupted", Kind: TrackedChildKind, State: StateInterrupted,
+	interrupted := Job{ID: "child-interrupted", Kind: TrackedChildKind, State: StateInterrupted, RecoveryPending: true,
 		Cause: "Gormlin stopped while the child was running", CreatedAt: base,
 		Body: testSnapshotBody(30<<10, "interrupted")}
 	finished := Job{ID: "child-finished", Kind: TrackedChildKind, State: StateDone,

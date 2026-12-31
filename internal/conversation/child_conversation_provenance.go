@@ -41,38 +41,20 @@ func readCommittedRollovers() committedRollovers {
 	return out
 }
 
-// spawnedChildConversationIDs names the conversations that are spawned
-// children: every recorded child origin and the context-rollover successors
-// that follow from it. Parent metadata alone is not proof: user-created forks
-// also carry parent coordinates. It reads only the links the hub holds, so it
-// never refuses the list; the error is always nil and the signature is kept
-// for its callers.
-func spawnedChildConversationIDs(_ context.Context) (map[seam.OpaqueID]struct{}, error) {
-	out := map[seam.OpaqueID]struct{}{}
-	seeds := make([]seam.OpaqueID, 0)
-	for _, rec := range allLoadedChildOrigins() {
-		id := rec.Admission.Child.ConversationID
-		out[id] = struct{}{}
-		seeds = append(seeds, id)
+// Parent coordinates alone do not distinguish forks from spawned children.
+// Check only the requested chat and its committed predecessors.
+func (s *Store) spawnedChildConversation(ctx context.Context, id seam.OpaqueID) (bool, error) {
+	chain, err := recordedConversationPredecessors(ctx, id)
+	if err != nil {
+		return false, err
 	}
-	if len(seeds) == 0 {
-		return out, nil
-	}
-	rollovers := readCommittedRollovers()
-	for _, current := range seeds {
-		for {
-			record, exists := rollovers.predecessors[current]
-			if !exists {
-				break
-			}
-			current = record.Successor.ConversationID
-			if _, seen := out[current]; seen {
-				break
-			}
-			out[current] = struct{}{}
+	for _, chat := range chain {
+		admissions, err := s.childChatAdmissions(chat)
+		if err != nil || len(admissions) > 0 {
+			return len(admissions) > 0, err
 		}
 	}
-	return out, nil
+	return false, nil
 }
 
 // recordedConversationPredecessors walks the committed rollover links back

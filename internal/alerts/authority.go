@@ -79,7 +79,12 @@ func NewAuthority(store *Store, config seam.ConfigControl, policy seam.RequestPo
 	return &Authority{store: store, config: config, policy: policy, log: log}
 }
 
-func (a *Authority) Read(ctx context.Context) (seam.AlertsView, error) {
+func (a *Authority) Read(ctx context.Context) (seam.AlertsView, error) { return a.read(ctx, false) }
+
+// ReadLive is the workspace subscription. Opening Alerts requests Read instead.
+func (a *Authority) ReadLive(ctx context.Context) (seam.AlertsView, error) { return a.read(ctx, true) }
+
+func (a *Authority) read(ctx context.Context, live bool) (seam.AlertsView, error) {
 	if a == nil || a.store == nil || a.config == nil {
 		return seam.AlertsView{}, fmt.Errorf("alerts: host authority unavailable")
 	}
@@ -87,7 +92,16 @@ func (a *Authority) Read(ctx context.Context) (seam.AlertsView, error) {
 	if err != nil {
 		return seam.AlertsView{}, err
 	}
-	projection, err := a.store.ReadProjection(ctx)
+	activation := a.activation.read()
+	runs := a.store.historyRuns
+	if live {
+		var event string
+		if activation != nil && activation.Target == seam.AlertActivationAvailable {
+			event = activation.EventID
+		}
+		runs = a.store.liveRuns(event)
+	}
+	projection, err := a.store.readProjection(ctx, runs)
 	if err != nil {
 		return seam.AlertsView{}, err
 	}
@@ -101,7 +115,7 @@ func (a *Authority) Read(ctx context.Context) (seam.AlertsView, error) {
 		}
 	}
 	asOf := time.Now().UTC()
-	out := seam.AlertsView{Revision: projection.Revision, Preferences: projection.Preferences, Events: projection.Events, Badge: badge, Activation: a.activation.read(), AsOf: asOf.Format(time.RFC3339Nano), Completeness: "complete", Ceilings: []seam.AlertCeiling{}, Channels: []seam.AlertChannelCapability{
+	out := seam.AlertsView{Revision: projection.Revision, Preferences: projection.Preferences, Events: projection.Events, Badge: badge, Activation: activation, AsOf: asOf.Format(time.RFC3339Nano), Completeness: "complete", Ceilings: []seam.AlertCeiling{}, Channels: []seam.AlertChannelCapability{
 		{Channel: seam.AlertInApp, Supported: a.inApp, Reason: inAppReason(a.inApp)},
 		{Channel: seam.AlertBadge, Supported: a.badge != nil && a.badge.Available(), Reason: taskbarReason(a.badge)},
 		{Channel: seam.AlertOSToast, Supported: toastAvailable, Reason: toastReason, Degraded: toastAvailable && sinkDegraded(a.toast)},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
@@ -55,21 +56,23 @@ func (s *Store) Events(ctx context.Context) ([]seam.AlertEvent, error) {
 	if s == nil || s.homes == nil {
 		return nil, fmt.Errorf("alerts: event authority unavailable")
 	}
-	return s.events()
+	return s.events(s.deliveryRuns)
 }
 
 // events merges events derived from the jobs home with recorded ones;
 // a recorded event wins over a derived one with the same ID.
-func (s *Store) events() ([]seam.AlertEvent, error) {
-	out, _, _, err := s.eventsTimed()
+type runSource func() ([]jobfiles.Job, error)
+
+func (s *Store) events(runs runSource) ([]seam.AlertEvent, error) {
+	out, _, _, err := s.eventsTimed(runs)
 	return out, err
 }
 
 // eventsTimed is events plus how long the Jobs-home read and the owners' derived
 // sources each took (ms), so the prime's log line says which one waited.
-func (s *Store) eventsTimed() (events []seam.AlertEvent, jobsMs, derivedMs int64, err error) {
+func (s *Store) eventsTimed(runs runSource) (events []seam.AlertEvent, jobsMs, derivedMs int64, err error) {
 	jobsStarted := time.Now()
-	derived, err := s.jobEvents()
+	derived, err := jobEvents(runs)
 	jobsMs = time.Since(jobsStarted).Milliseconds()
 	if err != nil {
 		return nil, jobsMs, 0, err
@@ -112,11 +115,8 @@ func (s *Store) eventsTimed() (events []seam.AlertEvent, jobsMs, derivedMs int64
 // a job that moves on stops being a hold on the next read. Only envelope fields
 // are read, so no run body is copied (every read of the alert list and every
 // delivery pass used to copy every Jobs run's body).
-func (s *Store) jobEvents() ([]seam.AlertEvent, error) {
-	// A run's alert comes from its envelope alone (state, cause, time), which the
-	// jobs active set holds for every DAG run: no body is read and the jobs index
-	// is not built for the badge.
-	jobs, err := s.homes.Jobs.ListTrackedEnvelopes(jobfiles.TrackedDAGKind)
+func jobEvents(runs runSource) ([]seam.AlertEvent, error) {
+	jobs, err := runs()
 	if err != nil {
 		return nil, fmt.Errorf("alerts: list dag jobs: %w", err)
 	}
@@ -141,4 +141,41 @@ func (s *Store) jobEvents() ([]seam.AlertEvent, error) {
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+func (s *Store) historyRuns() ([]jobfiles.Job, error) {
+	return s.homes.Jobs.ListEnvelopes(jobfiles.TrackedDAGKind)
+}
+
+func (s *Store) deliveryRuns() ([]jobfiles.Job, error) {
+	var exact []string
+	s.mu.Lock()
+	for event, pin := range s.discord {
+		if pin.State == "pending" && !pin.ReplayUncertain {
+			if id := eventRun(event); id != "" {
+				exact = append(exact, id)
+			}
+		}
+	}
+	s.mu.Unlock()
+	return s.homes.Jobs.LiveRunAlerts(exact)
+}
+
+// Resolving a click must not enroll the old event for a new delivery.
+func (s *Store) liveRuns(event string) runSource {
+	return func() ([]jobfiles.Job, error) {
+		var exact []string
+		if id := eventRun(event); id != "" {
+			exact = []string{id}
+		}
+		return s.homes.Jobs.LiveRunAlerts(exact)
+	}
+}
+
+func eventRun(event string) string {
+	prefix, id, _ := strings.Cut(event, ":")
+	if prefix == "run" || prefix == "failed" {
+		return id
+	}
+	return ""
 }

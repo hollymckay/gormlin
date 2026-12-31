@@ -40,7 +40,8 @@ func (h *Homes) ConversationLifecycle() *conversationlifecycle.Gate {
 	return h.lifecycle
 }
 
-// Open binds the homes to an absolute data root. Nothing is read until used.
+// Open binds the homes to an absolute root and checks Jobs layout metadata.
+// It neither lists job files nor starts or resumes an upgrade.
 func Open(root string, log *slog.Logger) (*Homes, error) {
 	files, err := filestore.New(root, log)
 	if err != nil {

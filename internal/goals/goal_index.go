@@ -3,7 +3,6 @@ package goals
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"slices"
 	"sort"
 	"time"
@@ -45,26 +44,6 @@ func (a *attribution) init() {
 	a.valid = make(map[revisionKey]struct{})
 }
 
-func (s *Store) indexed() bool { s.attr.mu.Lock(); defer s.attr.mu.Unlock(); return s.attr.built }
-
-// Only global queries wait for the boot walk. Cancelling one waiter does
-// not cancel the walk or leave other waiters with a partial result.
-func (s *Store) ensureAttributionIndex(ctx context.Context) error {
-	a := &s.attr
-	a.mu.Lock()
-	if a.built {
-		a.mu.Unlock()
-		return nil
-	}
-	r := a.building
-	if r == nil {
-		r = &indexRead{done: make(chan struct{})}
-		a.building = r
-		go s.buildIndex(r)
-	}
-	a.mu.Unlock()
-	return r.wait(ctx)
-}
 func (r *indexRead) wait(ctx context.Context) error {
 	select {
 	case <-ctx.Done():
@@ -72,94 +51,6 @@ func (r *indexRead) wait(ctx context.Context) error {
 	case <-r.done:
 		return r.err
 	}
-}
-func (s *Store) buildIndex(r *indexRead) {
-	a := &s.attr
-	started := time.Now()
-	a.mu.Lock()
-	for {
-		a.dirty = false
-		a.mu.Unlock()
-		r.err = s.indexGoals(context.Background(), nil)
-		a.mu.Lock()
-		if r.err != nil || !a.dirty {
-			break
-		}
-	}
-	a.built = r.err == nil
-	a.building = nil
-	close(r.done)
-	n, attempts, origins, convs, ops, items := len(a.rows), len(a.attempt), len(a.origin), len(a.conv), len(a.operations), len(a.items)
-	a.mu.Unlock()
-	if r.err != nil {
-		return
-	}
-	s.logEvent("goal attribution index built", "goals", n, "attempts", attempts, "origins", origins, "child_conversations", convs, "operations", ops, "inbox_items", items, "elapsed_ms", time.Since(started).Milliseconds())
-}
-
-func (s *Store) indexConversation(ctx context.Context, conversation seam.OpaqueID) error {
-	if s.indexed() {
-		return nil
-	}
-	if conversation == "" {
-		return fmt.Errorf("goals: conversation required for control lookup")
-	}
-	chain := []seam.OpaqueID{conversation}
-	if reader, ok := s.resolver.(interface {
-		GoalPredecessors(context.Context, seam.OpaqueID) ([]seam.OpaqueID, error)
-	}); ok {
-		var err error
-		chain, err = reader.GoalPredecessors(ctx, conversation)
-		if err != nil {
-			return err
-		}
-	}
-	return s.indexGoals(ctx, chain)
-}
-
-func (s *Store) indexGoals(ctx context.Context, chain []seam.OpaqueID) error {
-	files, err := s.jobs()
-	if err != nil {
-		return err
-	}
-	jobs, err := files.ListEnvelopes(KindGoal)
-	if err != nil {
-		return err
-	}
-	for _, j := range jobs {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		id := seam.OpaqueID(j.ID)
-		if chain != nil && !slices.Contains(chain, seam.OpaqueID(j.Owner.ConversationID)) {
-			// The envelope follows moves. Only the small goal body retains old
-			// conversations. Don't open an unrelated history to check them.
-			s.attr.mu.Lock()
-			_, known := s.attr.rows[id]
-			s.attr.mu.Unlock()
-			if known {
-				continue
-			}
-			job, err := s.readJob(id)
-			if isMissingGoal(err) {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			g, err := decodeGoal(job)
-			if err != nil {
-				return err
-			}
-			if !slices.ContainsFunc(chain, g.movedFrom) && !slices.Contains(chain, g.body.Original.ConversationID) {
-				continue
-			}
-		}
-		if err := s.indexOne(ctx, id); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 func (s *Store) indexOne(ctx context.Context, id seam.OpaqueID) error {
 	if err := ctx.Err(); err != nil {
@@ -288,11 +179,11 @@ func (a *attribution) linkEvents(events []seam.GoalControlEvent, add bool) {
 	}
 }
 
-func (s *Store) indexRows(owed bool) []goalRow {
+func (s *Store) stagedAccounting() []goalRow {
 	s.attr.mu.Lock()
 	var rows []goalRow
-	for _, r := range s.attr.rows {
-		if !owed || r.owes != 0 {
+	for id := range s.attr.pending {
+		if r := s.attr.rows[id]; r.owes&oweAccounting != 0 {
 			rows = append(rows, r)
 		}
 	}
@@ -303,13 +194,8 @@ func (s *Store) indexRows(owed bool) []goalRow {
 	return rows
 }
 
-// Before the boot pass reaches the working set a direct turn still needs
-// the parents that can own new work. Finished parents of a delegated chat
-// are located through its admission's source, not a global history walk.
+// Finished parents are located by exact reverse links.
 func (s *Store) indexWorking(ctx context.Context) error {
-	if s.indexed() {
-		return nil
-	}
 	jobs, err := s.goalJobs()
 	if err != nil {
 		return err
@@ -370,7 +256,7 @@ func (s *Store) childOwner(ctx context.Context, origin seam.OpaqueID) (seam.Opaq
 	if id, ok := s.originOwnerOf(origin); ok {
 		return id, nil
 	}
-	if err := s.ensureAttributionIndex(ctx); err != nil {
+	if err := s.indexLinks(ctx, "origin", origin); err != nil {
 		return "", err
 	}
 	id, _ := s.originOwnerOf(origin)

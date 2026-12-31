@@ -91,7 +91,13 @@ func (s *Store) Publish(ctx context.Context, id seam.DAGWorkerIdentity, workspac
 	}
 	var existing Proposal
 	var found bool
-	if err := s.book.with(func() (e error) { existing, found, e = s.book.replay(id); return }); err != nil || found {
+	if err := s.book.with(func() (e error) {
+		if e = s.book.loadKey(callKey(string(id.OperationID), id.ToolCallID)); e != nil {
+			return e
+		}
+		existing, found, e = s.book.replay(id)
+		return
+	}); err != nil || found {
 		return existing, err
 	}
 	target, supersedes, err := s.qualifyPublication(ctx, id, request.FeedbackItemID)
@@ -118,7 +124,7 @@ func (s *Store) Publish(ctx context.Context, id seam.DAGWorkerIdentity, workspac
 		return Proposal{}, err
 	}
 	var proposal Proposal
-	err = s.book.admit(func() error {
+	err = s.book.admitTo(string(target.RunID), func() error {
 		var e error
 		if existing, found, e = s.book.replay(id); e != nil || found {
 			return e
@@ -175,6 +181,9 @@ func (s *Store) readProposal(ctx context.Context, proposalID seam.OpaqueID, whol
 	}
 	var proposal Proposal
 	err := s.book.with(func() error {
+		if err := s.book.loadKey("proposal:" + string(proposalID)); err != nil {
+			return err
+		}
 		row, e := s.book.proposal(string(proposalID), "")
 		if e != nil {
 			return e
@@ -202,13 +211,16 @@ func (s *Store) CanCleanupWorktree(ctx context.Context, runID, taskID, attemptID
 	}
 	allowed := true
 	err := s.book.with(func() error {
+		rows, err := s.book.cleanup(string(runID))
+		if err != nil {
+			return err
+		}
 		found := false
-		for _, row := range s.book.proposals {
-			p := row.Proposal
-			if p.RunID != runID || p.TaskID != taskID || p.AttemptID != attemptID || p.Worktree == nil {
+		for _, p := range rows {
+			if p.Task != taskID || p.Attempt != attemptID {
 				continue
 			}
-			if row.Principal != principal || (proposalID != "" && p.ID != proposalID) {
+			if p.Principal != principal || (proposalID != "" && p.ID != proposalID) {
 				return errors.New("review: cleanup proposal identity changed")
 			}
 			found = true

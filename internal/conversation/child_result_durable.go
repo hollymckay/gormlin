@@ -14,7 +14,7 @@ import (
 var childJobMu sync.Mutex
 
 // updateChildJobBody rewrites the childOriginRecord body of a child's job file
-// through the jobs home writer, leaving the envelope as it is.
+// through the jobs home writer, refreshing the recovery bit with the body.
 func (s *Store) updateChildJobBody(origin seam.OpaqueID, mutate func(*childOriginRecord)) error {
 	return s.updateChildJobBodyChecked(origin, func(rec *childOriginRecord) error {
 		mutate(rec)
@@ -78,6 +78,7 @@ func (s *Store) updateChildJobBodyOnce(ctx context.Context, origin seam.OpaqueID
 	if next.Body, err = json.Marshal(rec); err != nil {
 		return false, fmt.Errorf("conversation: encoding child job %s: %w", origin, err)
 	}
+	next.RecoveryPending = childRecoveryPending(next, rec)
 	next = jobfiles.PrepareActiveReplacement(next)
 	if beforeWrite != nil {
 		if err = beforeWrite(next); err != nil {

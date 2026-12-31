@@ -29,25 +29,40 @@ type rosterTrace struct {
 	walkID        string
 }
 
+// Retain only the fields a row consumes, not input, results, grant or delivery.
+type rosterCheckedChild struct {
+	seq uint64
+	row childOriginRecord
+}
+
+func rosterProjection(rec childOriginRecord) (out childOriginRecord) {
+	a := rec.Admission
+	out.Admission = seam.ChildAdmission{WorkOriginID: a.WorkOriginID, OperationID: a.OperationID, Child: a.Child, Source: a.Source, RootConversationID: a.RootConversationID, CreatedAt: a.CreatedAt, Producer: a.Producer, ProducerRevision: a.ProducerRevision}
+	out.Command.Title = rec.Command.Title
+	out.Command.RouteModel = rec.Command.RouteModel
+	out.Command.Upstream = rec.Command.Upstream
+	return out
+}
+
 // rosterBodyChecks are the child assignment bodies a roster scan decoded,
 // each with the jobfiles read it came from (RetainedEntry.ReadSeq). A body
 // listed again with the same read is not decoded again.
 type rosterBodyChecks struct {
 	mu   sync.Mutex
-	seqs map[seam.OpaqueID]uint64
+	seqs map[seam.OpaqueID]rosterCheckedChild
 }
 
-func (c *rosterBodyChecks) snapshot() map[seam.OpaqueID]uint64 {
+func (c *rosterBodyChecks) snapshot() map[seam.OpaqueID]rosterCheckedChild {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := make(map[seam.OpaqueID]uint64, len(c.seqs))
+	out := make(map[seam.OpaqueID]rosterCheckedChild, len(c.seqs))
 	for id, seq := range c.seqs {
 		out[id] = seq
 	}
 	return out
 }
 
-func (c *rosterBodyChecks) replace(seqs map[seam.OpaqueID]uint64) {
+func (c *rosterBodyChecks) replace(seqs map[seam.OpaqueID]rosterCheckedChild) {
 	c.mu.Lock()
 	c.seqs = seqs
 	c.mu.Unlock()

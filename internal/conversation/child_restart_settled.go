@@ -1,8 +1,6 @@
 package conversation
 
 import (
-	"encoding/json"
-
 	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -32,6 +30,9 @@ const (
 // captured result's disposition is recorded: nothing of it is owed.
 func startSettledBy(job jobfiles.Job, rec childOriginRecord) (evidence, cause string) {
 	if rec.RestartSettled != nil {
+		if startInterruptionOwed(job.State, rec) {
+			return "", RestartLeftUnfinished
+		}
 		return RestartSettledAtStart, ""
 	}
 	if !childJobStateFinished(job.State) {
@@ -66,10 +67,11 @@ func (s *Store) childStartEvidence(origin seam.OpaqueID) (string, error) {
 	if err != nil || archived {
 		return "", err
 	}
-	var rec childOriginRecord
-	if err = json.Unmarshal(job.Body, &rec); err != nil {
+	rec, err := decodeChildAssignment(job)
+	if err != nil {
 		return "", err
 	}
+	rec.collapseResultRows()
 	evidence, _ := startSettledBy(job, rec)
 	return evidence, nil
 }
@@ -131,9 +133,9 @@ func childJobStateFinished(state string) bool {
 	return state == jobfiles.StateDone || state == jobfiles.StateFailed || state == jobfiles.StateCancelled
 }
 
-// childLoadedAtStart reports whether a child assignment was read from disk at
-// start. Such a child has no invocation in this process and never gets one,
-// so its assignment job is its whole record.
+// childLoadedAtStart reports whether a roster assignment predates this process
+// (including cold records never put in the runtime books). Its assignment
+// is its whole record unless ResumeOpenTask has enrolled it here.
 func (s *Store) childLoadedAtStart(origin seam.OpaqueID) bool {
 	st, err := s.children()
 	if err != nil {
@@ -142,5 +144,6 @@ func (s *Store) childLoadedAtStart(origin seam.OpaqueID) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	_, boot := st.bootOrigins[origin]
-	return boot
+	_, current := st.origins[origin]
+	return boot || !current
 }

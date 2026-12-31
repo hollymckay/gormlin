@@ -23,6 +23,11 @@ func (s *Store) persistRunFile(r, prior *runDoc, notices *[]func()) (attempted b
 	if err != nil {
 		return false, nil, err
 	}
+	if prior == nil || prior.GoalID != r.GoalID {
+		if err := linkGoalRun(s.homes.Files, r); err != nil {
+			return false, nil, err
+		}
+	}
 	body, err := json.Marshal(r)
 	if err != nil {
 		return false, nil, err
@@ -49,7 +54,7 @@ func (s *Store) persistRunFile(r, prior *runDoc, notices *[]func()) (attempted b
 			panic(original)
 		}
 	}()
-	err = jobs.WriteDeferred(jobfiles.Job{ID: string(r.RunID), Kind: kindDAG, Title: r.Title, State: state, Cause: runCause(r, state), CreatedAt: created,
+	err = jobs.WriteDeferred(jobfiles.Job{ID: string(r.RunID), Kind: kindDAG, Title: r.Title, State: state, RecoveryPending: recoveryPending(r), Cause: runCause(r, state), CreatedAt: created,
 		Owner: jobfiles.Owner{ConversationID: string(r.Parent.ConversationID), StandingAgentID: string(r.Parent.StandingAgentID)}, Body: body}, &notice)
 	return notice != nil && err != nil, nil, err
 }

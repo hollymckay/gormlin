@@ -32,7 +32,7 @@ type discordAttempt struct {
 func (s *Store) PrimeChannelDelivery(ctx context.Context, channel seam.AlertChannel) error {
 	s.loadDeliveryLog()
 	read := time.Now()
-	events, jobsMs, derivedMs, err := s.eventsTimed()
+	events, jobsMs, derivedMs, err := s.eventsTimed(s.deliveryRuns)
 	if err != nil {
 		return err
 	}
@@ -42,6 +42,9 @@ func (s *Store) PrimeChannelDelivery(ctx context.Context, channel seam.AlertChan
 	defer s.flushPin(push)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if channel == seam.AlertDiscord {
+		s.discordPrimed = now
+	}
 	primed := 0
 	for _, event := range events {
 		key := deliveryKey(event.ID, channel)

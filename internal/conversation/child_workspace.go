@@ -22,6 +22,9 @@ func (s *Store) InheritChildWorkspace(ctx context.Context, producer *WorkProduce
 	if err != nil {
 		return err
 	}
+	if s.childLoadedAtStart(originID) {
+		return admissionConflict("workspace_child_not_fresh", "Workspace inheritance cannot change a retained child assignment.")
+	}
 	if err = producer.validator(ctx, producer.identity, evidence.Receipt.ProducerRevision); err != nil {
 		return err
 	}

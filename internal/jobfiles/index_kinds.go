@@ -3,7 +3,7 @@ package jobfiles
 import "time"
 
 // awaitActiveLocked returns with mu held and every kind's jobs in s.active (s.allIndexed): what a listing of all
-// kinds, the active-set rebuild and the boot's background build need. It builds the kinds not built yet one after
+// kinds needs. It builds the kinds not built yet one after
 // another, releasing mu while each folder is read. A kind built by another caller meanwhile is joined, not read
 // again. The trigger the caller set (s.indexTrigger) names every kind build it starts.
 func (s *Store) awaitActiveLocked() error {
@@ -43,23 +43,18 @@ func (s *Store) awaitActiveLocked() error {
 	return nil
 }
 
-// markAllIndexedLocked records that every kind is in the index and runs what waited for that: the active set's
-// adoption of the full index. It returns the logs, to run once mu is released.
+// The history index never replaces the recovery set: listing failures must not lose work.
 func (s *Store) markAllIndexedLocked(kinds []string, trigger string, started time.Time) []func() {
 	s.allIndexed = true
 	s.indexDropCause = ""
 	if s.active == nil {
 		s.active = make(map[string]*JobSnapshot)
 	}
-	var logs []func()
-	if after := s.asetAdoptLocked(s.active, s.indexedBytes, started); after != nil {
-		logs = append(logs, after)
-	}
 	jobs, bytes := len(s.active), s.indexedBytes
-	return append(logs, func() {
+	return []func(){func() {
 		s.log.Info("jobs index built for every kind", "module", "jobs", "kinds", len(kinds), "jobs", jobs, "bytes", bytes, "trigger", trigger,
 			"elapsed_ms", time.Since(started).Milliseconds())
-	})
+	}}
 }
 
 // indexPutLocked records a committed envelope write. Before the kind's index exists the write is kept in its
@@ -69,7 +64,9 @@ func (s *Store) indexPutLocked(job Job) {
 }
 
 func (s *Store) indexPutEnvelopeLocked(job Job, committed bool) {
-	s.asetPutLocked(job)
+	if committed {
+		s.asetPutLocked(job)
+	}
 	if committed && job.Kind == TrackedDAGKind {
 		s.dagSummaryChangedLocked(job.ID, job)
 	}
@@ -97,6 +94,21 @@ func (s *Store) indexRemoveLocked(id, kind string) {
 		s.dagSummaryChangedLocked(id, Job{})
 	}
 	s.asetRemoveLocked(id)
+	s.removeHistoryLocked(id, kind)
+}
+
+// A command hold is checked in either home. Do not withdraw its reservation
+// just because it is no longer in active history.
+func (s *Store) indexArchivedLocked(job Job) {
+	if job.Kind != "command" {
+		s.indexRemoveLocked(job.ID, job.Kind)
+		return
+	}
+	s.removeHistoryLocked(job.ID, job.Kind)
+	s.asetPutLocked(job)
+}
+
+func (s *Store) removeHistoryLocked(id, kind string) {
 	switch {
 	case s.indexedKinds[kind]:
 		delete(s.active, id)
@@ -107,8 +119,8 @@ func (s *Store) indexRemoveLocked(id, kind string) {
 
 // dropIndexLocked forgets the index of every kind because a write's outcome is unknown; builds running now are
 // stale and are discarded at their swap. cause is logged by the next build.
-func (s *Store) dropIndexLocked(cause string) {
-	s.asetDropLocked(cause)
+func (s *Store) dropIndexLocked(id, cause string) {
+	s.uncertainRecoveryLocked(id)
 	s.active, s.indexedKinds, s.allIndexed, s.indexedBytes = nil, nil, false, 0
 	s.indexDropCause = cause // logged by the next build; never log under mu (a log handler may list jobs)
 	for _, b := range s.builds {

@@ -84,14 +84,9 @@ func commandJobResults(ctx context.Context, authority *jobcontrol.Authority, con
 	return store, conversation.NewJobResultPublisher(conversations, store), nil
 }
 
-// recoverCommandJobResults runs the bounded recovery pass for results owed from before this start: for up
-// to 64 retained terminal jobs whose delivery is not settled (pending, held that can change, or enrolled
-// without its saved publication) it queues the result. An enrolled result with its saved publication is
-// delivered and is neither read nor queued again. It blocks until the pass ends, so start it with `go` after
-// Publish, passing the outbox commandJobResults returned. It logs its own outcome
-// (INFO "job result rebuild complete" or WARN "job result rebuild failed"); a failure leaves the
-// delivery pump working, since the pump's own recovery pass covers the same ground. When the pass ends it warms the
-// archived-job index (Store.WarmArchived) in the same goroutine.
+// recoverCommandJobResults runs the bounded recovery pass after Publish. It
+// examines up to 64 outstanding results; the delivery pump also catches up.
+// Archive history belongs to the Jobs view and run evidence, not this pass.
 func recoverCommandJobResults(ctx context.Context, outbox seam.JobResultOutbox, log *slog.Logger) {
 	store, ok := outbox.(*jobs.Store)
 	if !ok {
@@ -100,7 +95,4 @@ func recoverCommandJobResults(ctx context.Context, outbox seam.JobResultOutbox, 
 		return
 	}
 	_, _ = store.RecoverOutbox(ctx) // outcome and cause are logged by RecoverOutbox
-	// Then read the archived command jobs the job list and DAG run evidence show, so the first Jobs panel open after
-	// boot finds them in memory instead of waiting for the archive (logged as "archived command jobs indexed").
-	store.WarmArchived(ctx)
 }

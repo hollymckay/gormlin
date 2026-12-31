@@ -90,6 +90,8 @@ func (c DAGTaskCommand) RetainedReviewRuling() bool {
 }
 
 type DAGQuery struct {
+	// SessionOnly serves live holds and task announcements without opening history.
+	SessionOnly         bool            `json:"session_only,omitempty"`
 	HoldsAfterSequence  int64           `json:"holds_after_sequence,omitempty"`
 	HoldLimit           int             `json:"hold_limit,omitempty"`
 	IncludeSettledHolds bool            `json:"include_settled_holds,omitempty"`

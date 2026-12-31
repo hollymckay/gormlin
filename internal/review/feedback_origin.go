@@ -22,6 +22,13 @@ func (s *Store) feedbackResourceID(_ context.Context, id seam.DAGWorkerIdentity,
 	}
 	var matches []seam.OpaqueID
 	err := s.book.with(func() error {
+		key := "operation:" + string(id.OperationID)
+		if selectedItem != "" {
+			key = "item:" + string(selectedItem)
+		}
+		if err := s.book.loadKey(key); err != nil {
+			return err
+		}
 		for _, a := range s.book.actions {
 			if a.Action != "request_changes" {
 				continue

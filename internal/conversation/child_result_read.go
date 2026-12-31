@@ -27,12 +27,11 @@ func readChildSnapshot(_ context.Context, producer *WorkProducer, resultID seam.
 	if err != nil {
 		return out, err
 	}
-	st.mu.Lock()
-	obs, ok := st.results[resultID]
-	if ok {
-		out = childResultSnapshot{obs: obs}
+	_, obs, ok, err := producer.store.childResultHeader(st, resultID)
+	if err != nil {
+		return out, err
 	}
-	st.mu.Unlock()
+	out = childResultSnapshot{obs: obs}
 	if err = checkPendingChildCaptureResult(root, resultID); err != nil {
 		return childResultSnapshot{}, err
 	}
@@ -93,9 +92,6 @@ func (s *Store) ReadPendingChildResults(ctx context.Context, producer *WorkProdu
 	}
 	st, err := s.children()
 	if err != nil {
-		return out, err
-	}
-	if err = s.prepareChildResultSequence(ctx, st); err != nil {
 		return out, err
 	}
 	st.mu.Lock()

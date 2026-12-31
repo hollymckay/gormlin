@@ -10,7 +10,7 @@ import (
 )
 
 // Canonical usage is the durable source. This coalesced notification set only
-// wakes its accounting consumer; startup reconciliation repairs a missed wake.
+// wakes its accounting consumer; an exact detail read repairs a missed wake.
 type goalUsageObserver struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -88,24 +88,7 @@ func (o *goalUsageObserver) Close() {
 func (o *goalUsageObserver) run() {
 	defer close(o.done)
 	o.settleStaleCancellations()
-	o.reconcileChildAttribution()
-	// Only queued work, never a walk of finished goals.
-	for cursor := ""; o.ctx.Err() == nil; {
-		next, err := o.runtime.ReconcileCompletionAccountingPage(o.ctx, cursor, 25)
-		if err != nil {
-			if o.ctx.Err() == nil {
-				o.log.Warn("goal accounting startup recovery failed", "module", "goals", "cause_type", "completion_accounting_recovery_failed", "cause", err.Error(), "effect", "goal_usage_not_settled_until_next_recovery")
-			}
-		}
-		if next == "" {
-			break
-		}
-		if next == cursor {
-			o.log.Error("goal accounting recovery cursor repeated", "module", "goals", "cause_type", "recovery_cursor_repeated", "effect", "completion_accounting_recovery_stopped_early")
-			break
-		}
-		cursor = next
-	}
+	o.log.Info("goal accounting observer ready", "module", "goals", "receipt", true, "recovery", "on_exact_goal_open")
 	for {
 		select {
 		case <-o.ctx.Done():
@@ -143,18 +126,4 @@ func (o *goalUsageObserver) settleStaleCancellations() {
 	if err := o.runtime.SettleStaleCancellations(o.ctx, o.principal, o.log); err != nil && o.ctx.Err() == nil {
 		o.log.Warn("goal stop cancellation settlement failed", "module", "goals", "cause_type", "cancellation_settlement_failed", "cause", err.Error(), "effect", "stopped_goal_cancellation_left_pending")
 	}
-}
-
-func (o *goalUsageObserver) reconcileChildAttribution() {
-	err := o.runtime.ReconcileUsageAttribution(o.ctx, 25)
-	counts := o.runtime.LastAttributionRecovery()
-	if err != nil {
-		if o.ctx.Err() == nil {
-			o.log.Warn("goal child usage attribution recovery failed", "module", "goals", "cause_type", "usage_attribution_recovery_failed", "cause", err.Error(), "effect", "child_usage_not_attributed_until_next_recovery",
-				"candidates", counts.Candidates, "newly_attributed", counts.NewlyAttributed, "incomplete", counts.Incomplete, "not_attributable", counts.NotAttributable)
-		}
-		return
-	}
-	o.log.Info("goal child usage attribution recovery finished", "module", "goals", "receipt", true, "candidates", counts.Candidates, "newly_attributed", counts.NewlyAttributed,
-		"already_attributed", counts.AlreadyAttributed, "no_usage_attempts", counts.NoUsageAttempts, "incomplete", counts.Incomplete, "conflict", counts.Conflict, "not_attributable", counts.NotAttributable)
 }

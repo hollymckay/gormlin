@@ -149,6 +149,24 @@ gormlin --data-root D:\gormlin --adopt-profile-from C:\old\profile
 
 The source is only read, never changed, so close the application that owns it first. If the destination already holds an initialized profile, Gormlin leaves it exactly as it is and starts with it. The source and destination folders may not overlap. If the source is not a folder, or the copy fails, Gormlin does not start. Nothing is searched for: a profile is copied only when you name it.
 
+## Upgrading a Jobs profile
+
+Older job files do not say which finished jobs still owe a result, a cancellation or other work. Before starting this build on an older profile, quit Gormlin, back up the entire profile and keep the previous binary. Run the **new** binary from a terminal:
+
+```text
+gormlin --prepare-job-recovery
+```
+
+Use `--data-root <folder>` with that command if you normally specify a profile. No other flags are needed. The command requires exclusive access. It sorts files left directly in `jobs/` and `jobs/archive/` by job kind. It also recovers jobs left in `.jobs-bulk`, `.archive-bulk` or an archive carried inside a kind folder, even if the old move plan is gone and new jobs have been saved. If two copies of a job conflict, it stops and keeps both. It then files older archives by month (except commands), reads retained jobs including archives to build indexes, and exits without opening a window, starting workers or delivering results.
+
+A log, action history or stamp with no job file does not stop the upgrade. Preparation keeps these loose files in `jobs/.leftovers/` or `jobs/archive/.leftovers/` rather than guessing which kind owned them. Review them on the [Board under Archived jobs](work.md#archived-jobs).
+
+An interrupted folder move can also carry temporary files from unfinished writes or other regular files such as `.DS_Store`. Preparation saves these outside Jobs, under their original paths in a new `jobs-preserved-<number>/` folder in the data root. The terminal reports the folder name. For example, `jobs/.archive-bulk/.abc.archived.123.tmp` stays at that same path inside the new folder. Gormlin does not use these files as jobs or stamps. A malformed job file still stops preparation.
+
+Normal startup checks the indexes instead of searching for old files or resuming an upgrade. If Gormlin asks for preparation, run it even if you prepared the profile with an earlier build: that build could have missed jobs after a failed move. A fresh profile with no `jobs/` folder needs no preparation.
+
+Wait for `prepared job recovery` and exit code 0 before starting normally. If preparation fails, correct the reported cause and run it again with Gormlin closed. Keep the pending marker, any folder move plan and the files it moved in place for the retry. Do not create an empty index: that can hide unfinished work. If you roll back, restore the matching profile backup with Gormlin closed; running an older writer can invalidate the new indexes.
+
 ## First run
 
 On a fresh data root Gormlin opens a setup conversation. The left side explains that setup is **SKIPPABLE** and that it can be opened again from Admin; chat needs a provider connection and a model choice before it can send a message. Setup has these steps, with **Skip setup** at the bottom of every one. If you close Gormlin before setup is finished or skipped, the next start goes on with it, with the account you connected already chosen:
@@ -186,6 +204,7 @@ Flags go after the program name, for example `gormlin --data-root D:\trial`. `--
 
 | Flag | Meaning |
 | --- | --- |
+| `--prepare-job-recovery` | [Prepare an older Jobs profile](#upgrading-a-jobs-profile) offline and exit. May be combined only with `--data-root`. |
 | `--no-window` | Boot headless: run the start-up stages without opening the window. |
 | `--no-activation-registration` | Windows diagnostics only. On a windowed launch, skip only registration of the OS `gormlin:` protocol handler. The local single-instance listener and routing for activations already delivered to this process remain active. This does not disable unrelated startup effects or network activity. A run with this flag cannot qualify normal Windows OS notification/link activation; qualify that separately with the default launch. |
 | `--dump-transcript` | Print the standing main transcript as unredacted JSON and exit. Stored message bodies may contain secrets or sensitive information; review the output before sharing. It makes no configuration writes, so it cannot be combined with `--debug`, `--tool-face` or `--net-log`; it also cannot adopt a profile, so `--adopt-profile-from` is refused with it. |

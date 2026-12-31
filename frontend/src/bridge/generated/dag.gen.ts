@@ -248,6 +248,7 @@ export interface DAGOrdinaryOrphanRetryReceipt {
 }
 
 export interface DAGQuery {
+  readonly session_only?: boolean;
   readonly holds_after_sequence?: number;
   readonly hold_limit?: number;
   readonly include_settled_holds?: boolean;

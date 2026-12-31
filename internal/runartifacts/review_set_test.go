@@ -34,6 +34,11 @@ func TestRunReviewSetNeedsNoFileContentsAndLands(t *testing.T) {
 	if err := host.Load(); err != nil {
 		t.Fatal(err)
 	}
+	// Open the run before withholding the file: startup no longer reads
+	// historical proposals. The manifest must suffice after this point.
+	if _, err := f.reviews.RunReview(ctx, "p", boundRun); err != nil {
+		t.Fatal(err)
+	}
 	location, one := canonicalLocationID(repo, "workspace", "a.txt"), 1
 	ref := seam.RunReviewSetRef{RunID: boundRun, SnapshotID: "snap-set", SourceSetID: "set", CatalogRevision: 1, Digest: strings.Repeat("a", 64)}
 	f.store.mem.putSnapshot("p", catalogSnapshot{RunID: boundRun, SnapshotID: ref.SnapshotID, Revision: 1, UncommittedCount: &one,

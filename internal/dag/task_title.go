@@ -2,6 +2,7 @@ package dag
 
 import (
 	"context"
+	"errors"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -26,6 +27,17 @@ func (s *Store) TaskTitle(_ context.Context, runID, taskID seam.OpaqueID) (strin
 	}
 	r, ok := s.reg.runs[runID]
 	if !ok {
+		run, _, err := s.exactRun(runID)
+		if err != nil {
+			var typed seam.TypedError
+			if errors.As(err, &typed) && typed.UnderlyingCause.Type == "run_missing" {
+				return "", nil
+			}
+			return "", err
+		}
+		if t := run.task(taskID); t != nil {
+			return t.Spec.Title, nil
+		}
 		return "", nil
 	}
 	for _, t := range r.tasks {

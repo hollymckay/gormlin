@@ -14,9 +14,9 @@ type alertProjection struct {
 	Badge       seam.AlertBadgeObservation
 }
 
-// ReadProjection reads preferences, events, Discord delivery state and the
+// readProjection reads preferences, events, Discord delivery state and the
 // current hold count at one moment from settings, jobs and process memory.
-func (s *Store) ReadProjection(ctx context.Context) (alertProjection, error) {
+func (s *Store) readProjection(ctx context.Context, runs runSource) (alertProjection, error) {
 	if s == nil || s.homes == nil {
 		return alertProjection{}, fmt.Errorf("alerts: projection authority unavailable")
 	}
@@ -28,7 +28,7 @@ func (s *Store) ReadProjection(ctx context.Context) (alertProjection, error) {
 	if out.Preferences, err = s.readPreferences(); err != nil {
 		return out, err
 	}
-	if out.Events, err = s.events(); err != nil {
+	if out.Events, err = s.events(runs); err != nil {
 		return out, err
 	}
 	s.attachDiscordReceipts(out.Events)
@@ -42,6 +42,9 @@ func (s *Store) attachDiscordReceipts(events []seam.AlertEvent) {
 	for i := range events {
 		if pin, ok := s.discord[events[i].ID]; ok {
 			events[i].DiscordDelivery = &seam.AlertDeliveryReceipt{State: seam.AlertDeliveryState(pin.State), Reason: pin.LastError, ObservedAt: pin.UpdatedAt}
+		} else if s.discordPrimed != "" && eventRun(events[i].ID) != "" && events[i].ObservedAt < s.discordPrimed {
+			// Historical runs were skipped at prime. Render that fact on demand.
+			events[i].DiscordDelivery = &seam.AlertDeliveryReceipt{State: "skipped_startup", ObservedAt: s.discordPrimed}
 		}
 	}
 }

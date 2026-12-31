@@ -46,7 +46,7 @@ func preparePinnedRunCreate(ctx context.Context, jobs *jobfiles.Store, run *runD
 	}
 	state := envelopeState(frozen)
 	prepared := jobfiles.PrepareAbsentJob(jobfiles.Job{ID: string(frozen.RunID), Kind: kindDAG, Title: frozen.Title,
-		State: state, Cause: runCause(frozen, state), CreatedAt: parseTime(frozen.CreatedAt),
+		State: state, RecoveryPending: recoveryPending(frozen), Cause: runCause(frozen, state), CreatedAt: parseTime(frozen.CreatedAt),
 		Owner: jobfiles.Owner{ConversationID: string(frozen.Parent.ConversationID), StandingAgentID: string(frozen.Parent.StandingAgentID)}, Body: body})
 	pin, err := jobs.BeginFinalization(prepared.ID)
 	if err != nil {

@@ -11,11 +11,11 @@ import (
 func (s *Store) archiveFiles() (*TranscriptFiles, error) { return settledFiles(s.transcriptFiles) }
 
 // conversationKind says what an operator would call the conversation.
-func conversationKind(ctx context.Context, f conversationFacts) string {
-	if spawned, err := spawnedChildConversationIDs(ctx); err == nil {
-		if _, ok := spawned[f.ConversationID]; ok {
-			return "child"
-		}
+func (s *Store) conversationKind(ctx context.Context, f conversationFacts) string {
+	if spawned, err := s.spawnedChildConversation(ctx, f.ConversationID); err != nil {
+		childLog(s).Warn("conversation.child.archive_kind_unavailable", "module", "conversation", "conversation_id", f.ConversationID, "cause", err.Error())
+	} else if spawned {
+		return "child"
 	}
 	if f.Parent != nil {
 		return "branch"
@@ -137,7 +137,7 @@ func (s *Store) UnarchiveConversation(ctx context.Context, cmd seam.Conversation
 	if err != nil {
 		return s.refuseArchive("unarchive", cmd, err)
 	}
-	rep := seam.ConversationArchiveReply{ConversationID: cmd.ConversationID, Action: "unarchive", Title: facts.Title, Kind: conversationKind(ctx, facts)}
+	rep := seam.ConversationArchiveReply{ConversationID: cmd.ConversationID, Action: "unarchive", Title: facts.Title, Kind: s.conversationKind(ctx, facts)}
 	if !archived {
 		removed, dupErr := files.dropArchivedDuplicate(string(cmd.ConversationID))
 		if dupErr != nil {
@@ -239,7 +239,7 @@ func (s *Store) deleteQuiet(ctx context.Context, cmd seam.ConversationArchiveCom
 			return s.refuseArchive("delete", cmd, archiveConversationKept("The conversation is no longer archived in this month."))
 		}
 	}
-	rep := seam.ConversationArchiveReply{ConversationID: cmd.ConversationID, Action: "delete", Title: facts.Title, Kind: conversationKind(ctx, facts)}
+	rep := seam.ConversationArchiveReply{ConversationID: cmd.ConversationID, Action: "delete", Title: facts.Title, Kind: s.conversationKind(ctx, facts)}
 	release, err := acquireChoiceTransaction(ctx, cmd.ConversationID)
 	if err != nil {
 		return s.refuseArchive("delete", cmd, err)

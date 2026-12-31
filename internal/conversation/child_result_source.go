@@ -40,6 +40,12 @@ func (s *Store) readChildOriginEvidence(ctx context.Context, producer *WorkProdu
 			rec, found = st.recoveredOrigins[originID]
 		}
 		st.mu.Unlock()
+		if !found {
+			rec, found, err = s.coldChild(originID, false)
+			if err != nil {
+				return childOriginEvidence{}, err
+			}
+		}
 		if found {
 			adm := rec.Admission
 			return childOriginEvidence{Origin: dispatchOrigin{kind: "child", operationID: adm.OperationID, target: adm.Child,

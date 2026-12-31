@@ -84,11 +84,16 @@ func (s *Store) RecordGoalContinuationAdmission(ctx context.Context, admission s
 	return s.save(g)
 }
 
-// AttributeUsageAttempt attributes a usage attempt to a goal at a revision and role. The attempt is staged in
-// memory and written with the goal's next save or the flush timer (attribution_batch.go); no goal is decoded
-// to decide it: the attempt index names the goal that already holds it. Nothing is logged per attempt; the
-// write logs "goal usage attribution flushed".
+// AttributeUsageAttempt must leave a durable fact before provider handoff.
+// Release the cross-goal decision lock before flushing the exact goal.
 func (s *Store) AttributeUsageAttempt(ctx context.Context, goalID seam.OpaqueID, revision uint64, attempt seam.OpaqueID, role string) error {
+	if err := s.stageUsageAttempt(ctx, goalID, revision, attempt, role); err != nil {
+		return err
+	}
+	return s.flushGoalAttribution(goalID, "before_dispatch")
+}
+
+func (s *Store) stageUsageAttempt(ctx context.Context, goalID seam.OpaqueID, revision uint64, attempt seam.OpaqueID, role string) error {
 	if goalID == "" || attempt == "" || (role != "primary" && role != "delegated") {
 		return fmt.Errorf("goals: exact goal, attempt, and supported work role required")
 	}
@@ -96,7 +101,7 @@ func (s *Store) AttributeUsageAttempt(ctx context.Context, goalID seam.OpaqueID,
 	s.cross.link.Lock()
 	defer s.cross.link.Unlock()
 	// The provider boundary just admitted a fresh attempt (message/policy_admission.go).
-	// Recovery of historical attempts checks the complete ownership table instead.
+	// Historical repairs check exact reverse links before taking this lock.
 	if err := s.indexOne(ctx, goalID); err != nil {
 		return err
 	}

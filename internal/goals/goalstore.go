@@ -110,7 +110,7 @@ func (s *Store) decode(ctx context.Context, job jobfiles.Job, keep bool) (*goal,
 	if err = s.hist.attach(ctx, g, keep); err != nil {
 		return nil, err
 	}
-	if keep && g.hist.isLegacy() {
+	if keep && g.body.State != seam.GoalPaused && g.hist.isLegacy() {
 		s.moveLegacyInBackground(g.id())
 	}
 	return g, nil
@@ -158,7 +158,7 @@ func (s *Store) save(g *goal) error {
 		s.logEvent("goal usage attribution flushed", "goal_id", string(id), "attempts", n, "bytes", out.fileBytes, "history_bytes_appended", out.appended,
 			"elapsed_ms", time.Since(started).Milliseconds(), "trigger", trigger)
 	}
-	s.logEvent("goal saved", "goal_id", string(id), "file_written", out.fileWritten, "file_bytes", out.fileBytes, "history_records", out.records,
+	s.logEvent("goal saved", "goal_id", string(id), "file_written", out.fileWritten, "recovery_pending", g.read.RecoveryPending, "file_bytes", out.fileBytes, "history_records", out.records,
 		"history_bytes_appended", out.appended, "history_bytes", out.historyBytes, "usage_attempts_flushed", n, "trigger", trigger,
 		"elapsed_ms", time.Since(started).Milliseconds())
 	s.noteSlow("save", id, out.fileBytes+int(out.historyBytes), time.Since(started))

@@ -34,16 +34,6 @@ func qualifyPriorAttribution(g *goal, verified seam.GoalUsageAttributionRepair) 
 	return changed
 }
 
-func qualifyUnprovenAttribution(g *goal, observation seam.GoalUsageAttributionRepair) bool {
-	changed := false
-	for _, m := range g.body.Memberships {
-		if m.OriginID == observation.Candidate.WorkOriginID && m.SourceOperationID != "" {
-			changed = markAttributionUnallocated(g, m.AttemptID, "prior child attribution cannot be requalified", observation.ObservedAt) || changed
-		}
-	}
-	return changed
-}
-
 func markAttributionUnallocated(g *goal, attempt seam.OpaqueID, reason string, at time.Time) bool {
 	for _, item := range g.body.Unallocated {
 		if item.AttemptID == attempt {

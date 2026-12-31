@@ -20,6 +20,9 @@ func (s *Store) AppendGoalAccountingSnapshot(ctx context.Context, snapshot seam.
 	}
 	var result seam.GoalAccountingSnapshot
 	err := s.mutate(snapshot.GoalID, func(g *goal) error {
+		if g.body.State == seam.GoalPaused {
+			return fmt.Errorf("goals: accounting deferred while goal %s is paused", snapshot.GoalID)
+		}
 		var receipt *seam.GoalReceipt
 		for i := range g.body.Receipts {
 			if g.body.Receipts[i].ReceiptID == snapshot.CompletionReceiptID {
@@ -44,7 +47,7 @@ func (s *Store) AppendGoalAccountingSnapshot(ctx context.Context, snapshot seam.
 			if err != nil {
 				return err
 			}
-			if !current || old.EvidenceFingerprint == snapshot.EvidenceFingerprint || snapshot.State == "provisional" && g.settled(*receipt) {
+			if !current || old.EvidenceFingerprint == snapshot.EvidenceFingerprint || losesUsage(old.Accounting, snapshot.Accounting) || snapshot.State == "provisional" && g.settled(*receipt) {
 				result = old
 				return errNothingToSave
 			}
@@ -121,4 +124,64 @@ func (g *goal) accountingInputsMatch(snapshot seam.GoalAccountingSnapshot) bool 
 		}
 	}
 	return membershipsCovered(g.body.Memberships, snapshot.GoalRevision, snapshot.Accounting.Attempts)
+}
+
+// A missing canonical row, or an older concurrent observation, is not
+// evidence that a request disappeared. Never replace positive evidence with it.
+func losesUsage(saved, next seam.GoalAccountingView) bool {
+	rows := make(map[seam.OpaqueID]*seam.GoalAttemptAccounting, len(next.Attempts))
+	for i := range next.Attempts {
+		a := &next.Attempts[i]
+		rows[a.Membership.AttemptID] = a
+	}
+	for _, a := range saved.Attempts {
+		if a.Outcome == "unavailable" {
+			continue
+		}
+		b, ok := rows[a.Membership.AttemptID]
+		if !ok || LosesAttemptEvidence(&a, b) {
+			return true
+		}
+	}
+	return false
+}
+
+// LosesAttemptEvidence is checked both while merging an exact read and against
+// the latest snapshot under the write lock. An unpriced observation cannot
+// replace an immutable estimate, even if another request advanced.
+func LosesAttemptEvidence(a, b *seam.GoalAttemptAccounting) bool {
+	if b.Membership != a.Membership || b.Outcome == "unavailable" || b.EvidenceCount < a.EvidenceCount ||
+		a.FinishedAt != nil && b.FinishedAt == nil || a.NoEffectQualified && !b.NoEffectQualified ||
+		a.Coverage == "complete" && b.Coverage != "complete" && !b.NoEffectQualified ||
+		a.LastObservedAt != nil && (b.LastObservedAt == nil || a.LastObservedAt.After(*b.LastObservedAt)) {
+		return true
+	}
+	// A later observation can correct a count, but absence isn't a correction.
+	x, y := a.Counters, b.Counters
+	if x.TotalTokens != nil && y.TotalTokens == nil || x.InputTokens != nil && y.InputTokens == nil ||
+		x.OutputTokens != nil && y.OutputTokens == nil || x.ReasoningTokens != nil && y.ReasoningTokens == nil ||
+		x.CacheReadTokens != nil && y.CacheReadTokens == nil || x.CacheWriteTokens != nil && y.CacheWriteTokens == nil ||
+		x.CacheWrite5mTokens != nil && y.CacheWrite5mTokens == nil || x.CacheWrite1hTokens != nil && y.CacheWrite1hTokens == nil {
+		return true
+	}
+	for _, prior := range a.Valuations {
+		old := prior.Estimate
+		if old == nil || old.Currency == nil || old.Amount == nil && old.ValuedSubtotal == nil {
+			continue
+		}
+		covered := false
+		for _, value := range b.Valuations {
+			next := value.Estimate
+			if value.Kind == prior.Kind && next != nil && next.Currency != nil && *next.Currency == *old.Currency &&
+				(next.Amount != nil || next.ValuedSubtotal != nil) && (old.Amount == nil || next.Amount != nil) &&
+				(old.Coverage != "complete" || next.Coverage == "complete") {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			return true
+		}
+	}
+	return false
 }

@@ -151,6 +151,10 @@ func (s *Store) saveHistory(jobs *jobfiles.Store, g *goal) (out saveOutcome, err
 	if err != nil {
 		return out, err
 	}
+	if err = saveGoalLinks(hs.files, g, p.positions, legacy || g.read.State != jobfiles.StateDone && g.read.State != jobfiles.StateCancelled); err != nil {
+		s.logWarn("goal lookup links not saved", "goal_id", g.id(), "cause", err.Error(), "effect", "goal save refused before history append")
+		return out, err
+	}
 	out.records = p.records
 	path, err := historyPath(hs.files, e.id)
 	if err != nil {

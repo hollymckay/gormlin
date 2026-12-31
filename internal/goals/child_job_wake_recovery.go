@@ -44,6 +44,9 @@ func (s *Store) PendingChildJobWakes(ctx context.Context) ([]ChildJobWakeCandida
 		}
 	}()
 	for _, g := range all {
+		if g.body.State == seam.GoalPaused {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -140,6 +143,9 @@ func (s *Store) FinishChildJobWake(ctx context.Context, goalID seam.OpaqueID, ta
 		return err
 	}
 	err := s.mutate(goalID, func(g *goal) error {
+		if g.body.State == seam.GoalPaused {
+			return errNothingToSave
+		}
 		for i := range g.body.Children {
 			c := &g.body.Children[i]
 			if c.WorkOriginID != target.JobID {

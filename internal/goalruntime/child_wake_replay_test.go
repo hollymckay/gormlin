@@ -2,14 +2,17 @@ package goalruntime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/jeffpierce/gormlin/internal/conversation"
+	"github.com/jeffpierce/gormlin/internal/filestore"
 	"github.com/jeffpierce/gormlin/internal/goals"
 	"github.com/jeffpierce/gormlin/internal/homes/homestest"
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 )
 
 // Replays child-wake recovery against a COPY of a real goal file pair (<id>.json and <id>.history). Set
@@ -32,6 +35,21 @@ func TestReplayCopiedGoalChildWakesSettle(t *testing.T) {
 		if err = os.WriteFile(filepath.Join(root, "jobs", filepath.Base(from)), raw, 0o644); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// The isolated copy is a legacy, goal-only home. Prepare it before normal open.
+	files, err := filestore.New(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := jobfiles.BeginRecoveryPreparation(files, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = store.PrepareRecovery(ctx, func(e jobfiles.RetainedEntry) (bool, error) {
+		return goals.PrepareJobRecovery(ctx, files, e.Job)
+	}, func() error { return nil })
+	if err = errors.Join(err, store.Close()); err != nil {
+		t.Fatal(err)
 	}
 	h, err := homestest.Open(t, root, nil)
 	if err != nil {

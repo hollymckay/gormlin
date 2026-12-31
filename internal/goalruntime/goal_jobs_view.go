@@ -12,8 +12,8 @@ import (
 // attachRuns fills each view's Runs with the goal's jobs: the Jobs runs
 // recorded for it and its command job children, tagged or started by it,
 // newest first and at most MaxGoalRuns. The current projection carries them
-// too (the plan panel and the Board read it); a history page or selection
-// catalog carries none. A failed list leaves that part out and logs the
+// too (the expanded plan and the Board read it); a collapsed summary,
+// history page or selection catalog carries none. A failed list leaves that part out and logs the
 // cause; goal state never depends on it.
 func (r *Runtime) attachRuns(ctx context.Context, page *seam.GoalReadReply) {
 	for i := range page.Goals {

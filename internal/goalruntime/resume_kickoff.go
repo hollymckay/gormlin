@@ -66,7 +66,7 @@ func (c *admitCapture) AdmitWake(ctx context.Context, producer *conversation.Wor
 // cause, and an immediate change in goal state carries the owner's disposition.
 func (r *Runtime) ResumeKickoff(ctx, lifetime context.Context, store resumeKickoffStore, receipt seam.GoalReceipt,
 	caller seam.GoalCommandContext, selectRoute GoalContinuationSelection) error {
-	page, err := r.ReadGoal(ctx, seam.GoalReadQuery{GoalID: receipt.GoalID, PrincipalID: caller.PrincipalID, Limit: 1})
+	page, err := r.ReadBoundaryGoal(ctx, seam.GoalReadQuery{GoalID: receipt.GoalID, PrincipalID: caller.PrincipalID, Limit: 1})
 	if err != nil {
 		return resumeFailed(receipt, "goal_read", err)
 	}

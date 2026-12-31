@@ -39,7 +39,7 @@ export function useRulingBanner(client: HostClient, ready: boolean, onNavigate: 
     const generation = ++pollGeneration.current;
     setLoading(true);
     try {
-      const snapshot = await client.queryDAG({ limit: 1, hold_limit: 100 });
+      const snapshot = await client.queryDAG({ session_only: true, limit: 1, hold_limit: 100 });
       if (!mounted.current || pollGeneration.current !== generation) return;
       const actionable = snapshot.holds.filter((hold) => hold.state === 'open' && (hold.can_reply || hold.can_approve));
       observedClient.current = client;

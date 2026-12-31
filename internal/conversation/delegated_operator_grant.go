@@ -57,6 +57,13 @@ func (s *Store) ReadDelegatedConversationGrant(ctx context.Context, id seam.Opaq
 		if grant, known := s.legacyChildAssignmentGrant(id); known {
 			return grant, true, nil
 		}
+		admissions, readErr := s.childChatAdmissions(id)
+		if readErr != nil {
+			return nil, false, operatorGrantTranscriptUnavailable(readErr)
+		}
+		if len(admissions) > 0 {
+			return admissions[0].OperatorGrant.Clone(), true, nil
+		}
 		grant, known, predecessor, err := files.legacyDelegatedGrant(ctx, id)
 		if err != nil || known || predecessor == "" {
 			return grant, known, err

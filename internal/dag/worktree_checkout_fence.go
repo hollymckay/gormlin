@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"sync"
-	"sync/atomic"
 
 	"github.com/jeffpierce/gormlin/internal/gitworktree"
 )
@@ -14,13 +13,11 @@ import (
 // worker checkout. A run whose workspace (and so recorded git base) lies inside
 // a worker checkout is "claimed" from before it is read until it is saved; the
 // sweep marks a checkout "removing" only when no claim is open, and run creation
-// refuses a checkout that is being removed. inserts counts saved runs so the
-// sweep knows when its view of which runs live in which checkout is stale.
+// refuses a checkout that is being removed.
 type checkoutFence struct {
 	mu       sync.Mutex
 	claims   map[string]int
 	removing map[string]bool
-	inserts  atomic.Uint64
 }
 
 // claimCheckout is taken by run creation for the workspace the new run keeps.

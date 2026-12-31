@@ -95,6 +95,7 @@ func (s *Store) retainUnenrolledChild(ctx context.Context, origin seam.OpaqueID,
 		return nil
 	}
 	job.State = jobfiles.StateInterrupted
+	job.RecoveryPending = childRecoveryPending(job, record)
 	job.Cause = "Child admission stopped before executable enrollment: " + cause.Error()
 	return s.homes.Jobs.WriteDeferred(job, &notify)
 }

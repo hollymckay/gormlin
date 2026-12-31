@@ -17,7 +17,7 @@ import { inputMethodOwnsKey } from '../primitives/keyboard/inputMethodKey';
 import { useMovablePanel } from '../primitives/drag/useMovablePanel';
 import './GoalsPanel.css';
 
-type Props = { readonly client: HostClient; readonly coordinate: ConversationCoordinate | null; readonly enabled: boolean;
+type Props = { readonly client: HostClient; readonly coordinate: ConversationCoordinate | null; readonly enabled: boolean; readonly accountingReady: boolean;
   readonly catalog: readonly ConversationCatalogEntry[] };
 type PanelView = { readonly kind: 'list' } | { readonly kind: 'create'; readonly prefill?: GoalView } | { readonly kind: 'edit'; readonly goal: GoalView } | { readonly kind: 'efficiency'; readonly goal: GoalView };
 type Scope = { readonly conversation_id: string; readonly standing_agent_id: string };
@@ -28,7 +28,7 @@ function goalBelongsToConversation(goal: GoalView, conversationID: string): bool
   return goal.target.successor_links.some((link) => link.predecessor.conversation_id === conversationID || link.successor.conversation_id === conversationID);
 }
 
-export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
+export function GoalsPanel({ client, coordinate, enabled, accountingReady, catalog }: Props) {
   const [open, setOpen] = useState(false);
   const [goals, setGoals] = useState<readonly GoalView[]>([]);
   const [error, setError] = useState('');
@@ -41,10 +41,10 @@ export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
   const movable = useMovablePanel(panel, 'gormlin.goals.panel.position', open);
   const currentScope = useRef({ key: '', epoch: 0 });
   const requestsInFlight = useRef(new Set<string>());
-  // Both reads of goals.read.failed report once the same cause has persisted, never on a
+  // Both background reads report once the same cause has persisted, never on a
   // transient failure that clears (diagnostic/persistentFailure.ts).
   const countFailure = useMemo(() => createPersistentFailureProbe({ event: 'goals.read.failed', surface: 'shell',
-    report: reportActiveUIEvent, fields: { effect: 'last goal count kept', read: 'closed trigger count',
+    report: reportActiveUIEvent, fields: { effect: 'last goal count kept', read: 'closed trigger count', unfinished_only: true,
       recovery: 'next jobs or global_work push' } }), []);
   const listFailure = useMemo(() => createPersistentFailureProbe({ event: 'goals.read.failed', surface: 'shell',
     report: reportActiveUIEvent, fields: { effect: 'last goals kept', recovery: 'next jobs or global_work push' } }), []);
@@ -68,12 +68,12 @@ export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
   useEffect(() => { if (open) setClosedCount(liveGoals.length); }, [open, liveGoals.length]);
 
   // The closed trigger shows only a count, so it reads what the in-chat goal card reads: this chat's unfinished goals in
-  // the current projection (no receipts, history or accounting; completed goals are not opened). The detail of every
+  // unfinished summaries (no Jobs, history or accounting; finished goals are not opened). The detail of every
   // goal is read only while the panel is open.
   const refreshCount = async (key: string, target: Scope) => {
     const epoch = currentScope.current.epoch;
     try {
-      const result = await client.readGoals(target, { allPages: true, thisConversation: true, excludeCompleted: true, projection: 'current' });
+      const result = await client.readGoals(target, { allPages: true, thisConversation: true, unfinishedOnly: true, projection: 'summary' });
       if (currentScope.current.key === key && currentScope.current.epoch === epoch) {
         setClosedCount(result.goals.filter((goal) => goalIsLive(goal) && goalBelongsToConversation(goal, target.conversation_id)).length);
       }
@@ -206,7 +206,8 @@ export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
       goal_id: goal.goal_id, move_to_conversation_id: scope.conversation_id });
   };
 
-  const renderCard = (goal: GoalView, elsewhere = false) => <GoalCard key={goal.goal_id} goal={goal} busy={saving}
+  const renderCard = (goal: GoalView, elsewhere = false) => scope && <GoalCard key={`${scopeKey}\u0000${goal.goal_id}`}
+    client={client} scope={scope} goal={goal} busy={saving} accountingReady={accountingReady}
     onEdit={(selected) => { setError(''); setView({ kind: 'edit', goal: selected }); }}
     onReopen={(selected) => { setError(''); setView({ kind: 'create', prefill: selected }); }}
     onEfficiency={(selected) => { setError(''); setView({ kind: 'efficiency', goal: selected }); }} onAction={act}

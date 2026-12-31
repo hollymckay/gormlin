@@ -11,24 +11,10 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// Usage attribution is the cheap, frequent write: every provider attempt of a goal-bound operation adds one
-// membership row to the goal. Rewriting the whole goal file (~1 MB on a long goal, 300-590 ms) for each
-// attempt, every 5-15 s, was the cost. Instead the row is staged in memory and written with the goal's next
-// save, or by the flush timer at most every attributionFlushEvery, or at shutdown (FlushAttribution).
-//
-// Why batching in memory and not a sidecar log: a membership stays inside the goal body, so history paging,
-// budgets, accounting recovery, retention and delete-guards keep reading one file. Every Store read of a goal
-// (load, all) lays the staged rows over what the file holds (overlay), so budgets and usage views see an attempt
-// the moment it is attributed, flushed or not. The process trusts its own memory, as the file does after a flush.
-//
-// A hard kill loses at most the last attributionFlushEvery of rows. Nothing budget-critical depends on them:
-// budget checks read through the overlay in this process, a boundary decision saves the goal and so writes the
-// staged rows with it, and attempts are still recorded by the usage store, from which accounting recovery
-// (accounting_recovery.go, attribution_recovery_*.go) reattributes on the next boot.
-//
-// The same index answers "which goal owns this attempt / child origin" without decoding every goal. It is
-// built once, lazily, from the goals the store holds; after that it follows the writes made here. Lock order:
-// attr.mu is a leaf. Only the final rename of a repaired sidecar needs it, never the copy or sync.
+// Staging makes admission immediately visible, including to concurrent
+// readers. Before dispatch, flush the fact to the append-only history. The
+// timer remains a fallback for failed writes, not the durability boundary.
+// attr.mu is a leaf; never hold it over a history append.
 
 // attributionFlushEvery is the longest a staged membership waits before it is written.
 var attributionFlushEvery = 30 * time.Second
@@ -39,10 +25,7 @@ func (s *Store) AttributeWokenChildUsage(ctx context.Context, snapshot seam.Goal
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := s.AttributeUsageAttempt(ctx, snapshot.GoalID, snapshot.GoalRevision, attempt, snapshot.WorkRole); err != nil {
-		return err
-	}
-	return s.flushGoalAttribution(snapshot.GoalID, "woken_child_before_dispatch")
+	return s.AttributeUsageAttempt(ctx, snapshot.GoalID, snapshot.GoalRevision, attempt, snapshot.WorkRole)
 }
 
 // stageMembership records the attempt as attributed to the goal now, in memory, and arms the flush timer. The

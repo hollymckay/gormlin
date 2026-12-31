@@ -9,8 +9,8 @@ import (
 var ErrRetainedEnvelopeMissing = errors.New("retained job envelope is missing")
 
 // ReadRetainedKindExact reads the exact envelope across a known kind's active,
-// flat archive, and monthly archive folders. Enumerate month names even when the
-// cached index has no entry, so an unreadable folder cannot look like absence.
+// flat archive, and monthly archive folders. Probe all known months; the calendar
+// is published before any file can enter a new month. Stat errors propagate.
 //
 // It takes no jobs-home mutex (read_offlock.go): the folder listing and the stats need none, and the envelope is
 // read through a handle that shares delete. A move is one rename, so a lookup that straddles one can find the
@@ -46,12 +46,11 @@ func (s *Store) ReadRetainedKindExact(kind, id string) (Job, bool, error) {
 }
 
 func (s *Store) readRetainedKindExactOnce(kind, id string) (Job, bool, error) {
-	archives, err := KindArchiveFolders(s.files.Root(), kind)
-	if err != nil {
-		return Job{}, false, fmt.Errorf("list %s archive folders: %w", kind, err)
+	if err := checkKind(kind); err != nil {
+		return Job{}, false, err
 	}
 	var home string
-	for _, folder := range append([]string{KindFolder(kind)}, archives...) {
+	for _, folder := range s.kindHomes(kind) {
 		exists, err := s.exists(folder + "/" + id + ".json")
 		if err != nil {
 			return Job{}, false, err

@@ -6,10 +6,8 @@ import (
 )
 
 // archivedRecords returns the key of every archived command job, reading each one this process has not read yet
-// (outbox_archived.go keeps what it found). It is for callers that may wait: the one fill of the jobs-by-run index
-// (buildRunIndex) and the background warm-up (WarmArchived). The job list never calls it (archivedCached). It takes no Store lock while
-// it reads: callers merge it with the hot jobs they already hold, and a job that moved between the two reads
-// appears in both, never in neither (the hot list is read first), so callers drop duplicates by job id.
+// (outbox_archived.go keeps what it found). It is for the background warm-up (WarmArchived). It takes no Store lock
+// while it reads. The job list uses archivedCached; run evidence reads only its own commands by id.
 func (s *Store) archivedRecords(ctx context.Context) (records []commandRow, read int, err error) {
 	ids, err := s.jobs.ArchivedIDs(ctx, Kind)
 	if err != nil {
@@ -91,7 +89,7 @@ func (s *Store) archivedCached(ctx context.Context) (records []commandRow, unrea
 }
 
 // WarmArchived reads the archived command jobs this process has not read yet, so the job list and DAG run evidence
-// find them in memory. Composition runs it in the background after boot has published; the job list starts it when
+// find them in memory. The job list starts it in the background when
 // it finds unread archived jobs. One warm-up runs at a time, and it logs one INFO when it read anything.
 func (s *Store) WarmArchived(ctx context.Context) {
 	for {

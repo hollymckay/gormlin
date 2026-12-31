@@ -91,10 +91,6 @@ func (s *Store) QueryConversations(ctx context.Context, query seam.ConversationC
 			start++
 		}
 	}
-	spawned, err := spawnedChildConversationIDs(ctx)
-	if err != nil {
-		return out, err
-	}
 	for i := start; i < len(all); i++ {
 		f := all[i]
 		if len(out.Conversations) == limit {
@@ -114,7 +110,10 @@ func (s *Store) QueryConversations(ctx context.Context, query seam.ConversationC
 			Title: f.Title, MetadataRevision: f.MetadataRevision, RootConversationID: f.Root,
 			ParentConversationID: f.Parent, BranchHeadID: f.BranchHead, CreatedAt: f.CreatedAt, UpdatedAt: f.UpdatedAt, MessageCount: f.MessageCount}
 		entry.IsCurrentMain = entry.ConversationID == out.StandingRoute.Target.ConversationID
-		_, entry.SpawnedChild = spawned[entry.ConversationID]
+		entry.SpawnedChild, err = s.spawnedChildConversation(ctx, entry.ConversationID)
+		if err != nil {
+			return out, err
+		}
 		entry.IsCurrentAgentMain, err = agentMain(ctx, entry.StandingAgentID, entry.ConversationID)
 		if err != nil {
 			return out, err

@@ -59,7 +59,7 @@ func (s *Store) prepareWakeIdentity(ctx context.Context, producer *WorkProducer,
 	if rolloverSuccessor {
 		parentCoordinate = cmd.Source
 	}
-	if err = validateParentOrigin(ctx, cmd.ParentWorkOriginID, parentCoordinate); err != nil {
+	if err = s.validateParentOrigin(ctx, cmd.ParentWorkOriginID, parentCoordinate); err != nil {
 		return out, frame, err
 	}
 	var itemID seam.OpaqueID

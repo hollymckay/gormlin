@@ -62,8 +62,8 @@ type runFile struct {
 	Captures  []*captureRow  `json:"captures,omitempty"`
 }
 
-// book is the review package's whole state: the active runs' review sidecars,
-// read once (Host.Load), kept in step by sync and mutated only under mu, with
+// book holds runs with pending effects and runs requested since startup.
+// The pending set and loaded rows are mutated only under mu, with
 // every touched run rewritten before the mutating call returns. File contents
 // and diff rows stay in the sidecars (book_contents.go).
 type book struct {
@@ -84,8 +84,10 @@ type book struct {
 	changes atomic.Uint64
 	written int
 	pushes  reviewPushes // the runs to push once the lock is released (state_push.go)
-	// gate holds requests until Host.Load has read the runs (load_gate.go);
-	// synced/stamp say the book matches the folder as of that archive stamp.
+	// gate holds requests until Host.Load has recovered pending effects (load_gate.go);
+	// synced/stamp say loaded runs are still active as of that archive stamp.
+	pending       map[string]pendingRun
+	notify        func()
 	gate          loadGate
 	synced        bool
 	stamp         jobfiles.ArchiveStamp
@@ -145,7 +147,7 @@ func (b *book) flush() error {
 		}
 		var err error
 		if file.Proposals, err = b.whole(held...); err == nil {
-			err = b.writeRun(run, file)
+			err = b.retainRun(run, file)
 		}
 		if err != nil {
 			b.log.Error("review run sidecar write failed", "module", "review", "run_id", run, "cause", err.Error(), "effect", "review run not retained")
@@ -160,7 +162,7 @@ func (b *book) flush() error {
 		delete(b.dirty, run)
 		b.runs[run] = struct{}{}
 		b.written++
-		b.log.Debug("review run sidecar written", "module", "review", "run_id", run, "proposals", len(file.Proposals), "actions", len(file.Actions))
+		b.log.Debug("review run sidecar written", "module", "review", "run_id", run, "proposals", len(file.Proposals), "actions", len(file.Actions), "recovery_pending", b.pending[run].Recover, "shown", b.pending[run].Shown)
 	}
 	return first
 }

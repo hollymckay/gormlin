@@ -16,7 +16,7 @@ func (s *Store) SteerAllowed(ctx context.Context, actor seam.LiveControlActor, o
 	if err != nil {
 		return err
 	}
-	child, err := childConversation(ctx, accepted.ConversationID)
+	child, err := s.childConversation(ctx, accepted.ConversationID)
 	if err == nil && !child {
 		err = admissionConflict(seam.CauseSteerNotAllowed, "The steer was not sent: an agent may steer only a worker or a subagent, and this operation runs in a conversation of its own.")
 	}

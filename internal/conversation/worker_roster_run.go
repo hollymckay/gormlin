@@ -28,8 +28,8 @@ func (s *Store) projectRosterDAGRun(ctx context.Context, row *seam.WorkerRosterR
 		return fmt.Errorf("Jobs run %s for work origin %s: %w", identity.ResourceID, row.WorkOriginID, err)
 	}
 	var typed seam.TypedError
-	if s.workerRosterDAGRun == nil || !errors.As(openErr, &typed) || typed.Code != seam.CodeDAGInvalid ||
-		typed.UnderlyingCause.Source != "internal/dag" || typed.UnderlyingCause.Type != "run_missing" {
+	if s.workerRosterDAGRun == nil || openErr != nil && (!errors.As(openErr, &typed) || typed.Code != seam.CodeDAGInvalid ||
+		typed.UnderlyingCause.Source != "internal/dag" || typed.UnderlyingCause.Type != "run_missing") {
 		return false, withIDs(openErr)
 	}
 	status, seen := checked[identity]
@@ -46,6 +46,11 @@ func (s *Store) projectRosterDAGRun(ctx context.Context, row *seam.WorkerRosterR
 	}
 	row.RunStatus = status
 	if status == seam.WorkerRosterRunGone {
+		if openErr == nil {
+			typed.Code = seam.CodeDAGInvalid
+			typed.UnderlyingCause.Source, typed.UnderlyingCause.Type = "internal/dag", "run_missing"
+			typed.Message = "The saved Jobs run is no longer present."
+		}
 		row.Title = rec.Command.Title
 		key := s.homes.Files.Root() + "\x00" + string(identity.ResourceID)
 		if _, seen := rosterRunGoneNoted.LoadOrStore(key, struct{}{}); !seen {
@@ -56,4 +61,12 @@ func (s *Store) projectRosterDAGRun(ctx context.Context, row *seam.WorkerRosterR
 		}
 	}
 	return true, nil
+}
+
+func (s *Store) projectRetainedWorker(ctx context.Context, row *seam.WorkerRosterRow, rec childOriginRecord, scanned map[seam.OpaqueID]jobfiles.Job, trace *rosterTrace, checked map[seam.WorkProducerIdentity]seam.WorkerRosterRunStatus) error {
+	if rec.Admission.Producer.Kind == seam.DAGRunWorkProducerKind && s.workerRosterDAGRun != nil {
+		_, err := s.projectRosterDAGRun(ctx, row, rec, nil, scanned, trace, checked)
+		return err
+	}
+	return s.projectRosterJob(row, scanned, trace)
 }

@@ -28,7 +28,19 @@ func (s *Store) readChildPublication(ctx context.Context, producer *WorkProducer
 	}
 	st.mu.Lock()
 	out, ok := st.published[resultID]
+	_, live := st.origins[st.results[resultID].ChildWorkOriginID]
 	st.mu.Unlock()
+	if !ok && !live {
+		rec, _, _, readErr := s.coldResult(resultID)
+		if readErr != nil {
+			return out, readErr
+		}
+		for _, p := range rec.Publications {
+			if p.ResultID == resultID {
+				out, ok = p, true
+			}
+		}
+	}
 	if !ok {
 		return seam.ChildResultPublication{}, conversationMissing("child_publication_missing")
 	}

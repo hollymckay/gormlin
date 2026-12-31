@@ -25,7 +25,7 @@ func (r *Runtime) observeCommandBoundary(ctx, lifetime context.Context, store co
 	if r == nil || r.store == nil || store == nil || receipt.GoalID == "" || receipt.CommandID == "" || caller.SourceConversationID == "" {
 		return fmt.Errorf("goal command boundary lacks command and source conversation")
 	}
-	page, err := r.ReadGoal(ctx, seam.GoalReadQuery{GoalID: receipt.GoalID, PrincipalID: caller.PrincipalID, Limit: 1})
+	page, err := r.ReadBoundaryGoal(ctx, seam.GoalReadQuery{GoalID: receipt.GoalID, PrincipalID: caller.PrincipalID, Limit: 1})
 	if err != nil {
 		return err
 	}

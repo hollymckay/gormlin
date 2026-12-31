@@ -94,7 +94,7 @@ func (r *Runtime) recoverChildJobWake(ctx, lifetime context.Context, store comma
 	if !ok {
 		return fmt.Errorf("goal child wake recovery evidence reader unavailable")
 	}
-	page, err := r.ReadGoal(ctx, seam.GoalReadQuery{GoalID: candidate.GoalID, PrincipalID: candidate.PrincipalID, Limit: 1})
+	page, err := r.ReadBoundaryGoal(ctx, seam.GoalReadQuery{GoalID: candidate.GoalID, PrincipalID: candidate.PrincipalID, Limit: 1})
 	if err != nil || len(page.Goals) != 1 {
 		return fmt.Errorf("goal child wake target unavailable: %v", err)
 	}

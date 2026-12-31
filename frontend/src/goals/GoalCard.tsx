@@ -1,4 +1,5 @@
 import type { GoalAction, GoalView } from '../bridge/generated/goals.gen';
+import type { GoalsClient, GoalScope } from '../bridge/goalsClient';
 import { GoalAccountingPanel } from './GoalAccountingPanel';
 import { GoalRuns } from './GoalRuns';
 import { budgetSummary } from './goalBudgetText';
@@ -6,8 +7,11 @@ import { goalIsLive, goalStateWord } from './goalSummary';
 import { resumeHint, resumeLabel } from './goalResumeText';
 
 interface Props {
+  readonly client: GoalsClient;
+  readonly scope: GoalScope;
   readonly goal: GoalView;
   readonly busy: boolean;
+  readonly accountingReady: boolean;
   readonly onEdit: (goal: GoalView) => void;
   readonly onReopen: (goal: GoalView) => void;
   readonly onEfficiency: (goal: GoalView) => void;
@@ -26,7 +30,7 @@ function setByText(goal: GoalView): string | null {
   return by.set_by_agent_tool ? `Set by the agent${agent}` : `Set by the agent${agent} at your request`;
 }
 
-export function GoalCard({ goal, busy, onEdit, onReopen, onEfficiency, onAction, onMoveHere, sourceChat }: Props) {
+export function GoalCard({ client, scope, goal, busy, accountingReady, onEdit, onReopen, onEfficiency, onAction, onMoveHere, sourceChat }: Props) {
   const latestProgress = goal.progress.length ? goal.progress[goal.progress.length - 1] : undefined;
   const completion = [...goal.receipts].reverse().find((receipt) => receipt.completion)?.completion;
   const finished = !goalIsLive(goal);
@@ -43,7 +47,7 @@ export function GoalCard({ goal, busy, onEdit, onReopen, onEfficiency, onAction,
     {sourceChat && <p className="goals__setby">{sourceChat}</p>}
     {goal.state === 'blocked' && goal.blocker?.cause && <p className="goals__cause">{goal.blocker.cause}</p>}
     {goal.state === 'blocked' && goal.blocker?.needs && <p className="goals__cause">Needs from you: {goal.blocker.needs}</p>}
-    <GoalAccountingPanel live={goal.accounting} snapshots={goal.completion_accounting} />
+    <GoalAccountingPanel ready={accountingReady} client={client} scope={scope} goal={goal} />
     {/* Pause, Resume and Stop are never disabled by another change in flight: the operator's control acts at once. */}
     <div className="goals__actions">
       {goal.state === 'completed'

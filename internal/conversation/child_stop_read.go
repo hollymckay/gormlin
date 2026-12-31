@@ -58,6 +58,12 @@ func readChildStopForIdentity(ctx context.Context, s *Store, identity seam.WorkP
 		_, found = st.recoveredOrigins[origin]
 	}
 	st.mu.Unlock()
+	if !found {
+		_, found, err = s.coldChild(origin, false)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err = checkPendingChildCaptureOrigin(root, origin); err != nil {
 		return nil, err
 	}

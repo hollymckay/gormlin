@@ -2,9 +2,12 @@ package dag
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"slices"
 	"strconv"
 
+	"github.com/jeffpierce/gormlin/internal/jobfiles"
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
@@ -44,7 +47,50 @@ func (s *Store) runOfOrigin(origin seam.OpaqueID) (*runDoc, error) {
 		}
 		return nil
 	})
-	return found, err
+	if err != nil || found != nil || origin == "" {
+		return found, err
+	}
+	// The assignment is keyed by origin, including for a worker whose
+	// finished run left recovery. Use it only to locate a candidate;
+	// the attempt in the active run still has to own this exact origin.
+	job, _, err := s.homes.Jobs.ReadRetainedKindExact(jobfiles.TrackedChildKind, string(origin))
+	if errors.Is(err, jobfiles.ErrRetainedEnvelopeMissing) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var child struct {
+		Admission seam.ChildAdmission `json:"admission"`
+	}
+	if err = json.Unmarshal(job.Body, &child); err != nil {
+		return nil, err
+	}
+	a := child.Admission
+	if a.WorkOriginID != origin || a.Producer.Kind != producerKind || a.Producer.ResourceID == "" {
+		return nil, nil
+	}
+	return s.runForWorkerOrigin(origin, a.Producer.ResourceID)
+}
+
+// Review provenance can outlive the child assignment. A producer ID only
+// selects the file; its exact attempt must still own the supplied origin.
+func (s *Store) runForWorkerOrigin(origin, runID seam.OpaqueID) (*runDoc, error) {
+	if runID == "" {
+		return s.runOfOrigin(origin)
+	}
+	run, _, err := s.exactRun(runID)
+	if err != nil {
+		var typed seam.TypedError
+		if errors.As(err, &typed) && typed.UnderlyingCause.Type == "run_missing" {
+			return nil, nil
+		}
+		return nil, err
+	}
+	if _, attempt := run.attemptByOrigin(origin); attempt == nil {
+		return nil, nil
+	}
+	return run, nil
 }
 
 func (s *Store) qualifyWorkerOrigin(ctx context.Context, id seam.DAGWorkerIdentity, reviewOnly bool) (seam.DAGWorkerTarget, error) {
@@ -54,7 +100,7 @@ func (s *Store) qualifyWorkerOrigin(ctx context.Context, id seam.DAGWorkerIdenti
 		return out, invalid("worker_identity", "The accepted worker identity is incomplete.")
 	}
 	w := id.Origin.Work
-	run, err := s.runOfOrigin(w.WorkOriginID)
+	run, err := s.runForWorkerOrigin(w.WorkOriginID, w.Producer.ResourceID)
 	if err != nil {
 		return out, err
 	}

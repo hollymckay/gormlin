@@ -19,9 +19,9 @@ const childJobKind = "child"
 // childOriginRecord is one admitted child: its admission and the command that
 // asked for it (kept in canonical form so the hidden endpoint survives).
 type childOriginRecord struct {
-	Admission  seam.ChildAdmission   `json:"admission"`
-	Command    canonicalChildCommand `json:"command"`
-	loadedRoot string                // process-local scope for checked global lookups
+	Admission seam.ChildAdmission   `json:"admission"`
+	Command   canonicalChildCommand `json:"command"`
+
 	// Delivery is the parent result selection the work executor enrolled the
 	// child with; a child that ends with the host is delivered with it.
 	Delivery *seam.WorkExecutionEnroll `json:"delivery,omitempty"`
@@ -66,8 +66,7 @@ type childState struct {
 	results          map[seam.OpaqueID]seam.ChildResultObservation
 	earlier          map[seam.OpaqueID]struct{} // results of an earlier process: never delivered by this one
 	resultSeq        int64
-	resultSeqInitMu  sync.Mutex
-	resultSeqReady   bool
+	resultSeqLimit   int64
 	published        map[seam.OpaqueID]seam.ChildResultPublication
 	quiet            map[seam.OpaqueID]childQuietResult
 	refusals         []seam.ChildResultCaptureRefusal
@@ -148,7 +147,7 @@ func (s *Store) childStateEntry() (*childState, error) {
 	return st, nil
 }
 
-// LoadChildOrigins builds the child books from the jobs index.
+// LoadChildOrigins registers only the jobs that require recovery.
 func (s *Store) LoadChildOrigins() error {
 	_, err := s.children()
 	return err
@@ -170,6 +169,12 @@ func (s *Store) childOrigin(id seam.OpaqueID) (childOriginRecord, bool, error) {
 	st.mu.Lock()
 	rec, ok := st.origins[id]
 	st.mu.Unlock()
+	if !ok {
+		rec, ok, err = s.coldChild(id, true)
+		if err != nil {
+			return childOriginRecord{}, false, err
+		}
+	}
 	if err = checkPendingChildCaptureOrigin(root, id); err != nil {
 		return childOriginRecord{}, false, err
 	}
@@ -196,6 +201,18 @@ func (s *Store) childOriginByOperation(op seam.OpaqueID) (childOriginRecord, boo
 		}
 	}
 	st.mu.Unlock()
+	if !ok {
+		records, err := s.historicalChildren("operation", op)
+		if err != nil {
+			return childOriginRecord{}, false, err
+		}
+		for _, rec := range records {
+			if rec.Admission.OperationID == op {
+				found, ok = rec, true
+				break
+			}
+		}
+	}
 	if ok {
 		if err = checkPendingChildCaptureOrigin(root, found.Admission.WorkOriginID); err != nil {
 			return childOriginRecord{}, false, err
@@ -239,9 +256,12 @@ func (s *Store) saveChildOriginContext(ctx context.Context, rec childOriginRecor
 		return admissionProtocol("child_job_encoding", "The child assignment could not be encoded.")
 	}
 	adm := rec.Admission
-	job := jobfiles.Job{ID: string(adm.WorkOriginID), Kind: childJobKind, Title: rec.Command.Title, State: jobfiles.StateRunning,
+	job := jobfiles.Job{ID: string(adm.WorkOriginID), Kind: childJobKind, Title: rec.Command.Title, State: jobfiles.StateRunning, RecoveryPending: true,
 		Owner:     jobfiles.Owner{ConversationID: string(adm.Source.ConversationID), StandingAgentID: string(adm.Child.StandingAgentID)},
 		CreatedAt: adm.CreatedAt, Body: body}
+	if err := s.indexChildAdmission(adm); err != nil {
+		return err
+	}
 	created, err := s.homes.Jobs.WriteIfAbsentDeferred(job, &notify)
 	if err != nil {
 		return fmt.Errorf("conversation: writing child assignment job %s: %w", job.ID, err)

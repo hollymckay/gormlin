@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
 
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
@@ -17,32 +16,15 @@ import (
 // WorkChildResultIDs returns the ids of the child results a producer's work
 // origin has captured, ascending by result sequence.
 func (s *Store) WorkChildResultIDs(producer seam.WorkProducerIdentity, origin seam.OpaqueID) ([]seam.OpaqueID, error) {
-	root, err := s.childCapturePendingRoot()
+	rows, err := s.childResultsOf(origin)
 	if err != nil {
 		return nil, err
 	}
-	if err = checkPendingChildCaptureOrigin(root, origin); err != nil {
-		return nil, err
-	}
-	st, err := s.children()
-	if err != nil {
-		return nil, err
-	}
-	st.mu.Lock()
-	var found []seam.ChildResultObservation
-	for _, obs := range st.results {
-		if obs.ChildWorkOriginID == origin && obs.Producer == producer {
-			found = append(found, obs)
+	out := make([]seam.OpaqueID, 0, len(rows))
+	for _, obs := range rows {
+		if obs.Producer == producer {
+			out = append(out, obs.ResultID)
 		}
-	}
-	st.mu.Unlock()
-	if err = checkPendingChildCaptureOrigin(root, origin); err != nil {
-		return nil, err
-	}
-	sort.Slice(found, func(a, b int) bool { return found[a].ResultSequence < found[b].ResultSequence })
-	out := make([]seam.OpaqueID, 0, len(found))
-	for _, obs := range found {
-		out = append(out, obs.ResultID)
 	}
 	return out, nil
 }
@@ -76,13 +58,11 @@ func (s *Store) WorkLatestPlanCommand(origin seam.OpaqueID) (string, bool) {
 // WorkOriginSelection returns the binding or route-model selection a work
 // origin was accepted with.
 func (s *Store) WorkOriginSelection(origin seam.OpaqueID) (seam.WorkBindingIntent, *seam.RouteModelCoordinate, error) {
-	work.mu.Lock()
-	entry, ok := work.origins[origin]
-	work.mu.Unlock()
-	if !ok {
-		return seam.WorkBindingIntent{}, nil, conversationMissing("work_origin_missing")
+	entry, err := s.workOriginForRead(origin)
+	if err != nil {
+		return seam.WorkBindingIntent{}, nil, err
 	}
-	return entry.origin.binding, seam.CloneRouteModelCoordinate(entry.origin.routeModel), nil
+	return entry.binding, seam.CloneRouteModelCoordinate(entry.routeModel), nil
 }
 
 // AcceptedDispatchEvidence returns an operation's accepted envelope, the work

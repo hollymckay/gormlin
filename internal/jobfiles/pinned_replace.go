@@ -104,6 +104,7 @@ func (s *Store) replaceRetainedPinnedWithKind(ctx context.Context, expected, nex
 		if entry != nil && !attempted {
 			entry.inFlight = false
 			s.completeEnvelopeWriteLocked(expected.ID)
+			s.uncertainRecoveryLocked(expected.ID)
 		}
 		pin.unlockAttempt(s)
 		if cancellationCause {
@@ -166,7 +167,7 @@ func (s *Store) replaceRetainedPinnedWithKind(ctx context.Context, expected, nex
 		return false, true, fmt.Errorf("replace job %s could not be confirmed: %w", expected.ID, err)
 	}
 	if archived {
-		s.indexRemoveLocked(expected.ID, expected.Kind)
+		s.indexArchivedLocked(next)
 	} else {
 		s.indexPutLocked(next)
 	}

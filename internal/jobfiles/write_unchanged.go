@@ -19,7 +19,7 @@ func (s *Store) matchingSnapshot(job Job) *JobSnapshot {
 	}
 	have := snap.job
 	if have.Kind != job.Kind || have.Title != job.Title || have.State != job.State ||
-		have.Cause != job.Cause || have.Owner != job.Owner || !have.CreatedAt.Equal(job.CreatedAt) {
+		have.RecoveryPending != job.RecoveryPending || have.Cause != job.Cause || have.Owner != job.Owner || !have.CreatedAt.Equal(job.CreatedAt) {
 		return nil
 	}
 	// Compare the current file off the root lock. The writer rechecks the

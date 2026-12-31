@@ -18,13 +18,12 @@ const kindDAG = "dag"
 
 // The Store mutex guards the run list and routing fields.
 type registry struct {
-	loaded  bool
-	loading chan struct{}
-	dropped map[seam.OpaqueID]bool // lifecycle removals while the registry is cold
-	runs    map[seam.OpaqueID]*runRow
-	catalog int64 // in-process change counter for snapshots; resets at exit
-	lastSeq int64 // last run sequence handed out by insert, so two inserts at once get distinct ones
-	holdSeq int64 // last worker-hold sequence handed out, so two runs opening holds at once get distinct ones
+	loaded   bool
+	loading  chan struct{}
+	dropped  map[seam.OpaqueID]bool // lifecycle removals while the registry is cold
+	runs     map[seam.OpaqueID]*runRow
+	finished map[seam.OpaqueID]seam.DAGRunSummary // notification window only
+	catalog  int64                                // in-process change counter for snapshots; resets at exit
 }
 
 func (s *Store) jobs() (*jobfiles.Store, error) {
@@ -106,10 +105,9 @@ func (s *Store) readWithNotices(id seam.OpaqueID, fn func(*runDoc) error, deferr
 	if err := s.loadLocked(&notices); err != nil {
 		return err
 	}
-	r, ok := s.reg.runs[id]
-	if !ok {
-		return invalid("run_missing", "The DAG run does not exist.")
-	}
+	// A finished run need not have a live routing row. The active file,
+	// not membership in recovery, establishes its existence.
+	r := s.reg.runs[id]
 	run, _, err := s.readIndexedRun(id, r)
 	if err != nil {
 		return err
@@ -117,7 +115,7 @@ func (s *Store) readWithNotices(id seam.OpaqueID, fn func(*runDoc) error, deferr
 	return fn(run)
 }
 
-// readAll gives fn every run in ascending sequence order.
+// readAll gives fn only the runtime registry, in ascending sequence order.
 func (s *Store) readAll(fn func([]*runRow) error) error {
 	var notices []func()
 	s.mu.Lock()

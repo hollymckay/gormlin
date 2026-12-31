@@ -335,7 +335,7 @@ export interface GoalProgress {
   readonly source?: string;
 }
 
-export type GoalReadProjection = 'current' | 'detail';
+export type GoalReadProjection = 'current' | 'detail' | 'summary';
 
 export interface GoalReadReply {
   readonly projection: GoalReadProjection;

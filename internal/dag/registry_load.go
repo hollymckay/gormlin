@@ -58,8 +58,20 @@ func (s *Store) putRunLocked(id seam.OpaqueID, run *runDoc) {
 	if s.reg.runs == nil {
 		s.reg.runs = make(map[seam.OpaqueID]*runRow)
 	}
-	delete(s.reg.dropped, id)
-	s.reg.runs[id] = liveRunHeader(run)
+	if needsRegistry(run) {
+		delete(s.reg.finished, id)
+		delete(s.reg.dropped, id)
+		s.reg.runs[id] = liveRunHeader(run)
+	} else {
+		s.reg.retainCompletion(run)
+		delete(s.reg.runs, id)
+		if !s.reg.loaded {
+			if s.reg.dropped == nil {
+				s.reg.dropped = make(map[seam.OpaqueID]bool)
+			}
+			s.reg.dropped[id] = true // supersede a cold scan's older candidate
+		}
+	}
 	s.reg.catalog++
 }
 
@@ -74,7 +86,7 @@ func (s *Store) loadRuns(notices *[]func()) (staged map[seam.OpaqueID]*runRow, e
 		elapsed := time.Since(started)
 		*notices = append(*notices, func() {
 			fields := []any{"module", "dag", "receipt", true, "files", files, "runs", runs,
-				"rows", runs, "list_ms", listDuration.Milliseconds(), "elapsed_ms", elapsed.Milliseconds()}
+				"source", "recovery_envelopes", "rows", runs, "list_ms", listDuration.Milliseconds(), "elapsed_ms", elapsed.Milliseconds()}
 			if err != nil {
 				s.log.Warn("dag runs load failed", append(fields, "error", err)...)
 				return
@@ -86,37 +98,36 @@ func (s *Store) loadRuns(notices *[]func()) (staged map[seam.OpaqueID]*runRow, e
 	if err != nil {
 		return nil, err
 	}
-	list, err := jobs.ListSnapshots(kindDAG)
+	list, err := jobs.ListRecoveryEnvelopes(kindDAG)
 	listDuration = time.Since(started)
 	if err != nil {
 		return nil, err
 	}
 	files = len(list)
 	staged = make(map[seam.OpaqueID]*runRow, files)
-	for _, snap := range list {
-		entry := runIndex(snap)
-		id := snap.Envelope().ID
-		if entry.err != nil {
-			*notices = append(*notices, func() {
-				s.log.Error("dag run file unreadable", "module", "dag", "job_id", id, "error", entry.err.Error(), "effect", "run skipped at load")
-			})
+	for _, envelope := range list {
+		if settledInterruption(envelope) {
 			continue
 		}
-		if entry.repair {
-			job, err := jobs.ReadActiveExact(id)
-			if jobfiles.IsMissing(err) {
-				continue
-			}
-			if err != nil {
-				return nil, err
-			}
-			run, ok := s.stageLoadedRun(job, notices)
-			if !ok {
-				continue
-			}
-			entry.row = runHeader(run)
+		job, err := jobs.ReadActiveExact(envelope.ID)
+		if jobfiles.IsMissing(err) {
+			continue // archived or removed since discovery
 		}
-		staged[entry.row.RunID] = entry.row
+		if err != nil {
+			return nil, err
+		}
+		if job.Kind != kindDAG {
+			continue
+		}
+		run, ok := s.stageLoadedRun(job, notices)
+		if !ok {
+			continue
+		}
+		// Migrated IDs carry their obligation in the listing only. The
+		// evidence owner confirms any prior export at this exact revision.
+		if needsRegistry(run) {
+			staged[run.RunID] = runHeader(run)
+		}
 	}
 	runs = len(staged)
 	return staged, nil

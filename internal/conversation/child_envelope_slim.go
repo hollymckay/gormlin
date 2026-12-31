@@ -71,6 +71,8 @@ func (s *Store) slimChildEnvelope(ctx context.Context, view *TranscriptFiles, st
 	if err = json.Unmarshal(job.Body, &rec); err != nil {
 		return out, fmt.Errorf("decode child job %s: %w", origin, err)
 	}
+	rec.collapseResultRows()
+	settledOnDisk := !childRecoveryPending(job, rec)
 	out.BytesBefore = len(job.Body)
 	slim, verified := map[seam.OpaqueID]seam.ChildResultObservation{}, map[seam.OpaqueID]string{}
 	notDelivered, notKept := false, false
@@ -86,7 +88,11 @@ func (s *Store) slimChildEnvelope(ctx context.Context, view *TranscriptFiles, st
 		}
 		st.mu.Lock()
 		settled := childResultSettledLocked(st, r)
+		_, loaded := st.origins[origin]
 		st.mu.Unlock()
+		if !loaded {
+			settled = settledOnDisk
+		}
 		if !settled {
 			notDelivered = true
 			continue
@@ -202,7 +208,7 @@ func (s *Store) SlimChildEnvelopes(ctx context.Context) (childSlimPass, error) {
 			continue
 		}
 		if row := indexedChild(snap); row != nil && row.slim {
-			id := row.record.Admission.WorkOriginID
+			id := row.origin
 			if _, gaveUp := slimGaveUp.Load(id); !gaveUp {
 				candidates = append(candidates, id)
 			}

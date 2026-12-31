@@ -34,6 +34,9 @@ func (s *Store) RunReview(ctx context.Context, _ string, run seam.OpaqueID) (Run
 		return out, err
 	}
 	err := s.book.with(func() error {
+		if err := s.book.ensureRun(string(run)); err != nil {
+			return err
+		}
 		for _, p := range s.book.proposals {
 			if p.Proposal.RunID != run {
 				continue

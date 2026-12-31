@@ -46,6 +46,10 @@ func (s *Store) RecoverDAGChildConversation(ctx context.Context, conversation se
 	if _, ok := g.specAt(link.GoalRevision); !ok || g.body.StandingAgentID != source.ParentStandingAgentID || g.body.PrincipalID != source.PrincipalID {
 		return fmt.Errorf("goals: retained run %s disagrees with goal %s provenance", source.RunID, goalID)
 	}
+	if g.body.State == seam.GoalPaused || goalEnded(g) {
+		s.indexChildConversation(conversation, childConversationOwner{goal: goalID, origin: origin})
+		return nil
+	}
 	link.ConversationIDs = []seam.OpaqueID{conversation}
 	link.State, link.LinkedAt = "outstanding", time.Now().UTC()
 	if settled {

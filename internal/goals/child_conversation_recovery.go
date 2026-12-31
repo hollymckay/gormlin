@@ -34,6 +34,9 @@ func (s *Store) recordChildConversation(id, origin, conversation seam.OpaqueID, 
 			return fmt.Errorf("goals: work origin %s has no child link", origin)
 		}
 		linked = true
+		if g.body.State == seam.GoalPaused || goalEnded(g) {
+			return errNothingToSave
+		}
 		c := &g.body.Children[idx]
 		if slices.Contains(c.ConversationIDs, conversation) {
 			return errNothingToSave
@@ -60,21 +63,9 @@ func (s *Store) recordChildConversation(id, origin, conversation seam.OpaqueID, 
 }
 
 func (s *Store) RecoverGoalChildConversation(conversation seam.OpaqueID, admission seam.ChildAdmission) (bool, error) {
-	if !s.indexed() {
-		for _, source := range []seam.OpaqueID{admission.Source.ConversationID, admission.RootConversationID} {
-			if source != "" {
-				if err := s.indexConversation(context.Background(), source); err != nil {
-					return false, err
-				}
-			}
-		}
-		if err := s.indexWorking(context.Background()); err != nil {
-			return false, err
-		}
-	}
-	id, found := s.originOwnerOf(admission.WorkOriginID)
-	if !found {
-		return false, nil
+	id, err := s.childOwner(context.Background(), admission.WorkOriginID)
+	if err != nil || id == "" {
+		return false, err
 	}
 	return true, s.recordChildConversation(id, admission.WorkOriginID, conversation, "saved_child_assignment")
 }
@@ -82,13 +73,18 @@ func (s *Store) RecoverGoalChildConversation(conversation seam.OpaqueID, admissi
 // Read each older unlinked origin once by exact ID, including archived
 // assignments. Failures retry independently of the chat that triggered this.
 func (s *Store) RecoverRetainedGoalChildren(ctx context.Context) error {
-	if err := s.ensureAttributionIndex(ctx); err != nil {
+	if err := s.indexWorking(ctx); err != nil {
 		return err
 	}
 	s.attr.childRecoveryMu.Lock()
 	defer s.attr.childRecoveryMu.Unlock()
 	s.attr.mu.Lock()
 	legacy := maps.Clone(s.attr.legacyChildren)
+	for origin, id := range legacy {
+		if state := s.attr.rows[id].state; state != seam.GoalActive && state != seam.GoalBlocked {
+			delete(legacy, origin)
+		}
+	}
 	s.attr.mu.Unlock()
 	for origin, id := range legacy {
 		if err := ctx.Err(); err != nil {
@@ -220,6 +216,11 @@ func (s *Store) RecordUnallocatedUsageAttempt(ctx context.Context, id, attempt s
 		g.trigger = "usage_unallocated"
 		return nil
 	})
+	if isMissingGoal(err) && cause == "goal_usage_attribution_failed" {
+		// Without a writable goal, even the durable partial-coverage mark
+		// failed. Do not tell the sender that it can dispatch unrecorded.
+		return err
+	}
 	if isMissingGoal(err) || errors.Is(err, errNothingToSave) {
 		return nil
 	}

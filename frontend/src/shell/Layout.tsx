@@ -271,7 +271,7 @@ function LayoutContent() {
           dispatches={host.active?.dispatches}
         />}
         onSearch={() => conversationPickerRef.current?.openSearch()}
-        onHelp={() => openStage('help')} goals={<GoalsPanel client={host.client} coordinate={host.active?.coordinate ?? null} enabled={Boolean(host.ready)} catalog={host.catalog} />}
+        onHelp={() => openStage('help')} goals={<GoalsPanel client={host.client} coordinate={host.active?.coordinate ?? null} enabled={Boolean(host.ready)} accountingReady={!!host.ready && !host.ready.chat_only} catalog={host.catalog} />}
       />
       <div className="layout__body" ref={responsive.bodyRef}>
         {compact ? stage : (
