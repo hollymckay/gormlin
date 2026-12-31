@@ -17,7 +17,7 @@ import { inputMethodOwnsKey } from '../primitives/keyboard/inputMethodKey';
 import { useMovablePanel } from '../primitives/drag/useMovablePanel';
 import './GoalsPanel.css';
 
-type Props = { readonly client: HostClient; readonly coordinate: ConversationCoordinate | null; readonly enabled: boolean;
+type Props = { readonly client: HostClient; readonly coordinate: ConversationCoordinate | null; readonly enabled: boolean; readonly accountingReady: boolean;
   readonly catalog: readonly ConversationCatalogEntry[] };
 type PanelView = { readonly kind: 'list' } | { readonly kind: 'create'; readonly prefill?: GoalView } | { readonly kind: 'edit'; readonly goal: GoalView } | { readonly kind: 'efficiency'; readonly goal: GoalView };
 type Scope = { readonly conversation_id: string; readonly standing_agent_id: string };
@@ -28,7 +28,7 @@ function goalBelongsToConversation(goal: GoalView, conversationID: string): bool
   return goal.target.successor_links.some((link) => link.predecessor.conversation_id === conversationID || link.successor.conversation_id === conversationID);
 }
 
-export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
+export function GoalsPanel({ client, coordinate, enabled, accountingReady, catalog }: Props) {
   const [open, setOpen] = useState(false);
   const [goals, setGoals] = useState<readonly GoalView[]>([]);
   const [error, setError] = useState('');
@@ -207,7 +207,7 @@ export function GoalsPanel({ client, coordinate, enabled, catalog }: Props) {
   };
 
   const renderCard = (goal: GoalView, elsewhere = false) => scope && <GoalCard key={`${scopeKey}\u0000${goal.goal_id}`}
-    client={client} scope={scope} goal={goal} busy={saving}
+    client={client} scope={scope} goal={goal} busy={saving} accountingReady={accountingReady}
     onEdit={(selected) => { setError(''); setView({ kind: 'edit', goal: selected }); }}
     onReopen={(selected) => { setError(''); setView({ kind: 'create', prefill: selected }); }}
     onEfficiency={(selected) => { setError(''); setView({ kind: 'efficiency', goal: selected }); }} onAction={act}

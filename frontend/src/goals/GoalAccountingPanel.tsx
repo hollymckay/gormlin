@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { bridgeFailureText } from '../bridge/bridgeFailureText';
 import type { GoalsClient, GoalScope } from '../bridge/goalsClient';
 import { reportActiveUIEvent } from '../diagnostic/uiEvent';
@@ -63,42 +63,47 @@ function latestUsage(detail: GoalView, listed: GoalView): GoalView {
     ? listed : detail;
 }
 
-type Props = { readonly client: GoalsClient; readonly scope: GoalScope; readonly goal: GoalView };
+type Props = { readonly ready: boolean; readonly client: GoalsClient; readonly scope: GoalScope; readonly goal: GoalView };
 
-export function GoalAccountingPanel({ client, scope, goal }: Props) {
+export function GoalAccountingPanel({ ready, client, scope, goal }: Props) {
   const [result, setResult] = useState<{ detail: GoalView } | { error: string } | null>(null);
-  const generation = useRef(0);
+  const [open, setOpen] = useState(false);
+  const { conversation_id, standing_agent_id } = scope;
+  const goalId = goal.goal_id;
 
-  // The card is keyed by chat, agent and goal. Closing invalidates this open
-  // even if the same card is opened again before its read settles.
-  const toggle = async (panel: HTMLDetailsElement) => {
-    const request = ++generation.current;
-    const current = () => panel.isConnected && panel.open && request === generation.current;
+  // Chat-only readiness has the saved store but no accounting owner. An
+  // already open disclosure starts its exact read on the full-ready upgrade.
+  useEffect(() => {
     setResult(null);
-    if (!current()) return;
-    const goalId = goal.goal_id;
-    try {
-      const reply = await client.readGoals(scope, { goalId, projection: 'detail', allPages: false });
-      if (!current()) return;
-      const detail = reply.goals[0];
-      if (reply.projection !== 'detail' || reply.goals.length !== 1 || detail.goal_id !== goalId || detail.target.standing_agent_id !== scope.standing_agent_id) {
-        throw new Error('No matching goal detail was returned.');
+    if (!open || !ready) return;
+    let current = true;
+    const refresh = async () => {
+      const scope = { conversation_id, standing_agent_id };
+      try {
+        const reply = await client.readGoals(scope, { goalId, projection: 'detail', allPages: false });
+        if (!current) return;
+        const detail = reply.goals[0];
+        if (reply.projection !== 'detail' || reply.goals.length !== 1 || detail.goal_id !== goalId || detail.target.standing_agent_id !== scope.standing_agent_id) {
+          throw new Error('No matching goal detail was returned.');
+        }
+        setResult({ detail });
+        reportActiveUIEvent({ level: 'debug', event: 'goals.usage.opened', surface: 'shell', conversation_id: scope.conversation_id,
+          fields: { goal_id: goalId, goal_revision: detail.revision, snapshots: detail.completion_accounting.length } });
+      } catch (reason) {
+        if (!current) return;
+        const cause = bridgeFailureText(reason);
+        setResult({ error: cause });
+        reportActiveUIEvent({ level: 'warn', event: 'goals.read.failed', surface: 'shell', conversation_id: scope.conversation_id, cause,
+          fields: { goal_id: goalId, read: 'usage and spend', recovery: 'reopen usage and spend' } });
       }
-      setResult({ detail });
-      reportActiveUIEvent({ level: 'debug', event: 'goals.usage.opened', surface: 'shell', conversation_id: scope.conversation_id,
-        fields: { goal_id: goalId, goal_revision: detail.revision, snapshots: detail.completion_accounting.length } });
-    } catch (reason) {
-      if (!current()) return;
-      const cause = bridgeFailureText(reason);
-      setResult({ error: cause });
-      reportActiveUIEvent({ level: 'warn', event: 'goals.read.failed', surface: 'shell', conversation_id: scope.conversation_id, cause,
-        fields: { goal_id: goalId, read: 'usage and spend', recovery: 'reopen usage and spend' } });
-    }
-  };
+    };
+    void refresh();
+    return () => { current = false; };
+  }, [client, open, ready, conversation_id, standing_agent_id, goalId]);
 
-  return <details className="goals__accounting" onToggle={(event) => void toggle(event.currentTarget)}>
+  return <details className="goals__accounting" onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary>Usage and spend</summary>
-    {!result ? <p role="status">Loading usage and spend…</p>
+    {!ready || !result ? <p role="status">Loading usage and spend…</p>
       : 'error' in result ? <p className="goals__error" role="alert">Could not refresh usage. <CodedMessage text={result.error} /> Close and reopen to retry.</p>
       : <Usage goal={latestUsage(result.detail, goal)} />}
   </details>;

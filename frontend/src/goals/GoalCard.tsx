@@ -11,6 +11,7 @@ interface Props {
   readonly scope: GoalScope;
   readonly goal: GoalView;
   readonly busy: boolean;
+  readonly accountingReady: boolean;
   readonly onEdit: (goal: GoalView) => void;
   readonly onReopen: (goal: GoalView) => void;
   readonly onEfficiency: (goal: GoalView) => void;
@@ -29,7 +30,7 @@ function setByText(goal: GoalView): string | null {
   return by.set_by_agent_tool ? `Set by the agent${agent}` : `Set by the agent${agent} at your request`;
 }
 
-export function GoalCard({ client, scope, goal, busy, onEdit, onReopen, onEfficiency, onAction, onMoveHere, sourceChat }: Props) {
+export function GoalCard({ client, scope, goal, busy, accountingReady, onEdit, onReopen, onEfficiency, onAction, onMoveHere, sourceChat }: Props) {
   const latestProgress = goal.progress.length ? goal.progress[goal.progress.length - 1] : undefined;
   const completion = [...goal.receipts].reverse().find((receipt) => receipt.completion)?.completion;
   const finished = !goalIsLive(goal);
@@ -46,7 +47,7 @@ export function GoalCard({ client, scope, goal, busy, onEdit, onReopen, onEffici
     {sourceChat && <p className="goals__setby">{sourceChat}</p>}
     {goal.state === 'blocked' && goal.blocker?.cause && <p className="goals__cause">{goal.blocker.cause}</p>}
     {goal.state === 'blocked' && goal.blocker?.needs && <p className="goals__cause">Needs from you: {goal.blocker.needs}</p>}
-    <GoalAccountingPanel client={client} scope={scope} goal={goal} />
+    <GoalAccountingPanel ready={accountingReady} client={client} scope={scope} goal={goal} />
     {/* Pause, Resume and Stop are never disabled by another change in flight: the operator's control acts at once. */}
     <div className="goals__actions">
       {goal.state === 'completed'
