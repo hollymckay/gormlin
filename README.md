@@ -45,6 +45,11 @@ with the same profile. To choose paths explicitly, use `--data-root DIR` and, wh
 existing profile, `--adopt-profile-from DIR`; an initialized destination is
 preserved. Keep Gormlin closed while arranging profile copies.
 
+Upgrading an existing Jobs profile? Close Gormlin, back up the profile, then
+[prepare recovery once](docs/manual/install.md#upgrading-a-jobs-profile) with
+the new binary before launching it. Normal startup does not rebuild missing
+indexes by reading job history.
+
 Run `gormlin --help` for command-line options. `gormlin --debug-list` prints
 available diagnostic modules; `gormlin --debug=module1,module2` enables selected
 modules and `gormlin --debug=all` is an explicit all-module choice. `gormlin --log-level=info` sets the logging level (trace, debug, info, warn, error; default warn). `--version`

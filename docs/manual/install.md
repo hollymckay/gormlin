@@ -149,6 +149,18 @@ gormlin --data-root D:\gormlin --adopt-profile-from C:\old\profile
 
 The source is only read, never changed, so close the application that owns it first. If the destination already holds an initialized profile, Gormlin leaves it exactly as it is and starts with it. The source and destination folders may not overlap. If the source is not a folder, or the copy fails, Gormlin does not start. Nothing is searched for: a profile is copied only when you name it.
 
+## Upgrading a Jobs profile
+
+Older job files do not say which finished jobs still owe a result, a cancellation or other work. Before starting this build on an older profile, quit Gormlin, back up the entire profile and keep the previous binary. Run the **new** binary from a terminal:
+
+```text
+gormlin --prepare-job-recovery
+```
+
+Use `--data-root <folder>` with that command if you normally specify a profile. No other flags are needed. The command requires exclusive access. It reads retained jobs, including archives, to build indexes, then exits without opening a window, starting workers or delivering results. Its elapsed time is separate from ordinary startup. A new empty profile needs no preparation.
+
+Wait for `prepared job recovery` and exit code 0 before starting normally. If preparation fails, correct the reported cause and run it again with Gormlin closed. Do not delete the pending marker or create an empty index: that can hide unfinished work. If you roll back, restore the matching profile backup with Gormlin closed; running an older writer can invalidate the new indexes.
+
 ## First run
 
 On a fresh data root Gormlin opens a setup conversation. The left side explains that setup is **SKIPPABLE** and that it can be opened again from Admin; chat needs a provider connection and a model choice before it can send a message. Setup has these steps, with **Skip setup** at the bottom of every one. If you close Gormlin before setup is finished or skipped, the next start goes on with it, with the account you connected already chosen:
@@ -186,6 +198,7 @@ Flags go after the program name, for example `gormlin --data-root D:\trial`. `--
 
 | Flag | Meaning |
 | --- | --- |
+| `--prepare-job-recovery` | [Prepare an older Jobs profile](#upgrading-a-jobs-profile) offline and exit. May be combined only with `--data-root`. |
 | `--no-window` | Boot headless: run the start-up stages without opening the window. |
 | `--no-activation-registration` | Windows diagnostics only. On a windowed launch, skip only registration of the OS `gormlin:` protocol handler. The local single-instance listener and routing for activations already delivered to this process remain active. This does not disable unrelated startup effects or network activity. A run with this flag cannot qualify normal Windows OS notification/link activation; qualify that separately with the default launch. |
 | `--dump-transcript` | Print the standing main transcript as unredacted JSON and exit. Stored message bodies may contain secrets or sensitive information; review the output before sharing. It makes no configuration writes, so it cannot be combined with `--debug`, `--tool-face` or `--net-log`; it also cannot adopt a profile, so `--adopt-profile-from` is refused with it. |
