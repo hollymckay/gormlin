@@ -189,23 +189,7 @@ func refreshReadyTasks(r *runDoc) bool {
 		if t.State != "pending" || t.Current != "" {
 			continue
 		}
-		parents := map[seam.OpaqueID]bool{}
-		for _, e := range r.Edges {
-			if e.Child == t.ID {
-				parents[e.Parent] = true
-			}
-		}
-		settled := 0
-		for p := range parents {
-			pt := r.task(p)
-			if pt == nil || pt.State != "completed" {
-				continue
-			}
-			if a := r.currentAttempt(pt); a != nil && hasOutcome(a, string(seam.OutcomeCompleted)) {
-				settled++
-			}
-		}
-		if len(parents) > 0 && settled == len(parents) {
+		if dependenciesSettled(r, t) {
 			t.State, t.Reason = "ready", ""
 			r.appendLog("task_ready", string(t.ID), "", "dependencies_settled", "")
 			changed = true

@@ -81,7 +81,7 @@ func (s *Service) hasProgressSource(run seam.DAGRunSummary) (bool, *progressProb
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, runPassBudget)
 	defer cancel()
-	detail, err := s.cfg.Store.QueryDAG(ctx, seam.DAGQuery{RunID: run.RunID, Limit: 1})
+	detail, err := s.cfg.Store.QueryProgress(ctx, run.RunID)
 	if err != nil {
 		// This probe is not proof of a wedge either way. Report the failed
 		// observation, not an unsupported claim about the run.

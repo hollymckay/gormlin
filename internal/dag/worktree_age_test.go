@@ -94,7 +94,14 @@ func (f *ageFixture) add(id string, r ageRun) (string, string, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.store.homes.Jobs.Write(jobfiles.Job{ID: id, Kind: kindDAG, State: jobfiles.StateDone, CreatedAt: time.Now().UTC(), Body: body}); err != nil {
+	job := jobfiles.Job{ID: id, Kind: kindDAG, State: jobfiles.StateDone, CreatedAt: time.Now().UTC(), Body: body}
+	if job.RecoveryPending, err = LegacyRecoveryPending(job); err != nil {
+		t.Fatal(err)
+	}
+	if err = PrepareLegacyCheckouts(f.store.homes.Files, job); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.store.homes.Jobs.Write(job); err != nil {
 		t.Fatal(err)
 	}
 	return path, branch, commit
@@ -102,6 +109,9 @@ func (f *ageFixture) add(id string, r ageRun) (string, string, string) {
 
 func (f *ageFixture) sweep() {
 	f.t.Helper()
+	if err := FinishLegacyCheckouts(f.store.homes.Files); err != nil {
+		f.t.Fatal(err)
+	}
 	if err := f.store.SweepWorktrees(f.ctx, 24*time.Hour, "test"); err != nil {
 		f.t.Fatal(err)
 	}

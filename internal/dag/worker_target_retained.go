@@ -23,7 +23,7 @@ func (s *Store) QualifyRetainedWorker(ctx context.Context, id seam.DAGWorkerIden
 		return out, invalid("worker_identity", "The retained worker identity is incomplete.")
 	}
 	w := id.Origin.Work
-	run, err := s.runOfOrigin(w.WorkOriginID)
+	run, err := s.runForWorkerOrigin(w.WorkOriginID, w.Producer.ResourceID)
 	if err != nil {
 		return out, err
 	}

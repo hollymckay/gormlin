@@ -47,6 +47,9 @@ func (s *Store) provisionWorktree(ctx context.Context, run *runDoc, task *taskDo
 		}
 		mode := "none"
 		if found {
+			if err := s.registerCheckoutUse(run.RunID, base.Repo, base.CommonDir); err != nil {
+				return nil, err
+			}
 			mode = "worktree"
 		}
 		if err = s.admissionMutate(ctx, run.RunID, func(r *runDoc) error {
@@ -115,6 +118,9 @@ func (s *Store) provisionWorktree(ctx context.Context, run *runDoc, task *taskDo
 		if err := s.checkpointQueuedGit(ctx, queued, path, branch, start); err != nil {
 			return nil, err
 		}
+	}
+	if err := s.registerCheckoutUse("", path); err != nil {
+		return nil, err
 	}
 	wt, err := gitworktree.Create(ctx, s.admissionLogger(ctx), base, path, branch)
 	if err != nil && errors.Is(ctx.Err(), context.Canceled) {

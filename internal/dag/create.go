@@ -196,7 +196,6 @@ func (s *Store) createDAGCurrent(ctx context.Context, cmd seam.DAGCreateCommand,
 	run.appendLog("run_created", "", "", "", "")
 	stage = "write_run"
 	err = s.insert(run)
-	s.checkouts.inserts.Add(1) // saved or unconfirmed: either way the sweep must re-read which runs live in which checkout
 	if err != nil {
 		return out, createInsertError(run.RunID, err)
 	}

@@ -79,6 +79,9 @@ func (s *Store) ReadGoalDAGRunsForStop(ctx context.Context, q seam.GoalDAGRunQue
 	var out []seam.GoalDAGRunObservation
 	var failures error
 	for _, envelope := range envelopes {
+		if envelope.State == jobfiles.StateInterrupted {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
@@ -138,8 +141,8 @@ func (s *Store) ListGoalRuns(ctx context.Context, goalID seam.OpaqueID, limit in
 		return nil, false, invalid("goal_runs_scope", "The exact selected Goal and a positive limit are required.")
 	}
 	var found []seam.GoalRunRef
-	err := s.readAll(func(all []*runRow) error {
-		for i := len(all) - 1; i >= 0; i-- { // readAll sorts oldest first
+	err := s.readHistory(func(all []*runRow) error {
+		for i := len(all) - 1; i >= 0; i-- { // oldest first
 			r := all[i]
 			if r.goal.GoalID != goalID {
 				continue

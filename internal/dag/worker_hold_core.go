@@ -42,25 +42,6 @@ func terminalAttempt(s string) bool {
 	return s == "completed" || s == "failed" || s == "cancelled" || s == "interrupted"
 }
 
-// nextHoldSeq hands out the next hold sequence: one above the highest of any
-// run and of any sequence already handed out, so two runs opening holds at the
-// same time get distinct ones. A mutate callback runs outside the registry
-// lock, so this takes it itself.
-func (s *Store) nextHoldSeq() int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	max := s.reg.holdSeq
-	for _, r := range s.reg.runs {
-		for _, h := range r.holds {
-			if h.sequence > max {
-				max = h.sequence
-			}
-		}
-	}
-	s.reg.holdSeq = max + 1
-	return s.reg.holdSeq
-}
-
 // BeginHold records a worker's question to the operator. A repeat of the same
 // parked call returns the hold it already opened.
 func (s *Store) BeginHold(ctx context.Context, id seam.DAGWorkerIdentity, request seam.DAGHoldRequest) (seam.DAGHoldSnapshot, error) {
@@ -96,8 +77,12 @@ func (s *Store) BeginHold(ctx context.Context, id seam.DAGWorkerIdentity, reques
 				return errNoChange
 			}
 		}
+		sequence, err := s.nextSequence()
+		if err != nil {
+			return err
+		}
 		created := now()
-		r.Holds = append(r.Holds, &holdDoc{ID: holdID, Sequence: s.nextHoldSeq(), TaskID: target.TaskID, AttemptID: target.AttemptID,
+		r.Holds = append(r.Holds, &holdDoc{ID: holdID, Sequence: sequence, TaskID: target.TaskID, AttemptID: target.AttemptID,
 			OriginID: target.WorkOriginID, Operation: string(target.OperationID), ToolCallID: id.ToolCallID, Standing: string(target.StandingAgentID),
 			Config: target.ConfigRevision, Child: target.Child, Question: request.Question, Evidence: request.Evidence, Proposal: request.Proposal,
 			State: holdOpen, Generation: 1, CreatedAt: created, UpdatedAt: created})
@@ -113,25 +98,23 @@ func (s *Store) BeginHold(ctx context.Context, id seam.DAGWorkerIdentity, reques
 		return seam.DAGHoldSnapshot{}, err
 	}
 	s.log.Info("worker hold opened", "module", "dag", "run_id", target.RunID, "task_id", target.TaskID, "attempt_id", target.AttemptID, "hold_id", holdID)
-	return s.readHold(holdID)
+	return s.readHold(target.RunID, holdID)
 }
 
 // holdForCall finds the hold a parked call already opened.
 func (s *Store) holdForCall(id seam.DAGWorkerIdentity) (seam.DAGHoldSnapshot, bool, error) {
-	var hid seam.OpaqueID
-	err := s.readAll(func(all []*runRow) error {
-		for _, r := range all {
-			for _, h := range r.holds {
-				if h.operation == string(id.OperationID) && h.call == id.ToolCallID {
-					hid = h.id
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil || hid == "" {
+	if id.Origin.Work == nil || id.Origin.Work.Producer.ResourceID == "" {
+		return seam.DAGHoldSnapshot{}, false, nil
+	}
+	run, _, err := s.exactRun(id.Origin.Work.Producer.ResourceID)
+	if err != nil {
 		return seam.DAGHoldSnapshot{}, false, err
 	}
-	snap, err := s.readHold(hid)
-	return snap, true, err
+	for _, h := range run.Holds {
+		if h.Operation == string(id.OperationID) && h.ToolCallID == id.ToolCallID {
+			snap, err := s.readHold(run.RunID, h.ID)
+			return snap, true, err
+		}
+	}
+	return seam.DAGHoldSnapshot{}, false, nil
 }

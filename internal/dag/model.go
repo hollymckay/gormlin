@@ -8,11 +8,11 @@ import (
 	"github.com/jeffpierce/gormlin/internal/seam"
 )
 
-// runDoc is the Body of one jobs/dag/<id>.json file of kind "dag". It holds the
-// run's tasks, attempts, holds, operator rulings and a bounded log. The Store
+// runDoc is one jobs/dag/<id>.json body. The Store
 // is its single owner and rewrites it whole on each change. Scheduling and
 // live worker state are not stored here.
 type runDoc struct {
+	EvidenceRevision   *int64                             `json:"evidence_revision,omitempty"`
 	RunID              seam.OpaqueID                      `json:"run_id"`
 	Sequence           int64                              `json:"sequence"`
 	Principal          string                             `json:"principal"`

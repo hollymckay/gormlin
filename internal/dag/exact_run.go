@@ -40,6 +40,16 @@ func decodeRun(job jobfiles.Job) (*runDoc, error) {
 		string(run.Parent.StandingAgentID) != job.Owner.StandingAgentID {
 		return nil, fmt.Errorf("DAG run %s does not match its envelope identity", job.ID)
 	}
+	for _, h := range run.Holds {
+		if h == nil {
+			return nil, fmt.Errorf("DAG run %s has a missing hold", job.ID)
+		}
+	}
+	for _, c := range run.Cancels {
+		if c == nil {
+			return nil, fmt.Errorf("DAG run %s has a missing cancel", job.ID)
+		}
+	}
 	for _, task := range run.Tasks {
 		if task == nil {
 			return nil, fmt.Errorf("DAG run %s has a missing task", job.ID)
@@ -102,6 +112,7 @@ func (s *Store) persistExactRunWait(expected jobfiles.Job, run *runDoc, notices 
 		return false, err
 	}
 	next := expected
+	next.RecoveryPending = recoveryPending(run)
 	next.Body = body
 	next.State = envelopeState(run)
 	next.Cause = runCause(run, next.State)

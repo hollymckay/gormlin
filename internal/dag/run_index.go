@@ -11,6 +11,7 @@ import (
 // routing and recovery discovery, never a single-run read or a write.
 type runRow struct {
 	seam.DAGRunSummary
+	execute, evidence          bool
 	goal                       seam.GoalDAGRunObservation
 	goalErr                    error
 	tagged, heldOnly, goalWait bool
@@ -26,13 +27,13 @@ type taskTitle struct {
 	title string
 }
 type holdKey struct {
-	id                     seam.OpaqueID
-	sequence               int64
-	operation, call, state string
+	id       seam.OpaqueID
+	sequence int64
+	state    string
 }
 
 func runHeader(r *runDoc) *runRow {
-	row := &runRow{DAGRunSummary: summarize(r), tagged: r.GoalTagOperationID != "", retries: queuedRetryKeys(r)}
+	row := &runRow{execute: needsExecution(r), evidence: needsEvidence(r), DAGRunSummary: summarize(r), tagged: r.GoalTagOperationID != "", retries: queuedRetryKeys(r)}
 	row.goal, row.goalErr = goalRunObservation(r, "")
 	if !terminalGoalDAGRun(r.State) {
 		row.heldOnly = goalHeldOnly(r)
@@ -45,7 +46,7 @@ func runHeader(r *runDoc) *runRow {
 		}
 	}
 	for _, h := range r.Holds {
-		row.holds = append(row.holds, holdKey{h.ID, h.Sequence, h.Operation, h.ToolCallID, h.State})
+		row.holds = append(row.holds, holdKey{h.ID, h.Sequence, h.State})
 	}
 	for _, c := range r.Cancels {
 		if c.Response != "" {
@@ -70,15 +71,6 @@ func (r *runRow) summary() seam.DAGRunSummary {
 		out.EndedAt = &v
 	}
 	return out
-}
-
-func (r *runRow) hasHold(id seam.OpaqueID) bool {
-	for _, h := range r.holds {
-		if h.id == id {
-			return true
-		}
-	}
-	return false
 }
 
 type indexedRun struct {

@@ -135,7 +135,7 @@ func commandJobUsesWorktree(jobs []seam.CommandJobActivity, path string) bool {
 // terminal, has an unreleased proposal, or still owns a checkout to settle
 // keeps this one.
 func (s *Store) nestedRunHold(ctx context.Context, run *runDoc, wt *worktreeDoc, st *sweepState) (string, error) {
-	ids, err := s.nestedRunsIn(wt.Path, st)
+	ids, err := s.nestedRunsIn(wt.Path)
 	if err != nil {
 		return "", err
 	}
@@ -172,56 +172,6 @@ func (s *Store) nestedRunHold(ctx context.Context, run *runDoc, wt *worktreeDoc,
 		}
 	}
 	return "", nil
-}
-
-// nestedRunsIn lists the runs whose workspace or recorded git base lies inside
-// the worker checkout at path, from the retained run documents: a checkout path
-// is <worktrees root>/<run>/<attempt>. The index is reused across a sweep only
-// while no run has been saved since it was read, so a decision taken under the
-// removal fence never rests on a run list older than the fence.
-func (s *Store) nestedRunsIn(path string, st *sweepState) ([]seam.OpaqueID, error) {
-	generation := s.checkouts.inserts.Load()
-	if st.nested == nil || st.nestedGeneration != generation {
-		st.nestedGeneration = generation
-		root, err := gitworktree.RootFor(s.homes.Files.Root())
-		if err != nil {
-			return nil, err
-		}
-		jobs, err := s.jobs()
-		if err != nil {
-			return nil, err
-		}
-		rows, err := jobs.ListRetainedStrict(kindDAG)
-		if err != nil {
-			return nil, err
-		}
-		st.nested = map[string][]seam.OpaqueID{}
-		for _, job := range rows {
-			other, err := decodeRun(job)
-			if err != nil {
-				return nil, err
-			}
-			var used []string
-			if other.Workspace != nil {
-				used = append(used, other.Workspace.Selection.Path)
-			}
-			if other.WorktreeBase != nil {
-				used = append(used, other.WorktreeBase.Repo, other.WorktreeBase.CommonDir)
-			}
-			seen := map[string]bool{}
-			for _, p := range used {
-				if key := checkoutKey(root, p); key != "" && !seen[key] {
-					seen[key] = true
-					st.nested[key] = append(st.nested[key], other.RunID)
-				}
-			}
-		}
-	}
-	root, err := gitworktree.RootFor(s.homes.Files.Root())
-	if err != nil {
-		return nil, err
-	}
-	return st.nested[checkoutKey(root, path)], nil
 }
 
 // checkoutKey is the normalized <root>/<run>/<attempt> folder that contains p,
