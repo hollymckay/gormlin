@@ -59,9 +59,11 @@ func (s *Store) putRunLocked(id seam.OpaqueID, run *runDoc) {
 		s.reg.runs = make(map[seam.OpaqueID]*runRow)
 	}
 	if needsRegistry(run) {
+		delete(s.reg.finished, id)
 		delete(s.reg.dropped, id)
 		s.reg.runs[id] = liveRunHeader(run)
 	} else {
+		s.reg.retainCompletion(run)
 		delete(s.reg.runs, id)
 		if !s.reg.loaded {
 			if s.reg.dropped == nil {

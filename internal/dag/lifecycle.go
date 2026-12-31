@@ -33,6 +33,7 @@ func (s *Store) JobDroppedDeferred(id string, _ bool) (func(), error) {
 		s.reg.dropped[seam.OpaqueID(id)] = true
 	}
 	delete(s.reg.runs, seam.OpaqueID(id))
+	delete(s.reg.finished, seam.OpaqueID(id))
 	s.reg.catalog++
 	return func() { s.log.Info("dag run dropped from registry", "module", "dag", "run_id", id) }, nil
 }

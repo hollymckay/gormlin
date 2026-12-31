@@ -14,7 +14,7 @@ interface RunSeen {
   readonly tasks?: ReadonlySet<string>;
 }
 
-const PAGE = { limit: 32, hold_limit: 1 } as const;
+const PAGE = { session_only: true, limit: 32, hold_limit: 1 } as const;
 
 function report(decision: string, fields: Record<string, string | number | boolean>): void {
   reportActiveUIEvent({ level: 'debug', event: 'shell.announce.task_completed', surface: 'shell', fields: { decision, ...fields } });
@@ -50,7 +50,7 @@ export function useTaskCompletionAnnouncements(client: HostClient, enabled: bool
     const runLine = async (run: DAGRunSummary, before: RunSeen | undefined, rise: number): Promise<string> => {
       let tasks: readonly DAGTaskSnapshot[];
       try {
-        const detail = await client.queryDAG({ limit: 1, hold_limit: 1, run_id: run.run_id });
+        const detail = await client.queryDAG({ session_only: true, limit: 1, hold_limit: 1, run_id: run.run_id });
         tasks = detail.run?.tasks ?? [];
       } catch (cause) {
         report('announced', { run_id: run.run_id, count: rise, matched_by: 'count_only',

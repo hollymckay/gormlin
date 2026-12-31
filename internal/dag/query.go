@@ -9,6 +9,12 @@ import (
 )
 
 func (s *Store) QueryDAG(ctx context.Context, q seam.DAGQuery) (seam.DAGSnapshot, error) {
+	if q.SessionOnly {
+		if q.IncludeSettledHolds || q.BeforeSequence != 0 {
+			return seam.DAGSnapshot{}, invalid("query_bounds", "Session notifications cannot request run history or settled holds.")
+		}
+		return s.queryDAG(ctx, q, s.readSession)
+	}
 	return s.queryDAG(ctx, q, s.readHistory)
 }
 

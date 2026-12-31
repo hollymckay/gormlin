@@ -18,11 +18,12 @@ const kindDAG = "dag"
 
 // The Store mutex guards the run list and routing fields.
 type registry struct {
-	loaded  bool
-	loading chan struct{}
-	dropped map[seam.OpaqueID]bool // lifecycle removals while the registry is cold
-	runs    map[seam.OpaqueID]*runRow
-	catalog int64 // in-process change counter for snapshots; resets at exit
+	loaded   bool
+	loading  chan struct{}
+	dropped  map[seam.OpaqueID]bool // lifecycle removals while the registry is cold
+	runs     map[seam.OpaqueID]*runRow
+	finished map[seam.OpaqueID]seam.DAGRunSummary // notification window only
+	catalog  int64                                // in-process change counter for snapshots; resets at exit
 }
 
 func (s *Store) jobs() (*jobfiles.Store, error) {
