@@ -3,213 +3,150 @@ package jobfiles
 import (
 	"fmt"
 	"os"
-	"slices"
-	"time"
+	"strings"
 )
 
-// Keep the plan outside jobs/: renaming the active folder carries everything in it.
 const (
 	layoutPlanFile = "jobs-index/layout-migration.json"
 	activeBulk     = ".jobs-bulk"
 	archiveBulk    = Folder + "/.archive-bulk"
 )
 
-// layoutPlan is that record. A kind is "" when its flat folder is moved file by file.
-type layoutPlan struct {
-	ActiveKind  string   `json:"active_kind,omitempty"`  // jobs/ becomes jobs/<ActiveKind>
-	ArchiveKind string   `json:"archive_kind,omitempty"` // jobs/archive/ becomes jobs/archive/<ArchiveKind>
-	ArchiveDone bool     `json:"archive_done"`
-	ActiveDone  bool     `json:"active_done"`
-	Sort        []string `json:"sort"` // the folders moved whole, whose files of other kinds are still to be moved
-}
-
-func (p *layoutPlan) sortFolders() []string {
-	var folders []string
-	if p.ArchiveKind != "" {
-		folders = append(folders, KindArchiveFolder(p.ArchiveKind))
+// A failed second rename could clear either kind or remove the entire plan
+// while its first rename was still in effect. Check the old file if present,
+// but never use it to decide which homes exist or where a file belongs.
+func (s *Store) legacyLayoutPlan() (bool, error) {
+	var plan struct {
+		ActiveKind  string   `json:"active_kind"`
+		ArchiveKind string   `json:"archive_kind"`
+		Sort        []string `json:"sort"`
 	}
-	if p.ActiveKind != "" {
-		folders = append(folders, KindFolder(p.ActiveKind))
-	}
-	return folders
-}
-
-func (s *Store) readLayoutPlan() (*layoutPlan, error) {
-	var plan layoutPlan
-	err := s.files.ReadJSON(layoutPlanFile, &plan)
-	if IsMissing(err) {
-		return nil, s.requireAbsent(layoutPlanFile, activeBulk, archiveBulk)
-	}
-	if err != nil {
-		return nil, err
+	if err := s.files.ReadJSON(layoutPlanFile, &plan); IsMissing(err) {
+		return false, s.requireAbsent(layoutPlanFile)
+	} else if err != nil {
+		return false, err
 	}
 	for _, kind := range []string{plan.ActiveKind, plan.ArchiveKind} {
 		if kind != "" {
 			if err := checkKind(kind); err != nil {
-				return nil, fmt.Errorf("%s: %w", layoutPlanFile, err)
+				return false, fmt.Errorf("%s: %w", layoutPlanFile, err)
 			}
-		}
-	}
-	if !slices.Equal(plan.Sort, plan.sortFolders()) {
-		return nil, fmt.Errorf("%s: sort folders do not match the planned kinds", layoutPlanFile)
-	}
-	return &plan, nil
-}
-
-// planBulk picks, for each flat folder, the kind most of its envelopes have, when there are at least bulkMinimum
-// of them and the folder has no kind folders yet. nil when both folders are moved file by file.
-func (s *Store) planBulk(flat []flatFile, kindOf map[string]string) (*layoutPlan, error) {
-	counts := [2]map[string]int{{}, {}}
-	for _, f := range flat {
-		if kind := kindOf[f.id]; f.ext == "" && kind != "" {
-			side := 0
-			if f.archived {
-				side = 1
-			}
-			counts[side][kind]++
-		}
-	}
-	pick := func(side int, folder string) (string, error) {
-		best, most := "", 0
-		for kind, n := range counts[side] {
-			if n > most || (n == most && kind < best) {
-				best, most = kind, n
-			}
-		}
-		if most < bulkMinimum {
-			return "", nil
-		}
-		abs, err := s.files.Path(folder)
-		if err != nil {
-			return "", err
-		}
-		entries, err := os.ReadDir(abs)
-		if err != nil {
-			return "", err
-		}
-		for _, entry := range entries {
-			if entry.IsDir() && checkKind(entry.Name()) == nil {
-				return "", nil
-			}
-		}
-		return best, nil
-	}
-	active, err := pick(0, Folder)
-	if err != nil {
-		return nil, err
-	}
-	archive, err := pick(1, ArchiveFolder)
-	if err != nil || active == "" && archive == "" {
-		return nil, err
-	}
-	plan := &layoutPlan{ActiveKind: active, ArchiveKind: archive}
-	plan.Sort = plan.sortFolders()
-	return plan, s.files.WriteJSON(layoutPlanFile, plan)
-}
-
-// Complete each rename and checkpoint it before starting the next. Never fall
-// back to a file listing: a failed step may have parked the entire home in tmp.
-func (s *Store) runBulk(plan *layoutPlan, receipt *migrateReceipt) error {
-	started := time.Now()
-	// Older writers could proceed with the active rename even when saving
-	// ArchiveDone failed. Finish carrying the archive back out first in that case.
-	if plan.ActiveKind != "" && !plan.ActiveDone {
-		staged, err := s.layoutExists(activeBulk)
-		if err != nil {
-			return err
-		}
-		placed, err := s.layoutExists(KindFolder(plan.ActiveKind))
-		if err != nil {
-			return err
-		}
-		if staged || placed {
-			if err := s.moveActiveFolder(plan, receipt); err != nil {
-				return err
-			}
-		}
-	}
-	if plan.ArchiveKind != "" && !plan.ArchiveDone {
-		if err := s.bulkRename(ArchiveFolder, archiveBulk, KindArchiveFolder(plan.ArchiveKind)); err != nil {
-			return err
-		}
-		plan.ArchiveDone = true
-		if err := s.files.WriteJSON(layoutPlanFile, plan); err != nil {
-			return err
-		}
-		receipt.bulk = append(receipt.bulk, ArchiveFolder+" -> "+KindArchiveFolder(plan.ArchiveKind))
-	}
-	if err := s.requireAbsent(archiveBulk); err != nil {
-		return err
-	}
-	if plan.ActiveKind != "" && !plan.ActiveDone {
-		if err := s.moveActiveFolder(plan, receipt); err != nil {
-			return err
 		}
 	}
 	for _, folder := range plan.Sort {
+		kind := homeKind(folder)
+		if checkKind(kind) != nil || folder != homeFor(kind, homeArchived(folder)) {
+			return false, fmt.Errorf("%s: invalid sort folder %q", layoutPlanFile, folder)
+		}
+	}
+	return true, nil
+}
+
+type layoutDir struct {
+	folder, kind, month         string
+	archived, staged, leftovers bool
+}
+
+// Walk only Jobs homes, never the contents of a command's .actions directory.
+// The active rename could carry *both* archive/ and .archive-bulk, first
+// inside .jobs-bulk and then inside jobs/<kind>. Each can contain a complete
+// tree of kind/month folders, even alongside a repopulated jobs/archive.
+func (d layoutDir) child(name string) (layoutDir, bool) {
+	sub := d
+	sub.folder += "/" + name
+	switch {
+	case d.leftovers:
+		return layoutDir{}, false
+	case sub.folder == leftoverFolder(d.archived):
+		sub.leftovers = true
+	case !d.archived && (name == "archive" || name == ".archive-bulk"):
+		sub.archived, sub.kind = true, ""
+		sub.staged = sub.folder != ArchiveFolder
+	case d.kind == "" && checkKind(name) == nil:
+		sub.kind = name
+	case d.archived && d.kind != "" && d.month == "" && IsArchiveMonth(name):
+		sub.month = name
+	default:
+		return layoutDir{}, false
+	}
+	return sub, true
+}
+
+type layoutInventory struct {
+	files  []flatFile
+	staged []string // children before parents, for empty-directory removal only
+	flat   int
+}
+
+func (s *Store) layoutFiles(inv *layoutInventory) error {
+	for _, folder := range []string{Folder, activeBulk} {
 		abs, err := s.files.Path(folder)
 		if err != nil {
 			return err
 		}
 		info, err := os.Lstat(abs)
+		if IsMissing(err) {
+			continue
+		}
 		if err != nil {
 			return err
 		}
 		if !info.IsDir() {
-			return fmt.Errorf("expected a moved folder at %s", folder)
+			return fmt.Errorf("expected a jobs folder at %s", folder)
 		}
-	}
-	receipt.bulkMS = time.Since(started).Milliseconds()
-	return s.requireAbsent(activeBulk, archiveBulk)
-}
-
-func (s *Store) moveActiveFolder(plan *layoutPlan, receipt *migrateReceipt) error {
-	dest := KindFolder(plan.ActiveKind)
-	if err := s.bulkRename(Folder, activeBulk, dest); err != nil {
-		return err
-	}
-	// jobs/archive travels inside jobs/ and must be put back beside the kind folders.
-	carried := dest + "/archive"
-	if present, err := s.layoutExists(carried); err != nil {
-		return err
-	} else if present {
-		if err := s.renameFolder(carried, ArchiveFolder); err != nil {
+		if err := s.inventoryDir(layoutDir{folder: folder, staged: folder == activeBulk}, inv); err != nil {
 			return err
 		}
 	}
-	plan.ActiveDone = true
-	receipt.bulk = append(receipt.bulk, Folder+" -> "+dest)
-	return s.files.WriteJSON(layoutPlanFile, plan)
+	return nil
 }
 
-// Resume at the exact step on disk, even if writing the checkpoint failed.
-func (s *Store) bulkRename(folder, tmp, dest string) error {
-	if staged, err := s.layoutExists(tmp); err != nil {
-		return err
-	} else if !staged {
-		if done, err := s.layoutExists(dest); err != nil || done {
-			return err
-		}
-		if err := s.renameFolder(folder, tmp); err != nil {
-			return err
-		}
-	}
-	return s.renameFolder(tmp, dest)
-}
-
-// A folder rename can fail briefly while another program has a file open.
-func (s *Store) renameFolder(from, to string) error {
-	if err := s.requireAbsent(to); err != nil {
+func (s *Store) inventoryDir(d layoutDir, inv *layoutInventory) error {
+	abs, err := s.files.Path(d.folder)
+	if err != nil {
 		return err
 	}
-	var err error
-	for attempt := 0; attempt < 6; attempt++ {
-		if err = s.files.Move(from, to); err == nil {
-			return nil
-		}
-		time.Sleep(time.Duration(20<<attempt) * time.Millisecond)
+	entries, err := os.ReadDir(abs)
+	if err != nil {
+		return fmt.Errorf("list %s: %w", d.folder, err)
 	}
-	return fmt.Errorf("rename %s to %s: %w", from, to, err)
+	for _, entry := range entries {
+		name := entry.Name()
+		if f, ok := flatEntry(d, entry); ok {
+			if d.leftovers && f.ext == "" {
+				return fmt.Errorf("unexpected envelope in leftover files: %s", flatRel(f))
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return fmt.Errorf("inspect %s: %w", flatRel(f), err)
+			}
+			if !info.IsDir() {
+				if !info.Mode().IsRegular() {
+					return fmt.Errorf("expected a regular file at %s", flatRel(f))
+				}
+				f.size = info.Size()
+			}
+			inv.files = append(inv.files, f)
+			if d.kind == "" && !d.staged && !d.leftovers {
+				inv.flat++
+			}
+			continue
+		}
+		if strings.HasSuffix(strings.ToLower(name), ".json") {
+			return fmt.Errorf("invalid job filename %s/%s", d.folder, name)
+		}
+		if sub, ok := d.child(name); ok && entry.IsDir() {
+			if err := s.inventoryDir(sub, inv); err != nil {
+				return err
+			}
+		} else if d.staged || entry.Type()&os.ModeSymlink != 0 || name == ".archive-bulk" || name == "archive" {
+			return fmt.Errorf("unexpected entry %s/%s in jobs layout; preserved for inspection", d.folder, name)
+		}
+	}
+	if d.staged {
+		inv.staged = append(inv.staged, d.folder)
+	}
+	return nil
 }
 
 func (s *Store) requireAbsent(paths ...string) error {

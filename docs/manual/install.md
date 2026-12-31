@@ -157,7 +157,9 @@ Older job files do not say which finished jobs still owe a result, a cancellatio
 gormlin --prepare-job-recovery
 ```
 
-Use `--data-root <folder>` with that command if you normally specify a profile. No other flags are needed. The command requires exclusive access. It finishes interrupted folder moves and sorts files left directly in `jobs/` and `jobs/archive/` by job kind. It then files older archives by month (except commands), reads retained jobs including archives to build indexes, and exits without opening a window, starting workers or delivering results.
+Use `--data-root <folder>` with that command if you normally specify a profile. No other flags are needed. The command requires exclusive access. It sorts files left directly in `jobs/` and `jobs/archive/` by job kind. It also recovers jobs left in `.jobs-bulk`, `.archive-bulk` or an archive carried inside a kind folder, even if the old move plan is gone and new jobs have been saved. If two copies of a job conflict, it stops and keeps both. It then files older archives by month (except commands), reads retained jobs including archives to build indexes, and exits without opening a window, starting workers or delivering results.
+
+A log, action history or stamp with no job file does not stop the upgrade. Preparation keeps these loose files in `jobs/.leftovers/` or `jobs/archive/.leftovers/` rather than guessing which kind owned them. Review them on the [Board under Archived jobs](work.md#archived-jobs).
 
 Normal startup checks the indexes instead of searching for old files or resuming an upgrade. If Gormlin asks for preparation, run it even if you prepared the profile with an earlier build: that build could have missed jobs after a failed move. A fresh profile with no `jobs/` folder needs no preparation.
 

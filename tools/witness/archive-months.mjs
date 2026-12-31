@@ -138,8 +138,13 @@ export async function archiveMonths(ctx) {
   const afterArchive = { chats: ls(chatMonth).filter((f) => f.endsWith('.gz')), children: ls(childMonth).filter((f) => f.endsWith('.json')) };
   await ctx.shot('archive-months-archived');
 
-  // 2. One of each back flat, dated last month; restart.
-  let flatChat = '', flatChild = '', jobsMoved = '';
+  // 2. Recover one child's lost archive, then prepare again with the other child directly in jobs/archive/.
+  const orphan = 'witness-deleted-command';
+  const saved = [`jobs/archive/.leftovers/${orphan}.log`, `jobs/.leftovers/${orphan}.restored`, `jobs/.leftovers/${orphan}.actions`];
+  const parked = path.join(root, 'jobs', '.archive-bulk');
+  const prepareJobs = () => execFileSync(path.resolve(ctx.pkg, 'gormlin'), ['--prepare-job-recovery', '--data-root', root],
+    { cwd: ctx.pkg, env: { ...process.env, DISPLAY: ctx.display }, encoding: 'utf8', timeout: 60000, maxBuffer: 1024 * 1024 });
+  let flatChat = '', flatChild = '', jobsMoved = '', strandedMoved = '';
   const tBoot1 = ctx.log.mark();
   await ctx.restartApp(() => {
     const chatFlat = path.join(root, 'transcripts', 'archive');
@@ -150,6 +155,20 @@ export async function archiveMonths(ctx) {
     const summaryName = flatChat.replace(/\.jsonl\.gz$/, '.json');
     const summary = path.join(chatMonth, 'summaries', summaryName);
     if (fs.existsSync(summary)) fs.rmSync(summary); // derive the last message time from the transcript
+    // The old writer could lose its plan after renaming archive, then repopulate jobs/archive/.
+    const stranded = afterArchive.children[1].replace(/\.json$/, '');
+    fs.mkdirSync(parked);
+    for (const f of ls(childMonth).filter((f) => f.startsWith(`${stranded}.`))) fs.renameSync(path.join(childMonth, f), path.join(parked, f));
+    fs.writeFileSync(path.join(root, 'jobs', 'archive', `${orphan}.log`), 'retained output');
+    fs.writeFileSync(path.join(root, 'jobs', `${orphan}.restored`), last.toISOString());
+    const actions = path.join(root, 'jobs', `${orphan}.actions`);
+    fs.mkdirSync(actions);
+    fs.writeFileSync(path.join(actions, 'history'), 'retained journal');
+    strandedMoved = prepareJobs();
+    if (fs.existsSync(parked) || !fs.existsSync(path.join(childMonth, afterArchive.children[1]))
+      || !/jobs archive filed by month: moved=1 already_monthly=[1-9]\d* failed=0/.test(strandedMoved)) {
+      throw new Error('Offline preparation did not recover the planless archive.');
+    }
     flatChild = afterArchive.children[0].replace(/\.json$/, '');
     const childFlat = path.join(root, 'jobs', 'archive', 'child');
     for (const f of ls(childMonth).filter((f) => f.startsWith(`${flatChild}.`))) fs.renameSync(path.join(childMonth, f), path.join(childFlat, f));
@@ -161,10 +180,15 @@ export async function archiveMonths(ctx) {
     job.updated_at = last.toISOString();
     job.created_at = new Date(last.getTime() - 3600e3).toISOString();
     fs.writeFileSync(envelope, JSON.stringify(job));
-    jobsMoved = execFileSync(path.resolve(ctx.pkg, 'gormlin'), ['--prepare-job-recovery', '--data-root', root],
-      { cwd: ctx.pkg, env: { ...process.env, DISPLAY: ctx.display }, encoding: 'utf8', timeout: 60000, maxBuffer: 1024 * 1024 });
+    jobsMoved = prepareJobs();
     if (!fs.existsSync(path.join(childFlat, lastMonth, `${flatChild}.json`)) || fs.existsSync(kindEnvelope) || fs.existsSync(envelope)) {
       throw new Error('Offline job preparation did not file the flat child before startup.');
+    }
+    if (fs.existsSync(parked) || !fs.existsSync(path.join(childMonth, afterArchive.children[1]))
+      || fs.readFileSync(path.join(root, saved[0]), 'utf8') !== 'retained output'
+      || fs.readFileSync(path.join(root, saved[1]), 'utf8') !== last.toISOString()
+      || fs.readFileSync(path.join(root, saved[2], 'history'), 'utf8') !== 'retained journal') {
+      throw new Error('Offline preparation lost the stranded child or a leftover file.');
     }
   });
   await page.locator('.gormlinTranscript').getByText(retainedPrompt, { exact: true }).waitFor({ timeout: 15000 });
@@ -186,6 +210,13 @@ export async function archiveMonths(ctx) {
   await ctx.shot('archive-months-board-grouped');
   const boardGrouped = await text(board);
   for (const label of [thisLabel, lastLabel]) await board.getByRole('group', { name: label, exact: true }).waitFor();
+  const leftovers = board.locator('section[aria-label="Job files without envelopes"]');
+  const row = leftovers.locator('li').filter({ has: page.getByText(orphan, { exact: true }) });
+  for (const rel of saved) await row.getByText(rel, { exact: true }).waitFor();
+  await row.getByRole('button', { name: 'Delete leftover files' }).click();
+  await row.getByRole('button', { name: 'Delete these files for good' }).click();
+  await row.waitFor({ state: 'detached' });
+  if (saved.some((rel) => fs.existsSync(path.join(root, rel)))) throw new Error('Board left orphan files on disk.');
   const boardDelete = await deleteMonth(board, lastLabel);
   await sleep(1500);
   await ctx.shot('archive-months-board-after-delete');
@@ -239,6 +270,9 @@ export async function archiveMonths(ctx) {
     vanished_chat_info: Boolean(vanishedChat), vanished_job_info: Boolean(vanishedJob),
     archived_into_this_month: `chats=${afterArchive.chats.length} children=${afterArchive.children.length}`,
     jobs_receipt: jobsMoved.trim(),
+    stranded_receipt: strandedMoved.trim(),
+    recovered_month_child: afterArchive.children[1],
+    board_deleted_leftovers: saved.join(', '),
     chats_receipt: chatsMoved ? `listed=${chatsMoved.listed} moved=${chatsMoved.moved} already_monthly=${chatsMoved.already_monthly} months=${JSON.stringify(chatsMoved.months)} failed=${chatsMoved.failed} elapsed_ms=${chatsMoved.elapsed_ms}` : 'NO conversation archive filed by month line within 60 s',
     filed_into_last_month: `chat=${filed.chat} child=${filed.child}`,
     board_grouped: boardGrouped.slice(0, 600),

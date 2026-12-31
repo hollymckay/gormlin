@@ -2,19 +2,14 @@ package jobfiles
 
 import (
 	"fmt"
+	"os"
+	"strings"
 	"time"
 )
 
-// Before kind folders, every job lived directly in jobs/ or jobs/archive/.
-// Only offline preparation may change this layout. active.pending covers the
-// whole upgrade; layout-migration.json additionally records folder renames
-// until the files of every other kind have reached their own folders.
-//
-// On Windows it is much faster to rename a large flat folder whole for its
-// most common kind, then move the exceptions one by one. Each rename stays
-// on one volume and never replaces another copy.
-const bulkMinimum = 200
-
+// Under the exclusive offline claim, active.pending covers the whole pass.
+// Do not start any more whole-folder moves. A single rename leaves each file
+// at its source or destination, both inventoried on the next pass.
 func migrateFlatLayout(s *Store) (err error) {
 	started := time.Now()
 	receipt := newMigrateReceipt()
@@ -25,105 +20,64 @@ func migrateFlatLayout(s *Store) (err error) {
 				"effect", "recovery preparation remains pending; correct the cause and repeat offline preparation")
 		}
 	}()
-	plan, err := s.readLayoutPlan()
+	plan, err := s.legacyLayoutPlan()
 	if err != nil {
 		return err
 	}
-	if plan != nil {
-		// A whole home might still be parked outside the inventory.
-		receipt.resumed = true
-		if err := s.runBulk(plan, receipt); err != nil {
-			return err
-		}
-	}
-	flat, err := listFlat(s)
-	if err != nil {
+	receipt.resumed = plan
+	var inv layoutInventory
+	if err := s.layoutFiles(&inv); err != nil {
 		return err
+	}
+	receipt.resumed = plan || len(inv.staged) != 0
+	if receipt.resumed {
+		s.log.Info("jobs layout migration recovering interrupted folder moves", "module", "jobs", "receipt", true,
+			"plan_present", plan, "staged_folders", len(inv.staged), "sample", inv.staged[:min(len(inv.staged), 5)])
 	}
 	readStarted := time.Now()
-	files, err := s.layoutFiles(flat)
-	if err != nil {
-		return err
-	}
-	kindOf, err := s.readFlatKinds(files)
+	owners, err := s.readLayoutOwners(inv.files)
 	if err != nil {
 		return err
 	}
 	receipt.readMS = time.Since(readStarted).Milliseconds()
-	if plan == nil {
-		plan, err = s.planBulk(flat, kindOf)
-		if err != nil {
-			return err
-		}
-		if plan != nil {
-			if err := s.runBulk(plan, receipt); err != nil {
-				return err
-			}
-			// The whole-folder moves changed the source paths of just the
-			// direct files. Any existing kind folders stayed in place.
-			for i := range flat {
-				f := &files[i]
-				kind := plan.ActiveKind
-				if f.archived {
-					kind = plan.ArchiveKind
-				}
-				if kind != "" {
-					f.folder = homeFor(kind, f.archived)
-					if kindOf[f.id] == kind {
-						receipt.moved(kind, *f)
-					}
-				}
-			}
-		}
-	}
 	movesStarted := time.Now()
-	if err := s.placeLayoutFiles(files, kindOf, receipt); err != nil {
+	if err := s.placeLayoutFiles(inv.files, owners, receipt); err != nil {
 		return err
 	}
-	// The owner scans only visit kind folders. Never certify the profile
-	// or discard the rename plan with a job file still outside their reach.
-	if left, err := listFlat(s); err != nil {
-		return err
-	} else if len(left) != 0 {
-		return fmt.Errorf("%d files remain in the old jobs layout, including %s", len(left), flatRel(left[0]))
+	for _, folder := range inv.staged {
+		if err := s.files.Remove(folder); err != nil { // never recursive
+			return fmt.Errorf("retire interrupted jobs folder %s: %w", folder, err)
+		}
 	}
-	if plan != nil {
+	if err := s.verifyFlatCleared(); err != nil {
+		return err
+	}
+	if plan {
 		if err := s.files.Remove(layoutPlanFile); err != nil {
 			return err
 		}
 	}
 	receipt.movesMS = time.Since(movesStarted).Milliseconds()
-	receipt.log(s.log, len(flat), time.Since(started))
+	receipt.log(s.log, inv.flat, time.Since(started))
 	return nil
 }
 
-func (s *Store) placeLayoutFiles(files []flatFile, kindOf map[string]string, receipt *migrateReceipt) error {
-	// A previous pass could move the envelope before its sidecars, and a
-	// subsequent archive pass could even have filed it into a month already.
-	var monthly map[string]string
+func (s *Store) placeLayoutFiles(files []flatFile, owners map[string]layoutOwner, receipt *migrateReceipt) error {
 	for _, f := range files {
-		kind := kindOf[f.id]
-		to := homeFor(kind, f.archived)
-		if kind == "" {
-			if monthly == nil {
-				var err error
-				monthly, err = s.monthlyOwners()
-				if err != nil {
-					return err
-				}
+		owner, known := owners[strings.ToLower(f.id)]
+		to := homeFor(owner.kind, f.archived)
+		switch {
+		case !known:
+			if f.kind != "" && !f.staged {
+				continue // already visible to ListOrphanSidecars
 			}
-			home := monthly[f.id]
-			if home == "" {
-				if f.folder == Folder || f.folder == ArchiveFolder {
-					return fmt.Errorf("cannot place %s: no envelope in either home; file preserved", flatRel(f))
-				}
-				continue // already in a kind folder, visible to ListOrphanSidecars
-			}
-			kind = homeKind(home)
-			to = KindFolder(kind)
-			if f.archived {
-				to = home
-			}
+			to = leftoverFolder(f.archived)
+		case f.month != "":
+			// The folder is authoritative, even for a month move interrupted
+			// between the sidecar and envelope renames.
+			to = KindArchiveMonthFolder(owner.kind, f.month)
+		case f.archived && owner.month != "":
+			to = KindArchiveMonthFolder(owner.kind, owner.month)
 		}
 		if f.folder == to {
 			continue
@@ -131,20 +85,52 @@ func (s *Store) placeLayoutFiles(files []flatFile, kindOf map[string]string, rec
 		if err := s.migrateMove(f, to+"/"+f.name); err != nil {
 			return fmt.Errorf("move %s to %s: %w", flatRel(f), to, err)
 		}
-		receipt.moved(kind, f)
+		if known {
+			receipt.moved(owner.kind, f)
+		} else {
+			receipt.leftovers++
+			receipt.leftoverBytes += f.size
+		}
+	}
+	return nil
+}
+
+// Owner scans only visit kind folders. Don't retire the plan with a job
+// file still at either root or an interrupted move still parked beside it.
+func (s *Store) verifyFlatCleared() error {
+	if err := s.requireAbsent(activeBulk, archiveBulk); err != nil {
+		return err
+	}
+	for _, folder := range []string{Folder, ArchiveFolder} {
+		abs, err := s.files.Path(folder)
+		if err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(abs)
+		if IsMissing(err) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if f, ok := flatEntry(layoutDir{folder: folder}, entry); ok {
+				return fmt.Errorf("file remains in the old jobs layout: %s", flatRel(f))
+			}
+		}
 	}
 	return nil
 }
 
 // A source missing after the listing is an error under the exclusive claim.
 func (s *Store) migrateMove(f flatFile, to string) error {
-	if ok, err := s.layoutExists(to); err != nil {
-		return err
-	} else if ok {
-		return errTargetExists(to)
-	}
 	var err error
 	for attempt := 0; attempt < 4; attempt++ { // an external reader can hold a file briefly
+		if ok, err := s.layoutExists(to); err != nil {
+			return err
+		} else if ok {
+			return errTargetExists(to)
+		}
 		if err = s.files.Move(flatRel(f), to); err == nil || IsMissing(err) {
 			break
 		}

@@ -28,9 +28,24 @@ func (s *Store) CheckFreshIdentity(id string) error {
 	return s.rejectOrphanSidecarsLocked(id)
 }
 
-// rejectOrphanSidecarsLocked never removes or moves orphan evidence. It looks in every kind's folders (the kinds
-// were just re-read by the envelope lookup that found nothing): one stat per sidecar extension per folder.
+// rejectOrphanSidecarsLocked never removes or moves orphan evidence. Probe
+// only this ID, even when offline preparation saved many unowned files.
 func (s *Store) rejectOrphanSidecarsLocked(id string) error {
+	for _, folder := range leftoverFolders {
+		if present, err := s.layoutExists(folder); err != nil {
+			return err
+		} else if !present {
+			continue
+		}
+		for _, ext := range leftoverExts {
+			rel := folder + "/" + id + ext
+			if present, err := s.layoutExists(rel); err != nil {
+				return err
+			} else if present {
+				return fmt.Errorf("job %s has a leftover file at %s; preserve it for recovery", id, rel)
+			}
+		}
+	}
 	kinds, err := s.knownKinds(false)
 	if err != nil {
 		return err

@@ -2,9 +2,21 @@ package jobfiles
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 )
+
+// Neither folder can be mistaken for a kind. Keep each side distinct and
+// the two roots small: only preparation and explicit leftover listing scan them.
+func leftoverFolder(archived bool) string {
+	if archived {
+		return ArchiveFolder + "/.leftovers"
+	}
+	return Folder + "/.leftovers"
+}
+
+var leftoverFolders = []string{leftoverFolder(false), leftoverFolder(true)}
 
 // OrphanSidecars records only names actually found, never invented job metadata.
 type OrphanSidecars struct {
@@ -24,43 +36,45 @@ func (s *Store) ListOrphanSidecars(limit int) ([]OrphanSidecars, int, error) {
 	if limit < 1 || limit > 500 {
 		return nil, 0, fmt.Errorf("orphan sidecar limit must be 1..500")
 	}
-	kinds, err := s.knownKinds(true)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	folders, err := s.orphanFoldersLocked()
 	if err != nil {
 		return nil, 0, err
 	}
-	homes := make(map[string][]string, len(kinds))
-	for _, kind := range kinds {
-		homes[kind] = s.kindHomes(kind) // active, flat archive and each month folder
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	// One directory read per home, not a root refresh per unknown ID.
+	// filestore.List excludes directories, including command journals.
+	owners := map[string]bool{}
 	groups := map[string][]string{}
-	for _, kind := range kinds {
-		for _, folder := range homes[kind] {
-			for _, ext := range leftoverExts {
-				names, err := s.files.List(folder, ext)
-				if err != nil {
-					return nil, 0, err
-				}
-				for _, name := range names {
-					id := strings.TrimSuffix(name, ext)
-					if !validID.MatchString(id) {
-						continue
-					}
-					placed, err := s.envelopeHomeOf(kind, id)
-					if err != nil {
-						return nil, 0, err
-					}
-					if !placed {
-						groups[id] = append(groups[id], folder+"/"+name)
-					}
-				}
+	for _, folder := range folders {
+		abs, err := s.files.Path(folder)
+		if err != nil {
+			return nil, 0, err
+		}
+		entries, err := os.ReadDir(abs)
+		if IsMissing(err) {
+			continue
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		for _, entry := range entries {
+			f, ok := flatEntry(layoutDir{folder: folder}, entry)
+			if !ok {
+				continue
+			}
+			if f.ext == "" {
+				owners[strings.ToLower(f.id)] = true
+			} else if !owners[strings.ToLower(f.id)] {
+				groups[f.id] = append(groups[f.id], flatRel(f))
 			}
 		}
 	}
 	ids := make([]string, 0, len(groups))
 	for id := range groups {
-		ids = append(ids, id)
+		if !owners[strings.ToLower(id)] {
+			ids = append(ids, id)
+		}
 	}
 	sort.Strings(ids)
 	total := len(ids)
@@ -75,14 +89,16 @@ func (s *Store) ListOrphanSidecars(limit int) ([]OrphanSidecars, int, error) {
 	return rows, total, nil
 }
 
-// envelopeHomeOf reports whether kind has an envelope of id in any of its homes (active, flat archive, its month).
-func (s *Store) envelopeHomeOf(kind, id string) (bool, error) {
-	for _, home := range s.kindHomes(kind) {
-		if ok, err := s.exists(home + "/" + id + ".json"); err != nil || ok {
-			return ok, err
-		}
+func (s *Store) orphanFoldersLocked() ([]string, error) {
+	kinds, err := s.knownKinds(true)
+	if err != nil {
+		return nil, err
 	}
-	return false, nil
+	var folders []string
+	for _, kind := range kinds {
+		folders = append(folders, s.kindHomes(kind)...)
+	}
+	return append(folders, leftoverFolders...), nil
 }
 
 // DeleteOrphanSidecars is only called by an explicit Delete naming this id.
@@ -139,13 +155,9 @@ func (s *Store) DeleteOrphanSidecarsDeferred(id, by string, notify *func()) erro
 	if home != "" {
 		return fmt.Errorf("job %s has an envelope; use normal job deletion", id)
 	}
-	kinds, err := s.knownKinds(true)
+	folders, err := s.orphanFoldersLocked()
 	if err != nil {
 		return err
-	}
-	var folders []string
-	for _, kind := range kinds {
-		folders = append(folders, s.kindHomes(kind)...)
 	}
 	*notify = func() {
 		defer finish()
@@ -170,7 +182,7 @@ func (s *Store) DeleteOrphanSidecarsDeferred(id, by string, notify *func()) erro
 			if !exists {
 				continue
 			}
-			if err := s.files.Remove(rel); err != nil {
+			if err := s.removeSidecar(rel, ext); err != nil {
 				return fmt.Errorf("orphan sidecar deletion partially completed; retry %s: %w", id, err)
 			}
 			removedPaths = append(removedPaths, rel)

@@ -122,17 +122,7 @@ func (s *Store) deleteRetainedSlot(id, by string, expected *Job, gate *archiveGa
 	for _, ext := range Sidecars {
 		for _, home := range homes {
 			rel := home + "/" + id + ext
-			var err error
-			if ext == CommandActionsExt {
-				var abs string
-				abs, err = s.files.Path(rel)
-				if err == nil {
-					err = os.RemoveAll(abs)
-				}
-			} else {
-				err = s.files.Remove(rel)
-			}
-			if err != nil {
+			if err := s.removeSidecar(rel, ext); err != nil {
 				return fmt.Errorf("delete job %s %s partially completed; envelope kept for retry: %w", id, ext, err)
 			}
 		}
@@ -155,4 +145,16 @@ func (s *Store) deleteRetainedSlot(id, by string, expected *Job, gate *archiveGa
 	s.retired[id] = struct{}{}
 	completed = true
 	return nil
+}
+
+// Command actions are a directory of journal files, also when orphaned.
+func (s *Store) removeSidecar(rel, ext string) error {
+	if ext != CommandActionsExt {
+		return s.files.Remove(rel)
+	}
+	abs, err := s.files.Path(rel)
+	if err != nil {
+		return err
+	}
+	return os.RemoveAll(abs)
 }
